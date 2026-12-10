@@ -67,7 +67,7 @@ tap_tab() {
   local marker=$1 column=$2 shot=$3
   local x=$(( width * column / 6 ))
   local offset
-  for offset in 212 250 180 300 150 340; do
+  for offset in 212 250 180 120 87 300 60 150 340; do
     adb_run shell input tap "$x" $(( height - offset ))
     local waited=0
     while (( waited < 8 )); do
