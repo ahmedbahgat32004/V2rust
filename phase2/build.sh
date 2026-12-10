@@ -6,6 +6,8 @@ bt="$sdk/build-tools/34.0.0"
 ndk="$sdk/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
 abi=${1:?Pass an ABI}
 apk=$(realpath -m -- "${2:?Pass output APK}")
+aar=
+[[ -z ${LIBBOX_AAR:-} ]] || aar=$(realpath -m -- "$LIBBOX_AAR")
 case "$abi" in
   arm64-v8a) target=aarch64-linux-android;;
   x86_64) target=x86_64-linux-android;;
@@ -33,7 +35,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/stage/lib/$abi" "$(dirname -- "$apk")"
 if [[ $manifest == Phase4Manifest.xml ]]; then
-  aar=${LIBBOX_AAR:?Pass LIBBOX_AAR with the libbox AAR for $abi}
+  [[ -n ${LIBBOX_AAR:-} ]] || { echo "Pass LIBBOX_AAR with the libbox AAR for $abi" >&2; exit 1; }
   mkdir -p "$work/aar"
   unzip -q -o "$aar" -d "$work/aar"
   [[ -f "$work/aar/jni/$abi/libbox.so" ]] || { echo "The AAR has no $abi libbox.so" >&2; exit 1; }
