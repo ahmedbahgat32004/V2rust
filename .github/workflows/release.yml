@@ -44,7 +44,9 @@ jobs:
         run: |
           set -euo pipefail
           apk=build/v2rust-arm64.apk
-          aapt2 dump badging "$apk" | tee badging.txt
+          aapt2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          test -x "$aapt2"
+          "$aapt2" dump badging "$apk" | tee badging.txt
           grep -Fq "package: name='com.v2rust.client'" badging.txt
           grep -Fq "native-code: 'arm64-v8a'" badging.txt
           grep -Fq "launchable-activity: name='com.v2rust.client.ConnectedActivity'" badging.txt
