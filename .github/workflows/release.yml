@@ -52,7 +52,7 @@ jobs:
           grep -Fq "launchable-activity: name='com.v2rust.client.ConnectedActivity'" badging.txt
           unzip -l "$apk" | tee entries.txt
           grep -Fq 'classes.dex' entries.txt
-          grep -Eq 'lib/arm64-v8a/libv2rust\.so' entries.txt
+          grep -Eq 'lib/arm64-v8a/libv2rust_ui\.so' entries.txt
           grep -Fq 'lib/arm64-v8a/libbox.so' entries.txt
           if grep -Fq 'lib/x86_64/' entries.txt; then echo 'arm64 APK carries an x86_64 slice' >&2; exit 1; fi
           sha256sum "$apk" | tee sha256.txt
