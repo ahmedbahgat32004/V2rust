@@ -30,6 +30,12 @@ Use Linux x86_64, JDK 17, Go 1.26.6, Python 3, Git, zip/unzip, and Android SDK p
 ANDROID_SERIAL=emulator-5554 ./ci/smoke.sh build/v2rust-x86_64.apk evidence
 ```
 
+## Phase 2: Rust launch gate
+
+`phase2/` packages a separate test-only NativeActivity (`com.v2rust.client.phase2`) without a Java activity, VPN service or core. Android calls `ANativeActivity_onCreate`, android-activity enters `android_main`, and winit/eframe renders with OpenGL ES. The test checks native startup logs, takes screenshots, and verifies that the same process is still in the foreground after 30 seconds. The frame counter in the screenshots is a rendering check, not part of the finished design.
+
+The **Android Rust and OpenGL smoke test** workflow runs on `v*-phase2-ci*` tags; those tags do not trigger the Phase 1 build. It builds both ABI variants but only the x86_64 variant executes in CI. Screenshots and logs are in the `phase2-rust-gl-evidence` artifact. This does not test a VPN connection or the final mobile UI.
+
 ## Core license
 
 sing-box is GPL-3.0-or-later. Its upstream notice is in `SING-BOX-LICENSE` and the GPL text is in `COPYING`. The exact upstream source is pinned in `ci/build-libbox.sh`, which builds the core without local changes. The APK About section identifies the core. This project is not affiliated with the upstream project.

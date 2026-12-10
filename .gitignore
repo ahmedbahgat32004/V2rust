@@ -6,3 +6,4 @@
 *.aar
 *.idsig
 .env
+/phase2/target/
