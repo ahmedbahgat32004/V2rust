@@ -79,6 +79,15 @@ public class ConnectedActivity extends MobileActivity {
 
     public long sessionBytes() { return MobileVpn.bytes; }
 
+    /** Per-app use for the current session, as JSON. */
+    public String appUsageJson() { return AppUsage.sessionJson(); }
+
+    /** Whether the device is in dark mode, for the "System" theme choice. */
+    public boolean systemDark() {
+        return (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
     /** Starts a measurement on a worker thread; poll latencyResult() for the outcome. */
     public void startLatencyTest(String link) {
         if (MobileVpn.state != 0) { latency = LatencyProbe.REFUSED; return; }

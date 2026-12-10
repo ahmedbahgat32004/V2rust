@@ -57,7 +57,7 @@ if [[ $manifest == Phase4Manifest.xml || $manifest == ReleaseManifest.xml ]]; th
   aj="$sdk/platforms/android-34/android.jar"
   libjars="$work/aar/classes.jar"
   javac --release 8 -classpath "$aj:$libjars" -d "$work/classes" \
-    MobileActivity.java ConnectedActivity.java MobileVpn.java LatencyProbe.java \
+    MobileActivity.java ConnectedActivity.java MobileVpn.java LatencyProbe.java AppUsage.java \
     "$root/../app/src/com/v2rust/client/Config.java" \
     "$root/../app/src/com/v2rust/client/Builder.java" \
     "$root/../app/src/com/v2rust/client/Platform.java"

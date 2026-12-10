@@ -94,6 +94,8 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
             stage = "VPN service";
             server.startOrReloadService(config, new OverrideOptions());
             if (platform.tun == null || !platform.tun.getFileDescriptor().valid()) throw new IllegalStateException("Missing tun");
+            stage = "usage baseline";
+            AppUsage.reset(this);
             stage = "traffic status";
             CommandClientOptions options = new CommandClientOptions();
             options.setStatusInterval(5_000_000_000L); // libbox expects Go duration nanoseconds

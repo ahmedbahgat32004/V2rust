@@ -30,7 +30,8 @@ struct Server {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
-    light: bool,
+    /// 0 dark, 1 light, 2 follow the device.
+    theme: u8,
     selected: usize,
     servers: Vec<Server>,
     /// Off by default: the tunnel refuses IPv6 unless this is on.
@@ -259,7 +260,7 @@ fn size_text(bytes: i64) -> String {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            light: false,
+            theme: 0,
             selected: 0,
             servers: Vec::new(),
             ipv6: false,
@@ -328,6 +329,14 @@ pub struct Mobile {
     session: i64,
     polled: Instant,
     probe: Option<usize>,
+    /// 0 Home, 1 Proxy, 2 Settings.
+    tab: u8,
+    /// Home shows the per-app list instead of the power button.
+    show_apps: bool,
+    apps: Vec<AppUse>,
+    apps_polled: Instant,
+    form: Option<Form>,
+    dark_system: bool,
 }
 impl Mobile {
     pub fn new(app: AndroidApp) -> Self {
@@ -379,6 +388,7 @@ impl Mobile {
                 latency: 0,
             });
         }
+        let dark_system = system_dark(&app);
         let ui = Self {
             app,
             file,
@@ -390,6 +400,12 @@ impl Mobile {
             session: -1,
             polled: Instant::now() - Duration::from_secs(1),
             probe: None,
+            tab: 0,
+            show_apps: false,
+            apps: Vec::new(),
+            apps_polled: Instant::now(),
+            form: None,
+            dark_system,
         };
         ui.apply_system_theme();
         ui
@@ -400,13 +416,13 @@ impl Mobile {
             let vm = unsafe { JavaVM::from_raw(self.app.vm_as_ptr().cast())? };
             let mut env = vm.attach_current_thread()?;
             let activity = unsafe { JObject::from_raw(self.app.activity_as_ptr() as jobject) };
-            let color = Palette::new(self.state.light).bg;
+            let color = Palette::new(self.is_light()).bg;
             let argb = u32::from_be_bytes([255, color.r(), color.g(), color.b()]) as i32;
             let result = env.call_method(
                 &activity,
                 "applySystemTheme",
                 "(ZI)V",
-                &[self.state.light.into(), argb.into()],
+                &[self.is_light().into(), argb.into()],
             );
             if result.is_err() && env.exception_check().unwrap_or(false) {
                 let _ = env.exception_clear();
@@ -434,9 +450,13 @@ impl Mobile {
                 .iter()
                 .filter(|s| !s.raw.is_empty())
                 .collect();
-            let blob = serde_json::to_vec(
-                &serde_json::json!({"light":self.state.light,"selected":selected,"servers":real}),
-            )
+            let blob = serde_json::to_vec(&serde_json::json!({
+                "theme": self.state.theme,
+                "ipv6": self.state.ipv6,
+                "scale": self.state.scale,
+                "selected": selected,
+                "servers": real,
+            }))
             .ok()?;
             let temp = path.with_extension("tmp");
             use std::io::Write;
@@ -525,6 +545,13 @@ impl Mobile {
         } else {
             self.session = -1;
         }
+        if self.show_apps && self.state_code == 2 && self.apps_polled.elapsed() >= Duration::from_secs(2) {
+            self.apps_polled = Instant::now();
+            let mut apps = app_usage(&self.app);
+            apps.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+            self.apps = apps;
+        }
+        self.dark_system = system_dark(&self.app);
         if let Some(index) = self.probe {
             let result = latency_result(&self.app);
             if result != -3 {
@@ -605,34 +632,328 @@ impl Mobile {
         self.connect_note = None;
         self.save();
     }
-    fn set_theme(&mut self, context: &egui::Context) {
-        self.state.light = !self.state.light;
+    fn is_light(&self) -> bool {
+        match self.state.theme {
+            1 => true,
+            2 => !self.dark_system,
+            _ => false,
+        }
+    }
+    fn cycle_theme(&mut self, context: &egui::Context) {
+        self.state.theme = (self.state.theme + 1) % 3;
+        self.apply_theme(context);
+    }
+    fn apply_theme(&mut self, context: &egui::Context) {
         self.apply_system_theme();
         self.save();
         context.request_repaint();
         #[cfg(feature = "ui-ci")]
         crate::android_log(
             4,
-            if self.state.light {
+            if self.is_light() {
                 "mobile UI theme light"
             } else {
                 "mobile UI theme dark"
             },
         );
     }
+    fn save_form(&mut self) {
+        let Some(form) = self.form.clone() else { return };
+        let link = match form.link() {
+            Ok(link) => link,
+            Err(problem) => {
+                self.notice = Some(problem.into());
+                return;
+            }
+        };
+        let server = match server_from_link(&link) {
+            Ok(server) => server,
+            Err(problem) => {
+                self.notice = Some(problem.into());
+                return;
+            }
+        };
+        match form.editing {
+            Some(index) if index < self.state.servers.len() => {
+                self.state.servers[index] = server;
+                self.state.selected = index;
+            }
+            _ if self.state.servers.len() >= 128 => {
+                self.notice = Some("The server list is full.".into());
+                return;
+            }
+            _ => {
+                self.state.selected = self.state.servers.len();
+                self.state.servers.push(server);
+            }
+        }
+        self.form = None;
+        self.notice = Some("Server saved.".into());
+        self.save();
+        #[cfg(feature = "ui-ci")]
+        crate::android_log_tag(4, "v2rust-phase4", "mobile UI server saved");
+    }
+    fn delete_server(&mut self, index: usize) {
+        if index >= self.state.servers.len() {
+            return;
+        }
+        self.state.servers.remove(index);
+        if self.state.selected >= self.state.servers.len() {
+            self.state.selected = 0;
+        }
+        self.form = None;
+        self.notice = Some("Server removed.".into());
+        self.save();
+    }
+}
+
+#[derive(Deserialize, Clone, Default)]
+#[serde(default)]
+struct AppUse {
+    bytes: i64,
+    label: String,
+}
+
+fn app_usage(app: &AndroidApp) -> Vec<AppUse> {
+    let raw = with_activity(app, |env, activity| {
+        let value = env
+            .call_method(activity, "appUsageJson", "()Ljava/lang/String;", &[])?
+            .l()?;
+        if value.is_null() {
+            return Ok(String::new());
+        }
+        let text = JString::from(value);
+        let out: String = env.get_string(&text)?.into();
+        Ok(out)
+    });
+    match raw {
+        Some(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+        None => Vec::new(),
+    }
+}
+
+fn system_dark(app: &AndroidApp) -> bool {
+    with_activity(app, |env, activity| {
+        env.call_method(activity, "systemDark", "()Z", &[])
+            .and_then(|value| value.z())
+    })
+    .unwrap_or(false)
+}
+
+/// A hand-typed server. It becomes the same link an import produces, so one parser
+/// and one core config path handle both.
+#[derive(Clone, Default)]
+struct Form {
+    editing: Option<usize>,
+    name: String,
+    address: String,
+    port: String,
+    uuid: String,
+    /// 0 VLESS, 1 VMess.
+    protocol: u8,
+    /// 0 TCP, 1 WebSocket.
+    transport: u8,
+    path: String,
+    host: String,
+    tls: bool,
+    sni: String,
+    fingerprint: String,
+    alpn: String,
+}
+
+impl Form {
+    fn from_server(server: &Server, index: usize) -> Self {
+        let mut form = Form {
+            editing: Some(index),
+            name: server.name.clone(),
+            ..Default::default()
+        };
+        let raw = server.raw.trim();
+        if let Some(rest) = raw.strip_prefix("vmess://") {
+            form.protocol = 1;
+            let decoded = [&STANDARD, &STANDARD_NO_PAD, &URL_SAFE, &URL_SAFE_NO_PAD]
+                .into_iter()
+                .find_map(|engine| engine.decode(rest).ok());
+            if let Some(bytes) = decoded {
+                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    let text = |key: &str| value[key].as_str().unwrap_or("").to_string();
+                    form.address = text("add");
+                    form.port = value["port"]
+                        .as_u64()
+                        .map(|p| p.to_string())
+                        .or_else(|| value["port"].as_str().map(str::to_string))
+                        .unwrap_or_default();
+                    form.uuid = text("id");
+                    form.transport = u8::from(text("net") == "ws");
+                    form.path = text("path");
+                    form.host = text("host");
+                    form.tls = text("tls") == "tls";
+                    form.sni = text("sni");
+                    form.fingerprint = text("fp");
+                    form.alpn = text("alpn");
+                }
+            }
+            return form;
+        }
+        if let Ok(url) = Url::parse(raw) {
+            form.address = url.host_str().unwrap_or("").to_string();
+            form.port = url.port().map(|p| p.to_string()).unwrap_or_default();
+            form.uuid = url.username().to_string();
+            for (key, value) in url.query_pairs() {
+                match key.as_ref() {
+                    "type" => form.transport = u8::from(value == "ws"),
+                    "security" => form.tls = value == "tls" || value == "reality",
+                    "path" => form.path = value.to_string(),
+                    "host" => form.host = value.to_string(),
+                    "sni" => form.sni = value.to_string(),
+                    "fp" => form.fingerprint = value.to_string(),
+                    "alpn" => form.alpn = value.to_string(),
+                    _ => {}
+                }
+            }
+        }
+        form
+    }
+    fn link(&self) -> Result<String, &'static str> {
+        let address = self.address.trim();
+        if address.is_empty() || address.chars().any(char::is_whitespace) || address.len() > 253 {
+            return Err("Enter the server address.");
+        }
+        let port: u16 = self
+            .port
+            .trim()
+            .parse()
+            .map_err(|_| "Enter a port between 1 and 65535.")?;
+        if port == 0 {
+            return Err("Enter a port between 1 and 65535.");
+        }
+        let uuid = self.uuid.trim();
+        if uuid.is_empty() || uuid.chars().any(char::is_whitespace) || uuid.len() > 128 {
+            return Err("Enter the user ID (UUID).");
+        }
+        let name = if self.name.trim().is_empty() {
+            address.to_string()
+        } else {
+            self.name.trim().chars().take(72).collect()
+        };
+        if self.protocol == 1 {
+            let value = serde_json::json!({
+                "v": "2",
+                "ps": name,
+                "add": address,
+                "port": port.to_string(),
+                "id": uuid,
+                "aid": "0",
+                "scy": "auto",
+                "net": if self.transport == 1 { "ws" } else { "tcp" },
+                "type": "none",
+                "host": self.host.trim(),
+                "path": self.path.trim(),
+                "tls": if self.tls { "tls" } else { "" },
+                "sni": self.sni.trim(),
+                "fp": self.fingerprint.trim(),
+                "alpn": self.alpn.trim(),
+            });
+            let bytes = serde_json::to_vec(&value).map_err(|_| "Could not build the link.")?;
+            return Ok(format!("vmess://{}", STANDARD_NO_PAD.encode(bytes)));
+        }
+        let mut parts = vec![
+            format!("type={}", if self.transport == 1 { "ws" } else { "tcp" }),
+            format!("security={}", if self.tls { "tls" } else { "none" }),
+            "encryption=none".to_string(),
+        ];
+        for (key, value) in [
+            ("path", self.path.trim()),
+            ("host", self.host.trim()),
+            ("sni", self.sni.trim()),
+            ("fp", self.fingerprint.trim()),
+            ("alpn", self.alpn.trim()),
+        ] {
+            if !value.is_empty() {
+                parts.push(format!("{key}={}", encode_component(value)));
+            }
+        }
+        Ok(format!(
+            "vless://{uuid}@{address}:{port}?{}#{}",
+            parts.join("&"),
+            encode_component(&name)
+        ))
+    }
+}
+
+fn encode_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+fn text_field(ui: &mut egui::Ui, caption: &str, value: &mut String, hint: &str, p: &Palette) {
+    ui.label(label(caption, 12.0, p.quiet).strong());
+    ui.add_sized(
+        [ui.available_width(), 38.0],
+        egui::TextEdit::singleline(value).hint_text(hint).char_limit(512),
+    );
+}
+
+fn toggle_row(ui: &mut egui::Ui, caption: &str, on: &mut bool, p: &Palette) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label(label(caption, 14.0, p.ink));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let text = if *on { "On" } else { "Off" };
+            if ui
+                .add(egui::Button::new(label(text, 13.0, p.ink)).fill(p.tint).rounding(10.0))
+                .clicked()
+            {
+                *on = !*on;
+                changed = true;
+            }
+        });
+    });
+    changed
+}
+
+fn segment(ui: &mut egui::Ui, caption: &str, names: &[&str], value: &mut u8, p: &Palette) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label(label(caption, 14.0, p.ink));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            for index in (0..names.len()).rev() {
+                let chosen = *value as usize == index;
+                let button =
+                    egui::Button::new(label(names[index], 12.0, if chosen { p.on } else { p.ink }))
+                        .fill(if chosen { p.accent } else { p.tint })
+                        .rounding(10.0);
+                if ui.add(button).clicked() && !chosen {
+                    *value = index as u8;
+                    changed = true;
+                }
+            }
+        });
+    });
+    changed
 }
 
 fn label(text: impl Into<String>, size: f32, color: Color) -> RichText {
+
     RichText::new(text).size(size).color(color)
 }
 impl eframe::App for Mobile {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        let mut visual = if self.state.light {
+        let light = self.is_light();
+        let mut visual = if light {
             egui::Visuals::light()
         } else {
             egui::Visuals::dark()
         };
-        let p = Palette::new(self.state.light);
+        let p = Palette::new(light);
         visual.override_text_color = Some(p.ink);
         let scale = UI_SCALES[(self.state.scale as usize).min(UI_SCALES.len() - 1)];
         if (ctx.zoom_factor() - scale).abs() > f32::EPSILON {
@@ -645,313 +966,510 @@ impl eframe::App for Mobile {
         ctx.set_visuals(visual);
         #[cfg(feature = "ui-ci")]
         if ctx.input(|i| i.key_pressed(egui::Key::F2)) {
-            self.set_theme(ctx);
+            self.cycle_theme(ctx);
         }
+        egui::TopBottomPanel::bottom("v2rust-tabs")
+            .frame(Frame::none().fill(p.bg).inner_margin(10.0))
+            .show(ctx, |ui| self.tab_bar(ui, &p));
         egui::CentralPanel::default()
             .frame(Frame::none().fill(p.bg).inner_margin(18.0))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(9.0, 9.0);
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let width = ui.available_width();
-                        ui.horizontal(|ui| {
-                            let title_w = (width - 100.0).max(80.0);
-                            ui.allocate_ui(Vec2::new(title_w, 42.0), |ui| {
-                                ui.label(label("v2rust", 32.0, p.ink).strong());
-                            });
-                            let theme = if self.state.light {
-                                "Dark mode"
-                            } else {
-                                "Light mode"
-                            };
-                            if ui
-                                .add_sized(
-                                    [90.0, 42.0],
-                                    egui::Button::new(label(theme, 13.0, p.ink))
-                                        .fill(p.tint)
-                                        .rounding(12.0),
-                                )
-                                .clicked()
-                            {
-                                self.set_theme(ctx);
-                            }
-                        });
-                        p.card().show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.label(label("CONNECTION", 12.0, p.quiet).strong());
-                            ui.label(label(self.status_text(), 29.0, p.ink).strong());
-                            let sub = self
-                                .state
-                                .servers
-                                .get(self.state.selected)
-                                .map(|s| s.name.clone())
-                                .unwrap_or_else(|| "No server selected".into());
-                            ui.add(egui::Label::new(label(sub, 15.0, p.quiet)).truncate());
-                            ui.label(label(self.session_text(), 13.0, p.quiet));
-                            if let Some(note) = self.connect_note.clone() {
-                                ui.label(label(note, 13.0, p.quiet));
-                            }
-                            ui.add_space(6.0);
-                            ui.vertical_centered(|ui| {
-                                let (rect, response) = ui.allocate_exact_size(
-                                    Vec2::new(150.0, 150.0),
-                                    egui::Sense::click(),
-                                );
-                                let center = rect.center();
-                                let active = self.state_code == 2;
-                                let painter = ui.painter();
-                                painter.circle_filled(
-                                    center,
-                                    64.0,
-                                    if active { p.accent } else { p.tint },
-                                );
-                                painter.circle_stroke(center, 72.0, Stroke::new(1.5_f32, p.line));
-                                let glyph = if active { p.on } else { p.ink };
-                                let mut arc = Vec::new();
-                                for step in 0..=24 {
-                                    let angle = -std::f32::consts::FRAC_PI_2
-                                        + 0.62
-                                        + (step as f32) * ((std::f32::consts::TAU - 1.24) / 24.0);
-                                    arc.push(center + Vec2::new(angle.cos(), angle.sin()) * 27.0);
-                                }
-                                painter.add(egui::Shape::line(arc, Stroke::new(4.0_f32, glyph)));
-                                painter.line_segment(
-                                    [
-                                        center + Vec2::new(0.0, -36.0),
-                                        center + Vec2::new(0.0, -8.0),
-                                    ],
-                                    Stroke::new(4.0_f32, glyph),
-                                );
-                                if response.clicked() {
-                                    self.toggle();
-                                }
-                                ui.label(label(
-                                    if active { "Tap to disconnect" } else { "Tap to connect" },
-                                    12.0,
-                                    p.quiet,
-                                ));
-                            });
-                        });
-                        ui.add_space(3.0);
-                        ui.horizontal(|ui| {
-                            ui.label(label("Servers", 23.0, p.ink).strong());
-                            let count = self.state.servers.len();
-                            ui.label(label(format!("{count}"), 14.0, p.quiet));
-                        });
-                        let mut picked = None;
-                        let mut tested = None;
-                        for (index, server) in self.state.servers.iter().enumerate() {
-                            let selected = self.state.selected == index;
-                            let probe_here = self.probe == Some(index);
-                            let title = format!(
-                                "{}\n{}  /  {}",
-                                server.name, server.protocol, server.address
-                            );
-                            let row = p.card().inner_margin(10.0).fill(if selected {
-                                p.tint
-                            } else {
-                                p.card
-                            });
-                            row.show(ui, |ui| {
-                                let name_width = (ui.available_width() - 92.0).max(90.0);
-                                let color = if selected { p.ink } else { p.quiet };
-                                let button = egui::Button::new(label(title, 15.0, p.ink))
-                                    .wrap()
-                                    .frame(false);
-                                ui.horizontal(|ui| {
-                                    if ui.add_sized([name_width, 44.0], button).clicked() {
-                                        picked = Some(index);
-                                    }
-                                    ui.vertical(|ui| {
-                                        let latency = if server.latency > 0 {
-                                            format!("{} ms", server.latency)
-                                        } else if server.raw.is_empty() {
-                                            "Sample".to_string()
-                                        } else {
-                                            "Not tested".to_string()
-                                        };
-                                        ui.label(label(latency, 13.0, color).strong());
-                                        if server.raw.is_empty() {
-                                            ui.label(label("Sample", 11.0, p.quiet));
-                                        } else {
-                                            let (rect, response) = ui.allocate_exact_size(
-                                                Vec2::new(46.0, 24.0),
-                                                egui::Sense::click(),
-                                            );
-                                            let bolt =
-                                                if probe_here { p.accent } else { p.quiet };
-                                            let c = rect.center();
-                                            let painter = ui.painter();
-                                            painter.add(egui::Shape::convex_polygon(
-                                                vec![
-                                                    c + Vec2::new(4.0, -10.0),
-                                                    c + Vec2::new(-5.0, 1.5),
-                                                    c + Vec2::new(0.5, 1.5),
-                                                ],
-                                                bolt,
-                                                Stroke::NONE,
-                                            ));
-                                            painter.add(egui::Shape::convex_polygon(
-                                                vec![
-                                                    c + Vec2::new(-3.0, 10.0),
-                                                    c + Vec2::new(6.0, -1.5),
-                                                    c + Vec2::new(0.5, -1.5),
-                                                ],
-                                                bolt,
-                                                Stroke::NONE,
-                                            ));
-                                            if response.clicked() {
-                                                tested = Some(index);
-                                            }
-                                        }
-                                    });
-                                });
-                            });
-                        }
-                        if let Some(index) = picked {
-                            self.state.selected = index;
-                            self.save();
-                        }
-                        if let Some(index) = tested {
-                            self.test_latency(index);
-                        }
-                        if self.state.servers.is_empty() {
-                            p.card().show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.label(label("No servers yet. Add a link below.", 15.0, p.quiet));
-                            });
-                        }
-                        ui.add_space(3.0);
-                        p.card().show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.label(label("Add a server", 18.0, p.ink).strong());
-                            ui.add_sized(
-                                [ui.available_width(), 41.0],
-                                egui::TextEdit::singleline(&mut self.input)
-                                    .hint_text("vless:// or vmess://")
-                                    .password(true)
-                                    .char_limit(16384),
-                            );
-                            ui.horizontal(|ui| {
-                                let button_w = (ui.available_width() - 9.0) * 0.5;
-                                if ui
-                                    .add_sized(
-                                        [button_w, 43.0],
-                                        egui::Button::new(label("Paste link", 15.0, p.ink))
-                                            .fill(p.tint)
-                                            .rounding(10.0),
-                                    )
-                                    .clicked()
-                                {
-                                    match clipboard(&self.app) {
-                                        Ok(Some(text)) if text.len() <= 16384 => {
-                                            self.input = text;
-                                            self.notice = None;
-                                        }
-                                        _ => {
-                                            self.notice =
-                                                Some("No server link on the clipboard.".into());
-                                        }
-                                    }
-                                }
-                                if ui
-                                    .add_sized(
-                                        [button_w, 43.0],
-                                        egui::Button::new(label("Add server", 15.0, p.on).strong())
-                                            .fill(p.accent)
-                                            .rounding(10.0),
-                                    )
-                                    .clicked()
-                                {
-                                    self.add();
-                                }
-                            });
-                            if let Some(notice) = &self.notice {
-                                ui.label(label(notice, 13.0, p.quiet));
-                            }
-                        });
-                        ui.add_space(3.0);
-                        ui.label(label("Settings", 23.0, p.ink).strong());
-                        p.card().show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.label(label("APPEARANCE", 12.0, p.quiet).strong());
-                            ui.horizontal(|ui| {
-                                ui.label(label("Theme", 15.0, p.ink));
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let caption =
-                                            if self.state.light { "Light" } else { "Dark" };
-                                        if ui
-                                            .add(
-                                                egui::Button::new(label(caption, 13.0, p.ink))
-                                                    .fill(p.tint)
-                                                    .rounding(10.0),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.set_theme(ctx);
-                                        }
-                                    },
-                                );
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(label("UI scale", 15.0, p.ink));
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        for step in (0..UI_SCALES.len()).rev() {
-                                            let chosen = self.state.scale as usize == step;
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(label(
-                                                        UI_SCALE_NAMES[step],
-                                                        12.0,
-                                                        if chosen { p.on } else { p.ink },
-                                                    ))
-                                                    .fill(if chosen { p.accent } else { p.tint })
-                                                    .rounding(10.0),
-                                                )
-                                                .clicked()
-                                            {
-                                                self.state.scale = step as u8;
-                                                self.save();
-                                            }
-                                        }
-                                    },
-                                );
-                            });
-                            ui.separator();
-                            ui.label(label("NETWORK", 12.0, p.quiet).strong());
-                            ui.horizontal(|ui| {
-                                ui.label(label(
-                                    if self.state.ipv6 { "IPv6 allowed" } else { "IPv6 blocked" },
-                                    15.0,
-                                    p.ink,
-                                ));
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let caption =
-                                            if self.state.ipv6 { "Block" } else { "Allow" };
-                                        if ui
-                                            .add(
-                                                egui::Button::new(label(caption, 13.0, p.ink))
-                                                    .fill(p.tint)
-                                                    .rounding(10.0),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.state.ipv6 = !self.state.ipv6;
-                                            self.save();
-                                        }
-                                    },
-                                );
-                            });
-                        });
-                        ui.label(label("Core: sing-box (GPLv3)", 12.0, p.quiet));
+                    .show(ui, |ui| match self.tab {
+                        1 => self.proxy_view(ui, &p),
+                        2 => self.settings_view(ui, ctx, &p),
+                        _ => self.home_view(ui, ctx, &p),
                     });
             });
+    }
+}
+
+impl Mobile {
+    fn tab_bar(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+        ui.horizontal(|ui| {
+            let width = ((ui.available_width() - 16.0) / 3.0).max(60.0);
+            for (index, name) in ["Home", "Proxy", "Settings"].iter().enumerate() {
+                let chosen = self.tab as usize == index;
+                let button = egui::Button::new(label(*name, 14.0, if chosen { p.on } else { p.quiet }))
+                    .fill(if chosen { p.accent } else { p.card })
+                    .rounding(12.0);
+                if ui.add_sized([width, 46.0], button).clicked() {
+                    self.tab = index as u8;
+                    self.show_apps = false;
+                }
+            }
+        });
+    }
+
+    fn home_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
+        let width = ui.available_width();
+        ui.horizontal(|ui| {
+            ui.allocate_ui(Vec2::new((width - 100.0).max(80.0), 42.0), |ui| {
+                ui.label(label("v2rust", 32.0, p.ink).strong());
+            });
+            let caption = ["Dark", "Light", "System"][(self.state.theme as usize).min(2)];
+            if ui
+                .add_sized(
+                    [92.0, 42.0],
+                    egui::Button::new(label(caption, 13.0, p.ink))
+                        .fill(p.tint)
+                        .rounding(12.0),
+                )
+                .clicked()
+            {
+                self.cycle_theme(ctx);
+            }
+        });
+        if self.show_apps {
+            p.card().show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                self.apps_panel(ui, p);
+            });
+            return;
+        }
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(label("CONNECTION", 12.0, p.quiet).strong());
+            ui.label(label(self.status_text(), 29.0, p.ink).strong());
+            let sub = self
+                .state
+                .servers
+                .get(self.state.selected)
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| "No server selected".into());
+            ui.add(egui::Label::new(label(sub, 15.0, p.quiet)).truncate());
+            if let Some(note) = self.connect_note.clone() {
+                ui.label(label(note, 13.0, p.quiet));
+            }
+            ui.add_space(6.0);
+            self.power_button(ui, p);
+        });
+        ui.add_space(3.0);
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(label("DATA USAGE", 12.0, p.quiet).strong());
+            ui.horizontal(|ui| {
+                ui.label(label(self.session_text(), 17.0, p.ink).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(label("By app", 13.0, p.ink))
+                                .fill(p.tint)
+                                .rounding(10.0),
+                        )
+                        .clicked()
+                    {
+                        self.show_apps = true;
+                        self.apps_polled = Instant::now() - Duration::from_secs(5);
+                    }
+                });
+            });
+            ui.label(label(
+                if self.state_code == 2 {
+                    "Session total, counted by the core"
+                } else {
+                    "Starts when you connect"
+                },
+                12.0,
+                p.quiet,
+            ));
+        });
+        ui.add_space(3.0);
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(label("SELECTED SERVER", 12.0, p.quiet).strong());
+            let (name, detail) = match self.state.servers.get(self.state.selected) {
+                Some(server) => (
+                    server.name.clone(),
+                    format!("{}  /  {}", server.protocol, server.address),
+                ),
+                None => ("Nothing selected".into(), "Add one in Proxy".into()),
+            };
+            ui.add(egui::Label::new(label(name, 17.0, p.ink).strong()).truncate());
+            ui.add(egui::Label::new(label(detail, 13.0, p.quiet)).truncate());
+        });
+    }
+
+    fn power_button(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        ui.vertical_centered(|ui| {
+            let (rect, response) =
+                ui.allocate_exact_size(Vec2::new(150.0, 150.0), egui::Sense::click());
+            let center = rect.center();
+            let active = self.state_code == 2;
+            let painter = ui.painter();
+            painter.circle_filled(center, 64.0, if active { p.accent } else { p.tint });
+            painter.circle_stroke(center, 72.0, Stroke::new(1.5_f32, p.line));
+            let glyph = if active { p.on } else { p.ink };
+            let mut arc = Vec::new();
+            for step in 0..=24 {
+                let angle = -std::f32::consts::FRAC_PI_2
+                    + 0.62
+                    + (step as f32) * ((std::f32::consts::TAU - 1.24) / 24.0);
+                arc.push(center + Vec2::new(angle.cos(), angle.sin()) * 27.0);
+            }
+            painter.add(egui::Shape::line(arc, Stroke::new(4.0_f32, glyph)));
+            painter.line_segment(
+                [
+                    center + Vec2::new(0.0, -36.0),
+                    center + Vec2::new(0.0, -8.0),
+                ],
+                Stroke::new(4.0_f32, glyph),
+            );
+            if response.clicked() {
+                self.toggle();
+            }
+            ui.label(label(
+                if active { "Tap to disconnect" } else { "Tap to connect" },
+                12.0,
+                p.quiet,
+            ));
+        });
+    }
+
+    fn apps_panel(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        ui.horizontal(|ui| {
+            if ui
+                .add(
+                    egui::Button::new(label("Back", 13.0, p.ink))
+                        .fill(p.tint)
+                        .rounding(10.0),
+                )
+                .clicked()
+            {
+                self.show_apps = false;
+            }
+            ui.label(label("Data by app", 19.0, p.ink).strong());
+        });
+        if self.apps.is_empty() {
+            ui.label(label(
+                if self.state_code == 2 {
+                    "Measuring. Nothing has moved yet."
+                } else {
+                    "Connect first: this counts one session."
+                },
+                14.0,
+                p.quiet,
+            ));
+            return;
+        }
+        let total: i64 = self.apps.iter().map(|a| a.bytes).sum();
+        for app in self.apps.iter().take(30) {
+            let share = if total > 0 {
+                app.bytes as f64 * 100.0 / total as f64
+            } else {
+                0.0
+            };
+            ui.add(egui::Label::new(label(&app.label, 14.0, p.ink)).truncate());
+            ui.label(label(
+                format!("{}   {share:.0}%", size_text(app.bytes)),
+                12.0,
+                p.quiet,
+            ));
+            ui.separator();
+        }
+        ui.label(label(
+            "Counted by the system per app, from connect until now",
+            11.0,
+            p.quiet,
+        ));
+    }
+
+    fn proxy_view(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        ui.horizontal(|ui| {
+            ui.label(label("Servers", 25.0, p.ink).strong());
+            ui.label(label(format!("{}", self.state.servers.len()), 14.0, p.quiet));
+        });
+        let mut action = 0;
+        if let Some(form) = self.form.as_mut() {
+            p.card().show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(
+                    label(
+                        if form.editing.is_some() {
+                            "EDIT SERVER"
+                        } else {
+                            "NEW SERVER"
+                        },
+                        12.0,
+                        p.quiet,
+                    )
+                    .strong(),
+                );
+                text_field(ui, "Name", &mut form.name, "Work", p);
+                text_field(ui, "Address", &mut form.address, "example.com", p);
+                text_field(ui, "Port", &mut form.port, "443", p);
+                text_field(ui, "UUID", &mut form.uuid, "00000000-0000-0000-0000-000000000000", p);
+                segment(ui, "Protocol", &["VLESS", "VMess"], &mut form.protocol, p);
+                segment(ui, "Transport", &["TCP", "WebSocket"], &mut form.transport, p);
+                if form.transport == 1 {
+                    text_field(ui, "Path", &mut form.path, "/ws", p);
+                    text_field(ui, "Host header", &mut form.host, "example.com", p);
+                }
+                toggle_row(ui, "TLS", &mut form.tls, p);
+                if form.tls {
+                    text_field(ui, "SNI", &mut form.sni, "example.com", p);
+                    text_field(ui, "Fingerprint", &mut form.fingerprint, "chrome", p);
+                    text_field(ui, "ALPN", &mut form.alpn, "h2,http/1.1", p);
+                }
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - 18.0) / 3.0;
+                    if ui
+                        .add_sized(
+                            [width, 42.0],
+                            egui::Button::new(label("Save", 15.0, p.on).strong())
+                                .fill(p.accent)
+                                .rounding(10.0),
+                        )
+                        .clicked()
+                    {
+                        action = 1;
+                    }
+                    if ui
+                        .add_sized(
+                            [width, 42.0],
+                            egui::Button::new(label("Cancel", 15.0, p.ink))
+                                .fill(p.tint)
+                                .rounding(10.0),
+                        )
+                        .clicked()
+                    {
+                        action = 2;
+                    }
+                    if form.editing.is_some()
+                        && ui
+                            .add_sized(
+                                [width, 42.0],
+                                egui::Button::new(label("Delete", 15.0, p.ink))
+                                    .fill(p.tint)
+                                    .rounding(10.0),
+                            )
+                            .clicked()
+                    {
+                        action = 3;
+                    }
+                });
+            });
+        }
+        let editing = self.form.as_ref().and_then(|form| form.editing);
+        match action {
+            1 => self.save_form(),
+            2 => self.form = None,
+            3 => {
+                if let Some(index) = editing {
+                    self.delete_server(index);
+                }
+            }
+            _ => {}
+        }
+        if self.form.is_some() {
+            return;
+        }
+        let mut picked = None;
+        let mut tested = None;
+        let mut edit = None;
+        for (index, server) in self.state.servers.iter().enumerate() {
+            let selected = self.state.selected == index;
+            let probe_here = self.probe == Some(index);
+            let title = format!("{}\n{}  /  {}", server.name, server.protocol, server.address);
+            let row = p
+                .card()
+                .inner_margin(10.0)
+                .fill(if selected { p.tint } else { p.card });
+            row.show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let name_width = (ui.available_width() - 118.0).max(80.0);
+                    let button = egui::Button::new(label(title, 15.0, p.ink)).wrap().frame(false);
+                    if ui.add_sized([name_width, 44.0], button).clicked() {
+                        picked = Some(index);
+                    }
+                    ui.vertical(|ui| {
+                        let latency = if server.latency > 0 {
+                            format!("{} ms", server.latency)
+                        } else if server.raw.is_empty() {
+                            "Sample".to_string()
+                        } else {
+                            "Not tested".to_string()
+                        };
+                        ui.label(label(latency, 13.0, if selected { p.ink } else { p.quiet }).strong());
+                        if !server.raw.is_empty() {
+                            let (rect, response) = ui
+                                .allocate_exact_size(Vec2::new(44.0, 22.0), egui::Sense::click());
+                            let bolt = if probe_here { p.accent } else { p.quiet };
+                            let c = rect.center();
+                            let painter = ui.painter();
+                            painter.add(egui::Shape::convex_polygon(
+                                vec![
+                                    c + Vec2::new(4.0, -10.0),
+                                    c + Vec2::new(-5.0, 1.5),
+                                    c + Vec2::new(0.5, 1.5),
+                                ],
+                                bolt,
+                                Stroke::NONE,
+                            ));
+                            painter.add(egui::Shape::convex_polygon(
+                                vec![
+                                    c + Vec2::new(-3.0, 10.0),
+                                    c + Vec2::new(6.0, -1.5),
+                                    c + Vec2::new(0.5, -1.5),
+                                ],
+                                bolt,
+                                Stroke::NONE,
+                            ));
+                            if response.clicked() {
+                                tested = Some(index);
+                            }
+                        }
+                    });
+                    if !server.raw.is_empty()
+                        && ui
+                            .add(
+                                egui::Button::new(label("Edit", 12.0, p.ink))
+                                    .fill(p.card)
+                                    .rounding(9.0),
+                            )
+                            .clicked()
+                    {
+                        edit = Some(index);
+                    }
+                });
+            });
+        }
+        if let Some(index) = picked {
+            self.state.selected = index;
+            self.save();
+        }
+        if let Some(index) = tested {
+            self.test_latency(index);
+        }
+        if let Some(index) = edit {
+            if let Some(server) = self.state.servers.get(index) {
+                self.form = Some(Form::from_server(server, index));
+                self.notice = None;
+            }
+        }
+        if self.state.servers.is_empty() {
+            p.card().show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(label(
+                    "No servers yet. Paste a link or add one below.",
+                    15.0,
+                    p.quiet,
+                ));
+            });
+        }
+        ui.add_space(3.0);
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(label("Paste a link", 18.0, p.ink).strong());
+            ui.add_sized(
+                [ui.available_width(), 41.0],
+                egui::TextEdit::singleline(&mut self.input)
+                    .hint_text("vless:// or vmess://")
+                    .password(true)
+                    .char_limit(16384),
+            );
+            ui.horizontal(|ui| {
+                let width = (ui.available_width() - 9.0) * 0.5;
+                if ui
+                    .add_sized(
+                        [width, 43.0],
+                        egui::Button::new(label("Paste from clipboard", 14.0, p.ink))
+                            .fill(p.tint)
+                            .rounding(10.0),
+                    )
+                    .clicked()
+                {
+                    match clipboard(&self.app) {
+                        Ok(Some(text)) if text.len() <= 16384 => {
+                            self.input = text;
+                            self.notice = None;
+                        }
+                        _ => self.notice = Some("No server link on the clipboard.".into()),
+                    }
+                }
+                if ui
+                    .add_sized(
+                        [width, 43.0],
+                        egui::Button::new(label("Add server", 14.0, p.on).strong())
+                            .fill(p.accent)
+                            .rounding(10.0),
+                    )
+                    .clicked()
+                {
+                    self.add();
+                }
+            });
+            if ui
+                .add_sized(
+                    [ui.available_width(), 43.0],
+                    egui::Button::new(label("Add new server", 14.0, p.ink))
+                        .fill(p.tint)
+                        .rounding(10.0),
+                )
+                .clicked()
+            {
+                self.form = Some(Form::default());
+                self.notice = None;
+            }
+            if let Some(notice) = &self.notice {
+                ui.label(label(notice, 13.0, p.quiet));
+            }
+        });
+    }
+
+    fn settings_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
+        ui.label(label("Settings", 25.0, p.ink).strong());
+        let mut theme = self.state.theme;
+        let mut scale = self.state.scale;
+        let mut ipv6 = self.state.ipv6;
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(label("APPEARANCE", 12.0, p.quiet).strong());
+            segment(ui, "Theme", &["Dark", "Light", "System"], &mut theme, p);
+            segment(ui, "UI scale", &UI_SCALE_NAMES, &mut scale, p);
+        });
+        ui.add_space(3.0);
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(label("NETWORK", 12.0, p.quiet).strong());
+            toggle_row(
+                ui,
+                if ipv6 { "IPv6 allowed" } else { "IPv6 blocked" },
+                &mut ipv6,
+                p,
+            );
+            ui.label(label(
+                "Blocked by default: the tunnel drops IPv6 until you allow it.",
+                12.0,
+                p.quiet,
+            ));
+        });
+        ui.add_space(3.0);
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(label("ABOUT", 12.0, p.quiet).strong());
+            ui.label(label("v2rust 0.1.0", 15.0, p.ink));
+            ui.label(label(
+                "Core: sing-box (GPLv3). Source and licence: github.com/ahmedbahgat32004/V2rust",
+                12.0,
+                p.quiet,
+            ));
+        });
+        if theme != self.state.theme {
+            self.state.theme = theme;
+            self.apply_theme(ctx);
+        }
+        if scale != self.state.scale {
+            self.state.scale = scale;
+            self.save();
+        }
+        if ipv6 != self.state.ipv6 {
+            self.state.ipv6 = ipv6;
+            self.save();
+        }
     }
 }
