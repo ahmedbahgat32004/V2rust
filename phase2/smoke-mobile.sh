@@ -54,7 +54,16 @@ done
 [[ $ready == 1 ]] || { echo 'No foreground Rust GL frame within the launch deadline.' >&2; exit 1; }
 sleep 3
 adb_run exec-out screencap -p > "$artifact/first-frame.png"
-adb_run shell input keyevent KEYCODE_F2
+# Tap the visible theme control on the pinned Pixel 2 profile. Coordinates are
+# normalized from its verified dark screenshot, so saved preview scaling is irrelevant.
+read -r theme_x theme_y < <(python3 - "$artifact/first-frame.png" <<'PY'
+import pathlib, struct, sys
+frame = pathlib.Path(sys.argv[1]).read_bytes()
+w, h = struct.unpack('>II', frame[16:24])
+print(round(w * 0.391), round(h * 0.053))
+PY
+)
+adb_run shell input tap "$theme_x" "$theme_y"
 light=0
 for _ in {1..12}; do
   if adb_run logcat -d --pid="$pid" -v brief -s v2rust-phase2 | grep -F 'mobile UI theme light' > "$artifact/theme.txt"; then
