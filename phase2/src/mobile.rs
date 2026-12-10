@@ -999,6 +999,11 @@ impl Mobile {
                 if ui.add_sized([width, 46.0], button).clicked() {
                     self.tab = index as u8;
                     self.show_apps = false;
+                    crate::android_log_tag(
+                        4,
+                        "v2rust-phase4",
+                        ["mobile UI tab home", "mobile UI tab proxy", "mobile UI tab settings"][index],
+                    );
                 }
             }
         });
