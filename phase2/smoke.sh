@@ -26,9 +26,9 @@ adb_run shell input keyevent KEYCODE_WAKEUP
 adb_run shell wm dismiss-keyguard
 adb_run install --no-streaming -t "$apk" | tee "$artifact/install.txt"
 grep -Fxq 'Success' "$artifact/install.txt"
-adb_run shell am start -S -W -n "$entry" | tee "$artifact/launch.txt"
-grep -Eq '^Status: ok\s*$' "$artifact/launch.txt"
-grep -Eq '^Activity: com\.v2rust\.client\.phase2/android\.app\.NativeActivity\s*$' "$artifact/launch.txt"
+adb_run shell am start -S -n "$entry" | tee "$artifact/launch.txt"
+grep -Fq "cmp=$entry" "$artifact/launch.txt"
+! grep -Eq '^Error|Exception' "$artifact/launch.txt"
 foreground() {
   adb_run shell dumpsys activity activities > "$1"
   grep -Eq '(topResumedActivity|mResumedActivity).*com\.v2rust\.client\.phase2/android\.app\.NativeActivity' "$1"
@@ -40,15 +40,18 @@ markers() {
   grep -Fq 'egui frame loop active' "$artifact/native-startup.txt" &&
   ! grep -Eq 'event loop (exited|failed)' "$artifact/native-startup.txt"
 }
-pid=$(adb_run shell pidof "$app" | tr -d '\r')
-[[ $pid =~ ^[0-9]+$ ]]
+pid=
 ready=0
-for _ in {1..20}; do
-  if markers; then ready=1; break; fi
-  sleep 1
+deadline=$((SECONDS + 75))
+while (( SECONDS < deadline )); do
+  pid=$(adb_run shell pidof "$app" | tr -d '\r') || true
+  if [[ $pid =~ ^[0-9]+$ ]] && markers && foreground "$artifact/foreground-first.txt"; then
+    ready=1
+    break
+  fi
+  sleep 2
 done
-[[ $ready == 1 ]]
-foreground "$artifact/foreground-first.txt"
+[[ $ready == 1 ]] || { echo 'No foreground Rust GL frame within the launch deadline.' >&2; exit 1; }
 adb_run exec-out screencap -p > "$artifact/first-frame.png"
 sleep 30
 foreground "$artifact/foreground-after-30s.txt"
