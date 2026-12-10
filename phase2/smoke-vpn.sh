@@ -8,7 +8,7 @@ entry="$app/com.v2rust.client.ConnectedActivity"
 export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5554}
 adb_run() { timeout 45 adb "$@"; }
 tap() { adb_run shell input tap "$1" "$2" > /dev/null; }
-log_marker() { adb_run logcat -d -v brief -s v2rust-phase4; }
+log_marker() { adb_run logcat -d -v brief -s v2rust-phase2 v2rust-phase4; }
 finish() {
   local rc=$?
   adb_run logcat -d -v threadtime -s v2rust-phase2 v2rust-phase4 ActivityTaskManager AndroidRuntime libc DEBUG > "$artifact/android-log.txt" 2>&1 || true
@@ -53,7 +53,10 @@ print(*struct.unpack('>II', frame[16:24]))
 PY
 )
 x=$((width / 2))
-y=$((height * 29 / 100))
+# The connect control sits in the connection card. Tap candidates cover it even
+# if the card grows or the status line wraps; a tap off the control is harmless.
+candidates=()
+for percent in 27 29 31 33; do candidates+=($((height * percent / 100))); done
 
 # A consent dialog is a system window; tap its accept button by its own bounds.
 consent_tap() {
@@ -86,6 +89,7 @@ PY
 
 taps=0
 connected=0
+y_good=${candidates[1]}
 deadline=$((SECONDS + 180))
 while (( SECONDS < deadline )); do
   markers=$(log_marker)
@@ -98,10 +102,9 @@ while (( SECONDS < deadline )); do
   fi
   if grep -Fq 'mobile UI connect requested' <<< "$markers"; then
     consent_tap || true
-  elif (( taps < 3 )); then
-    # The connect control is the large button in the connection card. Small
-    # offsets cover the one line this build adds above it.
-    tap "$x" $((y + (taps - 1) * 18))
+  elif (( taps < ${#candidates[@]} )); then
+    y_good=${candidates[taps]}
+    tap "$x" "$y_good"
     taps=$((taps + 1))
   fi
   sleep 2
@@ -146,13 +149,18 @@ echo "Notification with the UI closed: $later_line" | tee -a "$artifact/smoke.tx
 adb_run shell am start -n "$entry" > /dev/null
 sleep 5
 adb_run exec-out screencap -p > "$artifact/returned.png"
-tap "$x" "$y"
+tap "$x" "$y_good"
 disconnected=0
-deadline=$((SECONDS + 60))
+attempt=0
+deadline=$((SECONDS + 90))
 while (( SECONDS < deadline )); do
   if log_marker | grep -Fq 'mobile UI state disconnected'; then
     disconnected=1
     break
+  fi
+  if (( attempt < ${#candidates[@]} )); then
+    tap "$x" "${candidates[attempt]}"
+    attempt=$((attempt + 1))
   fi
   sleep 2
 done
