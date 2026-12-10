@@ -15,6 +15,7 @@ finish() {
   local rc=$?
   adb_run logcat -d -v threadtime -s v2rust-phase2 v2rust-phase4 ActivityTaskManager AndroidRuntime libc DEBUG > "$artifact/android-log.txt" 2>&1 || true
   adb_run logcat -b crash -d -v threadtime > "$artifact/crash-log.txt" 2>&1 || true
+  adb_run exec-out screencap -p > "$artifact/failure.png" 2>/dev/null || true
   exit "$rc"
 }
 trap finish EXIT
@@ -31,7 +32,7 @@ adb_run install --no-streaming -t "$apk" | tee "$artifact/install.txt"
 grep -Fxq 'Success' "$artifact/install.txt"
 adb_run shell pm grant "$app" android.permission.POST_NOTIFICATIONS
 adb_run shell am start -S -n "$entry" | tee "$artifact/launch.txt"
-grep -Fq "cmp=$entry" "$artifact/launch.txt"
+grep -Eq "cmp=$app/(\.|com\.v2rust\.client\.)ConnectedActivity" "$artifact/launch.txt"
 
 pid=
 ready=0
