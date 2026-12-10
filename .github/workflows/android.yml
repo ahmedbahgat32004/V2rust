@@ -35,6 +35,16 @@ jobs:
           ./build.sh build/libbox-arm64.aar arm64-v8a build/v2rust-arm64-v8a.apk
           ./ci/build-libbox.sh build/libbox-x86_64.aar android/amd64
           ./build.sh build/libbox-x86_64.aar x86_64 build/v2rust-x86_64.apk
+      - name: Free build-only disk space for the emulator
+        run: |
+          df -h "$ANDROID_HOME"
+          go clean -cache -modcache
+          rm -f build/libbox-arm64.aar build/libbox-x86_64.aar
+          # CI uses its own SDK under RUNNER_TEMP. The unused image SDK is expendable.
+          if [[ "$ANDROID_HOME" == "$RUNNER_TEMP/v2rust-android-sdk" && -d /usr/local/lib/android/sdk ]]; then
+            sudo rm -rf -- /usr/local/lib/android/sdk
+          fi
+          df -h "$ANDROID_HOME"
       - name: Enable KVM
         run: |
           test -c /dev/kvm
