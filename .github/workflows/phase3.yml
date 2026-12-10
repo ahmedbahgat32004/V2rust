@@ -1,0 +1,70 @@
+name: Android mobile UI smoke test
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*-phase3-ci*'
+
+permissions:
+  contents: read
+
+jobs:
+  mobile-ui-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        run: bash ci/setup-sdk.sh
+      - name: Set up Rust and Android targets
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-linux-android x86_64-linux-android
+      - name: Build and verify mobile UI APKs
+        run: |
+          bash phase2/build.sh arm64-v8a build/phase3-arm64-build-only.apk mobile-ui
+          bash phase2/build.sh x86_64 build/phase3-x86_64.apk ui-ci
+      - name: Free build-only disk space for the emulator
+        run: |
+          df -h "$ANDROID_HOME"
+          rm -rf -- phase2/target
+          if [[ "$ANDROID_HOME" == "$RUNNER_TEMP/v2rust-android-sdk" && -d /usr/local/lib/android/sdk ]]; then
+            sudo rm -rf -- /usr/local/lib/android/sdk
+          fi
+          df -h "$ANDROID_HOME"
+      - name: Enable KVM
+        run: |
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Run mobile UI smoke test
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-boot-timeout: 300
+          disable-linux-hw-accel: 'false'
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -accel on
+          script: bash phase2/smoke-mobile.sh build/phase3-x86_64.apk evidence-phase3
+      - name: Upload dark and light screenshots and launch evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: phase3-mobile-ui-evidence
+          path: evidence-phase3/
+          if-no-files-found: warn
+          retention-days: 7

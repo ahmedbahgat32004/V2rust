@@ -36,6 +36,12 @@ ANDROID_SERIAL=emulator-5554 ./ci/smoke.sh build/v2rust-x86_64.apk evidence
 
 The **Android Rust and OpenGL smoke test** workflow runs on `v*-phase2-ci*` tags; those tags do not trigger the Phase 1 build. It builds both ABI variants but only the x86_64 variant executes in CI. Screenshots and logs are in the `phase2-rust-gl-evidence` artifact. This does not test a VPN connection or the final mobile UI.
 
+## Phase 3: mobile UI
+
+The **Android mobile UI smoke test** workflow runs on `v*-phase3-ci*` tags. Its x86_64 emulator build seeds clearly marked sample servers with illustrative latency values. It captures the dark default and light option and verifies the same process remains in the foreground after 30 seconds. The ARM64 build has no sample fixtures and is checked for packaging only.
+
+This phase covers the single-screen layout, theme switch and link entry. The app can store VLESS and VMess entries locally, but does not connect or measure latency in this preview.
+
 ## Core license
 
 sing-box is GPL-3.0-or-later. Its upstream notice is in `SING-BOX-LICENSE` and the GPL text is in `COPYING`. The exact upstream source is pinned in `ci/build-libbox.sh`, which builds the core without local changes. The APK About section identifies the core. This project is not affiliated with the upstream project.

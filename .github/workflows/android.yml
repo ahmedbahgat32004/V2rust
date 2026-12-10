@@ -6,6 +6,7 @@ on:
     tags:
       - 'v*'
       - '!v*-phase2-ci*'
+      - '!v*-phase3-ci*'
 
 permissions:
   contents: read

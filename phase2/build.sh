@@ -18,14 +18,21 @@ case "$target" in
   aarch64-linux-android) export CC_aarch64_linux_android="$clang" CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" AR_aarch64_linux_android="$ndk/llvm-ar";;
   x86_64-linux-android) export CC_x86_64_linux_android="$clang" CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$clang" AR_x86_64_linux_android="$ndk/llvm-ar";;
 esac
-cargo build --locked --release --target "$target" --target-dir "$targetdir"
+features=()
+manifest=AndroidManifest.xml
+case "${3:-}" in
+  '') ;;
+  mobile-ui|ui-ci) features=(--features "$3"); manifest=MobileManifest.xml ;;
+  *) exit 2 ;;
+esac
+cargo build --locked --release --target "$target" --target-dir "$targetdir" "${features[@]}"
 lib="$targetdir/$target/release/libv2rust_ui.so"
 "$ndk/llvm-nm" --dynamic --defined-only "$lib" | awk '$3=="android_main" {m=1} $3=="ANativeActivity_onCreate" {a=1} END {exit !(m && a)}'
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/stage/lib/$abi" "$(dirname -- "$apk")"
 cp "$lib" "$work/stage/lib/$abi/"
-"$bt/aapt2" link -o "$work/raw.apk" -I "$sdk/platforms/android-34/android.jar" --manifest AndroidManifest.xml --version-code 1 --version-name 0.1.0
+"$bt/aapt2" link -o "$work/raw.apk" -I "$sdk/platforms/android-34/android.jar" --manifest "$manifest" --version-code 1 --version-name 0.1.0
 (cd "$work/stage" && zip -qr "$work/raw.apk" lib)
 "$bt/zipalign" -f 4 "$work/raw.apk" "$work/aligned.apk"
 keytool -genkeypair -keystore "$work/test.jks" -storepass android -keypass android \
