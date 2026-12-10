@@ -28,7 +28,7 @@ jobs:
           go-version: '1.26.6'
           cache: false
       - name: Install pinned Android build packages
-        run: sdkmanager --install 'platform-tools' 'platforms;android-34' 'build-tools;34.0.0' 'ndk;26.3.11579264'
+        run: bash ci/setup-sdk.sh
       - name: Build and verify both APKs
         run: |
           ./ci/build-libbox.sh build/libbox-arm64.aar android/arm64
