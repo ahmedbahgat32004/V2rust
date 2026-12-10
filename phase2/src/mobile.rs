@@ -1463,12 +1463,12 @@ impl Mobile {
         p.card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(label("NETWORK", 12.0, p.quiet).strong());
-            toggle_row(
-                ui,
-                if ipv6 { "IPv6 allowed" } else { "IPv6 blocked" },
-                &mut ipv6,
-                p,
-            );
+            toggle_row(ui, "Allow IPv6", &mut ipv6, p);
+            ui.label(label(
+                if ipv6 { "IPv6 traffic is allowed through the tunnel." } else { "IPv6 is blocked." },
+                12.0,
+                p.quiet,
+            ));
             ui.label(label(
                 "Blocked by default: the tunnel drops IPv6 until you allow it.",
                 12.0,
