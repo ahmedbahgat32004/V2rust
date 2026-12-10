@@ -337,6 +337,7 @@ pub struct Mobile {
     apps_polled: Instant,
     form: Option<Form>,
     dark_system: bool,
+    bottom_inset: f32,
 }
 impl Mobile {
     pub fn new(app: AndroidApp) -> Self {
@@ -389,6 +390,7 @@ impl Mobile {
             });
         }
         let dark_system = system_dark(&app);
+        let bottom_inset = bottom_inset(&app);
         let ui = Self {
             app,
             file,
@@ -406,8 +408,14 @@ impl Mobile {
             apps_polled: Instant::now(),
             form: None,
             dark_system,
+            bottom_inset,
         };
         ui.apply_system_theme();
+        crate::android_log_tag(
+            4,
+            "v2rust-phase4",
+            &format!("mobile UI bottom inset {:.0} dp", bottom_inset),
+        );
         ui
     }
     fn apply_system_theme(&self) {
@@ -732,6 +740,15 @@ fn app_usage(app: &AndroidApp) -> Vec<AppUse> {
     }
 }
 
+fn bottom_inset(app: &AndroidApp) -> f32 {
+    with_activity(app, |env, activity| {
+        env.call_method(activity, "bottomInsetDp", "()F", &[])
+            .and_then(|value| value.f())
+    })
+    .unwrap_or(0.0)
+    .clamp(0.0, 96.0)
+}
+
 fn system_dark(app: &AndroidApp) -> bool {
     with_activity(app, |env, activity| {
         env.call_method(activity, "systemDark", "()Z", &[])
@@ -970,7 +987,12 @@ impl eframe::App for Mobile {
         }
         egui::TopBottomPanel::bottom("v2rust-tabs")
             .frame(Frame::none().fill(p.bg).inner_margin(10.0))
-            .show(ctx, |ui| self.tab_bar(ui, &p));
+            .show(ctx, |ui| {
+                self.tab_bar(ui, &p);
+                if self.bottom_inset > 0.5 {
+                    ui.add_space(self.bottom_inset);
+                }
+            });
         egui::CentralPanel::default()
             .frame(Frame::none().fill(p.bg).inner_margin(18.0))
             .show(ctx, |ui| {

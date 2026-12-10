@@ -82,6 +82,21 @@ public class ConnectedActivity extends MobileActivity {
     /** Per-app use for the current session, as JSON. */
     public String appUsageJson() { return AppUsage.sessionJson(); }
 
+    /** Bottom system inset in dp, so the tab bar sits above the gesture bar. */
+    public float bottomInsetDp() {
+        android.view.WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
+        if (insets == null) return 0f;
+        int bottom = 0;
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets bars = insets.getInsets(
+                android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.systemGestures());
+            bottom = bars.bottom;
+        } else {
+            bottom = insets.getSystemWindowInsetBottom();
+        }
+        return bottom / getResources().getDisplayMetrics().density;
+    }
+
     /** Whether the device is in dark mode, for the "System" theme choice. */
     public boolean systemDark() {
         return (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)

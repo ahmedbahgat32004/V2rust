@@ -60,14 +60,14 @@ PY
 )
 echo "screen: ${width}x${height}"
 
-# The tab bar spans the full width at the bottom in three equal columns. The row of
-# candidate heights covers the bar across densities; a tap only counts when the tab
-# reports itself selected.
+# The tab bar spans the full width above the system gesture area in three equal
+# columns. The candidate heights cover the bar across densities and insets; a tap
+# only counts when the tab reports itself selected.
 tap_tab() {
   local marker=$1 column=$2 shot=$3
   local x=$(( width * column / 6 ))
   local offset
-  for offset in 87 60 120; do
+  for offset in 212 250 180 300 150 340; do
     adb_run shell input tap "$x" $(( height - offset ))
     local waited=0
     while (( waited < 8 )); do
