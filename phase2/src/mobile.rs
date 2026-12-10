@@ -23,12 +23,20 @@ struct Server {
     address: String,
     protocol: String,
     raw: String,
+    /// Measured through the core, in milliseconds. Zero means not tested yet.
+    #[serde(default)]
+    latency: u32,
 }
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
 struct Settings {
     light: bool,
     selected: usize,
     servers: Vec<Server>,
+    /// Off by default: the tunnel refuses IPv6 unless this is on.
+    ipv6: bool,
+    /// Index into UI_SCALES.
+    scale: u8,
 }
 
 fn server_from_link(input: &str) -> Result<Server, &'static str> {
@@ -64,6 +72,7 @@ fn server_from_link(input: &str) -> Result<Server, &'static str> {
             address: format!("{host}:{port}"),
             protocol: "VMess".into(),
             raw: raw.into(),
+            latency: 0,
         });
     }
     if !raw.starts_with("vless://") {
@@ -91,6 +100,7 @@ fn server_from_link(input: &str) -> Result<Server, &'static str> {
         address: format!("{host}:{port}"),
         protocol: "VLESS".into(),
         raw: raw.into(),
+        latency: 0,
     })
 }
 
@@ -182,14 +192,14 @@ fn session_bytes(app: &AndroidApp) -> i64 {
     .unwrap_or(-1)
 }
 
-fn request_vpn(app: &AndroidApp, link: &str) {
+fn request_vpn(app: &AndroidApp, link: &str, allow_ipv6: bool) {
     let sent = with_activity(app, |env, activity| {
         let link = env.new_string(link)?;
         env.call_method(
             activity,
             "requestVpn",
-            "(Ljava/lang/String;)V",
-            &[(&link).into()],
+            "(Ljava/lang/String;Z)V",
+            &[(&link).into(), allow_ipv6.into()],
         )
         .map(|_| ())
     });
@@ -208,6 +218,30 @@ fn request_disconnect(app: &AndroidApp) {
     }
 }
 
+fn start_latency(app: &AndroidApp, link: &str) {
+    let sent = with_activity(app, |env, activity| {
+        let link = env.new_string(link)?;
+        env.call_method(
+            activity,
+            "startLatencyTest",
+            "(Ljava/lang/String;)V",
+            &[(&link).into()],
+        )
+        .map(|_| ())
+    });
+    if sent.is_none() {
+        crate::android_log_tag(6, "v2rust-phase4", "latency bridge failed");
+    }
+}
+
+fn latency_result(app: &AndroidApp) -> i32 {
+    with_activity(app, |env, activity| {
+        env.call_method(activity, "latencyResult", "()I", &[])
+            .and_then(|value| value.i())
+    })
+    .unwrap_or(-1)
+}
+
 fn size_text(bytes: i64) -> String {
     let value = bytes.max(0);
     let scaled = value as f64;
@@ -221,6 +255,21 @@ fn size_text(bytes: i64) -> String {
         format!("{:.2} GB", scaled / 1_000_000_000.0)
     }
 }
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            light: false,
+            selected: 0,
+            servers: Vec::new(),
+            ipv6: false,
+            scale: 1,
+        }
+    }
+}
+
+const UI_SCALES: [f32; 3] = [0.85, 1.0, 1.15];
+const UI_SCALE_NAMES: [&str; 3] = ["Small", "Normal", "Large"];
 
 struct Palette {
     bg: Color,
@@ -237,25 +286,25 @@ impl Palette {
         let c = |hex: u32| Color::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
         if light {
             Self {
-                bg: c(0xf2f5f2),
+                bg: c(0xf4f1fa),
                 card: c(0xffffff),
-                ink: c(0x12251d),
-                quiet: c(0x465d50),
-                line: c(0xd4dfd7),
-                accent: c(0x006843),
+                ink: c(0x1d1726),
+                quiet: c(0x5b5270),
+                line: c(0xddd5ea),
+                accent: c(0x5b3fbf),
                 on: c(0xffffff),
-                tint: c(0xd9f3e4),
+                tint: c(0xece5fb),
             }
         } else {
             Self {
-                bg: c(0x101815),
-                card: c(0x1a2821),
-                ink: c(0xf2faf4),
-                quiet: c(0xb0c5b9),
-                line: c(0x334b3e),
-                accent: c(0xa0edbd),
-                on: c(0x103b26),
-                tint: c(0x284437),
+                bg: c(0x141119),
+                card: c(0x221d2b),
+                ink: c(0xece7f5),
+                quiet: c(0xa79fbb),
+                line: c(0x322b3f),
+                accent: c(0xb9a6f2),
+                on: c(0x1b1526),
+                tint: c(0x2c2540),
             }
         }
     }
@@ -263,8 +312,8 @@ impl Palette {
         Frame::none()
             .fill(self.card)
             .stroke(Stroke::new(1.0_f32, self.line))
-            .rounding(16.0)
-            .inner_margin(14.0)
+            .rounding(18.0)
+            .inner_margin(16.0)
     }
 }
 
@@ -278,6 +327,7 @@ pub struct Mobile {
     state_code: i32,
     session: i64,
     polled: Instant,
+    probe: Option<usize>,
 }
 impl Mobile {
     pub fn new(app: AndroidApp) -> Self {
@@ -302,6 +352,7 @@ impl Mobile {
                     address: format!("{host}:443"),
                     protocol: protocol.into(),
                     raw: String::new(),
+                    latency: 0,
                 });
             }
         }
@@ -318,12 +369,14 @@ impl Mobile {
                     "?type=tcp&security=none&encryption=none#CI%20test%20endpoint"
                 )
                 .into(),
+                latency: 0,
             });
             state.servers.push(Server {
                 name: "Sample / Amsterdam".into(),
                 address: "ams.example:443".into(),
                 protocol: "VLESS".into(),
                 raw: String::new(),
+                latency: 0,
             });
         }
         let ui = Self {
@@ -336,6 +389,7 @@ impl Mobile {
             state_code: 0,
             session: -1,
             polled: Instant::now() - Duration::from_secs(1),
+            probe: None,
         };
         ui.apply_system_theme();
         ui
@@ -471,8 +525,27 @@ impl Mobile {
         } else {
             self.session = -1;
         }
+        if let Some(index) = self.probe {
+            let result = latency_result(&self.app);
+            if result != -3 {
+                self.probe = None;
+                if result > 0 {
+                    if let Some(server) = self.state.servers.get_mut(index) {
+                        server.latency = result as u32;
+                    }
+                    self.connect_note = Some(format!("Latency: {result} ms"));
+                    self.save();
+                } else {
+                    self.connect_note = Some(if result == -2 {
+                        "Disconnect first, then test.".into()
+                    } else {
+                        "The latency test failed for that server.".into()
+                    });
+                }
+            }
+        }
         context.request_repaint_after(Duration::from_millis(
-            if self.state_code == 1 || self.state_code == 4 {
+            if self.state_code == 1 || self.state_code == 4 || self.probe.is_some() {
                 250
             } else {
                 700
@@ -503,13 +576,34 @@ impl Mobile {
                     );
                     return;
                 }
-                request_vpn(&self.app, &link);
+                request_vpn(&self.app, &link, self.state.ipv6);
                 self.connect_note = None;
                 #[cfg(feature = "ui-ci")]
                 crate::android_log_tag(4, "v2rust-phase4", "mobile UI connect requested");
             }
             _ => {}
         }
+    }
+    fn test_latency(&mut self, index: usize) {
+        let link = self
+            .state
+            .servers
+            .get(index)
+            .map(|s| s.raw.clone())
+            .unwrap_or_default();
+        if link.is_empty() {
+            self.connect_note = Some("Sample entries have no link to test.".into());
+            return;
+        }
+        if self.state_code != 0 {
+            self.connect_note = Some("Disconnect first, then test.".into());
+            return;
+        }
+        self.state.selected = index;
+        start_latency(&self.app, &link);
+        self.probe = Some(index);
+        self.connect_note = None;
+        self.save();
     }
     fn set_theme(&mut self, context: &egui::Context) {
         self.state.light = !self.state.light;
@@ -540,6 +634,10 @@ impl eframe::App for Mobile {
         };
         let p = Palette::new(self.state.light);
         visual.override_text_color = Some(p.ink);
+        let scale = UI_SCALES[(self.state.scale as usize).min(UI_SCALES.len() - 1)];
+        if (ctx.zoom_factor() - scale).abs() > f32::EPSILON {
+            ctx.set_zoom_factor(scale);
+        }
         self.poll(ctx);
         visual.extreme_bg_color = p.bg;
         visual.selection.bg_fill = p.tint;
@@ -594,23 +692,46 @@ impl eframe::App for Mobile {
                             if let Some(note) = self.connect_note.clone() {
                                 ui.label(label(note, 13.0, p.quiet));
                             }
-                            ui.add_space(2.0);
-                            let (caption, fill, text) = if self.state_code == 2 {
-                                ("Disconnect", p.tint, p.ink)
-                            } else {
-                                ("Connect", p.accent, p.on)
-                            };
-                            if ui
-                                .add_sized(
-                                    [ui.available_width(), 54.0],
-                                    egui::Button::new(label(caption, 20.0, text).strong())
-                                        .fill(fill)
-                                        .rounding(12.0),
-                                )
-                                .clicked()
-                            {
-                                self.toggle();
-                            }
+                            ui.add_space(6.0);
+                            ui.vertical_centered(|ui| {
+                                let (rect, response) = ui.allocate_exact_size(
+                                    Vec2::new(150.0, 150.0),
+                                    egui::Sense::click(),
+                                );
+                                let center = rect.center();
+                                let active = self.state_code == 2;
+                                let painter = ui.painter();
+                                painter.circle_filled(
+                                    center,
+                                    64.0,
+                                    if active { p.accent } else { p.tint },
+                                );
+                                painter.circle_stroke(center, 72.0, Stroke::new(1.5_f32, p.line));
+                                let glyph = if active { p.on } else { p.ink };
+                                let mut arc = Vec::new();
+                                for step in 0..=24 {
+                                    let angle = -std::f32::consts::FRAC_PI_2
+                                        + 0.62
+                                        + (step as f32) * ((std::f32::consts::TAU - 1.24) / 24.0);
+                                    arc.push(center + Vec2::new(angle.cos(), angle.sin()) * 27.0);
+                                }
+                                painter.add(egui::Shape::line(arc, Stroke::new(4.0_f32, glyph)));
+                                painter.line_segment(
+                                    [
+                                        center + Vec2::new(0.0, -36.0),
+                                        center + Vec2::new(0.0, -8.0),
+                                    ],
+                                    Stroke::new(4.0_f32, glyph),
+                                );
+                                if response.clicked() {
+                                    self.toggle();
+                                }
+                                ui.label(label(
+                                    if active { "Tap to disconnect" } else { "Tap to connect" },
+                                    12.0,
+                                    p.quiet,
+                                ));
+                            });
                         });
                         ui.add_space(3.0);
                         ui.horizontal(|ui| {
@@ -619,8 +740,10 @@ impl eframe::App for Mobile {
                             ui.label(label(format!("{count}"), 14.0, p.quiet));
                         });
                         let mut picked = None;
+                        let mut tested = None;
                         for (index, server) in self.state.servers.iter().enumerate() {
                             let selected = self.state.selected == index;
+                            let probe_here = self.probe == Some(index);
                             let title = format!(
                                 "{}\n{}  /  {}",
                                 server.name, server.protocol, server.address
@@ -631,37 +754,57 @@ impl eframe::App for Mobile {
                                 p.card
                             });
                             row.show(ui, |ui| {
-                                let name_width = (ui.available_width() - 79.0).max(90.0);
+                                let name_width = (ui.available_width() - 92.0).max(90.0);
                                 let color = if selected { p.ink } else { p.quiet };
                                 let button = egui::Button::new(label(title, 15.0, p.ink))
                                     .wrap()
                                     .frame(false);
                                 ui.horizontal(|ui| {
-                                    if ui.add_sized([name_width, 40.0], button).clicked() {
+                                    if ui.add_sized([name_width, 44.0], button).clicked() {
                                         picked = Some(index);
                                     }
                                     ui.vertical(|ui| {
-                                        let latency = if server.raw.is_empty() {
-                                            match index {
-                                                0 => "42 ms",
-                                                1 => "67 ms",
-                                                _ => "134 ms",
-                                            }
+                                        let latency = if server.latency > 0 {
+                                            format!("{} ms", server.latency)
+                                        } else if server.raw.is_empty() {
+                                            "Sample".to_string()
                                         } else {
-                                            "Not tested"
+                                            "Not tested".to_string()
                                         };
                                         ui.label(label(latency, 13.0, color).strong());
-                                        ui.label(label(
-                                            if selected {
-                                                "Selected"
-                                            } else if server.raw.is_empty() {
-                                                "Sample"
-                                            } else {
-                                                "Latency"
-                                            },
-                                            11.0,
-                                            p.quiet,
-                                        ));
+                                        if server.raw.is_empty() {
+                                            ui.label(label("Sample", 11.0, p.quiet));
+                                        } else {
+                                            let (rect, response) = ui.allocate_exact_size(
+                                                Vec2::new(46.0, 24.0),
+                                                egui::Sense::click(),
+                                            );
+                                            let bolt =
+                                                if probe_here { p.accent } else { p.quiet };
+                                            let c = rect.center();
+                                            let painter = ui.painter();
+                                            painter.add(egui::Shape::convex_polygon(
+                                                vec![
+                                                    c + Vec2::new(4.0, -10.0),
+                                                    c + Vec2::new(-5.0, 1.5),
+                                                    c + Vec2::new(0.5, 1.5),
+                                                ],
+                                                bolt,
+                                                Stroke::NONE,
+                                            ));
+                                            painter.add(egui::Shape::convex_polygon(
+                                                vec![
+                                                    c + Vec2::new(-3.0, 10.0),
+                                                    c + Vec2::new(6.0, -1.5),
+                                                    c + Vec2::new(0.5, -1.5),
+                                                ],
+                                                bolt,
+                                                Stroke::NONE,
+                                            ));
+                                            if response.clicked() {
+                                                tested = Some(index);
+                                            }
+                                        }
                                     });
                                 });
                             });
@@ -669,6 +812,9 @@ impl eframe::App for Mobile {
                         if let Some(index) = picked {
                             self.state.selected = index;
                             self.save();
+                        }
+                        if let Some(index) = tested {
+                            self.test_latency(index);
                         }
                         if self.state.servers.is_empty() {
                             p.card().show(ui, |ui| {
@@ -724,6 +870,85 @@ impl eframe::App for Mobile {
                             if let Some(notice) = &self.notice {
                                 ui.label(label(notice, 13.0, p.quiet));
                             }
+                        });
+                        ui.add_space(3.0);
+                        ui.label(label("Settings", 23.0, p.ink).strong());
+                        p.card().show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.label(label("APPEARANCE", 12.0, p.quiet).strong());
+                            ui.horizontal(|ui| {
+                                ui.label(label("Theme", 15.0, p.ink));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let caption =
+                                            if self.state.light { "Light" } else { "Dark" };
+                                        if ui
+                                            .add(
+                                                egui::Button::new(label(caption, 13.0, p.ink))
+                                                    .fill(p.tint)
+                                                    .rounding(10.0),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.set_theme(ctx);
+                                        }
+                                    },
+                                );
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(label("UI scale", 15.0, p.ink));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        for step in (0..UI_SCALES.len()).rev() {
+                                            let chosen = self.state.scale as usize == step;
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(label(
+                                                        UI_SCALE_NAMES[step],
+                                                        12.0,
+                                                        if chosen { p.on } else { p.ink },
+                                                    ))
+                                                    .fill(if chosen { p.accent } else { p.tint })
+                                                    .rounding(10.0),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.state.scale = step as u8;
+                                                self.save();
+                                            }
+                                        }
+                                    },
+                                );
+                            });
+                            ui.separator();
+                            ui.label(label("NETWORK", 12.0, p.quiet).strong());
+                            ui.horizontal(|ui| {
+                                ui.label(label(
+                                    if self.state.ipv6 { "IPv6 allowed" } else { "IPv6 blocked" },
+                                    15.0,
+                                    p.ink,
+                                ));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let caption =
+                                            if self.state.ipv6 { "Block" } else { "Allow" };
+                                        if ui
+                                            .add(
+                                                egui::Button::new(label(caption, 13.0, p.ink))
+                                                    .fill(p.tint)
+                                                    .rounding(10.0),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.state.ipv6 = !self.state.ipv6;
+                                            self.save();
+                                        }
+                                    },
+                                );
+                            });
                         });
                         ui.label(label("Core: sing-box (GPLv3)", 12.0, p.quiet));
                     });

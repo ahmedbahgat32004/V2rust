@@ -26,6 +26,7 @@ case "${3:-}" in
   '') ;;
   mobile-ui|ui-ci) features=(--features "$3"); manifest=MobileManifest.xml ;;
   vpn-ci) features=(--features vpn-ci); manifest=Phase4Manifest.xml ;;
+  release) features=(--features release); manifest=ReleaseManifest.xml ;;
   *) exit 2 ;;
 esac
 cargo build --locked --release --target "$target" --target-dir "$targetdir" "${features[@]}"
@@ -34,7 +35,7 @@ lib="$targetdir/$target/release/libv2rust_ui.so"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/stage/lib/$abi" "$(dirname -- "$apk")"
-if [[ $manifest == Phase4Manifest.xml ]]; then
+if [[ $manifest == Phase4Manifest.xml || $manifest == ReleaseManifest.xml ]]; then
   [[ -n ${LIBBOX_AAR:-} ]] || { echo "Pass LIBBOX_AAR with the libbox AAR for $abi" >&2; exit 1; }
   mkdir -p "$work/aar"
   unzip -q -o "$aar" -d "$work/aar"
@@ -51,12 +52,12 @@ if [[ $manifest == MobileManifest.xml ]]; then
   "$bt/d8" --lib "$aj" --min-api 24 --output "$work/dex" "$work/activity.jar"
   (cd "$work/dex" && zip -q "$work/raw.apk" classes.dex)
 fi
-if [[ $manifest == Phase4Manifest.xml ]]; then
+if [[ $manifest == Phase4Manifest.xml || $manifest == ReleaseManifest.xml ]]; then
   mkdir -p "$work/classes" "$work/dex"
   aj="$sdk/platforms/android-34/android.jar"
   libjars="$work/aar/classes.jar"
   javac --release 8 -classpath "$aj:$libjars" -d "$work/classes" \
-    MobileActivity.java ConnectedActivity.java MobileVpn.java \
+    MobileActivity.java ConnectedActivity.java MobileVpn.java LatencyProbe.java \
     "$root/../app/src/com/v2rust/client/Config.java" \
     "$root/../app/src/com/v2rust/client/Builder.java" \
     "$root/../app/src/com/v2rust/client/Platform.java"
@@ -79,6 +80,9 @@ if [[ $manifest == MobileManifest.xml ]]; then
 elif [[ $manifest == Phase4Manifest.xml ]]; then
   grep -F "launchable-activity: name='com.v2rust.client.ConnectedActivity'" "$work/badging.txt"
   grep -F "package: name='com.v2rust.client.phase4'" "$work/badging.txt"
+elif [[ $manifest == ReleaseManifest.xml ]]; then
+  grep -F "launchable-activity: name='com.v2rust.client.ConnectedActivity'" "$work/badging.txt"
+  grep -F "package: name='com.v2rust.client' " "$work/badging.txt"
 else
   grep -F "launchable-activity: name='android.app.NativeActivity'" "$work/badging.txt"
 fi

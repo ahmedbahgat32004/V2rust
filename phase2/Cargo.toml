@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 mobile-ui = ["dep:jni", "dep:url", "dep:serde", "dep:serde_json", "dep:base64"]
 ui-ci = ["mobile-ui"]
 vpn-ci = ["ui-ci"]
+release = ["mobile-ui"]
 
 [dependencies]
 jni = { version = "=0.21.1", optional = true }

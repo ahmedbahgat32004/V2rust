@@ -8,6 +8,7 @@ on:
       - '!v*-phase2-ci*'
       - '!v*-phase3-ci*'
       - '!v*-phase4-ci*'
+      - '!v*-release-ci*'
 
 permissions:
   contents: read

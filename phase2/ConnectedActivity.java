@@ -13,12 +13,15 @@ public class ConnectedActivity extends MobileActivity {
     private static final int VPN_CONSENT = 401;
     private static final int NOTIFICATION_CONSENT = 402;
     private volatile int requestState;
+    private volatile int latency = 0;
     private String pendingLink;
+    private boolean pendingIpv6;
 
-    public void requestVpn(String link) {
+    public void requestVpn(String link, boolean allowIpv6) {
         runOnUiThread(() -> {
             if (pendingLink != null || MobileVpn.state == 1 || MobileVpn.state == 2 || MobileVpn.state == 4) return;
             pendingLink = link;
+            pendingIpv6 = allowIpv6;
             requestState = 1;
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_CONSENT);
@@ -41,7 +44,8 @@ public class ConnectedActivity extends MobileActivity {
 
     private void startVpnService() {
         if (pendingLink == null) return;
-        Intent start = new Intent(this, MobileVpn.class).setAction(MobileVpn.START).putExtra("link",pendingLink);
+        Intent start = new Intent(this, MobileVpn.class).setAction(MobileVpn.START)
+            .putExtra("link", pendingLink).putExtra("ipv6", pendingIpv6);
         pendingLink = null;
         try {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(start);
@@ -74,6 +78,25 @@ public class ConnectedActivity extends MobileActivity {
     }
 
     public long sessionBytes() { return MobileVpn.bytes; }
+
+    /** Starts a measurement on a worker thread; poll latencyResult() for the outcome. */
+    public void startLatencyTest(String link) {
+        if (MobileVpn.state != 0) { latency = LatencyProbe.REFUSED; return; }
+        latency = LatencyProbe.RUNNING;
+        final String target = link;
+        new Thread(() -> {
+            int result;
+            try {
+                result = LatencyProbe.measure(getApplicationContext(), target);
+            } catch (Throwable t) {
+                result = LatencyProbe.FAILED;
+            }
+            latency = result;
+            Log.i("v2rust-phase4", "latency probe result " + result);
+        }, "v2rust-latency").start();
+    }
+
+    public int latencyResult() { return latency; }
 
     public void requestDisconnect() {
         runOnUiThread(() -> {

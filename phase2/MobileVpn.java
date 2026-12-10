@@ -28,6 +28,7 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile int generation;
+    private volatile boolean allowIpv6;
     private CommandServer server;
     private CommandClient client;
     private Platform platform;
@@ -41,6 +42,7 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         }
         if (!START.equals(intent.getAction()) || state == 1 || state == 2 || state == 4) return START_NOT_STICKY;
         final String link = intent.getStringExtra("link");
+        allowIpv6 = intent.getBooleanExtra("ipv6", false);
         error = "";
         bytes = -1;
         lastShown = -1;
@@ -62,24 +64,28 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         return START_NOT_STICKY;
     }
 
+    /** libbox setup is global, so the activity and the service share it. */
+    static synchronized void ensureSetup(android.content.Context ctx) throws Exception {
+        if (initialized) return;
+        File work = new File(ctx.getFilesDir(), "vpn");
+        if (!work.isDirectory() && !work.mkdirs()) throw new IllegalStateException("Missing storage");
+        SetupOptions o = new SetupOptions();
+        o.setBasePath(work.getAbsolutePath());
+        o.setWorkingPath(work.getAbsolutePath());
+        o.setTempPath(ctx.getCacheDir().getAbsolutePath());
+        o.setCrashReportSource("v2rust");
+        o.setLogMaxLines(128);
+        Libbox.setup(o);
+        initialized = true;
+    }
+
     private void startSession(String link, int token, int id) {
         if (token != generation) return;
         String stage = "setup";
         try {
-            if (!initialized) {
-                File work = new File(getFilesDir(), "vpn");
-                if (!work.isDirectory() && !work.mkdirs()) throw new IllegalStateException("Missing service storage");
-                SetupOptions o = new SetupOptions();
-                o.setBasePath(work.getAbsolutePath());
-                o.setWorkingPath(work.getAbsolutePath());
-                o.setTempPath(getCacheDir().getAbsolutePath());
-                o.setCrashReportSource("v2rust");
-                o.setLogMaxLines(64);
-                Libbox.setup(o);
-                initialized = true;
-            }
+            ensureSetup(this);
             stage = "config";
-            String config = com.v2rust.client.Builder.build(Config.parse(link), false);
+            String config = com.v2rust.client.Builder.build(Config.parse(link), allowIpv6);
             Libbox.checkConfig(config);
             stage = "command server";
             platform = new Platform(this, this);
