@@ -4,7 +4,7 @@ apk=${1:?Pass x86_64 APK}
 artifact=${2:-evidence-phase3}
 mkdir -p "$artifact"
 app=com.v2rust.client.phase3
-entry="$app/android.app.NativeActivity"
+entry="$app/.MobileActivity"
 export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5554}
 adb_run() { timeout 40 adb "$@"; }
 finish() {
@@ -31,7 +31,7 @@ grep -Fq "cmp=$entry" "$artifact/launch.txt"
 ! grep -Eq '^Error|Exception' "$artifact/launch.txt"
 foreground() {
   adb_run shell dumpsys activity activities > "$1"
-  grep -Eq '(topResumedActivity|mResumedActivity).*com\.v2rust\.client\.phase3/android\.app\.NativeActivity' "$1"
+  grep -Eq '(topResumedActivity|mResumedActivity).*com\.v2rust\.client\.phase3/([.]?MobileActivity|com\.v2rust\.client\.phase3\.MobileActivity)' "$1"
 }
 markers() {
   adb_run logcat -d --pid="$pid" -v brief -s v2rust-phase2 > "$artifact/native-startup.txt"

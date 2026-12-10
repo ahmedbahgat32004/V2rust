@@ -225,12 +225,37 @@ impl Mobile {
                 });
             }
         }
-        Self {
+        let ui = Self {
             app,
             file,
             state,
             input: String::new(),
             notice: None,
+        };
+        ui.apply_system_theme();
+        ui
+    }
+    fn apply_system_theme(&self) {
+        let result = (|| -> jni::errors::Result<()> {
+            // Android owns this JNI reference; `self.app` keeps it valid for the call.
+            let vm = unsafe { JavaVM::from_raw(self.app.vm_as_ptr().cast())? };
+            let mut env = vm.attach_current_thread()?;
+            let activity = unsafe { JObject::from_raw(self.app.activity_as_ptr() as jobject) };
+            let color = Palette::new(self.state.light).bg;
+            let argb = u32::from_be_bytes([255, color.r(), color.g(), color.b()]) as i32;
+            let result = env.call_method(
+                &activity,
+                "applySystemTheme",
+                "(ZI)V",
+                &[self.state.light.into(), argb.into()],
+            );
+            if result.is_err() && env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            result.map(|_| ())
+        })();
+        if result.is_err() {
+            crate::android_log(6, "system bar theme hook failed");
         }
     }
     fn save(&mut self) {
@@ -296,6 +321,7 @@ impl Mobile {
     }
     fn set_theme(&mut self, context: &egui::Context) {
         self.state.light = !self.state.light;
+        self.apply_system_theme();
         self.save();
         context.request_repaint();
         #[cfg(feature = "ui-ci")]

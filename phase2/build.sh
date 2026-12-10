@@ -33,6 +33,14 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/stage/lib/$abi" "$(dirname -- "$apk")"
 cp "$lib" "$work/stage/lib/$abi/"
 "$bt/aapt2" link -o "$work/raw.apk" -I "$sdk/platforms/android-34/android.jar" --manifest "$manifest" --version-code 1 --version-name 0.1.0
+if [[ $manifest == MobileManifest.xml ]]; then
+  mkdir -p "$work/classes" "$work/dex"
+  aj="$sdk/platforms/android-34/android.jar"
+  javac --release 8 -classpath "$aj" -d "$work/classes" MobileActivity.java
+  jar --create --file "$work/activity.jar" -C "$work/classes" .
+  "$bt/d8" --lib "$aj" --min-api 24 --output "$work/dex" "$work/activity.jar"
+  (cd "$work/dex" && zip -q "$work/raw.apk" classes.dex)
+fi
 (cd "$work/stage" && zip -qr "$work/raw.apk" lib)
 "$bt/zipalign" -f 4 "$work/raw.apk" "$work/aligned.apk"
 keytool -genkeypair -keystore "$work/test.jks" -storepass android -keypass android \
@@ -42,5 +50,9 @@ keytool -genkeypair -keystore "$work/test.jks" -storepass android -keypass andro
 "$bt/apksigner" verify "$apk"
 "$bt/aapt2" dump badging "$apk" > "$work/badging.txt"
 grep -F "native-code: '$abi'" "$work/badging.txt"
-grep -F "launchable-activity: name='android.app.NativeActivity'" "$work/badging.txt"
+if [[ $manifest == MobileManifest.xml ]]; then
+  grep -F "launchable-activity: name='com.v2rust.client.phase3.MobileActivity'" "$work/badging.txt"
+else
+  grep -F "launchable-activity: name='android.app.NativeActivity'" "$work/badging.txt"
+fi
 sha256sum "$apk"
