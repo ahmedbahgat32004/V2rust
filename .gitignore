@@ -1,0 +1,8 @@
+/build/
+/evidence/
+*.jks
+*.keystore
+*.apk
+*.aar
+*.idsig
+.env

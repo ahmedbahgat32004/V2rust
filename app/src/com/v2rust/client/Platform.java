@@ -1,0 +1,155 @@
+package com.v2rust.client;
+
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.VpnService;
+import android.os.Build;
+import android.os.ParcelFileDescriptor;
+
+import java.net.NetworkInterface;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+import io.nekohasekai.libbox.BridgeOptions;
+import io.nekohasekai.libbox.BridgeSession;
+import io.nekohasekai.libbox.ConnectionOwner;
+import io.nekohasekai.libbox.InterfaceUpdateListener;
+import io.nekohasekai.libbox.Libbox;
+import io.nekohasekai.libbox.LocalDNSTransport;
+import io.nekohasekai.libbox.NeighborUpdateListener;
+import io.nekohasekai.libbox.Notification;
+import io.nekohasekai.libbox.PlatformInterface;
+import io.nekohasekai.libbox.PlatformUser;
+import io.nekohasekai.libbox.ShellSession;
+import io.nekohasekai.libbox.StringIterator;
+import io.nekohasekai.libbox.TunOptions;
+import io.nekohasekai.libbox.WIFIState;
+
+/** What libbox asks the platform for. Only the tun and the interface list do real work. */
+public class Platform implements PlatformInterface {
+
+    public static final class Strings implements StringIterator {
+        private final List<String> items;
+        private int i;
+
+        public Strings(List<String> items) {
+            this.items = items == null ? new ArrayList<String>() : items;
+        }
+
+        @Override public boolean hasNext() { return i < items.size(); }
+        @Override public int len() { return items.size(); }
+        @Override public String next() { return items.get(i++); }
+    }
+
+    private final Context ctx;
+    private final VpnService vpn;
+    public volatile ParcelFileDescriptor tun;
+
+    public Platform(Context ctx, VpnService vpn) {
+        this.ctx = ctx;
+        this.vpn = vpn;
+    }
+
+    @Override public boolean usePlatformAutoDetectInterfaceControl() { return true; }
+
+    @Override public void autoDetectInterfaceControl(int fd) {
+        if (vpn != null) vpn.protect(fd);
+    }
+
+    @Override public int openTun(TunOptions options) throws Exception {
+        if (vpn == null) throw new Exception("no vpn service");
+        VpnService.Builder b = vpn.new Builder();
+        b.setSession("v2rust");
+        b.setMtu(Config.MTU);
+        b.addAddress("172.19.0.1", 30);
+        b.addAddress("fdfe:dcba:9876::1", 126);
+        b.addDnsServer("1.1.1.1");
+        b.addRoute("0.0.0.0", 0);
+        b.addRoute("::", 0);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(false);
+        ParcelFileDescriptor p = b.establish();
+        if (p == null) throw new Exception("the system refused to create the tunnel");
+        tun = p;
+        return p.getFd();
+    }
+
+    @Override public void startDefaultInterfaceMonitor(final InterfaceUpdateListener listener) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            Network n = cm.getActiveNetwork();
+            if (n != null) {
+                LinkProperties lp = cm.getLinkProperties(n);
+                if (lp != null && lp.getInterfaceName() != null) {
+                    String name = lp.getInterfaceName();
+                    int index = 0;
+                    try {
+                        NetworkInterface ni = NetworkInterface.getByName(name);
+                        if (ni != null) index = ni.getIndex();
+                    } catch (Exception ignored) {
+                    }
+                    listener.updateDefaultInterface(name, index, false, false);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override public void closeDefaultInterfaceMonitor(InterfaceUpdateListener listener) { }
+
+    @Override public io.nekohasekai.libbox.NetworkInterfaceIterator getInterfaces() {
+        final List<io.nekohasekai.libbox.NetworkInterface> list = new ArrayList<>();
+        try {
+            for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!ni.isUp()) continue;
+                io.nekohasekai.libbox.NetworkInterface n = new io.nekohasekai.libbox.NetworkInterface();
+                n.setName(ni.getName());
+                n.setIndex(ni.getIndex());
+                try { n.setMTU(ni.getMTU()); } catch (Exception e) { n.setMTU(1500); }
+                List<String> addrs = new ArrayList<>();
+                for (java.net.InterfaceAddress ia : ni.getInterfaceAddresses()) {
+                    if (ia.getAddress() != null) {
+                        addrs.add(ia.getAddress().getHostAddress() + "/" + ia.getNetworkPrefixLength());
+                    }
+                }
+                n.setAddresses(new Strings(addrs));
+                n.setFlags(1);
+                n.setType(Libbox.InterfaceTypeOther);
+                n.setDNSServer(new Strings(new ArrayList<String>()));
+                n.setGateway(new Strings(new ArrayList<String>()));
+                list.add(n);
+            }
+        } catch (Exception ignored) {
+        }
+        return new io.nekohasekai.libbox.NetworkInterfaceIterator() {
+            private int i;
+            @Override public boolean hasNext() { return i < list.size(); }
+            @Override public io.nekohasekai.libbox.NetworkInterface next() { return list.get(i++); }
+        };
+    }
+
+    @Override public ConnectionOwner findConnectionOwner(int p, String a, int b, String c, int d) { return null; }
+    @Override public boolean underNetworkExtension() { return false; }
+    @Override public boolean includeAllNetworks() { return false; }
+    @Override public void clearDNSCache() { }
+    @Override public WIFIState readWIFIState() { return null; }
+    @Override public LocalDNSTransport localDNSTransport() { return null; }
+    @Override public void startNeighborMonitor(NeighborUpdateListener listener) { }
+    @Override public void closeNeighborMonitor(NeighborUpdateListener listener) { }
+    @Override public boolean usePlatformShell() { return false; }
+    @Override public void checkPlatformShell() throws Exception { throw new Exception("not supported"); }
+    @Override public ShellSession openShellSession(PlatformUser u, String c, StringIterator e, String t, int r, int co) throws Exception {
+        throw new Exception("not supported");
+    }
+    @Override public String readSystemSSHHostKey() throws Exception { throw new Exception("not supported"); }
+    @Override public String lookupSFTPServer() throws Exception { throw new Exception("not supported"); }
+    @Override public String tailscaleHostname() { return "v2rust"; }
+    @Override public boolean usePlatformBridge() { return false; }
+    @Override public BridgeSession createBridge(BridgeOptions options) throws Exception { throw new Exception("not supported"); }
+    @Override public PlatformUser lookupUser(String username) throws Exception { throw new Exception("not supported"); }
+    @Override public void registerMyInterface(String name) { }
+    @Override public void sendNotification(Notification notification) { }
+    @Override public void cancelNotification(String identifier, int typeID) { }
+}

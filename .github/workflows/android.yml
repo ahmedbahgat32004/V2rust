@@ -1,0 +1,71 @@
+name: Android APK and launch smoke test
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.6'
+          cache: false
+      - name: Install pinned Android build packages
+        run: sdkmanager --install 'platform-tools' 'platforms;android-34' 'build-tools;34.0.0' 'ndk;26.3.11579264'
+      - name: Build and verify both APKs
+        run: |
+          ./ci/build-libbox.sh build/libbox-arm64.aar android/arm64
+          ./build.sh build/libbox-arm64.aar arm64-v8a build/v2rust-arm64-v8a.apk
+          ./ci/build-libbox.sh build/libbox-x86_64.aar android/amd64
+          ./build.sh build/libbox-x86_64.aar x86_64 build/v2rust-x86_64.apk
+      - name: Enable KVM
+        run: |
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Run x86_64 Android launch smoke test
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-boot-timeout: 300
+          disable-linux-hw-accel: 'false'
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -accel on
+          script: bash ci/smoke.sh build/v2rust-x86_64.apk evidence
+      - name: Upload screenshot and launch logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: x86_64-android-launch-evidence
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload APKs after the x86_64 smoke gate passes
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: v2rust-ci-apks-arm64-build-only-x86_64-smoke-tested
+          path: build/*.apk
+          if-no-files-found: error
+          retention-days: 7
