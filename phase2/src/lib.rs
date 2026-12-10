@@ -14,9 +14,14 @@ extern "C" {
 }
 
 fn android_log(priority: c_int, message: &str) {
+    android_log_tag(priority, "v2rust-phase2", message);
+}
+
+pub(crate) fn android_log_tag(priority: c_int, tag: &str, message: &str) {
+    let tag = CString::new(tag).expect("log tag without NUL");
     let message = CString::new(message).expect("log message without NUL");
     // Both strings remain valid and NUL-terminated while Android copies them.
-    unsafe { __android_log_write(priority, c"v2rust-phase2".as_ptr(), message.as_ptr()) };
+    unsafe { __android_log_write(priority, tag.as_ptr(), message.as_ptr()) };
 }
 
 #[no_mangle]

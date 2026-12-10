@@ -1,0 +1,87 @@
+package com.v2rust.client;
+
+import android.Manifest;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.VpnService;
+import android.os.Build;
+import android.util.Log;
+import com.v2rust.client.phase3.MobileActivity;
+
+/** UI-side platform calls only. The service remains active when this activity closes. */
+public class ConnectedActivity extends MobileActivity {
+    private static final int VPN_CONSENT = 401;
+    private static final int NOTIFICATION_CONSENT = 402;
+    private volatile int requestState;
+    private String pendingLink;
+
+    public void requestVpn(String link) {
+        runOnUiThread(() -> {
+            if (pendingLink != null || MobileVpn.state == 1 || MobileVpn.state == 2 || MobileVpn.state == 4) return;
+            pendingLink = link;
+            requestState = 1;
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_CONSENT);
+                return;
+            }
+            requestVpnPermission();
+        });
+    }
+
+    private void requestVpnPermission() {
+        try {
+            Intent prompt = VpnService.prepare(this);
+            if (prompt != null) startActivityForResult(prompt, VPN_CONSENT);
+            else startVpnService();
+        } catch (RuntimeException e) {
+            pendingLink = null;
+            requestState = 3;
+        }
+    }
+
+    private void startVpnService() {
+        if (pendingLink == null) return;
+        Intent start = new Intent(this, MobileVpn.class).setAction(MobileVpn.START).putExtra("link",pendingLink);
+        pendingLink = null;
+        try {
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(start);
+            else startService(start);
+            getWindow().getDecorView().postDelayed(() -> { if (requestState == 1) requestState = 0; }, 1500);
+        } catch (RuntimeException e) {
+            requestState = 3;
+            Log.e("v2rust-phase4","service request failed: " + e.getClass().getSimpleName());
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(code, permissions, grants);
+        if (code == NOTIFICATION_CONSENT && pendingLink != null) requestVpnPermission();
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code,result,data);
+        if (code == VPN_CONSENT) {
+            if (result == RESULT_OK) startVpnService();
+            else { pendingLink = null; requestState = 0; }
+        }
+    }
+
+    public int connectionState() {
+        int active = MobileVpn.state;
+        if (active == 3) return 3;
+        if (active == 0 && !MobileVpn.error.isEmpty()) return 3;
+        return active == 0 ? requestState : active;
+    }
+
+    public long sessionBytes() { return MobileVpn.bytes; }
+
+    public void requestDisconnect() {
+        runOnUiThread(() -> {
+            pendingLink = null;
+            requestState = 0;
+            if (MobileVpn.state != 0 && MobileVpn.state != 3) {
+                startService(new Intent(this,MobileVpn.class).setAction(MobileVpn.STOP));
+            }
+        });
+    }
+}

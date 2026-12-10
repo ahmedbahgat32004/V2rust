@@ -9,7 +9,11 @@ use jni::{
     JavaVM,
 };
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use url::Url;
 use winit::platform::android::activity::AndroidApp;
 
@@ -146,6 +150,78 @@ fn clipboard(app: &AndroidApp) -> Result<Option<String>, jni::errors::Error> {
     result
 }
 
+/// Runs `call` against the live activity. Android owns the activity reference, so this
+/// borrow is only valid for the duration of the call.
+fn with_activity<R>(
+    app: &AndroidApp,
+    call: impl FnOnce(&mut jni::JNIEnv, &JObject) -> jni::errors::Result<R>,
+) -> Option<R> {
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jobject) };
+    let result = call(&mut env, &activity);
+    if result.is_err() && env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+    }
+    result.ok()
+}
+
+fn connection_state(app: &AndroidApp) -> i32 {
+    with_activity(app, |env, activity| {
+        env.call_method(activity, "connectionState", "()I", &[])
+            .and_then(|value| value.i())
+    })
+    .unwrap_or(-1)
+}
+
+fn session_bytes(app: &AndroidApp) -> i64 {
+    with_activity(app, |env, activity| {
+        env.call_method(activity, "sessionBytes", "()J", &[])
+            .and_then(|value| value.j())
+    })
+    .unwrap_or(-1)
+}
+
+fn request_vpn(app: &AndroidApp, link: &str) {
+    let sent = with_activity(app, |env, activity| {
+        let link = env.new_string(link)?;
+        env.call_method(
+            activity,
+            "requestVpn",
+            "(Ljava/lang/String;)V",
+            &[(&link).into()],
+        )
+        .map(|_| ())
+    });
+    if sent.is_none() {
+        crate::android_log_tag(6, "v2rust-phase4", "VPN request bridge failed");
+    }
+}
+
+fn request_disconnect(app: &AndroidApp) {
+    let sent = with_activity(app, |env, activity| {
+        env.call_method(activity, "requestDisconnect", "()V", &[])
+            .map(|_| ())
+    });
+    if sent.is_none() {
+        crate::android_log_tag(6, "v2rust-phase4", "VPN stop bridge failed");
+    }
+}
+
+fn size_text(bytes: i64) -> String {
+    let value = bytes.max(0);
+    let scaled = value as f64;
+    if value < 1000 {
+        format!("{value} B")
+    } else if scaled < 1_000_000.0 {
+        format!("{:.1} KB", scaled / 1000.0)
+    } else if scaled < 1_000_000_000.0 {
+        format!("{:.1} MB", scaled / 1_000_000.0)
+    } else {
+        format!("{:.2} GB", scaled / 1_000_000_000.0)
+    }
+}
+
 struct Palette {
     bg: Color,
     card: Color,
@@ -198,6 +274,10 @@ pub struct Mobile {
     state: Settings,
     input: String,
     notice: Option<String>,
+    connect_note: Option<String>,
+    state_code: i32,
+    session: i64,
+    polled: Instant,
 }
 impl Mobile {
     pub fn new(app: AndroidApp) -> Self {
@@ -210,7 +290,7 @@ impl Mobile {
         if state.selected >= state.servers.len() {
             state.selected = 0;
         }
-        #[cfg(feature = "ui-ci")]
+        #[cfg(all(feature = "ui-ci", not(feature = "vpn-ci")))]
         if state.servers.is_empty() {
             for (name, host, protocol) in [
                 ("Sample / Amsterdam", "ams.example", "VLESS"),
@@ -225,12 +305,37 @@ impl Mobile {
                 });
             }
         }
+        #[cfg(feature = "vpn-ci")]
+        if state.servers.is_empty() {
+            // A disposable endpoint for the CI connection test. Nothing listens on it, so
+            // this proves the tunnel and the service, never a working server.
+            state.servers.push(Server {
+                name: "CI test endpoint".into(),
+                address: "127.0.0.1:9".into(),
+                protocol: "VLESS".into(),
+                raw: concat!(
+                    "vless://11111111-2222-3333-4444-555555555555@127.0.0.1:9",
+                    "?type=tcp&security=none&encryption=none#CI%20test%20endpoint"
+                )
+                .into(),
+            });
+            state.servers.push(Server {
+                name: "Sample / Amsterdam".into(),
+                address: "ams.example:443".into(),
+                protocol: "VLESS".into(),
+                raw: String::new(),
+            });
+        }
         let ui = Self {
             app,
             file,
             state,
             input: String::new(),
             notice: None,
+            connect_note: None,
+            state_code: 0,
+            session: -1,
+            polled: Instant::now() - Duration::from_secs(1),
         };
         ui.apply_system_theme();
         ui
@@ -319,6 +424,93 @@ impl Mobile {
             }
         }
     }
+    fn status_text(&self) -> &'static str {
+        match self.state_code {
+            1 => "Connecting",
+            2 => "Connected",
+            3 => "Connection failed",
+            4 => "Disconnecting",
+            _ => "Disconnected",
+        }
+    }
+    fn session_text(&self) -> String {
+        if self.state_code == 2 {
+            format!("Session data: {}", size_text(self.session))
+        } else if self.state_code == 1 {
+            "Starting the tunnel".into()
+        } else {
+            "No active session".into()
+        }
+    }
+    fn poll(&mut self, context: &egui::Context) {
+        if self.polled.elapsed() < Duration::from_millis(400) {
+            return;
+        }
+        self.polled = Instant::now();
+        let code = connection_state(&self.app);
+        if code >= 0 && code != self.state_code {
+            self.state_code = code;
+            #[cfg(feature = "ui-ci")]
+            crate::android_log_tag(
+                4,
+                "v2rust-phase4",
+                match code {
+                    1 => "mobile UI state connecting",
+                    2 => "mobile UI state connected",
+                    3 => "mobile UI state failed",
+                    4 => "mobile UI state disconnecting",
+                    _ => "mobile UI state disconnected",
+                },
+            );
+        }
+        if self.state_code == 2 {
+            let bytes = session_bytes(&self.app);
+            if bytes >= 0 {
+                self.session = bytes;
+            }
+        } else {
+            self.session = -1;
+        }
+        context.request_repaint_after(Duration::from_millis(
+            if self.state_code == 1 || self.state_code == 4 {
+                250
+            } else {
+                700
+            },
+        ));
+    }
+    fn toggle(&mut self) {
+        match self.state_code {
+            2 => {
+                request_disconnect(&self.app);
+                self.connect_note = Some("Disconnecting.".into());
+            }
+            0 | 3 => {
+                let link = self
+                    .state
+                    .servers
+                    .get(self.state.selected)
+                    .map(|s| s.raw.clone())
+                    .unwrap_or_default();
+                if link.is_empty() {
+                    self.connect_note = Some(
+                        if self.state.servers.is_empty() {
+                            "Add a server link first."
+                        } else {
+                            "That entry is a sample. Add your own link first."
+                        }
+                        .into(),
+                    );
+                    return;
+                }
+                request_vpn(&self.app, &link);
+                self.connect_note = None;
+                #[cfg(feature = "ui-ci")]
+                crate::android_log_tag(4, "v2rust-phase4", "mobile UI connect requested");
+            }
+            _ => {}
+        }
+    }
     fn set_theme(&mut self, context: &egui::Context) {
         self.state.light = !self.state.light;
         self.apply_system_theme();
@@ -348,6 +540,7 @@ impl eframe::App for Mobile {
         };
         let p = Palette::new(self.state.light);
         visual.override_text_color = Some(p.ink);
+        self.poll(ctx);
         visual.extreme_bg_color = p.bg;
         visual.selection.bg_fill = p.tint;
         visual.selection.stroke = Stroke::new(1.0_f32, p.ink);
@@ -389,24 +582,34 @@ impl eframe::App for Mobile {
                         p.card().show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
                             ui.label(label("CONNECTION", 12.0, p.quiet).strong());
-                            ui.label(label("Disconnected", 29.0, p.ink).strong());
-                            let active = self.state.servers.get(self.state.selected);
-                            let sub = active
-                                .map(|s| s.name.as_str())
-                                .unwrap_or("No server selected");
+                            ui.label(label(self.status_text(), 29.0, p.ink).strong());
+                            let sub = self
+                                .state
+                                .servers
+                                .get(self.state.selected)
+                                .map(|s| s.name.clone())
+                                .unwrap_or_else(|| "No server selected".into());
                             ui.add(egui::Label::new(label(sub, 15.0, p.quiet)).truncate());
+                            ui.label(label(self.session_text(), 13.0, p.quiet));
+                            if let Some(note) = self.connect_note.clone() {
+                                ui.label(label(note, 13.0, p.quiet));
+                            }
                             ui.add_space(2.0);
+                            let (caption, fill, text) = if self.state_code == 2 {
+                                ("Disconnect", p.tint, p.ink)
+                            } else {
+                                ("Connect", p.accent, p.on)
+                            };
                             if ui
                                 .add_sized(
                                     [ui.available_width(), 54.0],
-                                    egui::Button::new(label("Connect", 20.0, p.on).strong())
-                                        .fill(p.accent)
+                                    egui::Button::new(label(caption, 20.0, text).strong())
+                                        .fill(fill)
                                         .rounding(12.0),
                                 )
                                 .clicked()
                             {
-                                self.notice =
-                                    Some("Connection testing comes in the next phase.".into());
+                                self.toggle();
                             }
                         });
                         ui.add_space(3.0);
@@ -522,7 +725,7 @@ impl eframe::App for Mobile {
                                 ui.label(label(notice, 13.0, p.quiet));
                             }
                         });
-                        ui.label(label("Core: sing-box (GPLv3) · UI preview", 12.0, p.quiet));
+                        ui.label(label("Core: sing-box (GPLv3)", 12.0, p.quiet));
                     });
             });
     }

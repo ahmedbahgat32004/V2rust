@@ -5,7 +5,7 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowInsetsController;
 
-public final class MobileActivity extends NativeActivity {
+public class MobileActivity extends NativeActivity {
     public void applySystemTheme(boolean light, int color) {
         runOnUiThread(() -> {
             Window window = getWindow();

@@ -1,0 +1,210 @@
+package com.v2rust.client;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.net.VpnService;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import java.io.File;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import io.nekohasekai.libbox.*;
+
+/** The service owns the tunnel, libbox, and the connected-session notification. */
+public final class MobileVpn extends VpnService implements CommandServerHandler {
+    public static final String START = "v2rust.mobile.START";
+    public static final String STOP = "v2rust.mobile.STOP";
+    public static volatile int state = 0; // 0 idle, 1 connecting, 2 connected, 3 error, 4 stopping
+    public static volatile long bytes = -1;
+    public static volatile String error = "";
+    private static final String CHANNEL = "v2rust-vpn";
+    private static final int NOTIFICATION = 41;
+    private static boolean initialized;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile int generation;
+    private CommandServer server;
+    private CommandClient client;
+    private Platform platform;
+    private long lastShown = -1;
+    private boolean totalShown;
+
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        if (intent == null || STOP.equals(intent.getAction())) {
+            end(id);
+            return START_NOT_STICKY;
+        }
+        if (!START.equals(intent.getAction()) || state == 1 || state == 2 || state == 4) return START_NOT_STICKY;
+        final String link = intent.getStringExtra("link");
+        error = "";
+        bytes = -1;
+        lastShown = -1;
+        totalShown = false;
+        state = 1;
+        final int next = ++generation;
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(new NotificationChannel(CHANNEL,"v2rust VPN",NotificationManager.IMPORTANCE_LOW));
+            startForeground(NOTIFICATION, notification("Starting VPN"));
+        } catch (RuntimeException ex) {
+            state = 3;
+            error = "foreground start failed: " + ex.getClass().getSimpleName();
+            Log.e("v2rust-phase4", error);
+            stopSelf(id);
+            return START_NOT_STICKY;
+        }
+        worker.execute(() -> startSession(link, next, id));
+        return START_NOT_STICKY;
+    }
+
+    private void startSession(String link, int token, int id) {
+        if (token != generation) return;
+        String stage = "setup";
+        try {
+            if (!initialized) {
+                File work = new File(getFilesDir(), "vpn");
+                if (!work.isDirectory() && !work.mkdirs()) throw new IllegalStateException("Missing service storage");
+                SetupOptions o = new SetupOptions();
+                o.setBasePath(work.getAbsolutePath());
+                o.setWorkingPath(work.getAbsolutePath());
+                o.setTempPath(getCacheDir().getAbsolutePath());
+                o.setCrashReportSource("v2rust");
+                o.setLogMaxLines(64);
+                Libbox.setup(o);
+                initialized = true;
+            }
+            stage = "config";
+            String config = com.v2rust.client.Builder.build(Config.parse(link), false);
+            Libbox.checkConfig(config);
+            stage = "command server";
+            platform = new Platform(this, this);
+            server = Libbox.newCommandServer(this, platform);
+            server.start();
+            stage = "VPN service";
+            server.startOrReloadService(config, new OverrideOptions());
+            if (platform.tun == null || !platform.tun.getFileDescriptor().valid()) throw new IllegalStateException("Missing tun");
+            stage = "traffic status";
+            CommandClientOptions options = new CommandClientOptions();
+            options.setStatusInterval(5_000_000_000L); // libbox expects Go duration nanoseconds
+            options.addCommand(Libbox.CommandStatus);
+            client = new CommandClient(new StatusHandler(token), options);
+            client.connect();
+            main.post(() -> {
+                if (token != generation) return;
+                state = 2;
+                if (!publishUsage(token)) getSystemService(NotificationManager.class).notify(NOTIFICATION, notification("Waiting for usage"));
+                Log.i("v2rust-phase4", "tun and core connected");
+            });
+        } catch (Throwable ex) {
+            error = "start failed at " + stage + ": " + ex.getClass().getSimpleName();
+            Log.e("v2rust-phase4", "VPN " + error);
+            closeSession();
+            main.post(() -> {
+                if (token != generation) return;
+                state = 3;
+                bytes = -1;
+                stopForeground(true);
+                stopSelf(id);
+            });
+        }
+    }
+
+    private Notification notification(String text) {
+        Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        PendingIntent open = launch == null ? null : PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
+        return b.setContentTitle("v2rust VPN").setContentText(text).setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).build();
+    }
+
+    private boolean publishUsage(int token) {
+        long total = bytes;
+        if (token != generation || state != 2 || total < 0) return false;
+        if (total != lastShown) {
+            lastShown = total;
+            String usage = "Session data: " + android.text.format.Formatter.formatShortFileSize(this, total);
+            getSystemService(NotificationManager.class).notify(NOTIFICATION, notification(usage));
+            if (!totalShown) {
+                totalShown = true;
+                Log.i("v2rust-phase4", "session notification fed by core totals");
+            }
+        }
+        return true;
+    }
+
+    private void end(int id) {
+        final int token = ++generation;
+        state = 4;
+        try { worker.execute(() -> {
+            closeSession();
+            main.post(() -> {
+                if (token != generation) return;
+                bytes = -1;
+                state = 0;
+                stopForeground(true);
+                if (id == 0) stopSelf(); else stopSelf(id);
+                Log.i("v2rust-phase4", "VPN disconnected");
+            });
+        }); } catch (RuntimeException ignored) { state = 0; }
+    }
+
+    private void closeSession() {
+        try { if (client != null) client.disconnect(); } catch (Throwable ignored) { }
+        client = null;
+        if (server != null) {
+            try { server.closeService(); } catch (Throwable ignored) { }
+            try { server.close(); } catch (Throwable ignored) { }
+            server = null;
+        }
+        try { if (platform != null && platform.tun != null) platform.tun.close(); } catch (Throwable ignored) { }
+        platform = null;
+    }
+
+    @Override public void onRevoke() { end(0); }
+    @Override public void onDestroy() {
+        ++generation;
+        state = 0;
+        bytes = -1;
+        try { worker.execute(this::closeSession); } catch (RuntimeException ignored) { }
+        worker.shutdown();
+        super.onDestroy();
+    }
+    @Override public int connectSSHAgent() { return -1; }
+    @Override public SystemProxyStatus getSystemProxyStatus() { return new SystemProxyStatus(); }
+    @Override public void serviceReload() { }
+    @Override public void serviceStop() { main.post(() -> end(0)); }
+    @Override public void setSystemProxyEnabled(boolean enabled) { }
+    @Override public void triggerNativeCrash() { }
+    @Override public void writeDebugMessage(String message) { }
+
+    private final class StatusHandler implements CommandClientHandler {
+        private final int token;
+        StatusHandler(int token) { this.token = token; }
+        @Override public void writeStatus(StatusMessage values) {
+            if (!values.getTrafficAvailable() || token != generation) return;
+            long up = Math.max(0, values.getUplinkTotal());
+            long down = Math.max(0, values.getDownlinkTotal());
+            final long total = Long.MAX_VALUE - up < down ? Long.MAX_VALUE : up + down;
+            main.post(() -> {
+                if (token != generation) return;
+                bytes = Math.max(bytes, total);
+                publishUsage(token);
+            });
+        }
+        @Override public void clearLogs() { }
+        @Override public void connected() { }
+        @Override public void disconnected(String message) { }
+        @Override public void initializeClashMode(StringIterator modes, String mode) { }
+        @Override public void setDefaultLogLevel(int level) { }
+        @Override public void updateClashMode(String mode) { }
+        @Override public void writeConnectionEvents(ConnectionEvents events) { }
+        @Override public void writeGroups(OutboundGroupIterator groups) { }
+        @Override public void writeLogs(LogIterator logs) { }
+        @Override public void writeOutbounds(OutboundGroupItemIterator outbounds) { }
+    }
+}
