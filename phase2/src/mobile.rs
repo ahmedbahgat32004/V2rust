@@ -334,6 +334,7 @@ pub struct Mobile {
     /// Home shows the per-app list instead of the power button.
     show_apps: bool,
     apps: Vec<AppUse>,
+    apps_ok: bool,
     apps_polled: Instant,
     form: Option<Form>,
     dark_system: bool,
@@ -405,6 +406,7 @@ impl Mobile {
             tab: 0,
             show_apps: false,
             apps: Vec::new(),
+            apps_ok: true,
             apps_polled: Instant::now(),
             form: None,
             dark_system,
@@ -555,9 +557,14 @@ impl Mobile {
         }
         if self.show_apps && self.state_code == 2 && self.apps_polled.elapsed() >= Duration::from_secs(2) {
             self.apps_polled = Instant::now();
-            let mut apps = app_usage(&self.app);
-            apps.sort_by(|a, b| b.bytes.cmp(&a.bytes));
-            self.apps = apps;
+            match app_usage(&self.app) {
+                Some(mut apps) => {
+                    apps.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+                    self.apps = apps;
+                    self.apps_ok = true;
+                }
+                None => self.apps_ok = false,
+            }
         }
         self.dark_system = system_dark(&self.app);
         if let Some(index) = self.probe {
@@ -722,7 +729,7 @@ struct AppUse {
     label: String,
 }
 
-fn app_usage(app: &AndroidApp) -> Vec<AppUse> {
+fn app_usage(app: &AndroidApp) -> Option<Vec<AppUse>> {
     let raw = with_activity(app, |env, activity| {
         let value = env
             .call_method(activity, "appUsageJson", "()Ljava/lang/String;", &[])?
@@ -733,11 +740,11 @@ fn app_usage(app: &AndroidApp) -> Vec<AppUse> {
         let text = JString::from(value);
         let out: String = env.get_string(&text)?.into();
         Ok(out)
-    });
-    match raw {
-        Some(raw) => serde_json::from_str(&raw).unwrap_or_default(),
-        None => Vec::new(),
+    })?;
+    if raw.is_empty() {
+        return None;
     }
+    serde_json::from_str(&raw).ok()
 }
 
 fn bottom_inset(app: &AndroidApp) -> f32 {
@@ -1172,7 +1179,9 @@ impl Mobile {
         });
         if self.apps.is_empty() {
             ui.label(label(
-                if self.state_code == 2 {
+                if !self.apps_ok {
+                    "Couldn't read per-app usage on this device."
+                } else if self.state_code == 2 {
                     "Measuring. Nothing has moved yet."
                 } else {
                     "Connect first: this counts one session."

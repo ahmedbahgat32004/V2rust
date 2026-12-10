@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.net.TrafficStats;
+import android.util.Log;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -20,6 +21,7 @@ import java.util.Map;
 public final class AppUsage {
     private static Map<Integer, long[]> base;
     private static Map<Integer, String[]> names;
+    private static boolean announced;
 
     private AppUsage() { }
 
@@ -42,6 +44,8 @@ public final class AppUsage {
         }
         base = snap;
         names = labels;
+        announced = false;
+        Log.i("v2rust-phase4", "per-app usage baseline: " + snap.size() + " uids");
     }
 
     private static String labelOf(PackageManager pm, ApplicationInfo info) {
@@ -65,11 +69,21 @@ public final class AppUsage {
 
     /** JSON array of {uid, bytes, pkg, label}, biggest first. */
     static synchronized String sessionJson() {
+        try {
+            return build();
+        } catch (Throwable t) {
+            Log.e("v2rust-phase4", "per-app usage failed: " + t.getClass().getSimpleName());
+            return "[]";
+        }
+    }
+
+    private static String build() {
         Map<Integer, long[]> start = base;
         if (start == null) return "[]";
         Map<Integer, String[]> labels = names;
         StringBuilder out = new StringBuilder("[");
         boolean first = true;
+        int counted = 0;
         for (Map.Entry<Integer, long[]> entry : start.entrySet()) {
             int uid = entry.getKey();
             long rx = TrafficStats.getUidRxBytes(uid);
@@ -82,11 +96,16 @@ public final class AppUsage {
             String name = meta == null ? ("UID " + uid) : meta[0];
             if (!first) out.append(',');
             first = false;
+            counted++;
             out.append("{\"uid\":").append(uid).append(",\"bytes\":").append(delta).append(",\"pkg\":");
             quote(out, pkg);
             out.append(",\"label\":");
             quote(out, name);
             out.append('}');
+        }
+        if (!announced && counted > 0) {
+            announced = true;
+            Log.i("v2rust-phase4", "per-app usage: " + counted + " apps counted");
         }
         return out.append(']').toString();
     }
