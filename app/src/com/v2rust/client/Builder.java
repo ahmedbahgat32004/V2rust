@@ -41,7 +41,13 @@ public final class Builder {
         if (s.tls) {
             JSONObject tls = new JSONObject();
             tls.put("enabled", true);
-            tls.put("server_name", s.sni == null || s.sni.isEmpty() ? s.host : s.sni);
+            // A link may carry no sni. The ws Host header is the name the server is
+            // reached as (a Cloudflare-fronted host, typically), so it is the right
+            // fallback; the plain address is only the last resort.
+            String serverName = s.sni;
+            if (serverName == null || serverName.isEmpty()) serverName = s.hostHeader;
+            if (serverName == null || serverName.isEmpty()) serverName = s.host;
+            tls.put("server_name", serverName);
             tls.put("insecure", s.insecure);
             if (s.fp != null && !s.fp.isEmpty()) {
                 tls.put("utls", new JSONObject().put("enabled", true).put("fingerprint", s.fp));
