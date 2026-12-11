@@ -33,6 +33,7 @@ public final class Builder {
         ob.put("server", s.host);
         ob.put("server_port", s.port);
         ob.put("uuid", s.uuid);
+        ob.put("domain_resolver", "bootstrap");
         if ("vmess".equals(s.type)) {
             ob.put("alter_id", s.alterId);
             ob.put("security", s.security == null || s.security.isEmpty() ? "auto" : s.security);
@@ -73,17 +74,41 @@ public final class Builder {
         return ob;
     }
 
+    /**
+     * Plain direct outbound for the bootstrap DNS server only. sing-box refuses a DNS
+     * server that detours to an outbound with no options set, so this one carries a
+     * connect timeout; nothing else uses it and no route rule or user lookup can reach it.
+     */
+    private static JSONObject bootstrapOutbound() throws Exception {
+        return new JSONObject()
+            .put("type", "direct")
+            .put("tag", "bootstrap-direct")
+            .put("connect_timeout", "5s");
+    }
+
+    /**
+     * DNS for the tunnel. "remote" carries user lookups through the proxy. "bootstrap"
+     * resolves the proxy server's own hostname over the underlying network, because
+     * Android has no system resolver the core could use before the tunnel is up; it is
+     * referenced only by the proxy outbound, never by the DNS module, so a user query
+     * cannot reach it.
+     */
     private static JSONObject dnsBlock(boolean withStrategy) throws Exception {
         JSONObject tcp = new JSONObject();
         tcp.put("type", "tcp");
         tcp.put("tag", "remote");
         tcp.put("server", "1.1.1.1");
         tcp.put("detour", "proxy");
+        JSONObject bootstrap = new JSONObject();
+        bootstrap.put("type", "udp");
+        bootstrap.put("tag", "bootstrap");
+        bootstrap.put("server", "1.1.1.1");
+        bootstrap.put("detour", "bootstrap-direct");
         JSONObject local = new JSONObject();
         local.put("type", "local");
         local.put("tag", "local");
         JSONObject dns = new JSONObject();
-        dns.put("servers", new JSONArray().put(tcp).put(local));
+        dns.put("servers", new JSONArray().put(tcp).put(local).put(bootstrap));
         dns.put("final", "remote");
         if (withStrategy) dns.put("strategy", "prefer_ipv4");
         return dns;
@@ -105,7 +130,7 @@ public final class Builder {
         root.put("inbounds", new JSONArray().put(tun));
 
         JSONObject direct = new JSONObject().put("type", "direct").put("tag", "direct");
-        root.put("outbounds", new JSONArray().put(outbound(s)).put(direct));
+        root.put("outbounds", new JSONArray().put(outbound(s)).put(direct).put(bootstrapOutbound()));
 
         JSONArray rules = new JSONArray();
         rules.put(new JSONObject().put("action", "sniff"));
@@ -136,9 +161,8 @@ public final class Builder {
         root.put("inbounds", new JSONArray().put(socks));
 
         JSONObject ob = outbound(s);
-        ob.put("domain_resolver", "local");
         JSONObject direct = new JSONObject().put("type", "direct").put("tag", "direct");
-        root.put("outbounds", new JSONArray().put(ob).put(direct));
+        root.put("outbounds", new JSONArray().put(ob).put(direct).put(bootstrapOutbound()));
 
         JSONObject route = new JSONObject();
         route.put("rules", new JSONArray());
