@@ -1,0 +1,293 @@
+//! The numbers a traffic chart needs to be readable: where its top is, and what
+//! each line on its axis stands for. Pure, so the scale can be checked without a
+//! window: a chart whose axis does not cover its own tallest bar is worse than
+//! no chart at all.
+
+/// The top of the chart: at least the peak, and a round number in the same units
+/// the rest of the app prints (so the axis reads 0 / 1.5 GB / 3 GB and not
+/// 0 / 1.31 GB / 2.62 GB). The steps are whole binary units, because that is
+/// what a person reads a byte count in.
+pub fn nice_top(peak: u64) -> u64 {
+    if peak == 0 {
+        return 0;
+    }
+    let mut unit: u64 = 1;
+    while unit.saturating_mul(1024) <= peak {
+        unit *= 1024;
+    }
+    for m in [1u64, 2, 3, 4, 5, 6, 8, 10] {
+        let t = unit.saturating_mul(m);
+        if t >= peak {
+            return t;
+        }
+    }
+    // above ten units the step itself is the round number
+    peak.div_ceil(unit).saturating_mul(unit)
+}
+
+/// The values written beside the gridlines, from zero to the top inclusive.
+pub fn axis_values(top: u64, lines: usize) -> Vec<u64> {
+    let lines = lines.max(1);
+    if top == 0 {
+        return vec![0];
+    }
+    (0..=lines)
+        .map(|i| (top as u128 * i as u128 / lines as u128) as u64)
+        .collect()
+}
+
+/// The label under a bar: the day of the month, two digits. The day file is
+/// named 2026-12-05 and the label under its bar is 05, which is what the app
+/// has drawn since the chart existed.
+pub fn day_label(day: &str) -> &str {
+    day.get(8..).unwrap_or(day)
+}
+
+/// The strip at the bottom of the card that resizes the chart, in pixels.
+pub const GRIP_BAND: f32 = 16.0;
+/// Clear air between the day labels and that strip, in pixels.
+pub const GAP: f32 = 8.0;
+/// The day label's font size, in pixels.
+pub const LABEL_H: f32 = 9.0;
+/// The band at the top of the card that belongs to the title and the legend.
+/// The plot starts below it, so a tall bar can never cover either.
+pub const TITLE_BAND: f32 = 40.0;
+
+/// Where every part of the chart sits inside a card of `width` by `height`,
+/// measured from the card's own top-left corner.
+///
+/// One function owns these numbers, and both the drawing code and the tests
+/// call it, so a preview drawn from it cannot quietly disagree with the
+/// window: the grip's strip is below the labels by construction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Geo {
+    /// y of the zero line
+    pub base: f32,
+    /// y of the highest gridline
+    pub top: f32,
+    /// space on the left for the axis numbers
+    pub gutter: f32,
+    pub plot_l: f32,
+    pub plot_r: f32,
+    /// bottom edge of the day labels
+    pub label_y: f32,
+    /// the line that closes the plot off from the grip strip
+    pub divider_y: f32,
+    /// the drag strip: x0, y0, x1, y1
+    pub grip: (f32, f32, f32, f32),
+}
+
+impl Geo {
+    /// The width of one day's column.
+    pub fn slot(&self, n: usize) -> f32 {
+        (self.plot_r - self.plot_l) / n.max(1) as f32
+    }
+
+    /// The middle of day `i`'s column. The bar and the day number under it both
+    /// come from here, so a number cannot end up beside the bar it belongs to.
+    pub fn column_x(&self, i: usize, n: usize) -> f32 {
+        self.plot_l + self.slot(n) * (i as f32 + 0.5)
+    }
+}
+
+pub fn geo(width: f32, height: f32) -> Geo {
+    let gutter = 48.0;
+    // the grip strip owns the bottom band, the labels sit above it with GAP of
+    // clear air, and the plot starts above the labels
+    let divider_y = height - GRIP_BAND;
+    let label_y = divider_y - GAP;
+    let base = label_y - LABEL_H - 6.0;
+    // The title and the legend sit in the card's first rows, and a bar tall
+    // enough to reach them would cover the legend on exactly the day that
+    // matters. So the plot starts below that band, and the tallest bar's own
+    // number is drawn inside the plot: nothing the chart draws can reach the
+    // title or the legend.
+    let top = TITLE_BAND;
+    Geo {
+        base,
+        top,
+        gutter,
+        plot_l: gutter,
+        plot_r: width - 10.0,
+        label_y,
+        divider_y,
+        grip: (0.0, divider_y, width, height),
+    }
+}
+
+/// How many gridlines a plot of this height holds without its numbers
+/// colliding: a 9px label needs about 30px of plot to breathe.
+pub fn lines(span: f32) -> usize {
+    ((span / 30.0) as usize).clamp(1, 4)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GB: u64 = 1024 * 1024 * 1024;
+
+    #[test]
+    fn the_top_covers_the_peak_and_is_a_round_number_of_binary_units() {
+        assert_eq!(nice_top(0), 0);
+        assert_eq!(nice_top(5 * GB), 5 * GB, "a five gigabyte day tops at five");
+        // a little over five gigabytes still reads as six, not as ten
+        assert_eq!(nice_top(5 * GB + GB / 2), 6 * GB);
+        for peak in [1u64, 9, 11, 999, 1025, 3 * GB, 7 * GB, 12 * GB + 1, 999 * GB] {
+            let top = nice_top(peak);
+            assert!(top >= peak, "{top} must cover {peak}");
+            assert!(top as f64 <= (peak as f64) * 2.0 + 1.0, "{top} is not round near {peak}");
+        }
+    }
+
+    #[test]
+    fn the_day_label_is_the_day_of_the_month() {
+        assert_eq!(day_label("2026-12-05"), "05");
+        assert_eq!(day_label("2026-12-10"), "10");
+        assert_eq!(day_label("2026-12-11"), "11");
+        // a name that is not a date is handed back rather than cut to nothing
+        assert_eq!(day_label("odd"), "odd");
+    }
+
+    /// The grip is the thing that must never sit in the label row: a user who
+    /// cannot tell the handle from a date will drag the wrong one, or not find
+    /// the handle at all. Checked at every size the drag can reach.
+    #[test]
+    fn the_grip_strip_is_always_below_the_labels_at_every_size() {
+        for h in (140..=640).step_by(4).map(|h| h as f32) {
+            for w in [260.0f32, 320.0, 420.0, 560.0, 760.0, 900.0] {
+                let g = geo(w, h);
+                // the labels' bottom edge, then clear air, then the strip
+                assert!(
+                    g.grip.1 >= g.label_y + GAP - 0.01,
+                    "at {w}x{h} the strip starts at {} and the labels end at {}",
+                    g.grip.1,
+                    g.label_y
+                );
+                assert!(g.divider_y > g.label_y, "at {w}x{h} the divider is in the labels");
+                assert!(g.grip.1 < g.grip.3, "at {w}x{h} the strip has no height");
+                assert!(
+                    g.grip.3 <= h + 0.01 && g.grip.2 <= w + 0.01,
+                    "at {w}x{h} the strip leaves the card"
+                );
+                // the plot keeps real room: the zero line is above the labels,
+                // and the tallest bar has somewhere to go
+                assert!(g.base < g.label_y, "at {w}x{h} the base is under the labels");
+                assert!(g.base - g.top >= 60.0, "at {w}x{h} the plot is {}", g.base - g.top);
+                assert!(g.plot_r > g.plot_l + 7.0 * 20.0, "at {w}x{h} seven bars do not fit");
+                // and the axis numbers cannot collide: each pair is at least a
+                // label's height apart
+                let span = g.base - g.top;
+                let n = lines(span);
+                assert!(n >= 1 && n <= 4);
+                assert!(
+                    span / n as f32 >= 29.0,
+                    "at {w}x{h} {n} lines leave {} px between numbers",
+                    span / n as f32
+                );
+            }
+        }
+    }
+
+    /// A day's number must sit under its own bar. Both come from column_x, so
+    /// this checks the shape that makes it true: every column is centred in its
+    /// slot, slots are equal, and none leaves the plot.
+    #[test]
+    fn every_day_has_one_column_and_its_number_sits_on_it() {
+        let g = geo(760.0, 300.0);
+        for n in 1..=14usize {
+            let slot = g.slot(n);
+            assert!(slot > 0.0, "no room for {n} days");
+            let mut last = f32::MIN;
+            for i in 0..n {
+                let x = g.column_x(i, n);
+                // the middle of its own slot, not the edge between two
+                let left = g.plot_l + slot * i as f32;
+                assert!((x - (left + slot * 0.5)).abs() < 0.01, "day {i} of {n} is off centre");
+                assert!(x > last, "day {i} of {n} did not advance");
+                last = x;
+            }
+            assert!(g.column_x(n - 1, n) + slot * 0.5 <= g.plot_r + 0.01);
+        }
+    }
+
+    /// The title and the legend own the top of the card: the plot starts below
+    /// them, so the tallest bar cannot cover the legend on the newest day.
+    #[test]
+    fn the_plot_never_reaches_the_title_or_the_legend() {
+        for h in [140.0f32, 200.0, 300.0, 640.0] {
+            for w in [260.0f32, 420.0, 760.0, 900.0] {
+                let g = geo(w, h);
+                assert!(
+                    g.top >= TITLE_BAND,
+                    "at {w}x{h} the plot starts at {} inside the title band",
+                    g.top
+                );
+                assert!(g.top < g.base, "at {w}x{h} the plot has no height");
+            }
+        }
+    }
+
+    /// The numbers the preview image is drawn from, printed so the picture and
+    /// the window cannot drift apart: run with --nocapture.
+    #[test]
+    fn print_the_geometry_the_preview_draws_from() {
+        for h in [240.0f32, 140.0] {
+            let w = 560.0;
+            let g = geo(w, h);
+            let span = g.base - g.top;
+            let n = lines(span);
+            let top_value = nice_top(5 * GB + GB / 2);
+            let steps = axis_values(top_value, n);
+            println!(
+                "GEO w={w} h={h} base={} top={} gutter={} plot_l={} plot_r={} label_y={} divider_y={} grip=({},{},{},{}) lines={n} top_value={top_value} steps={steps:?}",
+                g.base, g.top, g.gutter, g.plot_l, g.plot_r, g.label_y, g.divider_y,
+                g.grip.0, g.grip.1, g.grip.2, g.grip.3
+            );
+            let days = ["2026-12-05","2026-12-06","2026-12-07","2026-12-08","2026-12-09","2026-12-10","2026-12-11"];
+            let labels: Vec<&str> = days.iter().map(|d| day_label(d)).collect();
+            println!("LABELS {labels:?}");
+        }
+    }
+
+    #[test]
+    fn the_axis_starts_at_zero_ends_at_the_top_and_never_goes_backwards() {
+        let v = axis_values(6 * GB, 4);
+        assert_eq!(v.len(), 5);
+        assert_eq!(v[0], 0);
+        assert_eq!(*v.last().unwrap(), 6 * GB);
+        assert!(v.windows(2).all(|w| w[0] < w[1]), "{v:?}");
+        assert_eq!(axis_values(0, 4), vec![0]);
+    }
+}
+
+/// "12 Dec" from "2026-12-12": the day as the cards name it.
+pub fn day_short(day: &str) -> String {
+    const M: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let (y, m, d) = (day.get(0..4), day.get(5..7), day.get(8..10));
+    match (y, m, d) {
+        (Some(_), Some(m), Some(d)) => {
+            let mi: usize = m.parse().unwrap_or(1);
+            let name = M.get(mi.saturating_sub(1)).copied().unwrap_or("");
+            format!("{} {}", d, name)
+        }
+        _ => day.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod row_tests {
+    use super::*;
+
+    #[test]
+    fn the_day_reads_as_a_date_and_nothing_else() {
+        assert_eq!(day_short("2026-12-12"), "12 Dec");
+        assert_eq!(day_short("2026-01-01"), "01 Jan");
+        // anything unexpected comes back untouched rather than made up
+        assert_eq!(day_short("yesterday"), "yesterday");
+    }
+
+
+}

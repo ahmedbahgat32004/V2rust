@@ -1,0 +1,1621 @@
+//! Full-tunnel ("VPN") mode.
+//!
+//! Xray cannot take over a Windows network by itself: it has no TUN inbound.
+//! So in VPN mode the app runs a second, bundled core (sing-box) whose only job
+//! is the tunnel adapter and the routes, with the v2ray server translated into
+//! one of its outbounds. sing-box is used here rather than hand-written route
+//! code because it creates the adapter, installs the routes, excludes its own
+//! server address and restores everything on a clean exit, which is exactly the
+//! part that is dangerous to get wrong.
+
+use crate::link::Server;
+use serde_json::{json, Value};
+use std::net::ToSocketAddrs;
+
+/// Which of the two ways this app can carry traffic. It lives here because the
+/// config builder and the support check are the two places that decide what a
+/// mode can do, and they must decide it the same way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Proxy,
+    Vpn,
+}
+
+impl Mode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::Vpn => "VPN",
+            Mode::Proxy => "Proxy",
+        }
+    }
+}
+
+/// The transports the bundled core can carry in either mode.
+const SUPPORTED_TRANSPORTS: [&str; 6] = ["tcp", "ws", "grpc", "h2", "http", "httpupgrade"];
+
+/// Can this server actually be connected in this mode?
+///
+/// One authority for the answer, used by the editor, by the import path and by
+/// `connect()`, so a server the editor accepted is never refused later with a
+/// different sentence. `Server::validate` stays what it was: the fields this
+/// protocol needs, and nothing about the core.
+pub fn check_supported(srv: &Server, mode: Mode) -> Result<(), String> {
+    let net = srv.network.trim();
+    let net = if net.is_empty() { "tcp" } else { net };
+    if !SUPPORTED_TRANSPORTS.contains(&net) {
+        return Err(format!(
+            "this server uses {net}, which the bundled sing-box core does not implement. {} Use another server, or one of the transports it does carry: tcp, ws, grpc, h2.",
+            match mode {
+                Mode::Vpn => "VPN mode cannot carry it either.",
+                Mode::Proxy => "Proxy mode cannot carry it either.",
+            }
+        ));
+    }
+    if srv.mux && !matches!(srv.protocol.as_str(), "vless" | "vmess" | "trojan" | "shadowsocks") {
+        return Err(format!(
+            "multiplexing is not available for {} servers. Turn it off for this server.",
+            srv.protocol
+        ));
+    }
+    Ok(())
+}
+
+/// The key the "this config already passed the core's check" cache is filed
+/// under. Every input that changes the config the core is given is in it, and
+/// the server's own fields come from `Server::key`, so an edit to any field
+/// that changes the connection is a cache miss and the new config is checked.
+pub fn config_check_key(
+    srv: &Server,
+    ipv6: bool,
+    allow_quic: bool,
+    allow_insecure: bool,
+    detailed_log: bool,
+    socks_port: u16,
+    http_port: u16,
+    dns: &str,
+    vpn_mode: bool,
+) -> String {
+    format!(
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        srv.key(),
+        ipv6,
+        allow_quic,
+        allow_insecure,
+        detailed_log,
+        socks_port,
+        http_port,
+        dns,
+        vpn_mode
+    )
+}
+
+/// What the user chose about routing, handed to the config builder. The default
+/// is exactly the config this app built before any of these existed: the local
+/// network direct, no split list, no rule set.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RouteOpts {
+    pub split: Vec<crate::store::SplitRule>,
+    pub bypass_lan: bool,
+    /// the rule-set address, already accepted by `valid_ads_url`
+    pub ads: Option<String>,
+}
+
+impl Default for RouteOpts {
+    fn default() -> Self {
+        Self::current()
+    }
+}
+
+impl RouteOpts {
+    /// Today's behaviour, spelled out: the local network goes direct.
+    pub fn current() -> RouteOpts {
+        RouteOpts {
+            split: Vec::new(),
+            bypass_lan: true,
+            ads: None,
+        }
+    }
+}
+
+/// A program name as the core may be given it. Anything that is not a plain
+/// `name.exe` is refused, so a stray path, wildcard or empty line can never
+/// become a rule: a rule that is not there leaves the traffic in the tunnel,
+/// which is the safe direction.
+pub fn clean_process_name(raw: &str) -> Option<String> {
+    let name = raw.trim();
+    if name.is_empty() || name.len() > 100 {
+        return None;
+    }
+    if name.contains('/') || name.contains('\\') || name.contains('*') || name.contains('?') {
+        return None;
+    }
+    if !name.to_ascii_lowercase().ends_with(".exe") || name.len() <= 4 || name.starts_with('.') {
+        return None;
+    }
+    if name.chars().any(|c| c.is_control() || c == '"' || c == '\'') {
+        return None;
+    }
+    Some(name.to_string())
+}
+
+/// The executable a split rule has to carry, from a row of the Apps page: the
+/// display name and the image path the page already holds for the row's icon.
+///
+/// The display name is not that value. `apps::name_of_pid` strips `.exe` for
+/// the label, and a row with no image behind it (`Other`, `Unknown program
+/// (pid N)`) has no program at all. Storing the label is what made every rule
+/// a user made silently produce nothing: `clean_process_name` drops a name
+/// without `.exe`, and the config came out with no rule in it while the log
+/// said the rule took effect.
+pub fn split_exe_for(display: &str, path: Option<&str>) -> Option<String> {
+    let path = path?;
+    let file = path.rsplit(['\\', '/']).next()?.trim();
+    if file.is_empty() {
+        return None;
+    }
+    // the same gate the config builder applies, so a row that cannot become a
+    // rule is never offered as one
+    let exe = clean_process_name(file)?;
+    // a display name that says nothing is still a program if the file says so,
+    // but a label that contradicts the file is not worth guessing about
+    let _ = display;
+    Some(exe)
+}
+
+/// One route rule per program the user named, in the order he named them.
+/// `Proxy` is written out rather than left out: it says the same thing as the
+/// final outbound, and seeing it in the config makes the intent readable.
+pub fn split_route_rules(split: &[crate::store::SplitRule]) -> Vec<Value> {
+    use crate::store::SplitMode;
+    let mut out = Vec::new();
+    for r in split {
+        let Some(exe) = clean_process_name(&r.exe) else {
+            continue;
+        };
+        out.push(match r.mode {
+            SplitMode::Proxy => json!({ "process_name": [exe], "outbound": "proxy" }),
+            SplitMode::Direct => json!({ "process_name": [exe], "outbound": "direct" }),
+            SplitMode::Block => json!({
+                "process_name": [exe],
+                "action": "reject",
+                "method": "default",
+                "no_drop": true
+            }),
+        });
+    }
+    out
+}
+
+/// Whether a rule the user just made will really be in the config. The log line
+/// that said "takes effect on the next connection" while nothing was written is
+/// the one that lied for nine releases, so it is asked here instead of assumed.
+/// The number of split rules that will really be in the config, which is what
+/// the Apps header must show. It is not the length of the vector: a stored rule
+/// whose name the core would refuse is dropped by `split_route_rules`, and a
+/// header that counted the vector would promise a rule the config never
+/// carries. Where the two differ, that difference is a defect the user should
+/// see, so both numbers stay available to the page.
+pub fn split_rules_in_config(rules: &[crate::store::SplitRule]) -> usize {
+    split_route_rules(rules).len()
+}
+
+pub fn rule_would_emit(rules: &[crate::store::SplitRule], exe: &str, mode: crate::store::SplitMode) -> bool {
+    rules
+        .iter()
+        .filter(|r| split_route_rules(std::slice::from_ref(r)).len() == 1)
+        .any(|r| r.exe.eq_ignore_ascii_case(exe) && r.mode == mode)
+}
+
+/// What the Apps page should show for one row. `None` means the row has no
+/// executable behind it, so there is no rule to show and none can be written.
+/// `Some(Proxy)` is what an absent rule already means: the tunnel.
+///
+/// The row and the config have to read the rule the same way. They did not:
+/// the row compared the stored rule (`chrome.exe`) with the display name
+/// (`chrome`), so a Direct or Block rule that 1.66 wrote was invisible on the
+/// page and could not be undone from it. This function compares on the value
+/// the rule holds, and it is pure so the row's state is testable off Windows.
+pub fn split_row_state(
+    rules: &[crate::store::SplitRule],
+    exe: Option<&str>,
+) -> Option<crate::store::SplitMode> {
+    let exe = exe?;
+    Some(
+        rules
+            .iter()
+            .find(|r| r.exe.eq_ignore_ascii_case(exe))
+            .map(|r| r.mode)
+            .unwrap_or(crate::store::SplitMode::Proxy),
+    )
+}
+
+/// Write one row's choice. Proxy is what an absent rule already means, so a
+/// row set back to Proxy removes its record instead of storing noise the
+/// config then has to carry.
+pub fn set_split_rule(
+    rules: &mut Vec<crate::store::SplitRule>,
+    exe: &str,
+    mode: crate::store::SplitMode,
+) {
+    match rules.iter_mut().find(|r| r.exe.eq_ignore_ascii_case(exe)) {
+        Some(r) => r.mode = mode,
+        None => rules.push(crate::store::SplitRule {
+            exe: exe.to_string(),
+            mode,
+        }),
+    }
+    if mode == crate::store::SplitMode::Proxy {
+        rules.retain(|r| !(r.exe.eq_ignore_ascii_case(exe) && r.mode == crate::store::SplitMode::Proxy));
+    }
+}
+
+/// Only an https address is accepted: a rule set is downloaded and parsed by the
+/// core, so it never comes over plain http.
+pub fn valid_ads_url(url: &str) -> bool {
+    let u = url.trim();
+    if !u.starts_with("https://") || u.len() > 400 || u.contains('"') {
+        return false;
+    }
+    let host = u
+        .trim_start_matches("https://")
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
+    host.contains('.') && !host.contains(' ')
+}
+
+/// The remote rule set, as the core wants it: fetched through the tunnel and
+/// refreshed on its own, with no data file in the binary.
+pub fn ads_rule_set(url: &str) -> Option<Value> {
+    if !valid_ads_url(url) {
+        return None;
+    }
+    Some(json!({
+        "type": "remote",
+        "tag": "ads",
+        "format": "binary",
+        "url": url.trim(),
+        "download_detour": "proxy",
+        "update_interval": "3d"
+    }))
+}
+
+pub fn ads_rule() -> Value {
+    json!({ "rule_set": "ads", "action": "reject" })
+}
+
+/// A core that does not know `rule_set` refuses the whole config with a line
+/// naming it. The connection must still come up without the ads list, so this
+/// is the question the connect path asks before it drops the section.
+pub fn ads_refused(err: &str) -> bool {
+    let e = err.to_lowercase();
+    e.contains("rule_set") || e.contains("rule-set") || e.contains("rule set")
+}
+
+/// A short, stable fingerprint of the routing and DNS choices, so the "this
+/// config already passed the core's check" cache is a miss when one of them
+/// changes.
+pub fn route_opts_key(opts: &RouteOpts, dns: &crate::dns::DnsOpts) -> String {
+    let split = opts
+        .split
+        .iter()
+        .map(|r| format!("{}:{}", r.exe.trim().to_ascii_lowercase(), r.mode.to_stored()))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{}|{}|{}|{}|{}|{}",
+        split,
+        opts.bypass_lan,
+        opts.ads.is_some(),
+        dns.udp,
+        dns.h3,
+        dns.fakeip
+    )
+}
+
+pub const TUN_NAME: &str = "V2RayRust";
+pub const TUN_ADDRESS: &str = "172.19.0.1/30";
+/// The tunnel's IPv6 address. It exists even when IPv6 is off, because it is
+/// what pulls the IPv6 default routes into the tunnel: with the routes in
+/// place, IPv6 traffic arrives at the core and can be refused there, instead of
+/// leaving over the physical adapter where nothing can stop it.
+pub const TUN6_ADDRESS: &str = "fdfe:dcba:9876::1/126";
+
+fn tls_block(srv: &Server) -> Option<Value> {
+    match srv.security.as_str() {
+        "tls" => {
+            let mut tls = json!({
+                "enabled": true,
+                "server_name": if srv.sni.is_empty() { srv.address.clone() } else { srv.sni.clone() },
+                "insecure": false
+            });
+            // The ClientHello is written in pieces instead of one record. Only
+            // when the user turned it on for this server: it is a way around a
+            // middlebox, and on a path that does not need it, it is extra work
+            // on every handshake.
+            if srv.fragment {
+                tls["fragment"] = json!(true);
+                tls["fragment_fallback_delay"] = json!("500ms");
+            }
+            if !srv.fingerprint.is_empty() {
+                tls["utls"] = json!({ "enabled": true, "fingerprint": srv.fingerprint });
+            }
+            // ALPN and the fingerprint are passed through exactly as the link
+            // gives them. Measured against our own core, a chrome fingerprint
+            // on a WebSocket config still negotiates http/1.1 with a server
+            // that offers h2, so rewriting either here would change working
+            // configs to fix a fault they do not have.
+            if !srv.alpn.is_empty() {
+                let alpn: Vec<String> = srv
+                    .alpn
+                    .split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if !alpn.is_empty() {
+                    tls["alpn"] = json!(alpn);
+                }
+            }
+            Some(tls)
+        }
+        "reality" => Some(json!({
+            "enabled": true,
+            "server_name": if srv.sni.is_empty() { srv.address.clone() } else { srv.sni.clone() },
+            "utls": { "enabled": true, "fingerprint": if srv.fingerprint.is_empty() { "chrome".to_string() } else { srv.fingerprint.clone() } },
+            "reality": reality_block(srv)
+        })),
+        _ => None,
+    }
+}
+
+/// The reality settings, with an empty short id left out instead of sent as "".
+fn reality_block(srv: &Server) -> Value {
+    let mut r = json!({ "enabled": true, "public_key": srv.pbk });
+    let sid = srv.sid.trim();
+    if !sid.is_empty() {
+        r["short_id"] = json!(sid);
+    }
+    r
+}
+
+/// The path as it must go on the wire: an origin-form request target, which
+/// always starts with a slash. The import already decodes the link fully (see
+/// `link::pct_decode_deep`), so this only has to cover a path typed or stored
+/// without the leading slash; whatever is left is sent verbatim, because the
+/// server decodes the escapes it was configured with.
+fn ws_path(path: &str) -> String {
+    let p = path.trim();
+    if p.is_empty() {
+        return "/".to_string();
+    }
+    if p.starts_with('/') {
+        p.to_string()
+    } else {
+        format!("/{p}")
+    }
+}
+
+/// The browser request Xray puts on a WebSocket when a fingerprint is set.
+///
+/// Captured from Xray-core 26.11.9 against a local logging server, header for
+/// header, because the point is to send what v2rayN sends for the same config:
+/// a Chrome TLS fingerprint carrying a bare Go HTTP request is a mismatch that
+/// bot management scores, and that is the one thing our request lacked. Xray
+/// sends this same block whatever the fingerprint is, so we do too.
+const BROWSER_HEADERS: &[(&str, &str)] = &[
+    (
+        "User-Agent",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
+    ),
+    ("Accept", "*/*"),
+    ("Accept-Language", "en-US,en;q=0.9"),
+    ("Cache-Control", "no-cache"),
+    ("DNT", "1"),
+    ("Pragma", "no-cache"),
+    (
+        "Sec-CH-UA",
+        "\"Chromium\";v=\"152\", \"Not?A_Brand\";v=\"24\", \"Google Chrome\";v=\"152\"",
+    ),
+    ("Sec-CH-UA-Mobile", "?0"),
+    ("Sec-CH-UA-Platform", "\"Windows\""),
+    ("Sec-Fetch-Dest", "empty"),
+    ("Sec-Fetch-Mode", "websocket"),
+    ("Sec-Fetch-Site", "same-origin"),
+];
+
+/// Whether this server imitates a browser at all. Without a fingerprint there
+/// is no browser being imitated, so a browser's headers would be a lie of their
+/// own and the core's plain request is the honest one.
+fn imitates_browser(srv: &Server) -> bool {
+    matches!(srv.network.as_str(), "ws" | "httpupgrade")
+        && srv.security != "none"
+        && !srv.fingerprint.trim().is_empty()
+}
+
+fn transport_block(srv: &Server) -> Result<Option<Value>, String> {
+    match srv.network.as_str() {
+        "ws" => {
+            // early data: the first frame rides in the handshake header, which
+            // saves a whole round trip on every connection. The length comes
+            // from `?ed=N` in the link, which `Server::normalize` strips from
+            // the path; a path that still carries it (an old stored server) is
+            // split here as well, so the server always sees the bare path.
+            let (path, ed_in_path) = crate::link::split_early_data(&ws_path(&srv.path));
+            let mut ws = json!({
+                "type": "ws",
+                "path": path
+            });
+            let ed = srv.ed.max(ed_in_path);
+            if ed > 0 {
+                ws["max_early_data"] = json!(ed);
+                ws["early_data_header_name"] = json!("Sec-WebSocket-Protocol");
+            }
+            let mut headers = serde_json::Map::new();
+            if !srv.host.is_empty() {
+                headers.insert("Host".into(), json!(srv.host));
+            }
+            if imitates_browser(srv) {
+                for (k, v) in BROWSER_HEADERS {
+                    headers.insert((*k).to_string(), json!(v));
+                }
+            }
+            if !headers.is_empty() {
+                ws["headers"] = Value::Object(headers);
+            }
+            Ok(Some(ws))
+        }
+        "grpc" => {
+            // an empty service name is not written: the key is optional and a
+            // blank value is a placeholder the core may refuse
+            let mut g = json!({ "type": "grpc" });
+            if !srv.service_name.trim().is_empty() {
+                g["service_name"] = json!(srv.service_name.trim());
+            }
+            Ok(Some(g))
+        }
+        "h2" | "http" => {
+            let mut h = json!({ "type": "http", "path": if srv.path.is_empty() { "/".to_string() } else { srv.path.clone() } });
+            if !srv.host.is_empty() {
+                h["host"] = json!([srv.host]);
+            }
+            Ok(Some(h))
+        }
+        // HTTPUpgrade is a WebSocket-shaped upgrade over plain HTTP: the core
+        // takes host, path and headers, and nothing else. It is written only
+        // for a server that asks for it, so a connection that does not use it
+        // carries no extra work at all.
+        "httpupgrade" => {
+            let mut u = json!({
+                "type": "httpupgrade",
+                "path": if srv.path.is_empty() { "/".to_string() } else { srv.path.clone() }
+            });
+            if !srv.host.is_empty() {
+                u["host"] = json!(srv.host);
+            }
+            if imitates_browser(srv) {
+                let mut headers = serde_json::Map::new();
+                for (k, v) in BROWSER_HEADERS {
+                    headers.insert((*k).to_string(), json!(v));
+                }
+                u["headers"] = Value::Object(headers);
+            }
+            Ok(Some(u))
+        }
+        "tcp" | "" => Ok(None),
+        other => {
+            // check_supported has already refused this server before a config
+            // is built, so this arm is only reachable if that call is ever
+            // skipped. It answers with the same sentence rather than a second
+            // one that says something different: one place decides what this
+            // core can carry.
+            let _ = other;
+            Err(check_supported(srv, Mode::Vpn)
+                .err()
+                .unwrap_or_else(|| format!("the {other} transport is not implemented")))
+        }
+    }
+}
+
+/// The exact request a WebSocket server will see, for the log: when a CDN
+/// answers 400, this line is what says why. The ALPN part says what the core
+/// will really advertise, which is not always what the config asks for: on ws
+/// the core adds `http/1.1` itself when no list is given, and a uTLS
+/// fingerprint brings its own list when ALPN is empty. Measured against our own
+/// core, not assumed.
+pub fn describe(srv: &Server) -> String {
+    // the path is a secret in the setups this app is used with: the panel's own
+    // address, often with a token in it. The log keeps the shape of the request
+    // and not the address it was sent to.
+    let raw = ws_path(&srv.path);
+    let path = if raw.len() > 1 {
+        format!("/<path: {} chars>", raw.trim_start_matches('/').chars().count())
+    } else {
+        "/".to_string()
+    };
+    let host = if srv.host.is_empty() { srv.address.clone() } else { srv.host.clone() };
+    let sni = if srv.sni.is_empty() { srv.address.clone() } else { srv.sni.clone() };
+    let alpn = if !srv.alpn.trim().is_empty() {
+        srv.alpn.clone()
+    } else if srv.network == "ws" {
+        "http/1.1 (the core's own list for WebSocket)".into()
+    } else if !srv.fingerprint.trim().is_empty() {
+        format!("the {} fingerprint's own list", srv.fingerprint)
+    } else {
+        "none".into()
+    };
+    format!(
+        "WebSocket request: GET {path} HTTP/1.1, Host: {host}, to {}:{}, TLS {}{}{}",
+        srv.address,
+        srv.port,
+        if srv.security == "none" { "off" } else { "on" },
+        if srv.security == "none" {
+            String::new()
+        } else {
+            format!(" (SNI {sni}, ALPN {alpn})")
+        },
+        if imitates_browser(srv) {
+            ", browser headers as Chrome"
+        } else {
+            ""
+        }
+    )
+}
+
+/// The path the core puts on the wire for this server's upgrade.
+pub fn upgrade_path(srv: &Server) -> String {
+    ws_path(&srv.path)
+}
+
+/// The headers the core puts on the upgrade, in the order it sets them, so a
+/// probe sends the same request the tunnel sends rather than a lookalike.
+pub fn upgrade_headers(srv: &Server) -> Vec<(String, String)> {
+    let host = if srv.host.is_empty() {
+        srv.address.clone()
+    } else {
+        srv.host.clone()
+    };
+    let mut v = vec![("Host".to_string(), host)];
+    if imitates_browser(srv) {
+        for (k, val) in BROWSER_HEADERS {
+            v.push(((*k).to_string(), (*val).to_string()));
+        }
+    }
+    v
+}
+
+/// The core's own log level. `warn` keeps every failure and drops the two INFO
+/// lines every connection writes, which is what the user asked for: only the
+/// important things. `info` is the troubleshooting level and is a switch in
+/// Settings, because a log that says everything is also the log that tells us
+/// what went wrong.
+pub fn set_log_level(cfg: &mut Value, detailed: bool) {
+    if let Some(log) = cfg.get_mut("log").and_then(|l| l.as_object_mut()) {
+        log.insert(
+            "level".to_string(),
+            json!(if detailed { "info" } else { "warn" }),
+        );
+    }
+}
+
+/// Translate one server into a sing-box outbound.
+pub fn outbound(srv: &Server) -> Result<Value, String> {
+    let mut ob = match srv.protocol.as_str() {
+        "vless" => {
+            let mut o = json!({
+                "type": "vless",
+                "tag": "proxy",
+                "server": srv.address,
+                "server_port": srv.port,
+                "uuid": srv.uuid
+            });
+            // sing-box refuses the whole config over a placeholder: with
+            // "flow": "none" it answers "initialize outbound[0]: unsupported
+            // flow: none" and never starts. An empty flow or "none" means there
+            // is no flow, so the key is left out instead of written.
+            let flow = srv.flow.trim();
+            if !flow.is_empty() && !flow.eq_ignore_ascii_case("none") {
+                o["flow"] = json!(flow);
+            }
+            o
+        }
+        "vmess" => json!({
+            "type": "vmess",
+            "tag": "proxy",
+            "server": srv.address,
+            "server_port": srv.port,
+            "uuid": srv.uuid,
+            "security": "auto",
+            "alter_id": srv.alter_id
+        }),
+        "trojan" => json!({
+            "type": "trojan",
+            "tag": "proxy",
+            "server": srv.address,
+            "server_port": srv.port,
+            "password": srv.password
+        }),
+        "shadowsocks" => json!({
+            "type": "shadowsocks",
+            "tag": "proxy",
+            "server": srv.address,
+            "server_port": srv.port,
+            "method": srv.method,
+            "password": srv.password
+        }),
+        other => return Err(format!("VPN mode does not support {other} yet")),
+    };
+    if let Some(tls) = tls_block(srv) {
+        ob["tls"] = tls;
+    }
+    if let Some(t) = transport_block(srv)? {
+        ob["transport"] = t;
+    }
+    // Several streams over one tunnel connection. Off unless the user turned it
+    // on for this server: a server that does not carry mux accepts the
+    // connection and then kills every stream inside it.
+    if srv.mux {
+        ob["multiplex"] = json!({
+            "enabled": true,
+            "protocol": "smux",
+            "max_streams": 8,
+            "padding": true
+        });
+    }
+    Ok(ob)
+}
+
+/// Look the server's name up once, before the core starts, and hand the core an
+/// address instead of a name.
+///
+/// The core resolves the name of the server it dials itself, with the system
+/// resolver and outside the tunnel, and we never see the answer. When that
+/// answer is wrong - a hijacked or filtered lookup, a stale cache, a resolver
+/// that answers with a different machine - the core dials something we did not
+/// pick, and the only thing the user sees is whatever that machine says back.
+/// Doing the lookup here keeps the name in the log, keeps it as the TLS name and
+/// as the Host header, and makes the address the core actually dials a line a
+/// person can read.
+///
+/// `pin_dial`, with a ceiling on how long the caller can be kept waiting.
+///
+/// A resolver that never answers must not freeze the window: the lookup runs on
+/// its own thread and the caller gives up after `cap`. When it gives up, the
+/// name goes to the core exactly as it did before 1.46, and the log says so.
+pub fn pin_dial_within(srv: &Server, cap: std::time::Duration) -> (Server, String) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let s = srv.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(pin_dial(&s));
+    });
+    match rx.recv_timeout(cap) {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => (
+            srv.clone(),
+            format!("warning: {e} The core will try to resolve it itself."),
+        ),
+        Err(_) => (
+            srv.clone(),
+            format!(
+                "warning: looking up {} took longer than {} s, so the core will resolve it itself.",
+                srv.address,
+                cap.as_secs()
+            ),
+        ),
+    }
+}
+
+/// Returns the server with its address replaced, and the line to log.
+pub fn pin_dial(srv: &Server) -> Result<(Server, String), String> {
+    let host = srv.address.trim().to_string();
+    if host.is_empty() {
+        return Err(
+            "This server has no address. Edit it and put the server's name or IP back.".into(),
+        );
+    }
+    let mut pinned = srv.clone();
+    // The TLS name has to stay a name: the address below becomes an IP, and an
+    // IP in `server_name` is a certificate the server does not have.
+    if pinned.sni.trim().is_empty() {
+        pinned.sni = host.clone();
+    }
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return Ok((
+            pinned,
+            format!("server: the link gives an address, {host}, so nothing is looked up"),
+        ));
+    }
+    let port = if srv.port == 0 { 443 } else { srv.port };
+    let addrs: Vec<std::net::SocketAddr> = (host.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|e| {
+            format!(
+                "Could not look up {host}: {e}. Check the name in the link, and check that this computer is online."
+            )
+        })?
+        .collect();
+    // IPv4 first. A dual-stack answer that puts IPv6 first would send the dial
+    // down the family the tunnel refuses for everything else.
+    let pick = addrs
+        .iter()
+        .find(|a| a.is_ipv4())
+        .or_else(|| addrs.first())
+        .ok_or_else(|| {
+            format!("{host} answered with no address at all. Check the name in the link.")
+        })?;
+    let ip = pick.ip().to_string();
+    pinned.address = ip.clone();
+    Ok((
+        pinned,
+        format!(
+            "server: {host} is {ip} (looked up before connecting; the tunnel dials that address)"
+        ),
+    ))
+}
+
+/// The full sing-box config for a full-tunnel connection.
+///
+/// Two things here are about not letting traffic take a path the server does
+/// not carry. `strict_route` stops Windows' own multihomed name resolution from
+/// answering around the tunnel. And IPv6: the tunnel always has an IPv6
+/// address, so the IPv6 default routes point into it, and with `ipv6` off every
+/// IPv6 destination is rejected there instead of being allowed to leave over
+/// the physical adapter. Private ranges still go direct, so the local network
+/// and a printer on it keep working.
+///
+/// With `allow_quic` off, QUIC (HTTPS over UDP 443) is refused in the same
+/// place and for the same reason: a refusal before the sniff action is an ICMP
+/// port unreachable, which a browser acts on at once by retrying over TCP,
+/// while a quiet close leaves it waiting. It is a separate switch because UDP
+/// 443 is not only browsers: some games and voice apps carry real traffic
+/// there, and they need it back.
+///
+/// With `ipv6` off the core also answers AAAA queries itself with an empty
+/// answer, and that is what keeps the block from being felt. Measured on the
+/// bundled core: without it, a client asking for `i.ytimg.com` AAAA is handed
+/// six real IPv6 addresses, tries them first, and every one of those
+/// connections is refused by the reject rule above. That is a broken IPv6
+/// network from the client's point of view, and browsers spend a fallback wait
+/// on every connection to a dual-stack host before they use IPv4. Answering
+/// AAAA with nothing means no client ever sees an IPv6 path to try, while the
+/// reject rule stays as the backstop for anything that asks for an IPv6 address
+/// by hand.
+pub fn build_config(
+    srv: &Server,
+    dns: &crate::dns::Resolver,
+    ipv6: bool,
+    allow_quic: bool,
+) -> Result<Value, String> {
+    build_config_opts(srv, dns, ipv6, allow_quic, &RouteOpts::current(), &crate::dns::DnsOpts::default())
+}
+
+/// The same config with the routing and DNS choices the user made. The wrapper
+/// above is the shape everything used before those existed, so a caller that
+/// does not care cannot change what a connection does.
+pub fn build_config_opts(
+    srv: &Server,
+    dns: &crate::dns::Resolver,
+    ipv6: bool,
+    allow_quic: bool,
+    opts: &RouteOpts,
+    dns_opts: &crate::dns::DnsOpts,
+) -> Result<Value, String> {
+    // a server with no port is refused here rather than sent to port 0
+    srv.validate()?;
+    let mut proxy = outbound(srv)?;
+    // The name this outbound dials has to resolve without going through the
+    // tunnel it is about to build, so its resolver is pinned to the system one
+    // here, the same way proxy mode pins it. With `pin_dial` the address is
+    // already an IP, and this line is what keeps that true for a link that
+    // still carries a name.
+    proxy["domain_resolver"] = json!("local");
+    // private destinations stay on the machine's own network, so a LAN printer
+    // or a router page keeps working; then, with IPv6 off, everything else on
+    // IPv6 is refused here rather than being allowed out around the tunnel
+    // The order of these rules is what decides whether a refused IPv6
+    // connection is felt or waited on, and the two halves of that are both in
+    // the core's documented behaviour:
+    //
+    //   - the reject method (a TCP RST, an ICMP unreachable for UDP) is used for
+    //     tunnel connections only while the sniff action has not run yet; once a
+    //     connection has been sniffed it is closed quietly instead.
+    //   - without `no_drop`, a reject that fires more than 50 times in 30
+    //     seconds switches itself to dropping packets for the next 30 seconds.
+    //
+    // With the sniff rule first and the IPv6 refusal last, a browser that gets
+    // IPv6 addresses from its own resolver (its own secure DNS, or a cached
+    // answer, neither of which goes through the tunnel's DNS) opens dozens of
+    // IPv6 connections and every one of them is dropped without a reset: the
+    // browser waits on each one instead of retrying over IPv4. That is the
+    // thumbnail hang. Refusing IPv6 before anything is sniffed, and never
+    // letting the refusal turn into a drop, is what makes the client fall back
+    // at once. Private addresses still come first, so LAN IPv6 stays direct.
+    // The server's own address has to leave over the physical adapter, not into
+    // the tunnel it is building. `auto_detect_interface` does that by binding
+    // the dial, and the next two pieces say the same thing in the config itself:
+    // the address is excluded from the tunnel's routes and routed direct. Then a
+    // wrong interface detection cannot swallow the dial, and the tunnel is not
+    // carrying its own handshake.
+    let server_cidr = srv
+        .address
+        .trim()
+        .parse::<std::net::IpAddr>()
+        .ok()
+        .map(|ip| match ip {
+            std::net::IpAddr::V4(v4) => format!("{v4}/32"),
+            std::net::IpAddr::V6(v6) => format!("{v6}/128"),
+        });
+    let mut rules = Vec::new();
+    if let Some(cidr) = &server_cidr {
+        rules.push(json!({ "ip_cidr": [cidr.clone()], "outbound": "direct" }));
+    }
+    // the local network direct is the default and can be turned off, but never
+    // the other way round: nothing here can widen what leaves the tunnel
+    if opts.bypass_lan {
+        rules.push(json!({ "ip_is_private": true, "outbound": "direct" }));
+    }
+    if !ipv6 {
+        rules.push(json!({
+            "ip_version": 6,
+            "action": "reject",
+            "method": "default",
+            "no_drop": true
+        }));
+    }
+    if !allow_quic {
+        // QUIC is HTTPS over UDP 443, and it is the one path a browser takes
+        // that the tunnel cannot serve well: it is UDP, so it is carried as a
+        // UDP association, and a server that does not carry UDP silently loses
+        // it. Refusing it here, before the sniff action, is a real ICMP port
+        // unreachable, and `no_drop` keeps it from degrading to a drop after 50
+        // refusals in 30 seconds, which a page load reaches in a second or two.
+        // The browser then retries the same request over TCP with no wait.
+        rules.push(json!({
+            "network": "udp",
+            "port": 443,
+            "action": "reject",
+            "method": "default",
+            "no_drop": true
+        }));
+    }
+    rules.push(json!({ "action": "sniff" }));
+    rules.push(json!({ "protocol": "dns", "action": "hijack-dns" }));
+    // the ads list is refused for everything, including a program the user sent
+    // direct: a domain he asked to block is blocked, not only when it goes
+    // through the tunnel
+    let ads_set = opts.ads.as_deref().and_then(ads_rule_set);
+    if ads_set.is_some() {
+        rules.push(ads_rule());
+    }
+    // and then his own list, in the order he gave it
+    for r in split_route_rules(&opts.split) {
+        rules.push(r);
+    }
+    let mut dns_servers = vec![dns.server_json_opts(dns_opts), json!({ "type": "local", "tag": "local" })];
+    if dns_opts.fakeip {
+        dns_servers.insert(0, crate::dns::fakeip_server());
+    }
+    let mut dns_block = json!({
+        "servers": dns_servers,
+        "final": "remote",
+        "strategy": "prefer_ipv4"
+    });
+    if dns_opts.fakeip {
+        dns_block["rules"] = json!([crate::dns::fakeip_rule()]);
+    }
+    if !ipv6 {
+        // An empty NOERROR, not a refusal: the client is told there is no IPv6
+        // address for the name, which is a normal answer it acts on at once,
+        // rather than an error it retries. It is appended to whatever is
+        // already there, so the fake-IP rule keeps working.
+        let mut list = dns_block["rules"].as_array().cloned().unwrap_or_default();
+        list.push(json!({
+            "query_type": ["AAAA"],
+            "action": "predefined",
+            "rcode": "NOERROR"
+        }));
+        dns_block["rules"] = Value::Array(list);
+    }
+    let mut tun = json!({
+        "type": "tun",
+        "tag": "tun-in",
+        "interface_name": TUN_NAME,
+        "address": [TUN_ADDRESS, TUN6_ADDRESS],
+        "mtu": 1500,
+        "auto_route": true,
+        "strict_route": true,
+        "stack": "gvisor"
+    });
+    if let Some(cidr) = &server_cidr {
+        // kept out of the routes the tunnel installs, as well as out of its
+        // rules: two independent ways of saying "never send this one inside"
+        tun["route_exclude_address"] = json!([cidr]);
+    }
+    let mut cfg = json!({
+        "log": { "level": "warn", "timestamp": true },
+        "dns": dns_block,
+        "inbounds": [tun],
+        "outbounds": [
+            proxy,
+            { "type": "direct", "tag": "direct" }
+        ],
+        "route": {
+            "rules": rules,
+            // only written when a rule set exists: an empty key is a key some
+            // cores refuse, and a config that cannot start is not worth a
+            // tidier shape
+            "final": "proxy",
+            "auto_detect_interface": true,
+            "default_domain_resolver": "local"
+        }
+    });
+    // a rule set is only named when there is one: an empty or null key is a key
+    // some cores refuse, and a config that will not start is not worth a tidier
+    // shape
+    if let Some(set) = ads_set {
+        cfg["route"]["rule_set"] = json!([set]);
+    }
+    Ok(cfg)
+}
+
+/// Proxy mode: same core, no tunnel. A SOCKS port and an HTTP port on
+/// loopback, plus the option of pointing the Windows system proxy at the HTTP one.
+pub fn build_proxy_config(
+    srv: &Server,
+    socks_port: u16,
+    http_port: u16,
+    dns: &crate::dns::Resolver,
+) -> Result<Value, String> {
+    srv.validate()?;
+    let mut proxy = outbound(srv)?;
+    // the server's own hostname has to resolve without going through itself
+    proxy["domain_resolver"] = serde_json::json!("local");
+    Ok(json!({
+        "log": { "level": "warn", "timestamp": true },
+        "dns": {
+            "servers": [ dns.server_json(), { "type": "local", "tag": "local" } ],
+            "final": "remote"
+        },
+        "inbounds": [
+            {
+                "type": "socks",
+                "tag": "socks-in",
+                "listen": "127.0.0.1",
+                "listen_port": socks_port
+            },
+            {
+                "type": "http",
+                "tag": "http-in",
+                "listen": "127.0.0.1",
+                "listen_port": http_port
+            }
+        ],
+        "outbounds": [
+            proxy,
+            { "type": "direct", "tag": "direct" }
+        ],
+        "route": {
+            "final": "proxy",
+            "auto_detect_interface": true,
+            // destination names resolve through the tunnel; the proxy's own
+            // address is pinned to the local resolver below so this cannot
+            // deadlock on itself
+            "default_domain_resolver": "remote"
+        }
+    }))
+}
+
+/// Ask the core to keep a readable connection table on loopback, which is what
+/// the per-app view reads. Loopback only, with a secret generated per session.
+pub fn with_stats(cfg: &mut Value, port: u16, secret: &str) {
+    if let Some(o) = cfg.as_object_mut() {
+        o.insert(
+            "experimental".into(),
+            json!({
+                "clash_api": {
+                    "external_controller": format!("127.0.0.1:{port}"),
+                    "secret": secret
+                }
+            }),
+        );
+    }
+}
+
+/// Does this core output mean "this build has no clash api"? Only that exact
+/// refusal may drop the stats section; any other failure keeps it, so a real
+/// config error is never silently papered over.
+pub fn stats_refused(output: &str) -> bool {
+    let low = output.to_lowercase();
+    low.contains("clash api is not included in this build")
+        || low.contains("create clash-server")
+        || low.contains("with_clash_api")
+}
+
+/// Drop the stats endpoint again, for the fallback path where the core refuses
+/// it: the tunnel matters more than the per-app view.
+pub fn without_stats(cfg: &mut Value) {
+    if let Some(o) = cfg.as_object_mut() {
+        o.remove("experimental");
+    }
+}
+
+/// Skip certificate verification on the proxy's own TLS.
+pub fn apply_insecure(cfg: &mut Value) {
+    if let Some(list) = cfg.get_mut("outbounds").and_then(|v| v.as_array_mut()) {
+        for ob in list.iter_mut() {
+            if let Some(tls) = ob.get_mut("tls").and_then(|t| t.as_object_mut()) {
+                if tls.get("enabled").and_then(|e| e.as_bool()) == Some(true) {
+                    tls.insert("insecure".to_string(), Value::Bool(true));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod ipv6_and_route_tests {
+    use super::*;
+
+    fn srv() -> Server {
+        crate::link::parse_link(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=ws&path=%2Fws&security=tls#t",
+        )
+        .expect("a server")
+    }
+
+    #[test]
+    fn the_tunnel_always_carries_an_ipv6_address() {
+        // with no IPv6 address the IPv6 default routes are never installed, and
+        // IPv6 traffic leaves over the physical adapter where nothing can stop
+        for ipv6 in [false, true] {
+            let cfg = build_config(&srv(), &crate::dns::Resolver::Automatic, ipv6, false).unwrap();
+            let addr = cfg["inbounds"][0]["address"].as_array().unwrap();
+            assert!(addr.iter().any(|a| a.as_str().unwrap().contains(':')));
+        }
+    }
+
+    #[test]
+    fn ipv6_is_refused_when_it_is_off_and_carried_when_it_is_on() {
+        let off = build_config(&srv(), &crate::dns::Resolver::Automatic, false, false).unwrap();
+        let rules = off["route"]["rules"].as_array().unwrap();
+        assert!(
+            rules.iter().any(|r| r["ip_version"] == 6 && r["action"] == "reject"),
+            "IPv6 has to be refused inside the tunnel, not left to the adapter"
+        );
+        let on = build_config(&srv(), &crate::dns::Resolver::Automatic, true, false).unwrap();
+        let rules = on["route"]["rules"].as_array().unwrap();
+        assert!(
+            !rules.iter().any(|r| r["ip_version"] == 6),
+            "with IPv6 on nothing may refuse it"
+        );
+    }
+
+    #[test]
+    fn the_local_network_stays_outside_the_tunnel() {
+        // a printer or the router's page must not need the server
+        for ipv6 in [false, true] {
+            let cfg = build_config(&srv(), &crate::dns::Resolver::Automatic, ipv6, false).unwrap();
+            let rules = cfg["route"]["rules"].as_array().unwrap();
+            let i = rules
+                .iter()
+                .position(|r| r["ip_is_private"] == true)
+                .expect("a private rule");
+            assert_eq!(rules[i]["outbound"], "direct");
+            // and it comes before the IPv6 refusal, so LAN IPv6 stays reachable
+            if let Some(j) = rules.iter().position(|r| r["ip_version"] == 6) {
+                assert!(i < j);
+            }
+        }
+    }
+
+    #[test]
+    fn strict_route_is_on() {
+        let cfg = build_config(&srv(), &crate::dns::Resolver::Automatic, false, false).unwrap();
+        assert_eq!(cfg["inbounds"][0]["strict_route"], true);
+        assert_eq!(cfg["inbounds"][0]["auto_route"], true);
+    }
+
+    /// A refused IPv6 connection has to be reset, not dropped: the refusal is
+    /// evaluated before anything is sniffed, and it can never degrade to
+    /// dropping packets. Both halves are what stops a browser from waiting on
+    /// IPv6 instead of falling back to IPv4.
+    #[test]
+    fn ipv6_is_refused_before_anything_is_sniffed_and_never_dropped() {
+        let off = build_config(&srv(), &crate::dns::Resolver::Automatic, false, false).unwrap();
+        let rules = off["route"]["rules"].as_array().unwrap();
+        let reject = rules
+            .iter()
+            .position(|r| r["ip_version"] == 6)
+            .expect("an IPv6 refusal");
+        let sniff = rules
+            .iter()
+            .position(|r| r["action"] == "sniff")
+            .expect("a sniff rule");
+        assert!(
+            reject < sniff,
+            "the refusal must be evaluated before the sniff action: {rules:?}"
+        );
+        assert_eq!(rules[reject]["action"], "reject");
+        assert_eq!(rules[reject]["method"], "default");
+        assert_eq!(rules[reject]["no_drop"], true);
+        // the DNS hijack still comes after the sniff it depends on
+        let dns = rules
+            .iter()
+            .position(|r| r["action"] == "hijack-dns")
+            .expect("a dns hijack rule");
+        assert!(sniff < dns, "hijack-dns needs the sniffed protocol: {rules:?}");
+    }
+
+    /// With IPv6 off the client must never be handed an IPv6 address to try:
+    /// every AAAA answer is empty, so no browser sees an IPv6 path at all.
+    #[test]
+    fn ipv6_off_answers_aaaa_with_nothing() {
+        let mut s = Server::default();
+        s.address = "203.0.113.9".into();
+        s.port = 443;
+        s.protocol = "vless".into();
+        s.uuid = "11111111-1111-1111-1111-111111111111".into();
+        s.network = "tcp".into();
+        let cfg = build_config(&s, &crate::dns::Resolver::Automatic, false, false).unwrap();
+        assert_eq!(
+            cfg["dns"]["rules"],
+            json!([{ "query_type": ["AAAA"], "action": "predefined", "rcode": "NOERROR" }])
+        );
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        assert!(rules.iter().any(|r| r["ip_version"] == 6 && r["action"] == "reject"));
+        let addr = cfg["inbounds"][0]["address"].as_array().unwrap();
+        assert!(addr.iter().any(|a| a.as_str().unwrap() == TUN6_ADDRESS));
+    }
+
+    /// With IPv6 on, nothing filters AAAA and nothing rejects it.
+    #[test]
+    fn ipv6_on_filters_nothing() {
+        let mut s = Server::default();
+        s.address = "203.0.113.9".into();
+        s.port = 443;
+        s.protocol = "vless".into();
+        s.uuid = "11111111-1111-1111-1111-111111111111".into();
+        s.network = "tcp".into();
+        let cfg = build_config(&s, &crate::dns::Resolver::Automatic, true, false).unwrap();
+        assert!(cfg["dns"].get("rules").is_none());
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        assert!(!rules.iter().any(|r| r["ip_version"] == 6));
+    }
+
+    /// QUIC is refused the same way IPv6 is: before the sniff action, with a
+    /// real ICMP port unreachable, and never degrading to a drop.
+    #[test]
+    fn quic_is_refused_before_anything_is_sniffed_and_never_dropped() {
+        let cfg = build_config(&srv(), &crate::dns::Resolver::Automatic, false, false).unwrap();
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        let quic = rules
+            .iter()
+            .position(|r| r["network"] == "udp" && r["port"] == 443)
+            .expect("a QUIC refusal");
+        let sniff = rules
+            .iter()
+            .position(|r| r["action"] == "sniff")
+            .expect("a sniff rule");
+        assert!(
+            quic < sniff,
+            "the QUIC refusal must be evaluated before the sniff action: {rules:?}"
+        );
+        assert_eq!(rules[quic]["action"], "reject");
+        assert_eq!(rules[quic]["method"], "default");
+        assert_eq!(rules[quic]["no_drop"], true);
+        // it is a port rule, not an address-family rule
+        assert!(rules[quic].get("ip_version").is_none());
+        // and the private-range pass still comes first, so the LAN stays direct
+        assert_eq!(rules[0]["ip_is_private"], true);
+    }
+
+    /// Turning QUIC on removes that one rule and changes nothing else, and the
+    /// IPv6 setting is untouched by it.
+    #[test]
+    fn allowing_quic_removes_only_its_own_rule() {
+        let blocked = build_config(&srv(), &crate::dns::Resolver::Automatic, false, false).unwrap();
+        let allowed = build_config(&srv(), &crate::dns::Resolver::Automatic, false, true).unwrap();
+        let has_quic = |c: &Value| {
+            c["route"]["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["network"] == "udp" && r["port"] == 443)
+        };
+        assert!(has_quic(&blocked), "blocked by default");
+        assert!(!has_quic(&allowed), "allowed means no QUIC rule at all");
+        for c in [&blocked, &allowed] {
+            let rules = c["route"]["rules"].as_array().unwrap();
+            assert!(rules.iter().any(|r| r["ip_version"] == 6 && r["action"] == "reject"));
+            assert!(rules.iter().any(|r| r["action"] == "sniff"));
+            assert!(rules.iter().any(|r| r["action"] == "hijack-dns"));
+        }
+        assert_eq!(
+            blocked["route"]["rules"].as_array().unwrap().len(),
+            allowed["route"]["rules"].as_array().unwrap().len() + 1
+        );
+    }
+
+}
+
+#[cfg(test)]
+mod stats_tests {
+    use super::*;
+
+    /// The exact line the shipped core printed on a real machine. This string is
+    /// what both the check path and the runtime-log path are judged by.
+    const REAL_REFUSAL: &str = "FATAL[0000] create clash-server: clash api is not included in this build, rebuild with -tags with_clash_api";
+
+    #[test]
+    fn the_real_refusal_is_recognised() {
+        assert!(stats_refused(REAL_REFUSAL));
+        assert!(stats_refused(&format!("the core rejected this config: {REAL_REFUSAL}")));
+        assert!(stats_refused(
+            "create service: create clash-server: clash api is not included in this build, rebuild with -tags with_clash_api"
+        ));
+    }
+
+    #[test]
+    fn other_failures_keep_the_stats_section() {
+        assert!(!stats_refused("FATAL decode config: unknown field \"outbounds\""));
+        assert!(!stats_refused("FATAL start inbound/tun[tun-in]: configure tun interface: access is denied"));
+        assert!(!stats_refused(""));
+    }
+
+    #[test]
+    fn no_flow_is_written_when_there_is_no_flow() {
+        let mut srv = crate::link::parse_link(
+            "vless://11111111-2222-3333-4444-555555555555@127.0.0.1:1?type=tcp&security=none#t",
+        )
+        .expect("valid");
+        assert!(outbound(&srv).unwrap().get("flow").is_none());
+        // the exact value the user's core refused
+        srv.flow = "none".into();
+        assert!(
+            outbound(&srv).unwrap().get("flow").is_none(),
+            "flow=none must never reach the core"
+        );
+        srv.flow = "  ".into();
+        assert!(outbound(&srv).unwrap().get("flow").is_none());
+        // a real flow is kept
+        srv.flow = "xtls-rprx-vision".into();
+        assert_eq!(outbound(&srv).unwrap()["flow"], "xtls-rprx-vision");
+    }
+
+    #[test]
+    fn the_section_can_be_added_and_taken_away() {
+        let srv = crate::link::parse_link(
+            "vless://11111111-2222-3333-4444-555555555555@127.0.0.1:1?type=ws&path=%2F&security=none#test",
+        )
+        .expect("a valid test server");
+        let dns = crate::dns::Resolver::from_stored("auto");
+        let mut cfg = build_proxy_config(&srv, 1080, 1081, &dns).expect("config");
+        assert!(cfg.get("experimental").is_none());
+        with_stats(&mut cfg, 47811, "secret123");
+        let api = &cfg["experimental"]["clash_api"];
+        assert_eq!(api["external_controller"], "127.0.0.1:47811");
+        assert_eq!(api["secret"], "secret123");
+        without_stats(&mut cfg);
+        assert!(cfg.get("experimental").is_none());
+        assert!(cfg.get("inbounds").is_some(), "the rest of the config is untouched");
+    }
+
+    #[test]
+    fn a_ws_path_goes_on_the_wire_as_origin_form() {
+        assert_eq!(ws_path("/panel"), "/panel");
+        assert_eq!(ws_path("/wsnode"), "/wsnode");
+        assert_eq!(ws_path(""), "/");
+        assert_eq!(ws_path("x"), "/x");
+    }
+
+    #[test]
+    fn a_double_encoded_link_reaches_the_wire_decoded() {
+        // the whole chain: the link's path=%252fpanel, the
+        // decoded value, the config we hand the core, and the request line
+        let link = "vless://11111111-2222-3333-4444-555555555555@example.com:8443\
+                    ?encryption=none&security=tls&sni=www.example.com&fp=chrome&type=ws\
+                    &host=www.example.com&path=%252fpanel#srv";
+        let srv = crate::link::parse_link(link).unwrap();
+        assert_eq!(srv.path, "/panel");
+        let ob = outbound(&srv).unwrap();
+        // the config carries the decoded path, and the log line does not carry
+        // the path at all: it says how long it is, so a reader can still tell
+        // two servers apart without the panel's address being written down
+        assert_eq!(ob["transport"]["path"], json!("/panel"));
+        let line = describe(&srv);
+        assert!(!line.contains("panel"), "{line}");
+        assert!(line.contains("/<path: 5 chars>"), "{line}");
+    }
+
+    /// Item 7: an empty `rule_set` is a key some cores refuse, so it is only
+    /// written when there is one.
+    #[test]
+    fn the_rule_set_key_is_only_written_when_a_rule_set_exists() {
+        let srv = Server {
+            name: "s".into(),
+            protocol: "vless".into(),
+            address: "1.2.3.4".into(),
+            port: 443,
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            security: "tls".into(),
+            ..Default::default()
+        };
+        let plain = build_config(&srv, &crate::dns::Resolver::Automatic, false, false).unwrap();
+        assert!(
+            plain["route"].get("rule_set").is_none(),
+            "an empty rule_set must not be written: {}",
+            plain["route"]
+        );
+        let opts = RouteOpts {
+            split: vec![],
+            bypass_lan: true,
+            ads: Some("https://example.com/ads.srs".to_string()),
+        };
+        let with = build_config_opts(
+            &srv,
+            &crate::dns::Resolver::Automatic,
+            false,
+            false,
+            &opts,
+            &crate::dns::DnsOpts::default(),
+        )
+        .unwrap();
+        assert!(with["route"]["rule_set"].is_array(), "{}", with["route"]);
+    }
+
+    /// Item 7: the log keeps the shape of the request and not the address.
+    #[test]
+    fn the_request_line_in_the_log_does_not_carry_the_path() {
+        let mut s = Server::default();
+        s.name = "s".into();
+        s.protocol = "vless".into();
+        s.address = "1.2.3.4".into();
+        s.port = 443;
+        s.network = "ws".into();
+        s.path = "/secret-panel-path-9f3a".into();
+        let line = describe(&s);
+        assert!(!line.contains("secret-panel-path"), "{line}");
+        assert!(line.contains("chars"), "{line}");
+        assert!(line.contains("Host: 1.2.3.4"), "the host stays: {line}");
+    }
+
+    #[test]
+    fn a_fingerprinted_websocket_carries_the_headers_xray_sends() {
+        let mut s = Server::default();
+        s.protocol = "vless".into();
+        s.uuid = "11111111-2222-3333-4444-555555555555".into();
+        s.address = "a.example".into();
+        s.port = 8443;
+        s.network = "ws".into();
+        s.security = "tls".into();
+        s.host = "h.example".into();
+        s.path = "/stream".into();
+        s.fingerprint = "chrome".into();
+        let ob = outbound(&s).unwrap();
+        let h = &ob["transport"]["headers"];
+        assert_eq!(h["Host"], json!("h.example"));
+        assert!(
+            h["User-Agent"]
+                .as_str()
+                .unwrap()
+                .starts_with("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"),
+            "{h}"
+        );
+        assert_eq!(h["Sec-Fetch-Mode"], json!("websocket"));
+        assert_eq!(h["Sec-CH-UA-Mobile"], json!("?0"));
+        assert_eq!(h["Accept-Language"], json!("en-US,en;q=0.9"));
+        // every fingerprint Xray was captured with sends the same block, so the
+        // same one goes out for firefox as for chrome
+        s.fingerprint = "firefox".into();
+        let ob2 = outbound(&s).unwrap();
+        assert_eq!(ob2["transport"]["headers"], *h);
+    }
+
+    #[test]
+    fn a_websocket_without_a_fingerprint_stays_plain() {
+        let mut s = Server::default();
+        s.protocol = "vless".into();
+        s.uuid = "11111111-2222-3333-4444-555555555555".into();
+        s.address = "a.example".into();
+        s.port = 8080;
+        s.network = "ws".into();
+        s.security = "none".into();
+        s.host = "h.example".into();
+        s.path = "/ws".into();
+        let ob = outbound(&s).unwrap();
+        let h = &ob["transport"]["headers"];
+        assert_eq!(h["Host"], json!("h.example"));
+        assert!(h.get("User-Agent").is_none(), "no browser is imitated: {h}");
+        // and a fingerprint on a plain server is not a browser either
+        s.fingerprint = "chrome".into();
+        let ob2 = outbound(&s).unwrap();
+        assert!(ob2["transport"]["headers"].get("User-Agent").is_none());
+    }
+
+    #[test]
+    fn an_empty_alpn_sends_no_list_and_a_fingerprint_sends_its_own() {
+        let mut s = Server::default();
+        s.address = "a.example".into();
+        s.port = 443;
+        s.network = "tcp".into();
+        s.security = "tls".into();
+        let tls = tls_block(&s).expect("a tls block");
+        assert!(tls.get("alpn").is_none(), "no list is written when none is given");
+        assert!(tls.get("utls").is_none());
+        assert!(describe(&s).contains("ALPN none"), "{}", describe(&s));
+        s.fingerprint = "chrome".into();
+        assert!(describe(&s).contains("the chrome fingerprint's own list"), "{}", describe(&s));
+        s.network = "ws".into();
+        assert!(describe(&s).contains("the core's own list for WebSocket"), "{}", describe(&s));
+        s.alpn = "h2".into();
+        assert!(describe(&s).contains("ALPN h2"), "{}", describe(&s));
+    }
+
+    #[test]
+    fn a_websocket_tls_config_keeps_what_the_link_gave_it() {
+        let mut s = Server::default();
+        s.address = "a.example".into();
+        s.port = 443;
+        s.network = "ws".into();
+        s.security = "tls".into();
+        s.fingerprint = "chrome".into();
+        s.alpn = "h2,http/1.1".into();
+        let tls = tls_block(&s).expect("a tls block");
+        assert_eq!(tls["utls"]["fingerprint"], json!("chrome"));
+        assert_eq!(tls["alpn"], json!(["h2", "http/1.1"]));
+    }
+}
+
+#[cfg(test)]
+mod dial_tests {
+    use super::*;
+
+    fn srv() -> Server {
+        crate::link::parse_link(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=ws&path=%2Fws&security=tls#t",
+        )
+        .expect("a server")
+    }
+
+    #[test]
+    fn a_name_is_looked_up_once_and_the_address_is_what_the_core_dials() {
+        let mut s = srv();
+        s.address = "localhost".into();
+        s.sni = String::new();
+        s.host = "www.nagwa.com.ahmedmedo.bond".into();
+        let (p, note) = pin_dial(&s).expect("lookup");
+        assert!(note.contains("localhost"), "{note}");
+        assert!(note.contains("127.0.0.1"), "{note}");
+        assert_eq!(p.address, "127.0.0.1");
+        let cfg = build_config(&p, &crate::dns::Resolver::Automatic, false, false).unwrap();
+        let ob = &cfg["outbounds"][0];
+        assert_eq!(ob["server"], "127.0.0.1");
+        // the name survives as the TLS name and as the Host header
+        assert_eq!(ob["tls"]["server_name"], "localhost");
+        assert_eq!(
+            ob["transport"]["headers"]["Host"],
+            "www.nagwa.com.ahmedmedo.bond"
+        );
+        // and the outbound's own resolver is pinned to the system one
+        assert_eq!(ob["domain_resolver"], "local");
+    }
+
+    #[test]
+    fn an_address_in_the_link_is_used_as_it_is() {
+        let mut s = srv();
+        s.address = "104.26.15.217".into();
+        s.sni = String::new();
+        let (p, note) = pin_dial(&s).expect("pin");
+        assert_eq!(p.address, "104.26.15.217");
+        assert!(note.contains("nothing is looked up"), "{note}");
+        let cfg = build_config(&p, &crate::dns::Resolver::Automatic, false, false).unwrap();
+        assert_eq!(cfg["outbounds"][0]["server"], "104.26.15.217");
+    }
+
+    #[test]
+    fn a_server_with_no_address_is_refused_in_words() {
+        let mut s = srv();
+        s.address = "   ".into();
+        match pin_dial(&s) {
+            Ok(_) => panic!("an empty address must not reach the core"),
+            Err(e) => assert!(e.contains("no address"), "{e}"),
+        }
+    }
+    #[test]
+    fn early_data_goes_in_the_header_and_leaves_the_path_bare() {
+        let s = crate::link::parse_link(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=ws&path=%2Fray%3Fed%3D2048&security=tls&host=cdn.example.com#t",
+        )
+        .expect("a server");
+        assert_eq!(s.path, "/ray");
+        assert_eq!(s.ed, 2048);
+        let cfg = build_config(&s, &crate::dns::Resolver::Automatic, false, false).unwrap();
+        let ws = &cfg["outbounds"][0]["transport"];
+        assert_eq!(ws["path"], "/ray");
+        assert_eq!(ws["max_early_data"], 2048);
+        assert_eq!(ws["early_data_header_name"], "Sec-WebSocket-Protocol");
+    }
+
+    #[test]
+    fn a_link_without_early_data_sends_none() {
+        let cfg = build_config(&srv(), &crate::dns::Resolver::Automatic, false, false).unwrap();
+        let ws = &cfg["outbounds"][0]["transport"];
+        assert_eq!(ws["path"], "/ws");
+        assert!(ws.get("max_early_data").is_none());
+        assert!(ws.get("early_data_header_name").is_none());
+    }
+
+    #[test]
+    fn a_path_that_still_carries_early_data_is_split_at_build_time() {
+        // a server stored before this change keeps the query in its path
+        let mut s = srv();
+        s.path = "/ray?ed=2048".into();
+        s.ed = 0;
+        let cfg = build_config(&s, &crate::dns::Resolver::Automatic, false, false).unwrap();
+        let ws = &cfg["outbounds"][0]["transport"];
+        assert_eq!(ws["path"], "/ray");
+        assert_eq!(ws["max_early_data"], 2048);
+    }
+
+    #[test]
+    fn early_data_is_split_off_the_path() {
+        assert_eq!(crate::link::split_early_data("/ray?ed=2048"), ("/ray".to_string(), 2048));
+        assert_eq!(crate::link::split_early_data("/ws"), ("/ws".to_string(), 0));
+        assert_eq!(crate::link::split_early_data(""), (String::new(), 0));
+        assert_eq!(crate::link::split_early_data("/ray?ed=abc"), ("/ray".to_string(), 0));
+    }
+
+    #[test]
+    fn the_server_address_is_kept_out_of_the_tunnel_itself() {
+        let mut s = srv();
+        s.address = "104.26.15.217".into();
+        let cfg = build_config(&s, &crate::dns::Resolver::Automatic, false, false).unwrap();
+        assert_eq!(
+            cfg["inbounds"][0]["route_exclude_address"][0],
+            "104.26.15.217/32"
+        );
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        assert_eq!(rules[0]["ip_cidr"][0], "104.26.15.217/32");
+        assert_eq!(rules[0]["outbound"], "direct");
+        // the private-range rule is still there, right after it
+        assert_eq!(rules[1]["ip_is_private"], true);
+        // and auto-detection stays on top of the explicit exclusion
+        assert_eq!(cfg["route"]["auto_detect_interface"], true);
+    }
+
+    #[test]
+    fn an_ipv6_server_is_excluded_as_a_single_address() {
+        let mut s = srv();
+        s.address = "2606:4700::1".into();
+        let cfg = build_config(&s, &crate::dns::Resolver::Automatic, false, false).unwrap();
+        assert_eq!(
+            cfg["inbounds"][0]["route_exclude_address"][0],
+            "2606:4700::1/128"
+        );
+    }
+
+    #[test]
+    fn a_server_given_by_name_excludes_nothing_and_still_relies_on_detection() {
+        let cfg = build_config(&srv(), &crate::dns::Resolver::Automatic, false, false).unwrap();
+        assert!(cfg["inbounds"][0].get("route_exclude_address").is_none());
+        assert_eq!(cfg["route"]["auto_detect_interface"], true);
+    }
+    #[test]
+    fn the_core_logs_only_the_important_things_by_default() {
+        let cfg = build_config(&srv(), &crate::dns::Resolver::Automatic, false, false).unwrap();
+        assert_eq!(cfg["log"]["level"], "warn");
+        let mut on = cfg.clone();
+        set_log_level(&mut on, true);
+        assert_eq!(on["log"]["level"], "info");
+        set_log_level(&mut on, false);
+        assert_eq!(on["log"]["level"], "warn");
+    }
+
+    #[test]
+    fn the_lookup_is_capped_and_still_pins_when_it_answers() {
+        let mut s = srv();
+        s.address = "localhost".into();
+        let (p, note) = pin_dial_within(&s, std::time::Duration::from_secs(2));
+        assert_eq!(p.address, "127.0.0.1");
+        assert!(note.contains("localhost"), "{note}");
+    }
+}

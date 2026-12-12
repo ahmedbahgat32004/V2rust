@@ -1,0 +1,269 @@
+//! Subscriptions: adding one, fetching it, applying it, and the status a server row shows.
+
+use crate::*;
+use super::*;
+use eframe::egui;
+use egui::Color32;
+use std::sync::mpsc::channel;
+use v2rayrust::net;
+use v2rayrust::store::{self};
+use v2rayrust::sub;
+use v2rayrust::vpn::{self};
+
+impl App {
+
+    pub(crate) fn add_from_text(&mut self, text: &str) {
+        // a whole client config carries routing, inbounds and settings this app
+        // does not keep: it takes the server out of it and nothing else, and the
+        // log says so rather than letting the user believe the rest came along
+        let was_config_file = text.trim_start().starts_with('{');
+        let mut list = sub::parse_lines(text);
+        if list.is_empty() {
+            match sub::decode_subscription(text) {
+                Ok(l) => list = l,
+                Err(e) => {
+                    self.dialog_error = Some(e);
+                    return;
+                }
+            }
+        }
+        if list.is_empty() {
+            self.dialog_error = Some("Nothing usable was found in that text.".into());
+            return;
+        }
+        // A server this core cannot carry would fail at the next connection
+        // attempt, when the user can no longer do anything about it. It is kept
+        // out here, and the log names the reason instead of letting it into the
+        // list to fail later.
+        let mode = self.mode;
+        let mut refused: Vec<String> = Vec::new();
+        list.retain(|s| match vpn::check_supported(s, mode) {
+            Ok(()) => true,
+            Err(e) => {
+                if !refused.contains(&e) {
+                    refused.push(e);
+                }
+                false
+            }
+        });
+        if list.is_empty() {
+            self.dialog_error = refused
+                .first()
+                .cloned()
+                .or_else(|| Some("Nothing usable was found in that text.".into()));
+            return;
+        }
+        let n = list.len();
+        self.st.servers.extend(list);
+        self.st.selected = self.st.servers.len() - n;
+        self.save();
+        self.log(format!("Added {n} server(s)."));
+        if was_config_file {
+            self.log(
+                "imported the server from that config; its routing and other settings are not carried over.",
+            );
+        }
+        if !refused.is_empty() {
+            self.log(format!(
+                "left out {} server(s) this core cannot carry: {}",
+                refused.len(),
+                refused.join(" ")
+            ));
+        }
+        self.dialog = Dialog::None;
+        self.dialog_error = None;
+        self.add_text.clear();
+    }
+
+    pub(crate) fn start_subscription(&mut self) {
+        let url = self.sub_url.trim().to_string();
+        self.start_sub_fetch(url);
+    }
+
+    /// Download one subscription in the background: the body, the headers that
+    /// describe it, and the servers it carries. Nothing is fetched unless the
+    /// user added this address or asked for it now.
+
+    /// Download one subscription in the background: the body, the headers that
+    /// describe it, and the servers it carries. Nothing is fetched unless the
+    /// user added this address or asked for it now.
+    pub(crate) fn start_sub_fetch(&mut self, url: String) {
+        let url = url.trim().to_string();
+        if url.is_empty() {
+            self.dialog_error = Some("Paste the subscription address first.".into());
+            return;
+        }
+        if self.rx_sub.is_some() {
+            return;
+        }
+        let (tx, rx) = channel();
+        self.rx_sub = Some(rx);
+        self.sub_pending = Some(url.clone());
+        self.busy = Some("Downloading the subscription");
+        self.dialog_error = None;
+        std::thread::spawn(move || {
+            let res = net::fetch_subscription(&url).and_then(|f| {
+                let profile = v2rayrust::subprofile::parse_profile(&f.headers);
+                let (list, notes) = sub::decode_subscription_report(&f.text)?;
+                Ok(SubFetch {
+                    url: url.clone(),
+                    list,
+                    notes,
+                    profile,
+                })
+            });
+            let _ = tx.send(res);
+        });
+    }
+
+    /// What a successful fetch changes: the subscription's own record, then the
+    /// servers, merged so a hand edit is never undone.
+
+    /// What a successful fetch changes: the subscription's own record, then the
+    /// servers, merged so a hand edit is never undone.
+    pub(crate) fn apply_sub_fetch(&mut self, f: SubFetch) {
+        let now = unix_now();
+        let host = v2rayrust::subprofile::host_of(&f.url);
+        let name = f
+            .profile
+            .title
+            .clone()
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| if host.is_empty() { "subscription".to_string() } else { host });
+        let hours = f.profile.update_hours.unwrap_or(12);
+        let id = match self.st.subs.iter().find(|s| s.url == f.url) {
+            Some(s) => s.id.clone(),
+            None => {
+                let id = v2rayrust::subprofile::new_id();
+                self.st.subs.push(store::Subscription {
+                    id: id.clone(),
+                    url: f.url.clone(),
+                    name: name.clone(),
+                    ..Default::default()
+                });
+                id
+            }
+        };
+        if let Some(s) = self.st.subs.iter_mut().find(|s| s.id == id) {
+            s.name = name.clone();
+            s.title = f.profile.title.clone();
+            s.support_url = f.profile.support_url.clone();
+            s.announce = f.profile.announce.clone();
+            s.update_hours = hours;
+            s.last_update = Some(now);
+            s.upload = f.profile.upload;
+            s.download = f.profile.download;
+            s.total = f.profile.total;
+            s.expire = f.profile.expire;
+            s.last_error = None;
+            // the count the provider's own report carried: the leading number
+            // of each note, summed. Absent notes mean nothing was skipped, and
+            // the card shows nothing at all rather than a zero it cannot vouch
+            // for on a file written before this field existed.
+            let mut n: u32 = 0;
+            for note in &f.notes {
+                let lead: String = note.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if let Ok(k) = lead.parse::<u32>() {
+                    n = n.saturating_add(k);
+                }
+            }
+            s.skipped = n;
+            s.skip_reasons = f.notes.clone();
+        }
+        let rep = v2rayrust::subprofile::merge_subscription(&mut self.st.servers, &id, f.list);
+        self.st.clamp_selection();
+        self.save();
+        let mut line = format!("{name}: {} added, {} updated", rep.added, rep.updated);
+        if rep.kept_edits > 0 {
+            line.push_str(&format!(", {} kept as you edited them", rep.kept_edits));
+        }
+        if rep.gone > 0 {
+            line.push_str(&format!(", {} no longer in it and kept", rep.gone));
+        }
+        self.log(line);
+        for n in f.notes {
+            self.log(format!("{name}: {n}"));
+        }
+        self.dialog_error = None;
+    }
+
+    pub(crate) fn status_color(&self) -> Color32 {
+        // green live, yellow while connecting, red after a failure, and the
+        // quiet grey when the app is simply not connected
+        match self.phase {
+            Phase::Connected => self.pal.green,
+            Phase::Connecting => self.pal.yellow,
+            Phase::Idle => {
+                if self.last_error.is_some() {
+                    self.pal.red
+                } else {
+                    self.pal.overlay0
+                }
+            }
+        }
+    }
+
+    pub(crate) fn status_text(&self) -> String {
+        match self.phase {
+            Phase::Idle => {
+                if self.last_error.is_some() {
+                    "Error".to_string()
+                } else {
+                    "Not connected".to_string()
+                }
+            }
+            Phase::Connecting => "Connecting…".to_string(),
+            Phase::Connected => "Connected".to_string(),
+        }
+    }
+
+    /// The picture for a program row: its own icon when the executable is
+    /// known, and the letter tile otherwise. Read once per path and kept.
+
+    /// Drop a subscription and the servers it brought. Servers the user edited
+    /// by hand stay: they no longer belong to anything, but they are his.
+    pub(crate) fn remove_subscription(&mut self, id: &str) {
+        let name = self
+            .st
+            .subs
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| "subscription".to_string());
+        let before = self.st.servers.len();
+        self.st
+            .servers
+            .retain(|s| s.sub_id.as_deref() != Some(id) || s.raw.trim().is_empty());
+        let gone = before - self.st.servers.len();
+        self.st.subs.retain(|s| s.id != id);
+        self.st.clamp_selection();
+        self.save();
+        self.log(format!("{name}: removed, with {gone} server(s) it brought."));
+    }
+
+    /// The share link of the server being edited, as a QR code on screen. The
+    /// pixels are made here and never written to a file.
+
+    /// The share link of the server being edited, as a QR code on screen. The
+    /// pixels are made here and never written to a file.
+    pub(crate) fn open_qr(&mut self, ctx: &egui::Context) {
+        let Some(srv) = self.st.servers.get(self.edit_idx) else {
+            return;
+        };
+        let link = srv.raw.trim().to_string();
+        if link.is_empty() {
+            return;
+        }
+        let (dark, light) = if self.pal.light {
+            ([26, 26, 26], [255, 255, 255])
+        } else {
+            ([0, 0, 0], [255, 255, 255])
+        };
+        if let Some((w, h, px)) = v2rayrust::qr::encode_rgba(&link, 6, dark, light) {
+            let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &px);
+            self.qr_tex = Some(ctx.load_texture("qr", img, egui::TextureOptions::NEAREST));
+            self.qr_open = true;
+        }
+    }
+
+}

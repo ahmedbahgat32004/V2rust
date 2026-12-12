@@ -1,0 +1,360 @@
+//! Subscription / pasted-list decoding.
+
+use crate::link::{b64_decode, import_config_file, parse_link, servers_from_config, Server};
+use serde_json::Value;
+
+/// Decode whatever a subscription URL or a paste box gave us into servers.
+pub fn decode_subscription(text: &str) -> Result<Vec<Server>, String> {
+    decode_subscription_report(text).map(|(list, _)| list)
+}
+
+/// The same, with the reasons servers were left out. A server that is dropped
+/// silently is a server the user thinks he has, so every skip is counted and
+/// shown rather than swallowed.
+pub fn decode_subscription_report(text: &str) -> Result<(Vec<Server>, Vec<String>), String> {
+    let body = text.trim();
+    if body.is_empty() {
+        return Err("nothing to import".into());
+    }
+
+    // Clash / ClashMeta: a `proxies:` list in YAML.
+    if looks_like_clash(body) {
+        return clash_servers(body);
+    }
+    // A JSON object: SIP008, a sing-box config, or an Xray config. The first
+    // one that yields a server wins, and the rest are never reached.
+    if body.starts_with('{') {
+        if let Ok(v) = serde_json::from_str::<Value>(body) {
+            if v.get("servers").is_some() {
+                if let Ok(list) = sip008_servers(body) {
+                    if !list.is_empty() {
+                        return Ok((list, Vec::new()));
+                    }
+                }
+            }
+            let from_singbox = crate::link::servers_from_singbox(&v);
+            if !from_singbox.is_empty() {
+                return Ok((from_singbox, Vec::new()));
+            }
+        }
+        return import_config_file(body).map(|l| (l, Vec::new()));
+    }
+    // A JSON array of servers or of links.
+    if body.starts_with('[') {
+        if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(body) {
+            let mut out = Vec::new();
+            for it in items {
+                match it {
+                    Value::String(s) => {
+                        if let Ok(srv) = parse_link(&s) {
+                            out.push(srv);
+                        }
+                    }
+                    Value::Object(o) => {
+                        let one = servers_from_config(&Value::Object(o.clone()));
+                        if one.is_empty() {
+                            // a flat record (v2rayN and SIP008 both use this
+                            // shape): the same reader as a SIP008 list
+                            let wrapped = serde_json::json!({ "servers": [o.clone()] });
+                            if let Ok(list) = sip008_servers(&wrapped.to_string()) {
+                                out.extend(list);
+                            }
+                        } else {
+                            out.extend(one);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !out.is_empty() {
+                return Ok((out, Vec::new()));
+            }
+        }
+    }
+    // A plain list of links.
+    if body.contains("://") {
+        let (out, first_error) = parse_lines_and_error(body);
+        if !out.is_empty() {
+            return Ok((out, Vec::new()));
+        }
+        // the reason matters: a link with no port has to say so, not just fail
+        return Err(first_error
+            .unwrap_or_else(|| "found links but none of them could be read".into()));
+    }
+    // Otherwise assume a base64 subscription body.
+    let decoded = b64_decode(body)?;
+    let txt = String::from_utf8_lossy(&decoded).to_string();
+    if txt.contains("://") || txt.trim_start().starts_with('{') || looks_like_clash(&txt) {
+        return decode_subscription_report(&txt);
+    }
+    Err("that subscription did not contain any servers".into())
+}
+
+/// Parse every share link in a block of text, ignoring blank lines and comments.
+pub fn parse_lines(text: &str) -> Vec<Server> {
+    parse_lines_and_error(text).0
+}
+
+/// The same, keeping the first reason a link could not be read, so the user is
+/// told why instead of only that it failed.
+fn parse_lines_and_error(text: &str) -> (Vec<Server>, Option<String>) {
+    let mut out = Vec::new();
+    let mut first_error: Option<String> = None;
+    for line in text.lines() {
+        let line = line.trim().trim_start_matches('\u{feff}').trim();
+        if line.is_empty() || line.starts_with("//") || line.starts_with('#') {
+            continue;
+        }
+        if !line.contains("://") {
+            continue;
+        }
+        match parse_link(line) {
+            Ok(srv) => out.push(srv),
+            Err(e) => {
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+            }
+        }
+    }
+    (out, first_error)
+}
+
+
+/// A Clash / ClashMeta config: every one of them starts a `proxies:` list at
+/// the left margin, and nothing else this app reads does.
+pub fn looks_like_clash(text: &str) -> bool {
+    text.lines().any(|l| {
+        let t = l.trim_start();
+        t.starts_with("proxies:") && l.len() - t.len() <= 4
+    })
+}
+
+fn ystr(v: &serde_yaml::Value, key: &str) -> Option<String> {
+    v.get(key).and_then(|x| x.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn ynum(v: &serde_yaml::Value, key: &str) -> Option<i64> {
+    match v.get(key) {
+        Some(serde_yaml::Value::Number(n)) => n.as_i64(),
+        Some(serde_yaml::Value::String(s)) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn ybool(v: &serde_yaml::Value, key: &str) -> bool {
+    matches!(v.get(key), Some(serde_yaml::Value::Bool(true)))
+}
+
+/// The `Host` header a Clash ws-opts block carries, in either case.
+fn y_host(v: &serde_yaml::Value) -> Option<String> {
+    let headers = v.get("headers")?;
+    for k in ["Host", "host", "HOST"] {
+        if let Some(h) = headers.get(k).and_then(|x| x.as_str()) {
+            if !h.trim().is_empty() {
+                return Some(h.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+fn y_alpn(v: &serde_yaml::Value) -> String {
+    match v.get("alpn") {
+        Some(serde_yaml::Value::Sequence(seq)) => seq
+            .iter()
+            .filter_map(|x| x.as_str())
+            .collect::<Vec<_>>()
+            .join(","),
+        Some(serde_yaml::Value::String(s)) => s.trim().to_string(),
+        _ => String::new(),
+    }
+}
+
+/// One entry of a Clash `proxies:` list, or the reason it was left out.
+fn clash_one(v: &serde_yaml::Value) -> Result<Server, String> {
+    let ty = ystr(v, "type").unwrap_or_default().to_lowercase();
+    let address = ystr(v, "server").ok_or_else(|| "no server address".to_string())?;
+    let port = ynum(v, "port").unwrap_or(0);
+    if port <= 0 || port > 65535 {
+        return Err("no usable port".to_string());
+    }
+    let mut s = Server {
+        name: ystr(v, "name").unwrap_or_default(),
+        address,
+        port: port as u16,
+        ..Default::default()
+    };
+    match ty.as_str() {
+        "vmess" => {
+            s.protocol = "vmess".into();
+            s.uuid = ystr(v, "uuid").ok_or_else(|| "vmess with no uuid".to_string())?;
+            s.alter_id = ynum(v, "alterId").unwrap_or(0).max(0) as u16;
+            s.method = ystr(v, "cipher").unwrap_or_else(|| "auto".into());
+        }
+        "vless" => {
+            s.protocol = "vless".into();
+            s.uuid = ystr(v, "uuid").ok_or_else(|| "vless with no uuid".to_string())?;
+            s.flow = ystr(v, "flow").unwrap_or_default();
+        }
+        "trojan" => {
+            s.protocol = "trojan".into();
+            s.password = ystr(v, "password").ok_or_else(|| "trojan with no password".to_string())?;
+        }
+        "ss" => {
+            s.protocol = "shadowsocks".into();
+            s.method = ystr(v, "cipher").ok_or_else(|| "ss with no cipher".to_string())?;
+            s.password = ystr(v, "password").ok_or_else(|| "ss with no password".to_string())?;
+        }
+        other => return Err(format!("{other} is not supported")),
+    }
+    // the certificate check is not something one server can switch off here:
+    // that is a setting of the whole app, so a server that asks for it is
+    // reported instead of being imported with a promise this app will not keep
+    if ybool(v, "skip-cert-verify") {
+        return Err("skip-cert-verify is not supported".to_string());
+    }
+    // transport
+    let net = ystr(v, "network").unwrap_or_else(|| "tcp".into()).to_lowercase();
+    s.network = match net.as_str() {
+        "ws" => {
+            if let Some(o) = v.get("ws-opts") {
+                s.path = ystr(o, "path").unwrap_or_default();
+                s.host = y_host(o).unwrap_or_default();
+            }
+            "ws".to_string()
+        }
+        "grpc" => {
+            if let Some(o) = v.get("grpc-opts") {
+                s.service_name = ystr(o, "grpc-service-name").unwrap_or_default();
+            }
+            "grpc".to_string()
+        }
+        "h2" | "http" => {
+            if let Some(o) = v.get("h2-opts") {
+                s.path = ystr(o, "path").unwrap_or_default();
+                if let Some(serde_yaml::Value::Sequence(seq)) = o.get("host") {
+                    s.host = seq
+                        .iter()
+                        .filter_map(|x| x.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",");
+                }
+            }
+            "h2".to_string()
+        }
+        _ => "tcp".to_string(),
+    };
+    // tls, reality, fingerprint, alpn
+    s.security = "none".into();
+    if ybool(v, "tls") {
+        s.security = "tls".into();
+        s.sni = ystr(v, "servername").or_else(|| ystr(v, "sni")).unwrap_or_default();
+        s.fingerprint = ystr(v, "client-fingerprint").unwrap_or_default();
+        s.alpn = y_alpn(v);
+    }
+    if let Some(r) = v.get("reality-opts") {
+        let pbk = ystr(r, "public-key").unwrap_or_default();
+        if !pbk.is_empty() {
+            s.security = "reality".into();
+            s.pbk = pbk;
+            s.sid = ystr(r, "short-id").unwrap_or_default();
+            s.sni = ystr(v, "servername")
+                .or_else(|| ystr(v, "sni"))
+                .unwrap_or_else(|| s.address.clone());
+            s.fingerprint = ystr(v, "client-fingerprint").unwrap_or_default();
+            s.alpn = y_alpn(v);
+        }
+    }
+    if s.network == "ws" && s.path.is_empty() {
+        s.path = "/".into();
+    }
+    Ok(s)
+}
+
+/// A Clash / ClashMeta config into servers, with every skip counted by reason.
+pub fn clash_servers(text: &str) -> Result<(Vec<Server>, Vec<String>), String> {
+    let doc: serde_yaml::Value =
+        serde_yaml::from_str(text).map_err(|e| format!("that YAML could not be read: {e}"))?;
+    let list = doc
+        .get("proxies")
+        .and_then(|p| p.as_sequence())
+        .ok_or_else(|| "that YAML has no proxies list".to_string())?;
+    let mut out: Vec<Server> = Vec::new();
+    let mut reasons: Vec<(String, usize)> = Vec::new();
+    for item in list {
+        match clash_one(item) {
+            Ok(srv) => out.push(srv),
+            Err(reason) => {
+                match reasons.iter_mut().find(|(r, _)| *r == reason) {
+                    Some((_, n)) => *n += 1,
+                    None => reasons.push((reason, 1)),
+                }
+            }
+        }
+    }
+    if out.is_empty() && !reasons.is_empty() {
+        let (reason, n) = &reasons[0];
+        return Err(format!("{n} server(s) skipped: {reason}"));
+    }
+    Ok((out, reasons.into_iter().map(|(r, n)| format!("{n} server(s) skipped: {r}")).collect()))
+}
+
+/// SIP008: the JSON format shadowsocks clients share, a `servers` array.
+pub fn sip008_servers(text: &str) -> Result<Vec<Server>, String> {
+    let v: Value = serde_json::from_str(text).map_err(|e| format!("not valid JSON: {e}"))?;
+    let arr = v
+        .get("servers")
+        .and_then(|s| s.as_array())
+        .ok_or_else(|| "no servers list".to_string())?;
+    let mut out = Vec::new();
+    for it in arr {
+        let address = it.get("server").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let port = it.get("server_port").and_then(|x| x.as_u64()).unwrap_or(0) as u16;
+        let method = it.get("method").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let password = it.get("password").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        if address.is_empty() || port == 0 || method.is_empty() {
+            continue;
+        }
+        let name = it
+            .get("remarks")
+            .or_else(|| it.get("name"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        out.push(Server {
+            name,
+            protocol: "shadowsocks".into(),
+            address,
+            port,
+            method,
+            password,
+            ..Default::default()
+        });
+    }
+    if out.is_empty() {
+        return Err("no usable server in that SIP008 list".into());
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_with_no_port_says_why_it_could_not_be_read() {
+        let e = decode_subscription("vless://id@example.com?type=ws&path=%2Fws").unwrap_err();
+        assert!(e.contains("no port"), "{e}");
+    }
+
+    #[test]
+    fn a_list_with_one_bad_link_keeps_the_good_ones() {
+        let out = decode_subscription(
+            "vless://id@a.example:8443?type=ws&path=%2Fws\nvless://id@b.example?type=ws",
+        )
+        .unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].port, 8443);
+    }
+}

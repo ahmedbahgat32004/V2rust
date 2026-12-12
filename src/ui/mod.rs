@@ -1,0 +1,1571 @@
+//! The window itself: the frame, the top bar, the rail, and the small pieces every panel draws with.
+
+pub(crate) mod apps;
+pub(crate) mod dialogs;
+/// The design package's status card.
+#[cfg(feature = "design")]
+pub(crate) mod card;
+pub(crate) mod home;
+/// The design package's list order and search bar.
+#[cfg(feature = "design")]
+pub(crate) mod list;
+pub(crate) mod log;
+pub(crate) mod resolver;
+/// The design package's risk strip. Wired into Home in the next slice; the
+/// module is gated on the feature so the switch build never carries it.
+#[cfg(feature = "design")]
+pub(crate) mod risk;
+pub(crate) mod settings;
+pub(crate) mod subs;
+pub(crate) mod traffic;
+
+use crate::*;
+
+use eframe::egui;
+use egui::{Align, Align2, Color32, FontFamily, FontId, RichText, Rounding, Stroke, TextStyle};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+use v2rayrust::admin;
+use v2rayrust::diag;
+use v2rayrust::core_proc::{self};
+use v2rayrust::store::{self};
+use v2rayrust::sysproxy::{self};
+use v2rayrust::theme::{lerp, tint, Pal};
+use v2rayrust::vpn::Mode;
+
+
+/// The tone of a section chip: a role, so a chip never invents a colour.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChipTone {
+    Neutral,
+    Ok,
+    Warn,
+    Err,
+}
+
+impl App {
+    /// Remember where the window is, so a relaunch opens where it was left.
+    /// While the window is maximised the reported rectangle is the maximised
+    /// one, so the last normal size is kept and only the flag changes.
+    pub(crate) fn note_window(&mut self, ctx: &egui::Context) {
+        let (rect, max) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.outer_rect, v.maximized.unwrap_or(false))
+        });
+        let Some(r) = rect else { return };
+        let next = if max {
+            let base = self.win_last.unwrap_or(store::WinRect {
+                x: r.min.x,
+                y: r.min.y,
+                w: r.width(),
+                h: r.height(),
+                maximized: true,
+            });
+            store::WinRect {
+                maximized: true,
+                ..base
+            }
+        } else {
+            store::WinRect {
+                x: r.min.x,
+                y: r.min.y,
+                w: r.width(),
+                h: r.height(),
+                maximized: false,
+            }
+        };
+        if self.win_last.map(|c| c == next).unwrap_or(false) {
+            return;
+        }
+        self.win_last = Some(next);
+        // one small file, at most once a second, and never in a frame where it
+        // would matter
+        if self.win_saved_at.elapsed() > Duration::from_secs(1) {
+            self.win_saved_at = Instant::now();
+            self.st.window = Some(next);
+            self.save();
+        }
+    }
+
+    /// A config or core failure: the exact text goes to the log, a sentence the
+    /// user can act on goes to the window.
+
+    pub(crate) fn log(&self, s: impl Into<String>) {
+        core_proc::push(&self.logs, format!("{} {}", clock(), s.into()));
+    }
+
+    /// The theme switch is one frame: the palette is swapped and the window is
+    /// drawn again in the new colours. Nothing is captured, nothing animates,
+    /// and there is no code path here that can fail.
+
+    /// The theme switch is one frame: the palette is swapped and the window is
+    /// drawn again in the new colours. Nothing is captured, nothing animates,
+    /// and there is no code path here that can fail.
+    /// The language, applied to the running window in the same frame the setting
+    /// changes: the table is read on every draw, so nothing has to be rebuilt.
+    pub(crate) fn set_lang(&mut self, l: v2rayrust::lang::Lang) {
+        if self.st.lang == l {
+            return;
+        }
+        self.st.lang = l;
+        v2rayrust::lang::set(l);
+        self.save();
+    }
+
+    pub(crate) fn set_theme(&mut self, name: &str) {
+        if self.st.theme == name {
+            return;
+        }
+        self.st.theme = name.to_string();
+        self.pal = Pal::from_name(name);
+        self.knob = None;
+        self.save();
+    }
+
+    /// Is this row drawn as picked? With nothing multi-picked this is the plain
+    /// single selection, so the list looks and behaves as it always has.
+
+    /// Where the toggle knob is drawn, 0 = dark end, 1 = light end.
+    pub(crate) fn knob_pos(&self) -> f32 {
+        if self.st.theme == "light" {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    pub(crate) fn save(&mut self) {
+        self.st.clamp_selection();
+        if self.protect_state {
+            // the guard is on the servers array, not on the whole file: a theme,
+            // a port or a new subscription must still be kept
+            if !self.protect_logged {
+                self.protect_logged = true;
+                self.log(
+                    "warning: this run could not read every server, so the servers in the file are left exactly as they are and only the settings are written. Nothing is lost.",
+                );
+            }
+            let path = store::state_path();
+            if let Err(e) = store::save_keeping_servers(&self.st, &path) {
+                self.log(format!("warning: could not save the settings: {e}"));
+            }
+            return;
+        }
+        let path = store::state_path();
+        // the copy from before this build, taken once, before the first write
+        // that could reshape the file
+        match store::backup_once(&path) {
+            Ok(Some(bak)) => self.log(format!(
+                "Saved a copy of the server file from before this build at {}.",
+                bak.display()
+            )),
+            Ok(None) => {}
+            Err(e) => self.log(format!(
+                "warning: could not copy the server file before saving: {e}"
+            )),
+        }
+        if let Err(e) = self.st.save(&path) {
+            self.log(format!("warning: could not save the server list: {e}"));
+            // a failed save must not leave a half-written file behind: the
+            // backup is the known-good copy, and putting it back is the only
+            // action that cannot make things worse
+            let bak = store::backup_path(&path);
+            if bak.exists() {
+                match std::fs::copy(&bak, &path) {
+                    Ok(_) => self.log(format!(
+                        "The save failed, so the file was put back from {}.",
+                        bak.display()
+                    )),
+                    Err(e2) => self.log(format!(
+                        "warning: the save failed and the backup could not be put back: {e2}"
+                    )),
+                }
+            }
+        }
+    }
+
+    /// The picture for a program row: its own icon when the executable is
+    /// known, and the letter tile otherwise. Read once per path and kept.
+    pub(crate) fn row_icon(
+        &mut self,
+        ctx: &egui::Context,
+        path: Option<&str>,
+        name: &str,
+    ) -> Option<egui::TextureHandle> {
+        let key = match path {
+            Some(p) => format!("path:{p}"),
+            None => format!("name:{name}"),
+        };
+        if !self.icons.contains_key(&key) {
+            let tex = path.and_then(|p| {
+                v2rayrust::programicon::file_icon_rgba(p, 32).map(|(w, h, px)| {
+                    let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &px);
+                    ctx.load_texture(format!("icon:{key}"), img, egui::TextureOptions::LINEAR)
+                })
+            });
+            self.icons.insert(key.clone(), tex);
+        }
+        self.icons.get(&key).and_then(|t| t.clone())
+    }
+
+    /// The same mark the Apps page uses for a row with no executable behind it.
+
+    /// The same mark the Apps page uses for a row with no executable behind it.
+    pub(crate) fn paint_letter_tile(&self, ui: &egui::Ui, rect: egui::Rect, name: &str) {
+        let p = self.pal;
+        let tiles = [p.accent, p.mauve, p.sky, p.green, p.peach, p.teal];
+        let i = v2rayrust::programicon::tile_index(name, tiles.len());
+        ui.painter().rect_filled(rect, Rounding::same(4.0), tiles[i]);
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            v2rayrust::programicon::tile_letter(name),
+            FontId::new(10.5, FontFamily::Proportional),
+            p.on_accent,
+        );
+    }
+
+    /// Which way a row reads.
+    ///
+    /// English rows read left to right and Arabic rows right to left, and
+    /// everything about a row - where the strip sits, where the label goes, the
+    /// order of its widgets - follows from this one answer. Two hand-built
+    /// versions of every row would drift apart; one property cannot.
+    pub(crate) fn row_layout() -> egui::Layout {
+        match v2rayrust::lang::get() {
+            v2rayrust::lang::Lang::Arabic => egui::Layout::right_to_left(egui::Align::Center),
+            v2rayrust::lang::Lang::English => egui::Layout::left_to_right(egui::Align::Center),
+        }
+    }
+
+    /// The trailing end of a row: the right edge in English, the left edge in
+    /// Arabic. The leading end and the trailing end are the two halves of the
+    /// same property, so a control that belongs at the end of a row stays at the
+    /// end of the row whichever way the words run.
+    pub(crate) fn trailing_layout() -> egui::Layout {
+        match v2rayrust::lang::get() {
+            v2rayrust::lang::Lang::Arabic => egui::Layout::left_to_right(egui::Align::Center),
+            v2rayrust::lang::Lang::English => egui::Layout::right_to_left(egui::Align::Center),
+        }
+    }
+
+    pub(crate) fn rail_button(&self, ui: &mut egui::Ui, which: u8, active: bool) -> bool {
+        let p = self.pal;
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::click());
+        let c = r.center();
+        if active {
+            // the identity is the bar; the fill only warms the tile
+            let tint_a = if p.light { 0.10 } else { 0.18 };
+            ui.painter().rect_filled(
+                r.shrink(4.0),
+                Rounding::same(9.0),
+                tint(p.mauve, p.side, tint_a),
+            );
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(
+                    egui::pos2(r.left() - 10.0, r.center().y - 9.0),
+                    egui::vec2(3.0, 18.0),
+                ),
+                Rounding::same(2.0),
+                p.mauve,
+            );
+        }
+        let col = if active { p.accent } else { p.muted };
+        let glyph = match which {
+            0 => NF_SERVER,
+            1 => NF_TERMINAL,
+            2 => NF_GEAR,
+            4 => NF_GLOBE,
+            5 => NF_APPS,
+            _ => NF_CHART,
+        };
+        ui.painter()
+            .text(c, Align2::CENTER_CENTER, glyph, nf_font(18.0), col);
+        let tip = match which {
+            0 => "Servers",
+            1 => "Log",
+            2 => "Settings",
+            #[cfg(not(feature = "design"))]
+            4 => "Resolver",
+            5 => "Apps: which programs use the tunnel",
+            _ => "Traffic per app",
+        };
+        resp.on_hover_text(tip).clicked()
+    }
+
+    pub(crate) fn draw_rail(&mut self, ui: &mut egui::Ui) {
+        // the design package draws the mark instead of the accent disc, and the
+        // palette is only needed by the classic one
+        #[cfg(not(feature = "design"))]
+        let p = self.pal;
+        let page_before = self.page;
+        ui.vertical_centered(|ui| {
+            ui.add_space(14.0);
+            let (r, _) = ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::hover());
+            // The design package wears the owner's mark in the rail's top slot:
+            // the same circle, the same centre, the same 30 px across, with the
+            // picture already masked to that circle so nothing here draws a
+            // second shape over it. The pixels are raw RGBA rather than a PNG,
+            // because decoding a PNG would mean a new dependency.
+            #[cfg(feature = "design")]
+            {
+                if self.logo.is_none() {
+                    let img = egui::ColorImage::from_rgba_unmultiplied(
+                        [60, 60],
+                        include_bytes!("../../assets/logo60.rgba"),
+                    );
+                    self.logo = Some(ui.ctx().load_texture(
+                        "rail-logo",
+                        img,
+                        egui::TextureOptions::LINEAR,
+                    ));
+                }
+                if let Some(t) = &self.logo {
+                    ui.painter().image(
+                        t.id(),
+                        egui::Rect::from_center_size(r.center(), egui::vec2(30.0, 30.0)),
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                }
+            }
+            #[cfg(not(feature = "design"))]
+            {
+                ui.painter().circle_filled(r.center(), 15.0, p.accent);
+                ui.painter().text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    "V",
+                    FontId::monospace(15.0),
+                    p.on_accent,
+                );
+            }
+            ui.add_space(22.0);
+            if self.rail_button(ui, 0, self.page == Page::Home) {
+                self.page = Page::Home;
+            }
+            ui.add_space(4.0);
+            if self.rail_button(ui, 1, self.page == Page::Log) {
+                self.page = Page::Log;
+            }
+            ui.add_space(4.0);
+            if self.rail_button(ui, 5, self.page == Page::Apps) {
+                self.page = Page::Apps;
+            }
+            if self.rail_button(ui, 3, self.page == Page::Traffic) {
+                self.page = Page::Traffic;
+            }
+            ui.add_space(4.0);
+            #[cfg(not(feature = "design"))]
+            if self.rail_button(ui, 4, self.page == Page::Resolver) {
+                self.page = Page::Resolver;
+            }
+            #[cfg(not(feature = "design"))]
+            ui.add_space(4.0);
+            if self.rail_button(ui, 2, self.page == Page::Settings) {
+                self.page = Page::Settings;
+            }
+        });
+        if self.page != page_before {
+            self.page_anim = Some(Instant::now());
+        }
+        ui.with_layout(egui::Layout::bottom_up(Align::Center), |ui| {
+            ui.add_space(10.0);
+            self.rail_status(ui);
+        });
+    }
+
+    // The connection indicator and the live numbers, pinned to the foot of the
+    // rail: one dot, the session timer, and the two traffic totals.
+
+    // The connection indicator and the live numbers, pinned to the foot of the
+    // rail: one dot, the session timer, and the two traffic totals.
+    pub(crate) fn rail_status(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        let (r, resp) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), 62.0),
+            egui::Sense::hover(),
+        );
+        let cx = r.center().x;
+        ui.painter().line_segment(
+            [
+                egui::pos2(r.left() + 15.0, r.top()),
+                egui::pos2(r.right() - 15.0, r.top()),
+            ],
+            Stroke::new(1.0_f32, p.border),
+        );
+        let col = self.status_color();
+        let dy = r.top() + 20.0;
+        // a slow breath while the tunnel is up: 8 frames a second only while
+        // the window is on screen, and none of it when we are hidden in the tray
+        let breath = if self.phase == Phase::Connected || self.phase == Phase::Connecting {
+            let t = ui.input(|i| i.time) as f32;
+            // 2 s per breath when connected, 0.9 s while connecting, so the dot
+            // and the arc on the button move at the same pace
+            let w = if self.phase == Phase::Connected { 3.14 } else { 6.98 };
+            let s = 0.5 + 0.5 * (t * w).sin();
+            if !self.hidden {
+                ui.ctx()
+                    .request_repaint_after(Duration::from_millis(125));
+            }
+            Some(s)
+        } else {
+            None
+        };
+        let (hr, ha) = match breath {
+            Some(s) => (5.0 + 1.5 * s, 0.12 + 0.18 * s),
+            None => (5.0, 0.28),
+        };
+        ui.painter()
+            .circle_filled(egui::pos2(cx, dy), hr, col.gamma_multiply(ha));
+        ui.painter().circle_filled(egui::pos2(cx, dy), 3.4, col);
+        let live = self.phase == Phase::Connected;
+        let t = match self.session_start {
+            Some(t0) if live => v2rayrust::usage::fmt_duration(t0.elapsed().as_secs()),
+            _ => "--:--:--".to_string(),
+        };
+        ui.painter().text(
+            egui::pos2(cx, dy + 17.0),
+            Align2::CENTER_CENTER,
+            t,
+            FontId::monospace(10.0),
+            if live { p.text } else { p.muted },
+        );
+        resp.on_hover_text(format!(
+            "{}\nSession time starts when the tunnel is confirmed.",
+            self.status_text()
+        ));
+    }
+
+    pub(crate) fn icon_button(&self, ui: &mut egui::Ui, which: u8) -> bool {
+        let p = self.pal;
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
+        let c = r.center();
+        if resp.hovered() {
+            ui.painter()
+                .rect_filled(r.shrink(2.0), Rounding::same(7.0), p.card_hi);
+        }
+        let col = if resp.hovered() { p.text } else { p.muted };
+        let (glyph, size, gcol) = match which {
+            0 => (I_SHARE, 16.0, col),
+            1 => (I_PENCIL, 16.0, col),
+            2 => (I_TRASH, 16.0, col),
+            _ => (I_SHIELD, 17.0, if p.light { col } else { p.warn }),
+        };
+        ui.painter()
+            .text(c, Align2::CENTER_CENTER, glyph, icon_font(size), gcol);
+        resp.clicked()
+    }
+
+    /// The running totals, in one rounded shape beside the connect button.
+    /// Sized to fit the space left of the button, and it shortens rather than
+    /// ever colliding with it.
+
+    /// The running totals, in one rounded shape beside the connect button.
+    /// Sized to fit the space left of the button, and it shortens rather than
+    /// ever colliding with it.
+    #[cfg(not(feature = "design"))]
+    pub(crate) fn traffic_pill(&self, ui: &mut egui::Ui, area: egui::Rect) {
+        let p = self.pal;
+        let h = 44.0;
+        let cy = area.bottom() - 52.0;
+        let right = area.right() - 52.0 - 28.0 - 12.0;
+        let avail = right - (area.left() + 16.0);
+
+        let vfont = FontId::monospace(12.5);
+        let w = |t: &str| {
+            ui.painter()
+                .layout_no_wrap(t.to_string(), vfont.clone(), Color32::WHITE)
+                .size()
+                .x
+        };
+        let down = v2rayrust::usage::fmt_short(self.shown_in as u64);
+        let up = v2rayrust::usage::fmt_short(self.shown_out as u64);
+        let vals = w(&down) + w(&up);
+
+        // roomy by default; give up padding, then the gap, then the arrows,
+        // and if none of that fits, draw nothing instead of crowding the button
+        let arrow_w = 16.0;
+        // the width is derived from exactly what the drawing below consumes,
+        // so the right padding cannot be eaten by the last digit
+        let span = |pad: f32, gap: f32, arrows: bool| {
+            pad * 2.0 + vals + gap + if arrows { arrow_w * 2.0 } else { 0.0 }
+        };
+        let (mut pad, mut gap, mut arrows) = (16.0, 20.0, true);
+        let mut width = span(pad, gap, arrows);
+        if width > avail {
+            pad = 12.0;
+            gap = 12.0;
+            width = span(pad, gap, arrows);
+        }
+        if width > avail {
+            arrows = false;
+            width = span(pad, gap, arrows);
+        }
+        if width > avail {
+            return;
+        }
+
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(right - width, cy - h / 2.0),
+            egui::pos2(right, cy + h / 2.0),
+        );
+        let resp = ui.interact(rect, ui.id().with("traffic"), egui::Sense::hover());
+        let hov = ui.ctx().animate_bool_with_time(
+            ui.id().with("traffic_hover"),
+            resp.hovered(),
+            0.12,
+        );
+        ui.painter()
+            .rect_filled(rect, Rounding::same(h / 2.0), lerp_color(p.pill, p.pill_hi, hov));
+        ui.painter()
+            .rect_stroke(rect, Rounding::same(h / 2.0), Stroke::new(1.0_f32, p.pill_border));
+
+        let mut x = rect.left() + pad;
+        for (ic, val, wv) in [(I_DOWN, &down, w(&down)), (I_UP, &up, w(&up))] {
+            if arrows {
+                ui.painter().text(
+                    egui::pos2(x + 5.0, cy),
+                    Align2::CENTER_CENTER,
+                    ic,
+                    icon_font(10.0),
+                    p.pill_fg,
+                );
+                x += arrow_w;
+            }
+            ui.painter().text(
+                egui::pos2(x, cy),
+                Align2::LEFT_CENTER,
+                val,
+                vfont.clone(),
+                p.pill_fg,
+            );
+            x += wv + gap;
+        }
+        resp.on_hover_text(format!(
+            "Since this connection.\nDown: {}\nUp: {}",
+            v2rayrust::usage::fmt_bytes(self.usage_in),
+            v2rayrust::usage::fmt_bytes(self.usage_out)
+        ));
+    }
+
+    pub(crate) fn draw_top(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        ui.horizontal_centered(|ui| {
+            let title = match self.page {
+                Page::Home => "Home",
+                Page::Log => "Log",
+                Page::Traffic => "Traffic",
+                Page::Apps => "Apps",
+                Page::Settings => "Settings",
+                #[cfg(not(feature = "design"))]
+                Page::Resolver => "Resolver",
+            };
+            ui.label(RichText::new(title).size(20.0).strong().color(p.text));
+            ui.add_space(14.0);
+            // the address has to fit between the title and the controls on the
+            // right, so measure before drawing and shorten rather than overlap
+            let room = (ui.available_width() - 205.0).max(0.0);
+            let ipfont = FontId::monospace(11.5);
+            let tw = |t: &str| {
+                ui.painter()
+                    .layout_no_wrap(t.to_string(), ipfont.clone(), Color32::WHITE)
+                    .size()
+                    .x
+            };
+            if let Some((ip, country, cc)) = self.pub_ip.clone() {
+                let mut cands: Vec<String> = Vec::new();
+                if !country.is_empty() {
+                    cands.push(format!("{ip}  \u{b7}  {country}"));
+                }
+                if !cc.is_empty() {
+                    cands.push(format!("{ip}  \u{b7}  {cc}"));
+                }
+                cands.push(ip.clone());
+                let shown = cands
+                    .into_iter()
+                    .find(|c| tw(c) <= room - 24.0);
+                if let Some(shown) = shown {
+                    ui.label(
+                        RichText::new(NF_GLOBE)
+                            .font(nf_font(12.0))
+                            .color(p.muted),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(shown).font(ipfont).color(p.muted))
+                        .on_hover_text(format!(
+                            "The address the world sees while you are connected: {ip}{}.\nThis is your server's address, not this PC's: the request leaves through the tunnel over IPv4 and your server makes the last hop with its own address. The IPv6 switch covers traffic from this PC, not the server's own outbound.\nRead through the tunnel just now, not from your config.",
+                            if country.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" ({country})")
+                            }
+                        ));
+                    ui.add_space(8.0);
+                }
+            } else if self.phase == Phase::Connected && self.ip_note.is_none() {
+                // a reading in flight shows as pending: the old address is
+                // never left on screen while the new one is being read
+                if room > 110.0 {
+                    ui.label(
+                        RichText::new("checking\u{2026}")
+                            .font(FontId::monospace(11.0))
+                            .color(p.muted),
+                    )
+                    .on_hover_text(
+                        "Reading the address the world sees, through the tunnel. Until that reading lands, no address is shown at all.",
+                    );
+                    ui.add_space(8.0);
+                }
+            } else if let Some(e) = self.tunnel_bad.clone() {
+                if room > 110.0 {
+                    ui.label(
+                        RichText::new("no traffic")
+                            .font(FontId::monospace(11.0))
+                            .color(p.warn),
+                    )
+                    .on_hover_text(format!(
+                        "The tunnel is up, but nothing is getting through it.\n{}",
+                        diag::plain(&e.to_string())
+                    ));
+                    ui.add_space(8.0);
+                }
+            } else if let Some(e) = self.ip_note.clone() {
+                if room > 110.0 {
+                    ui.label(
+                        RichText::new("IP unknown")
+                            .font(FontId::monospace(11.0))
+                            .color(p.muted),
+                    )
+                    .on_hover_text(format!(
+                        "Could not read the public address through the tunnel: {}",
+                        diag::plain(&e.to_string())
+                    ));
+                    ui.add_space(8.0);
+                }
+            }
+            // One trailing group, in his order read from the right: the mode
+            // control at the trailing edge, then the day/night toggle, then the
+            // shield. A right-to-left layout puts the first thing added at the
+            // trailing edge, so the order added here is the order seen from it.
+            ui.with_layout(Self::trailing_layout(), |ui| {
+                let labels = ["VPN", "Proxy"];
+                let active = if self.mode == Mode::Vpn { 0 } else { 1 };
+                if let Some(i) = Self::segmented(ui, &labels, active, 116.0, 28.0) {
+                    self.set_mode(if i == 0 { Mode::Vpn } else { Mode::Proxy });
+                }
+                ui.add_space(8.0);
+                let k = self.knob_pos();
+                let (tr, tresp) =
+                    ui.allocate_exact_size(egui::vec2(44.0, 24.0), egui::Sense::click());
+                if self.knob.is_some() && k < 1.0 {
+                    ui.ctx().request_repaint_after(Duration::from_millis(16));
+                } else if self.knob.is_some() {
+                    self.knob = None;
+                }
+                let track = tr.shrink2(egui::vec2(0.0, 1.0));
+                ui.painter()
+                    .rect_filled(track, Rounding::same(12.0), tint(p.accent, p.card, 0.30));
+                if tresp.hovered() {
+                    ui.painter().rect_stroke(
+                        track,
+                        Rounding::same(12.0),
+                        Stroke::new(1.0_f32, p.border),
+                    );
+                }
+                // the sun on the left in yellow, the moon on the right in
+                // lavender, each fading as the knob crosses
+                let sun_a = (1.0 - k).powf(1.3);
+                let moon_a = k.powf(1.3);
+                let ly = track.center().y;
+                ui.painter().text(
+                    egui::pos2(track.left() + 8.0, ly),
+                    Align2::CENTER_CENTER,
+                    I_SUN,
+                    icon_font(11.0),
+                    p.yellow.gamma_multiply(0.35 + 0.65 * sun_a),
+                );
+                ui.painter().text(
+                    egui::pos2(track.right() - 8.0, ly),
+                    Align2::CENTER_CENTER,
+                    I_MOON,
+                    icon_font(11.0),
+                    p.lavender.gamma_multiply(0.35 + 0.65 * moon_a),
+                );
+                // the knob itself, in the mixed accent
+                let kx = track.left() + 12.0 + (track.width() - 24.0) * k;
+                ui.painter()
+                    .circle_filled(egui::pos2(kx, ly), 9.0, p.accent);
+                ui.painter().circle_filled(
+                    egui::pos2(kx, ly),
+                    3.4,
+                    if k > 0.5 { p.lavender } else { p.yellow },
+                );
+                let tip = if self.st.theme == "light" {
+                    "Switch to dark"
+                } else {
+                    "Switch to light"
+                };
+                if tresp.on_hover_text(tip).clicked() {
+                    let next = if self.st.theme == "light" { "dark" } else { "light" };
+                    self.set_theme(next);
+                }
+                ui.add_space(8.0);
+                if self.icon_button(ui, 4) {
+                    self.restore_network();
+                }
+            });
+        });
+    }
+
+    /// Whether the new presentation is on, for the pieces of a page that draw
+    /// themselves: the switch lives in the state file, and the pages read it
+    /// from the frame's memory rather than taking it as another argument.
+    pub(crate) fn ui_new(ui: &egui::Ui) -> bool {
+        ui.ctx()
+            .memory(|m| m.data.get_temp::<bool>(egui::Id::new("newui")))
+            .unwrap_or(false)
+    }
+
+    /// An on/off pill in the palette's own terms: `ok` when it is on, the card
+    /// surface when it is off, and the word inside it either way, so the state
+    /// is readable without relying on the colour. Painted into a rect the
+    /// caller already owns, so a row keeps its layout when the look changes.
+    pub(crate) fn pill(
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        p: &Pal,
+        on: bool,
+        id: egui::Id,
+    ) -> bool {
+        let (fill, ink, edge) = if on {
+            (tint(p.ok, p.bg, 0.30), p.ok, p.ok)
+        } else {
+            (p.card_hi, p.muted, p.border)
+        };
+        let resp = ui.interact(rect, id, egui::Sense::click());
+        ui.painter()
+            .rect(rect, Rounding::same(8.0), fill, Stroke::new(1.0_f32, edge));
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            if on { "on" } else { "off" },
+            FontId::proportional(9.5),
+            ink,
+        );
+        resp.clicked()
+    }
+
+    /// A small chip that summarises a section, so its state is readable while
+    /// the section is closed. The tone is a role, not a colour: a chip that
+    /// carries a state gets ok/warn/err, and one that carries a count gets the
+    /// neutral surface.
+    pub(crate) fn chip(ui: &mut egui::Ui, p: &Pal, text: &str, tone: ChipTone) {
+        let (fill, ink) = match tone {
+            ChipTone::Neutral => (p.card_hi, p.muted),
+            ChipTone::Ok => (tint(p.ok, p.bg, 0.22), p.ok),
+            ChipTone::Warn => (tint(p.warn, p.bg, 0.22), p.warn),
+            ChipTone::Err => (tint(p.err, p.bg, 0.22), p.err),
+        };
+        egui::Frame::none()
+            .fill(fill)
+            .rounding(Rounding::same(4.0))
+            .inner_margin(egui::Margin::symmetric(5.0, 1.5))
+            .show(ui, |ui| {
+                ui.label(RichText::new(text).size(9.5).color(ink));
+            });
+    }
+
+    pub(crate) fn segmented(
+        ui: &mut egui::Ui,
+        labels: &[&str],
+        active: usize,
+        w: f32,
+        h: f32,
+    ) -> Option<usize> {
+        let p = ui
+            .ctx()
+            .memory(|m| m.data.get_temp::<Pal>(egui::Id::new("pal")));
+        let p = p.unwrap_or(Pal::dark());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+        ui.painter().rect_filled(rect, Rounding::same(8.0), p.card_hi);
+        let n = labels.len() as f32;
+        let sw = w / n;
+        let mut clicked = None;
+        for (i, lab) in labels.iter().enumerate() {
+            let sx = rect.left() + i as f32 * sw;
+            let r = egui::Rect::from_min_max(
+                egui::pos2(sx + 2.0, rect.top() + 2.0),
+                egui::pos2(sx + sw - 2.0, rect.bottom() - 2.0),
+            );
+            let resp = ui.interact(r, ui.id().with(("seg", lab, w as i32)), egui::Sense::click());
+            let sel = i == active;
+            if sel {
+                ui.painter().rect_filled(r, Rounding::same(7.0), p.accent);
+            }
+            ui.painter().text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                *lab,
+                FontId::proportional(12.0),
+                if sel { p.on_accent } else { p.muted },
+            );
+            if resp.clicked() {
+                clicked = Some(i);
+            }
+        }
+        clicked
+    }
+
+    /// A row of small tabs, each as wide as its own word, left aligned: it
+    /// reads as a control on the page rather than a bar stretched across it.
+    /// The selected one is filled with the accent, the rest sit on the card
+    /// colour and warm on hover.
+    pub(crate) fn tabs(
+        ui: &mut egui::Ui,
+        labels: &[&str],
+        active: usize,
+        h: f32,
+    ) -> Option<usize> {
+        let p = ui
+            .ctx()
+            .memory(|m| m.data.get_temp::<Pal>(egui::Id::new("pal")))
+            .unwrap_or_else(Pal::dark);
+        let mut clicked = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (i, lab) in labels.iter().enumerate() {
+                let tw = ui
+                    .painter()
+                    .layout_no_wrap(lab.to_string(), FontId::proportional(10.5), p.text)
+                    .size()
+                    .x;
+                let (r, resp) =
+                    ui.allocate_exact_size(egui::vec2(tw + 22.0, h), egui::Sense::click());
+                let sel = i == active;
+                let fill = if sel {
+                    p.accent
+                } else if resp.hovered() {
+                    p.card_hi
+                } else {
+                    p.card
+                };
+                ui.painter().rect_filled(r, Rounding::same(6.0), fill);
+                ui.painter().text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    *lab,
+                    FontId::proportional(10.5),
+                    if sel { p.on_accent } else { p.muted },
+                );
+                if resp.clicked() {
+                    clicked = Some(i);
+                }
+            }
+        });
+        clicked
+    }
+
+    pub(crate) fn ctx_copy(&mut self, text: String) {
+        self.to_copy = Some(text);
+    }
+
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.ctx = Some(ctx.clone());
+        self.row_hit = false;
+        self.traffic_visible
+            .store(self.page == Page::Traffic && !self.hidden, Ordering::Relaxed);
+        self.tick();
+        if self.autoconnect && self.launch_wait.is_none() {
+            // The launch path waits for a network that is up before it dials,
+            // because a window that starts with Windows can be running before
+            // DHCP has finished. A warm start finds it ready at once and waits
+            // for nothing; a cold boot waits exactly as long as it must, up to
+            // the bound, and then connects anyway and says so.
+            let addr = self
+                .st
+                .current()
+                .map(|s| s.address.clone())
+                .unwrap_or_default();
+            if addr.is_empty() {
+                self.autoconnect = false;
+                self.connect_on_launch();
+            } else {
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.launch_wait = Some(rx);
+                self.launch_wait_at = Some(Instant::now());
+                std::thread::spawn(move || {
+                    let _ = tx.send(v2rayrust::netwait::wait_until_ready(
+                        &addr,
+                        v2rayrust::netwait::BUDGET,
+                    ));
+                });
+            }
+        }
+        if let Some(rx) = &self.launch_wait {
+            match rx.try_recv() {
+                Ok(res) => {
+                    self.launch_wait = None;
+                    let waited = self.launch_wait_at.take().map(|t| t.elapsed());
+                    self.autoconnect = false;
+                    match res {
+                        Ok(took) if took.as_millis() >= 300 => self.log(format!(
+                            "Waited {} ms for the network before connecting.",
+                            took.as_millis()
+                        )),
+                        Ok(_) => {}
+                        Err(e) => self.log(format!(
+                            "The network was not ready: {e}. Connecting anyway."
+                        )),
+                    }
+                    let _ = waited;
+                    self.connect_on_launch();
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    // while the wait is running the window stays alive and quiet
+                    ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.launch_wait = None;
+                    self.autoconnect = false;
+                    self.connect_on_launch();
+                }
+            }
+        }
+        if self.dialog == Dialog::None {
+            let (esc, sel_all) = ctx.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Escape),
+                    i.key_pressed(egui::Key::A) && i.modifiers.ctrl,
+                )
+            });
+            if esc && !self.sel.is_empty() {
+                self.ms_clear();
+            }
+            // with a tunnel up only the live row exists, so there is nothing
+            // for Ctrl+A to add
+            let tunnel_up = matches!(self.phase, Phase::Connected | Phase::Connecting);
+            if sel_all && !self.st.servers.is_empty() && !tunnel_up {
+                self.sel.all(self.st.selected, self.st.servers.len());
+            }
+        }
+        if self.restore_max {
+            self.restore_max = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
+        if !self.dpi_logged {
+            self.dpi_logged = true;
+            let ppp = ctx.pixels_per_point();
+            let inner = ctx
+                .input(|i| i.viewport().inner_rect.map(|r| r.size()))
+                .unwrap_or(egui::vec2(0.0, 0.0));
+            let fb = inner * ppp;
+            let mon = ctx
+                .input(|i| i.viewport().monitor_size)
+                .unwrap_or(egui::vec2(0.0, 0.0));
+            self.log(format!(
+                "Display: scale {ppp}x, window {:.0}x{:.0} points = {:.0}x{:.0} real pixels, monitor {:.0}x{:.0} points, DPI awareness: {}",
+                inner.x, inner.y, fb.x, fb.y, mon.x, mon.y, self.dpi_awareness
+            ));
+        }
+        self.note_window(ctx);
+        if self.fit_screen {
+            // 1040x720 is a fine default on a desktop and too big on a small
+            // laptop at 150%, where the whole screen is only 900 points wide
+            if let Some(ms) = ctx.input(|i| i.viewport().monitor_size) {
+                self.fit_screen = false;
+                let cur = ctx
+                    .input(|i| i.viewport().outer_rect.map(|r| r.size()))
+                    .unwrap_or(egui::vec2(1040.0, 720.0));
+                let want = egui::vec2(cur.x.min(ms.x * 0.92), cur.y.min(ms.y * 0.92));
+                if want.x < cur.x - 1.0 || want.y < cur.y - 1.0 {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
+                }
+            }
+        }
+        // ease the drawn totals toward the real counters, and ask for frames
+        // only while they are still moving
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.10);
+        let k = 1.0 - (-dt * 9.0).exp();
+        let mut moving = false;
+        for (shown, target) in [
+            (&mut self.shown_in, self.usage_in as f32),
+            (&mut self.shown_out, self.usage_out as f32),
+        ] {
+            let d = target - *shown;
+            if d.abs() > 0.5 {
+                *shown += d * k;
+                moving = true;
+            } else {
+                *shown = target;
+            }
+        }
+        if moving {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+
+
+        // tray clicks are queued by the tray thread, which also shows the OS
+        // window itself, so this works whether or not a frame is being painted
+        for act in tray::take_actions() {
+            match act {
+            tray::TrayAction::Toggle => match self.phase {
+                Phase::Idle => self.connect(),
+                _ => {
+                    self.attempts = 0;
+                    self.reconnect_at = None;
+                    self.disconnect(true);
+                }
+            },
+            tray::TrayAction::Show => {
+                self.hidden = false;
+                tray::show(ctx);
+            }
+            tray::TrayAction::Quit => self.hard_quit(ctx),
+            }
+        }
+        let (conn, lbl) = match self.phase {
+            Phase::Connected => (true, "connected"),
+            Phase::Connecting => (false, "connecting"),
+            Phase::Idle => (false, "not connected"),
+        };
+        if let Some(t) = &mut self.tray {
+            t.set_state(conn, lbl);
+        }
+        // Closing the window: with the tunnel up it hides to the tray and the
+        // tunnel keeps running. With nothing running there is nothing to keep
+        // alive, so the app leaves for good - core stopped, network back, tray
+        // icon taken out, process gone.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
+            let running = matches!(self.phase, Phase::Connected | Phase::Connecting);
+            if running && self.tray.is_some() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                if !self.hidden {
+                    self.hidden = true;
+                    self.log("Window closed. The tunnel keeps running: open it again from the tray icon.");
+                }
+            } else {
+                // nothing is running, so there is nothing to keep alive
+                self.hard_quit(ctx);
+            }
+        }
+
+        // the palette: the saved theme, straight through
+        self.pal = Pal::from_name(&self.st.theme);
+        // segmented controls are free functions; hand them the live palette
+        ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("pal"), self.pal));
+        ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("newui"), self.st.new_ui));
+        // rebuild egui's own visuals only when the palette actually moved: a
+        // still frame must not pay for a style rebuild, and the animation only
+        // pays for one per frame while it runs
+        if self.styled != Some(self.pal) {
+            self.styled = Some(self.pal);
+            style(ctx, &self.pal);
+        }
+        if let Some(t) = self.to_copy.take() {
+            ctx.copy_text(t);
+        }
+
+        egui::SidePanel::left("rail")
+            .resizable(false)
+            .exact_width(60.0)
+            .frame(egui::Frame {
+                fill: self.pal.side,
+                inner_margin: egui::Margin::same(0.0),
+                ..Default::default()
+            })
+            .show(ctx, |ui| self.draw_rail(ui));
+
+        // a 1 px gradient rule under the top bar, instead of a flat border
+        {
+            let r = egui::Rect::from_min_max(
+                egui::pos2(60.0, 55.0),
+                egui::pos2(ctx.screen_rect().right(), 56.0),
+            );
+            let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("top-rule"));
+            gradient_rule(
+                &ctx.layer_painter(layer),
+                r,
+                &[self.pal.accent, self.pal.mauve, self.pal.accent],
+                0.45,
+            );
+        }
+        egui::TopBottomPanel::top("top")
+            .exact_height(56.0)
+            .frame(egui::Frame {
+                fill: self.pal.bg,
+                inner_margin: egui::Margin::symmetric(20.0, 8.0),
+                ..Default::default()
+            })
+            .show(ctx, |ui| self.draw_top(ui));
+
+        if self.mode == Mode::Vpn && !self.elevated {
+            egui::TopBottomPanel::top("admin")
+                .exact_height(38.0)
+                .frame(egui::Frame {
+                    fill: self.pal.card,
+                    inner_margin: egui::Margin::symmetric(20.0, 5.0),
+                    ..Default::default()
+                })
+                .show(ctx, |ui| {
+                    ui.horizontal_centered(|ui| {
+                        ui.label(
+                            RichText::new("VPN mode needs administrator rights.")
+                                .size(12.0)
+                                .color(self.pal.alert_text()),
+                        );
+                        let b = egui::Button::new(
+                            RichText::new("Run as administrator")
+                                .size(11.5)
+                                .color(self.pal.on_warn)
+                                .strong(),
+                        )
+                        .fill(self.pal.warn)
+                        .rounding(Rounding::same(6.0));
+                        if ui.add(b).clicked() {
+                            match admin::relaunch_as_admin() {
+                                Ok(()) => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                                Err(e) => {
+                                    self.log(format!("error: {e}"));
+                                    self.last_error = Some(e);
+                                }
+                            }
+                        }
+                        ui.label(
+                            RichText::new("or use Proxy mode")
+                                .size(11.0)
+                                .color(self.pal.muted),
+                        );
+                    });
+                });
+        }
+
+        let page_t = match self.page_anim {
+            Some(t0) => v2rayrust::anim::progress(t0, Instant::now(), v2rayrust::anim::NORMAL),
+            None => 1.0,
+        };
+        if page_t < 1.0 {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame {
+                fill: self.pal.bg,
+                inner_margin: egui::Margin::symmetric(20.0, 8.0),
+                ..Default::default()
+            })
+            .show(ctx, |ui| {
+                // a short fade and a 4 px settle when the page changes
+                ui.set_opacity(0.35 + 0.65 * page_t);
+                ui.add_space(4.0 * (1.0 - page_t));
+                // Every page but Home scrolls. Home is the one that paints
+                // against the window's own height - the connect disc and the
+                // footer bar sit where the window ends - so it keeps its own
+                // layout and its list is what scrolls there. The rest are
+                // columns of cards and tables that can outgrow a small window,
+                // and a card you cannot reach is a card that does not exist.
+                match self.page {
+                    Page::Home => self.draw_home(ui),
+                    _ => {
+                        // One scroll offset per page. Without this every page
+                        // shares the panel's own id, so the offset left behind
+                        // on one page carried over to the next - and a page
+                        // opened part-way down, which cut the first row it
+                        // draws (the Traffic period tabs) against the top edge.
+                        egui::ScrollArea::vertical()
+                            .id_salt(match self.page {
+                                Page::Home => "scroll-home",
+                                Page::Log => "scroll-log",
+                                Page::Traffic => "scroll-traffic",
+                                Page::Apps => "scroll-apps",
+                                #[cfg(not(feature = "design"))]
+                                Page::Resolver => "scroll-resolver",
+                                Page::Settings => "scroll-settings",
+                            })
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| match self.page {
+                                Page::Log => self.draw_log_panel(ui),
+                                Page::Traffic => self.draw_traffic(ui),
+                                Page::Apps => self.draw_apps(ui),
+                                #[cfg(not(feature = "design"))]
+                                Page::Resolver => self.draw_resolver(ui),
+                                Page::Settings => self.draw_settings(ui),
+                                Page::Home => {}
+                            });
+                    }
+                }
+            });
+
+        self.dialogs(ctx);
+
+        // a click that landed on nothing clears the multi-selection, the way a
+        // click outside a list does everywhere else
+        let clicked_empty = ctx.input(|i| i.pointer.any_click()) && !self.row_hit;
+        if clicked_empty && self.dialog == Dialog::None && !self.sel.is_empty() {
+            self.ms_clear();
+        }
+
+        // one frame a second for the session clock; the breath, the easing
+        // numbers and the sampler each ask for their own frames
+        ctx.request_repaint_after(Duration::from_millis(1000));
+        // and the tick thread's own period: a quarter of a second while there
+        // is something to watch, a full second when the app is idle, which is
+        // where most of the app's life is spent
+        let busy = self.phase != Phase::Idle
+            || self.dialog != Dialog::None
+            || self.page_anim.is_some()
+            || self.ip_due.is_some();
+        self.tick_ms
+            .store(if busy { 250 } else { 1000 }, Ordering::Relaxed);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(w) = self.win_last {
+            self.st.window = Some(w);
+            self.save();
+        }
+        if self.torn_down {
+            return;
+        }
+        // exit must be instant: kill the core and put the registry back now,
+        // and let route cleanup finish in a detached process after we are gone
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+        }
+        if let Some(b) = self.proxy_backup.take() {
+            let _ = sysproxy::restore(&b);
+        }
+        self.cleanup_tunnel();
+        let _ = std::fs::remove_file(store::data_dir().join("tunnel-active"));
+        // last chance while the process still exists: the filters would die
+        // with it anyway, this just makes the log say so
+        self.disarm_kill_switch();
+    }
+}
+
+pub(crate) fn icon_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("icons".into()))
+}
+
+pub(crate) fn nf_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("nf".into()))
+}
+
+/// A circle filled with a left-to-right gradient. Built as a triangle fan so
+/// the edge stays round; every vertex on the same x gets the same colour, so
+/// the fill is exactly the straight gradient.
+/// Round a coordinate onto the device pixel grid, so a 1.7 px line lands on
+/// whole pixels instead of being smeared across two by the anti-aliasing. This
+/// is what keeps small vector marks sharp on a scaled display.
+/// The Ctrl and Shift state that belongs to this click.
+///
+/// Read from the pointer event that completed it, not only from the live input
+/// state: a key pressed or released in the same frame as the button can make the
+/// live state disagree with the click, which is how Shift-extend stopped working.
+pub(crate) fn click_mods(ui: &egui::Ui) -> (bool, bool) {
+    let mut mods = ui.input(|i| (i.modifiers.ctrl, i.modifiers.shift));
+    ui.input(|i| {
+        for e in &i.events {
+            if let egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers,
+                ..
+            } = e
+            {
+                mods = (modifiers.ctrl, modifiers.shift);
+            }
+        }
+    });
+    mods
+}
+
+pub(crate) fn snap(v: f32, ppp: f32) -> f32 {
+    if ppp <= 0.0 {
+        return v;
+    }
+    (v * ppp).round() / ppp
+}
+
+/// The three row marks, drawn as vectors on a 20-unit grid.
+///
+/// Everything is a line, a circle or a path built from the same grid and the
+/// same 1.7 stroke, so the three read as one set, stay sharp at any size and
+/// never come from a bitmap that gets scaled up.
+pub(crate) fn draw_glyph(painter: &egui::Painter, tile: egui::Rect, which: u8, col: Color32) {
+    let ppp = painter.ctx().pixels_per_point();
+    let g = 20.0_f32;
+    let k = tile.width().min(tile.height()) / g;
+    let ox = tile.center().x - g * k * 0.5;
+    let oy = tile.center().y - g * k * 0.5;
+    let pt = |x: f32, y: f32| egui::pos2(snap(ox + x * k, ppp), snap(oy + y * k, ppp));
+    let stroke = Stroke::new(1.7_f32, col);
+    match which {
+        // share: three nodes joined by two links
+        0 => {
+            let a = pt(6.0, 10.0);
+            let b = pt(14.5, 4.5);
+            let c = pt(14.5, 15.5);
+            painter.line_segment([a, b], stroke);
+            painter.line_segment([a, c], stroke);
+            for q in [a, b, c] {
+                painter.circle_filled(q, 2.3 * k, col);
+            }
+        }
+        // edit: a pencil with a real tip, not a single diagonal line
+        1 => {
+            let dir = (0.7071, -0.7071);
+            let perp = (0.7071 * 1.45, 0.7071 * 1.45);
+            let base = (6.6, 14.4);
+            let tip_top = (14.2, 6.8);
+            let t1 = pt(tip_top.0 + perp.0, tip_top.1 + perp.1);
+            let t2 = pt(tip_top.0 - perp.0, tip_top.1 - perp.1);
+            let b1 = pt(base.0 + perp.0, base.1 + perp.1);
+            let b2 = pt(base.0 - perp.0, base.1 - perp.1);
+            let tip = pt(base.0 - dir.0 * 2.6, base.1 - dir.1 * 2.6);
+            painter.line_segment([t1, b1], stroke);
+            painter.line_segment([t2, b2], stroke);
+            painter.line_segment([t1, t2], stroke);
+            painter.line_segment([b1, tip], stroke);
+            painter.line_segment([b2, tip], stroke);
+        }
+        // delete: a bin with a lid, a handle and two ribs
+        _ => {
+            let top = 6.2;
+            let bottom = 16.4;
+            let left = 6.0;
+            let right = 14.0;
+            painter.line_segment([pt(4.2, top), pt(15.8, top)], stroke);
+            painter.line_segment([pt(8.2, 4.0), pt(11.8, 4.0)], stroke);
+            painter.line_segment([pt(8.2, 4.0), pt(8.2, top)], stroke);
+            painter.line_segment([pt(11.8, 4.0), pt(11.8, top)], stroke);
+            painter.line_segment([pt(left, top + 0.6), pt(left + 0.7, bottom)], stroke);
+            painter.line_segment([pt(right, top + 0.6), pt(right - 0.7, bottom)], stroke);
+            painter.line_segment([pt(left + 0.7, bottom), pt(right - 0.7, bottom)], stroke);
+            painter.line_segment([pt(8.4, 8.8), pt(8.7, 14.0)], stroke);
+            painter.line_segment([pt(11.6, 8.8), pt(11.3, 14.0)], stroke);
+        }
+    }
+}
+
+/// A one-pixel rule that runs through the given colours, used under the top bar.
+pub(crate) fn gradient_rule(painter: &egui::Painter, rect: egui::Rect, stops: &[Color32], alpha: f32) {
+    let mut mesh = egui::Mesh::default();
+    let n = stops.len().saturating_sub(1).max(1);
+    for i in 0..=n {
+        let t = i as f32 / n as f32;
+        let pos = t * (stops.len() - 1) as f32;
+        let k = pos.floor() as usize;
+        let f = pos - k as f32;
+        let c = lerp(stops[k], stops[(k + 1).min(stops.len() - 1)], f).gamma_multiply(alpha);
+        let x = rect.left() + rect.width() * t;
+        mesh.colored_vertex(egui::pos2(x, rect.top()), c);
+        mesh.colored_vertex(egui::pos2(x, rect.bottom()), c);
+    }
+    for i in 0..n as u32 {
+        let b = i * 2;
+        mesh.add_triangle(b, b + 1, b + 2);
+        mesh.add_triangle(b + 1, b + 2, b + 3);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// Straight linear mix of two colours, for hover states that fade in.
+/// Straight linear mix of two colours, for hover states that fade in.
+pub(crate) fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    lerp(a, b, t)
+}
+
+/// Trim a string with an ellipsis so a narrow window clips nothing.
+pub(crate) fn fit(ui: &egui::Ui, text: &str, font: FontId, max_w: f32) -> String {
+    // a content string: a name or a host out of a subscription can be Arabic,
+    // and Arabic has to be joined and turned round before it is measured or
+    // drawn. Anything without Arabic comes back exactly as it went in.
+    let shaped = v2rayrust::arabic::shape(text);
+    let text = shaped.as_ref();
+    let w = |t: &str| {
+        ui.painter()
+            .layout_no_wrap(t.to_string(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+    };
+    if w(text) <= max_w {
+        return text.to_string();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    // an Arabic line starts at its right end, which is the front of the string
+    // here, so the end that gives way is the far end of the line
+    let rtl = v2rayrust::arabic::is_rtl_base(text);
+    while !chars.is_empty() {
+        let t: String = if rtl {
+            chars.remove(0);
+            "\u{2026}".to_string() + &chars.iter().collect::<String>()
+        } else {
+            chars.pop();
+            chars.iter().collect::<String>() + "\u{2026}"
+        };
+        if w(&t) <= max_w {
+            return t;
+        }
+    }
+    "\u{2026}".to_string()
+}
+
+pub(crate) fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// The picture on the clipboard, as pixels. The QR reader is given pixels, so
+/// this is the only part that needs the operating system.
+pub(crate) fn clipboard_image() -> Result<(usize, usize, Vec<u8>), String> {
+    let mut cb = arboard::Clipboard::new()
+        .map_err(|e| format!("could not read the clipboard: {e}"))?;
+    let img = cb
+        .get_image()
+        .map_err(|_| "the clipboard has no picture in it".to_string())?;
+    Ok((img.width, img.height, img.bytes.into_owned()))
+}
+
+/// The saved window rectangle, if it is usable. A damaged or impossible one is
+/// ignored rather than trusted.
+pub(crate) fn window_from_state(w: &Option<store::WinRect>) -> Option<store::WinRect> {
+    let w = (*w)?;
+    let ok = w.x.is_finite()
+        && w.y.is_finite()
+        && w.w.is_finite()
+        && w.h.is_finite()
+        && w.w >= 320.0
+        && w.h >= 240.0
+        && w.w < 20000.0
+        && w.h < 20000.0
+        && w.x.abs() < 32000.0
+        && w.y.abs() < 32000.0;
+    if ok {
+        Some(w)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn app_icon() -> egui::IconData {
+    // the same mark the exe carries: a dark tile with the app's green V, kept
+    // as raw RGBA so the window icon and the file icon can never drift apart
+    const S: u32 = 64;
+    egui::IconData {
+        rgba: include_bytes!("../../assets/icon64.rgba").to_vec(),
+        width: S,
+        height: S,
+    }
+}
+
+pub(crate) fn style(ctx: &egui::Context, p: &Pal) {
+    // the light theme needs egui's light chrome, not dark chrome repainted
+    let mut visuals = if p.light {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
+    visuals.panel_fill = p.bg;
+    visuals.window_fill = p.card;
+    visuals.extreme_bg_color = p.crust;
+    visuals.override_text_color = Some(p.text);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    visuals.widgets.inactive.bg_fill = p.border;
+    visuals.widgets.inactive.weak_bg_fill = p.border;
+    visuals.widgets.hovered.bg_fill = p.card_hi;
+    visuals.widgets.hovered.weak_bg_fill = p.card_hi;
+    visuals.widgets.active.bg_fill = p.accent;
+
+    visuals.window_stroke = Stroke::new(1.0_f32, p.border);
+    visuals.popup_shadow.color = Color32::from_black_alpha(40);
+    // everything egui draws for itself follows the same palette, so the
+    // scrollbars, tooltips, separators and focus rings move with the crossfade
+    visuals.faint_bg_color = tint(p.text, p.bg, 0.04);
+    visuals.code_bg_color = p.crust;
+    visuals.hyperlink_color = if p.light { p.mauve } else { p.sky };
+    visuals.window_rounding = Rounding::same(10.0);
+    visuals.menu_rounding = Rounding::same(8.0);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.muted);
+    visuals.widgets.noninteractive.bg_fill = p.card;
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.accent);
+    visuals.widgets.hovered.weak_bg_fill = p.card_hi;
+    visuals.widgets.active.fg_stroke = Stroke::new(2.0_f32, p.lavender);
+    visuals.widgets.active.bg_fill = tint(p.accent, p.bg, 0.30);
+    visuals.widgets.active.weak_bg_fill = tint(p.accent, p.bg, 0.30);
+    // the focus ring: lavender, 2 px
+    visuals.selection.stroke = Stroke::new(2.0_f32, p.lavender);
+    visuals.selection.bg_fill = p.sel_fill;
+    ctx.set_visuals(visuals);
+    ctx.style_mut(|s| {
+        s.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        s.spacing.button_padding = egui::vec2(10.0, 6.0);
+        s.text_styles = [
+            (TextStyle::Heading, FontId::new(20.0, FontFamily::Proportional)),
+            (TextStyle::Body, FontId::new(13.5, FontFamily::Proportional)),
+            (TextStyle::Button, FontId::new(13.0, FontFamily::Proportional)),
+            (TextStyle::Small, FontId::new(11.0, FontFamily::Proportional)),
+            (TextStyle::Monospace, FontId::new(12.0, FontFamily::Monospace)),
+        ]
+        .into();
+    });
+}
+
+pub(crate) fn clock() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let tod = secs % 86400;
+    format!("{:02}:{:02}:{:02}", tod / 3600, (tod % 3600) / 60, tod % 60)
+}
+
+/// What the ping button shows. One press sets Running, the answer replaces it,
+/// and nothing ever starts on a timer.
+#[derive(Clone, PartialEq)]
+pub(crate) enum PingState {
+    Idle,
+    Running,
+    Ok(u32),
+    Timeout,
+    Failed(String),
+}
+
+/// One subscription fetch's answer: the servers it carried, what was skipped,
+/// and what the server said about the subscription itself.
+pub(crate) struct SubFetch {
+    pub(crate) url: String,
+    pub(crate) list: Vec<Server>,
+    pub(crate) notes: Vec<String>,
+    pub(crate) profile: v2rayrust::subprofile::Profile,
+}
+
+#[derive(PartialEq, Clone, Copy)]
+pub(crate) enum Page {
+    Home,
+    Log,
+    Traffic,
+    Apps,
+    /// the design build folds the lookup into Settings, so the tab goes with it
+    #[cfg(not(feature = "design"))]
+    Resolver,
+    Settings,
+}
+
+/// Which window the per-app panel is showing.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Period {
+    Session,
+    Day,
+    Week,
+    Month,
+    All,
+}

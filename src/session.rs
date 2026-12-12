@@ -1,0 +1,2030 @@
+//! The connection: bring it up, take it down, and the rollback that has to happen on every failure path.
+
+use crate::ui::{clock, style, unix_now};
+use crate::*;
+
+use eframe::egui;
+use egui::FontFamily;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use v2rayrust::admin;
+use v2rayrust::diag;
+use v2rayrust::core_proc::{self};
+use v2rayrust::crash;
+use v2rayrust::instance;
+use v2rayrust::link::Server;
+use v2rayrust::net;
+use v2rayrust::netfix;
+use v2rayrust::store::{self};
+use v2rayrust::sysproxy::{self};
+use v2rayrust::theme::Pal;
+use v2rayrust::vpn::{self, Mode};
+
+impl App {
+
+    pub(crate) fn new(
+        cc: &eframe::CreationContext<'_>,
+        listener: Option<std::net::TcpListener>,
+        restore_max: bool,
+        dpi_awareness: String,
+    ) -> Self {
+        style(&cc.egui_ctx, &Pal::dark());
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert(
+            "icons".to_owned(),
+            egui::FontData::from_static(include_bytes!("../assets/icons.ttf")),
+        );
+        fonts.font_data.insert(
+            "nf".to_owned(),
+            egui::FontData::from_static(include_bytes!("../assets/nf.ttf")),
+        );
+        fonts.font_data.insert(
+            "mono".to_owned(),
+            egui::FontData::from_static(include_bytes!("../assets/mono.ttf")),
+        );
+        // Arabic, and only Arabic: the last font in the chain, so a Latin
+        // string keeps the font it always had and only a glyph the others do
+        // not have falls through to this one. Subset to the Arabic blocks, the
+        // presentation forms the shaper emits, and ASCII.
+        fonts.font_data.insert(
+            "arabic".to_owned(),
+            egui::FontData::from_static(include_bytes!("../assets/arabic.ttf")),
+        );
+        for fam in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts
+                .families
+                .entry(fam)
+                .or_default()
+                .push("arabic".to_owned());
+        }
+        fonts.families.insert(
+            FontFamily::Name("icons".into()),
+            vec!["icons".to_owned()],
+        );
+        fonts.families.insert(
+            FontFamily::Name("nf".into()),
+            vec!["nf".to_owned(), "icons".to_owned()],
+        );
+        // every monospace number and address in the app is JetBrains Mono
+        fonts.families.insert(
+            FontFamily::Monospace,
+            vec!["mono".to_owned(), "Hack".to_owned()],
+        );
+        cc.egui_ctx.set_fonts(fonts);
+        // Keep ticking with the window hidden, so the tray stays responsive and
+        // the counters keep counting while there is nothing on screen. The
+        // period is the app's to set: a quarter of a second while a connection
+        // is up or a dialog is open, a full second when the app is idle and
+        // there is nothing to redraw. Every tick is a whole frame, so the idle
+        // rate is the difference between a quiet process and a busy one.
+        let tick_ms = Arc::new(std::sync::atomic::AtomicU64::new(1000));
+        let ctx_tick = cc.egui_ctx.clone();
+        let tick_read = tick_ms.clone();
+        std::thread::spawn(move || loop {
+            let ms = tick_read.load(Ordering::Relaxed).max(100);
+            std::thread::sleep(Duration::from_millis(ms));
+            ctx_tick.request_repaint();
+        });
+        let (st, load_warning) = store::load_checked(&store::state_path());
+        // before the first frame: the window's language comes from the file
+        v2rayrust::lang::set(st.lang);
+        let logs = core_proc::new_logs();
+        crash::attach_logs(logs.clone());
+        if !crash::previous_run_was_clean() {
+            core_proc::push(
+                &logs,
+                "The last run ended without closing itself. The details are in crash.log in this folder.",
+            );
+        }
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_else(|| PathBuf::from("."));
+        // one core for both modes, so the mode can never pick the wrong engine
+        let core_path = core_proc::find_vpn_core(&exe_dir);
+        // The version is a whole core process, and nothing on the first screen
+        // needs it: it is read on a thread while the window comes up, and the
+        // line and the antivirus warning land when the answer does.
+        let (tx_cv, rx_cv) = channel();
+        if let Some(p) = core_path.clone() {
+            std::thread::spawn(move || {
+                let _ = tx_cv.send(core_proc::core_version(&p));
+            });
+        }
+        let core_version: Option<String> = None;
+        let elevated = admin::is_elevated();
+        let mode = if st.mode == "proxy" { Mode::Proxy } else { Mode::Vpn };
+
+        // Only when this launch is the one instance: if another copy is
+        // running, its core is not stale and must not be touched.
+        let session_started = v2rayrust::startup::Gate::new();
+        let rx_cleanup = if listener.is_some() {
+            Some(v2rayrust::startup::begin(
+                &exe_dir,
+                vpn::TUN_NAME,
+                session_started.clone(),
+            ))
+        } else {
+            None
+        };
+        if sysproxy::repair_leftover() {
+            core_proc::push(&logs, "Restored your Windows proxy settings from the last run.");
+        }
+        let tun_marker = store::data_dir().join("tunnel-active");
+        if tun_marker.exists() {
+            let _ = netfix::cleanup_tunnel(vpn::TUN_NAME);
+            let _ = std::fs::remove_file(&tun_marker);
+            core_proc::push(&logs, "Cleaned up the VPN routes left by the last run.");
+        }
+        // The kill switch's filters belong to the process that made them, so a
+        // run that was killed cannot leave any behind: nothing on this machine
+        // is still blocked. This sweep is for the one case that cannot happen
+        // yet but might one day (a filter added persistently), and the marker
+        // is what tells the user the switch was on when the app went away.
+        let ks_swept = v2rayrust::killswitch::sweep();
+        let ks_marker = store::data_dir().join("killswitch-active");
+        if ks_marker.exists() {
+            let _ = std::fs::remove_file(&ks_marker);
+            core_proc::push(
+                &logs,
+                "The kill switch was on when the last run ended. Its filters went away with that process, so nothing is blocked now.",
+            );
+        }
+        if ks_swept > 0 {
+            core_proc::push(
+                &logs,
+                "Removed kill-switch filters an earlier run had left in the firewall.",
+            );
+        }
+        let wintun = core_proc::find_wintun(&exe_dir);
+        // anything that would stop the app from working says so at the top of
+        // the window, in a sentence, not only in the log
+        let notice = if let Some(w) = &load_warning {
+            Some(w.clone())
+        } else if core_path.is_none() {
+            Some(
+                "sing-box.exe is not in this folder, so the app cannot connect. Unzip the whole \
+                 package again and run V2RayRust.exe from inside it."
+                    .to_string(),
+            )
+        } else if wintun.is_none() {
+            Some(
+                "wintun.dll is missing, so VPN mode cannot create the tunnel adapter. Put \
+                 wintun.dll back next to V2RayRust.exe, or switch to Proxy mode."
+                    .to_string(),
+            )
+        } else {
+            None
+        };
+        match &core_path {
+            Some(_) => {}
+            None => core_proc::push(&logs, "sing-box.exe was not found next to the app."),
+        }
+        if let Some(n) = &notice {
+            core_proc::push(&logs, format!("warning: {n}"));
+        }
+        if !elevated {
+            core_proc::push(&logs, "Not running as administrator: VPN mode is unavailable until you restart elevated.");
+        }
+        // A file that gave back less than it holds is the one thing that must
+        // stop the app from writing: the missing records would be gone for good
+        // on the next save. It is said in the window and in the log, and the
+        // copy taken before this build is named so he knows what to send.
+        if let Some(w) = &load_warning {
+            core_proc::push(&logs, w);
+        }
+
+        // Start with Windows: when the switch is on, make sure the entry it
+        // needs is still there. On its own thread, because asking about a
+        // scheduled task costs a few hundred milliseconds and the window must
+        // not wait for it.
+        if st.start_with_windows {
+            let plan = v2rayrust::autostart::plan(mode == Mode::Vpn, elevated, &v2rayrust::autostart::this_exe());
+            v2rayrust::autostart::ensure_in_background(plan, logs.clone());
+        }
+        // read before the state moves into the app
+        let autoconnect = st.connect_on_launch;
+        let win_last = window_from_state(&st.window);
+        let mut app = Self {
+            st,
+            mode,
+            elevated,
+            core_path,
+            core_version,
+            phase: Phase::Idle,
+            child: None,
+            logs,
+            deadline: None,
+            proxy_backup: None,
+            auto_reconnect: true,
+            reconnect_at: None,
+            attempts: 0,
+            ks_filters: 0,
+            last_error: None,
+            config_error: false,
+            tun_stuck: false,
+            attempt_from: 0,
+            dialog: Dialog::None,
+            add_text: String::new(),
+            sub_url: String::new(),
+            sub_pending: None,
+            next_sub_check: Some(Instant::now() + Duration::from_secs(20)),
+            icons: Default::default(),
+            name_paths: Default::default(),
+            qr_open: false,
+            qr_tex: None,
+            dialog_error: None,
+            busy: None,
+            rx_sub: None,
+            rx_lat: None,
+            latency: None,
+            edit_idx: 0,
+            edit_name: String::new(),
+            edit_addr: String::new(),
+            edit_port: String::new(),
+            edit_uuid: String::new(),
+            edit_path: String::new(),
+            edit_host: String::new(),
+            edit_network: String::new(),
+            edit_service: String::new(),
+            edit_security: String::new(),
+            edit_sni: String::new(),
+            edit_fp: String::new(),
+            edit_alpn: String::new(),
+            edit_mux: false,
+            edit_fragment: false,
+            pal: Pal::dark(),
+            page: Page::Home,
+            to_copy: None,
+            dns_custom: String::new(),
+            dns_error: None,
+            rx_probe: None,
+            probed: false,
+            lat: std::collections::HashMap::new(),
+            ping_keys: Vec::new(),
+            rx_cleanup,
+            rx_ping: None,
+            ping_left: 0,
+            ping_since: None,
+            session_start: None,
+            connect_started: None,
+            #[cfg(feature = "design")]
+            search: String::new(),
+            #[cfg(feature = "design")]
+            sort_by: v2rayrust::design::servers::SortBy::Name,
+            #[cfg(feature = "design")]
+            logo: None,
+            #[cfg(feature = "design")]
+            apps_rules_only: false,
+            usage_in: 0,
+            usage_out: 0,
+            last_counters: None,
+            last_poll: Instant::now(),
+            tray: None,
+            traffic: Arc::new(Mutex::new(apps::Snapshot::default())),
+            traffic_stop: None,
+            stats_pending: None,
+            traffic_visible: Arc::new(AtomicBool::new(false)),
+            ctx: None,
+            period: Period::Week,
+            rollup: None,
+            chart: None,
+            picked_day: None,
+            picked_rows: Vec::new(),
+            sel: v2rayrust::select::Selection::new(),
+            dpi_awareness,
+            dpi_logged: false,
+            stat_port: 0,
+            stat_secret: String::new(),
+            ping: PingState::Idle,
+            ping_rx: None,
+            check_rx: None,
+            accounting: None,
+            row_hit: false,
+            quitting: false,
+            torn_down: false,
+            hidden: false,
+            page_anim: None,
+            shown_in: 0.0,
+            shown_out: 0.0,
+            pub_ip: None,
+            real_ip: None,
+            rx_real: None,
+            real_next: None,
+            ip_due: None,
+            ip_tries: 0,
+            ping_at: None,
+            handshake_probe_at: None,
+            handshake_probe_len: 0,
+            route_warned: false,
+            resolver_input: String::new(),
+            resolver_rx: None,
+            resolver_answers: None,
+            session_logged: false,
+            rx_core_version: Some(rx_cv),
+            rx_update: None,
+            holding: false,
+            checked_cfg: None,
+            tick_ms,
+            tunnel_bad: None,
+            ip_note: None,
+            rx_ip: None,
+            restore_max,
+            win_last,
+            win_saved_at: Instant::now(),
+            notice,
+            // only on a first run, or after the saved position was unusable
+            fit_screen: win_last.is_none(),
+            autoconnect,
+            launch_wait: None,
+            launch_wait_at: None,
+            session_started,
+            settings_query: String::new(),
+            protect_state: load_warning.is_some(),
+            protect_logged: false,
+            refusals: v2rayrust::probe::Refusals::new(),
+            ks_skip_logged: false,
+            probe_hold: None,
+            knob: None,
+            styled: None,
+        };
+        app.st.clamp_selection();
+        app.tray = tray::create();
+        tray::spawn_event_thread(cc.egui_ctx.clone());
+        if let Some(l) = listener {
+            let ctx = cc.egui_ctx.clone();
+            instance::serve(l, move || {
+                tray::request_show();
+                ctx.request_repaint();
+            });
+        }
+        // a rule from an older build is upgraded once, and saved back, so the
+        // next launch has nothing to do
+        if let Some(line) = store::rules_upgraded_line(app.st.rules_upgraded) {
+            app.log(line);
+            app.save();
+        }
+        if app.tray.is_none() {
+            app.log("No tray icon on this machine, so closing the window exits the app.");
+        }
+        app
+    }
+    /// Remember where the window is, so a relaunch opens where it was left.
+    /// While the window is maximised the reported rectangle is the maximised
+    /// one, so the last normal size is kept and only the flag changes.
+
+    /// A config or core failure: the exact text goes to the log, a sentence the
+    /// user can act on goes to the window.
+    pub(crate) fn fail_core(&mut self, raw: String) {
+        self.log(format!("error: {raw}"));
+        let plain = diag::core_failure(&raw).unwrap_or_else(|| diag::plain(&raw));
+        self.last_error = Some(plain);
+        // a config the core will not accept never becomes acceptable by
+        // waiting, so this never enters the retry loop
+        self.config_error = diag::config_refused(&raw);
+        // the switch may already be armed by the time the core refuses: the
+        // machine has to be released here, not only in rollback
+        let f = if self.config_error {
+            v2rayrust::teardown::Failure::Config
+        } else {
+            v2rayrust::teardown::Failure::Core
+        };
+        self.release_network(f);
+        self.attempts = 0;
+        self.reconnect_at = None;
+        if self.config_error {
+            self.log("Not retrying: the core refused this config.");
+        }
+    }
+
+    pub(crate) fn set_mode(&mut self, m: Mode) {
+        if self.mode == m {
+            return;
+        }
+        if self.phase != Phase::Idle {
+            self.attempts = 0;
+            self.reconnect_at = None;
+            self.disconnect(true);
+        }
+        self.mode = m;
+        self.st.mode = match m {
+            Mode::Proxy => "proxy".to_string(),
+            Mode::Vpn => "vpn".to_string(),
+        };
+        self.save();
+        self.log(format!("Mode switched to {}.", m.label()));
+    }
+
+    /// Everything that can go wrong before the core is started. Nothing has
+    /// touched the network at this point.
+
+    /// Everything that can go wrong before the core is started. Nothing has
+    /// touched the network at this point.
+    pub(crate) fn fail_connect(&mut self, msg: String) {
+        self.log(format!("error: {msg}"));
+        self.last_error = Some(msg);
+        self.release_network(v2rayrust::teardown::Failure::Connect);
+    }
+
+    /// Every connection counts from zero. The box on Home is this session, not
+    /// the day and not the run, and the Traffic page opens on the same session
+    /// so a day total cannot be left on screen from last time.
+
+    /// Undo everything a failed or dropped connection may have changed.
+    /// Everything a session can leave behind, in one place, so no failure path
+    /// can forget a step. A failure that leaves the kill switch armed is a
+    /// machine with no internet and a window that says Idle.
+    pub(crate) fn release_network(&mut self, f: v2rayrust::teardown::Failure) {
+        let live = self.phase != Phase::Idle;
+        // Fail closed, when the user asked for it, keeps the filters armed for
+        // the one case they exist for: the core died while a tunnel was up.
+        // Everything else - stopping, quitting, a refused config - releases
+        // them, because in none of those is there a tunnel to protect.
+        let hold = v2rayrust::teardown::holds_filters(f, live, self.st.fail_closed);
+        let s = v2rayrust::teardown::steps_with(f, live, self.mode == Mode::Vpn, self.st.fail_closed);
+        if hold {
+            self.holding = true;
+            self.notice = Some(
+                "The tunnel is down and the kill switch is still blocking: nothing leaves this machine until you retry or disconnect."
+                    .to_string(),
+            );
+            self.log(
+                "Fail closed: the tunnel is down and the kill switch is still blocking, so nothing leaves this machine until you retry or disconnect.",
+            );
+        }
+        // the sampler asks a port that is about to disappear; stop it first so
+        // no "stats port: connection timed out" warning can follow the failure
+        if s.stop_traffic {
+            self.stop_traffic();
+            self.stats_pending = None;
+        }
+        if s.stop_core {
+            if let Some(mut c) = self.child.take() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+        if s.restore_proxy {
+            if let Some(b) = self.proxy_backup.take() {
+                if let Err(e) = sysproxy::restore(&b) {
+                    self.log(format!("warning: could not restore the system proxy: {e}"));
+                }
+            }
+        }
+        if s.cleanup_tunnel {
+            self.cleanup_tunnel();
+        }
+        if s.remove_markers {
+            for m in ["tunnel-active", "killswitch-active"] {
+                let _ = std::fs::remove_file(store::data_dir().join(m));
+            }
+        }
+        if s.disarm {
+            self.disarm_kill_switch();
+            self.holding = false;
+        }
+        self.phase = Phase::Idle;
+        self.deadline = None;
+    }
+
+    pub(crate) fn rollback(&mut self, reason: String) {
+        let was_live = self.phase != Phase::Idle;
+        // every step of the teardown is decided in teardown::steps, and tested
+        self.release_network(v2rayrust::teardown::Failure::Core);
+        self.log(format!("error: {reason}"));
+        self.log(v2rayrust::teardown::done_line(
+            v2rayrust::teardown::Failure::Core,
+        ));
+        // the window shows a sentence the user can act on, never the raw core
+        // line, and never the previous attempt's text
+        let plain = diag::tun_blocked(&reason)
+            .or_else(|| diag::core_failure(&reason))
+            .unwrap_or_else(|| diag::plain(&reason));
+        self.last_error = Some(plain);
+        if self.config_error {
+            // the core rejected the config itself: the same config fails the
+            // same way every five seconds, and the loop only buries the reason
+            self.attempts = 0;
+            self.reconnect_at = None;
+            self.log("Not retrying: the core refused this config. Fix the server or the link, then press Retry.");
+            return;
+        }
+        if was_live && self.auto_reconnect && self.attempts < 10 {
+            self.attempts += 1;
+            let wait = retry_wait(self.attempts);
+            self.reconnect_at = Some(Instant::now() + wait);
+            self.log(format!("Retrying in {}s (attempt {})", wait.as_secs(), self.attempts));
+        }
+    }
+
+    pub(crate) fn connect(&mut self) {
+        if self.phase != Phase::Idle {
+            return;
+        }
+        // From here on this run has claimed the tunnel, so the launch-time
+        // sweep of a dead run's leftovers cannot remove the adapter the core is
+        // about to create. The claim and the removal share one lock, so the two
+        // cannot interleave: a sweep already removing finishes first, and one
+        // that arrives later stands down. The check-then-remove version of this
+        // killed a live tunnel at 14:30:30 on his machine.
+        self.session_started.claim();
+        // a reconnect after a drop is the same session and keeps its log: the
+        // lines that explain the drop are the ones worth having. A connection
+        // the user starts is a new session, and it starts clean.
+        let auto_retry = self.reconnect_at.is_some();
+        if !auto_retry {
+            // The log on screen is this session. The first connection of a run
+            // keeps the startup lines, because the warning about how the last
+            // run ended is one of them; every connection after that starts
+            // empty, and what it replaces goes to log-previous.txt in the data
+            // folder rather than being thrown away.
+            if self.session_logged {
+                core_proc::rotate(&self.logs);
+            }
+            self.session_logged = true;
+            self.route_warned = false;
+            self.handshake_probe_len = 0;
+            self.reset_session_traffic();
+        }
+        // a batch picked before connecting is meaningless once a tunnel is up
+        self.ms_clear();
+        self.reconnect_at = None;
+        self.last_error = None;
+        self.config_error = false;
+        self.attempt_from = self.logs.lock().map(|g| g.len()).unwrap_or(0);
+
+        let srv = match self.st.current().cloned() {
+            Some(s) => s,
+            None => return self.fail_connect("Pick a server first, or add one.".into()),
+        };
+        // One authority for "can this mode carry this server". The editor and
+        // the import path ask the same question, so a server that got into the
+        // list is never refused here with a different sentence.
+        if let Err(e) = vpn::check_supported(&srv, self.mode) {
+            return self.fail_connect(e);
+        }
+        // the request the server will see, in the log: when a CDN answers 400
+        // this line is what says whether the path or the host was wrong
+        if self.mode == Mode::Vpn {
+            self.log(v2rayrust::vpn::describe(&srv));
+        }
+        let core = match self.core_path.clone() {
+            Some(c) => c,
+            None => {
+                return self.fail_connect(
+                    "sing-box.exe is missing. Unzip the whole folder and run V2RayRust.exe from inside it.".into(),
+                )
+            }
+        };
+        if self.mode == Mode::Vpn && !self.elevated {
+            return self.fail_connect(
+                "VPN mode needs administrator rights. Use the button at the top, or switch to Proxy mode.".into(),
+            );
+        }
+        // another proxy client holding our ports is the most common first-run
+        // failure, and the core's own error for it says nothing a person can use
+        for p in [self.st.socks_port, self.st.http_port] {
+            if core_proc::port_open(p) {
+                return self.fail_connect(format!(
+                    "Port {p} is already in use by another program. Change the SOCKS and HTTP ports in Settings, then connect again."
+                ));
+            }
+        }
+
+        // The core would look the server's name up itself, with the system
+        // resolver and outside the tunnel, and we would never see the answer.
+        // When that answer is wrong the core dials a machine we did not pick,
+        // and the only thing the user sees is whatever that machine says back.
+        // So the name is looked up here, once, and the core is handed the
+        // address; the name stays as the TLS name and as the Host header.
+        // The lookup is capped: a resolver that never answers must not hold the
+        // window. If it runs out of time the name goes to the core as it did
+        // before 1.46, and the log says so.
+        let (srv, note) = vpn::pin_dial_within(&srv, Duration::from_millis(1500));
+        self.log(note);
+        let resolver = v2rayrust::dns::Resolver::from_stored(&self.st.dns);
+        // No upgrade of our own here. The check used to run before the tunnel
+        // started, which meant the app opened a second connection to the same ws
+        // path within a second of the core's own - and a server that allows one
+        // session per identity, or an edge with a per-IP cap, resets whichever
+        // connection loses that race. The diagnosis it produces is only needed
+        // when a handshake is actually refused, and that path already triggers
+        // the same check, rate limited, from the core's own refusal line.
+        // the routing and DNS choices the user made. A rule set address that
+        // did not pass the check is treated as absent rather than sent.
+        let route_opts = vpn::RouteOpts {
+            split: self.st.split.clone(),
+            bypass_lan: self.st.bypass_lan,
+            ads: if self.st.block_ads && vpn::valid_ads_url(&self.st.ads_url) {
+                Some(self.st.ads_url.trim().to_string())
+            } else {
+                None
+            },
+        };
+        let dns_opts = v2rayrust::dns::DnsOpts {
+            udp: self.st.dns_proto == "udp",
+            h3: self.st.dns_h3,
+            fakeip: self.st.dns_fakeip,
+        };
+        let built = match self.mode {
+            Mode::Vpn => vpn::build_config_opts(
+                &srv,
+                &resolver,
+                self.st.ipv6,
+                self.st.allow_quic,
+                &route_opts,
+                &dns_opts,
+            ),
+            Mode::Proxy => {
+                vpn::build_proxy_config(&srv, self.st.socks_port, self.st.http_port, &resolver)
+            }
+        };
+        let mut cfg = match built {
+            Ok(c) => c,
+            Err(e) => return self.fail_connect(e),
+        };
+        if self.st.allow_insecure {
+            vpn::apply_insecure(&mut cfg);
+        }
+        vpn::set_log_level(&mut cfg, self.st.detailed_log);
+        // said once per connection, because both of them are per server and
+        // both of them are the first thing to suspect when a connection that
+        // used to work starts dying
+        if srv.mux {
+            self.log("multiplexing is on for this server (smux, 8 streams)");
+        }
+        if srv.fragment {
+            self.log("the TLS handshake is fragmented for this server");
+        }
+
+        let path = store::running_config_path();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        // the per-app view needs the core's connection table on loopback
+        let stats_port = free_loopback_port();
+        let stats_secret = session_secret();
+        // a core that refused the endpoint once is never asked again
+        let mut stats_on = !self.st.stats_off;
+        if stats_on {
+            vpn::with_stats(&mut cfg, stats_port, &stats_secret);
+        }
+        let write_cfg = |cfg: &serde_json::Value| -> Result<(), String> {
+            let txt = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+            std::fs::write(&path, txt).map_err(|e| format!("could not write the config file: {e}"))
+        };
+        if let Err(e) = write_cfg(&cfg) {
+            return self.fail_core(e);
+        }
+        // The check is a whole second core process, so it runs only when one of
+        // the inputs changed: the same inputs build the same config, and a
+        // config that passed once in this run passes again.
+        let check_key = format!(
+            "{}|{}",
+            vpn::route_opts_key(&route_opts, &dns_opts),
+            vpn::config_check_key(
+                &srv,
+                self.st.ipv6,
+                self.st.allow_quic,
+                self.st.allow_insecure,
+                self.st.detailed_log,
+                self.st.socks_port,
+                self.st.http_port,
+                &self.st.dns,
+                matches!(self.mode, Mode::Vpn),
+            )
+        );
+        if self.checked_cfg.as_deref() == Some(check_key.as_str()) {
+            // already validated in this run
+        } else if let Err(e) = core_proc::check_singbox(&core, &path) {
+            // a core that does not know rule sets must not cost the user his
+            // connection: the ads section is dropped, the rest is checked again,
+            // and the switch is turned off so it is not silently ignored
+            if vpn::ads_refused(&e) && route_opts.ads.is_some() {
+                self.st.block_ads = false;
+                self.save();
+                self.log(
+                    "warning: this core refused the ad rule set, so it was left out. The tunnel runs normally without it.",
+                );
+                let mut without = route_opts.clone();
+                without.ads = None;
+                let rebuilt = match self.mode {
+                    Mode::Vpn => vpn::build_config_opts(
+                        &srv,
+                        &resolver,
+                        self.st.ipv6,
+                        self.st.allow_quic,
+                        &without,
+                        &dns_opts,
+                    ),
+                    Mode::Proxy => {
+                        vpn::build_proxy_config(&srv, self.st.socks_port, self.st.http_port, &resolver)
+                    }
+                };
+                match rebuilt {
+                    Ok(mut c) => {
+                        if self.st.allow_insecure {
+                            vpn::apply_insecure(&mut c);
+                        }
+                        vpn::set_log_level(&mut c, self.st.detailed_log);
+                        if stats_on {
+                            vpn::with_stats(&mut c, stats_port, &stats_secret);
+                        }
+                        if let Err(e2) = write_cfg(&c) {
+                            return self.fail_core(e2);
+                        }
+                        if let Err(e2) = core_proc::check_singbox(&core, &path) {
+                            return self.fail_core(e2);
+                        }
+                        cfg = c;
+                    }
+                    Err(e2) => return self.fail_core(e2),
+                }
+            } else if !(stats_on && v2rayrust::vpn::stats_refused(&e)) {
+                // not our section's fault: this is a real config problem
+                return self.fail_core(e);
+            }
+            // this core has no clash api. Drop the section for good, write the
+            // config it can accept, and run that - never retry with a config
+            // the core has already refused.
+            vpn::without_stats(&mut cfg);
+            self.st.stats_off = true;
+            self.save();
+            stats_on = false;
+            if let Err(e2) = write_cfg(&cfg) {
+                return self.fail_core(e2);
+            }
+            if let Err(e2) = core_proc::check_singbox(&core, &path) {
+                return self.fail_core(e2);
+            }
+            self.log(
+                "warning: this core has no stats endpoint, so per-app traffic is unavailable. The tunnel runs normally.",
+            );
+        }
+        self.checked_cfg = Some(check_key);
+
+        // Only now do we touch the network.
+        if self.mode == Mode::Vpn {
+            if let Some(b) = self.proxy_backup.take() {
+                let _ = sysproxy::restore(&b);
+            }
+            let _ = std::fs::write(store::data_dir().join("tunnel-active"), b"1");
+            // the filters go on before the core dials, so there is no moment
+            // where the tunnel is up and nothing is blocked
+            self.arm_kill_switch(&srv);
+        }
+        match core_proc::start(&core, &path, self.logs.clone(), self.st.allow_insecure_ciphers) {
+            Ok(child) => {
+                self.child = Some(child);
+                self.phase = Phase::Connecting;
+                self.connect_started = Some(Instant::now());
+                self.deadline = Some(Instant::now() + Duration::from_secs(30));
+                self.log(format!(
+                    "Starting {} mode: {} ({})",
+                    self.mode.label(),
+                    srv.name,
+                    srv.summary()
+                ));
+                if stats_on {
+                    self.stat_port = stats_port;
+                    self.stat_secret = stats_secret.clone();
+                } else {
+                    self.stat_port = 0;
+                    self.stat_secret.clear();
+                }
+                self.stats_pending = if stats_on {
+                    Some((stats_port, stats_secret))
+                } else {
+                    None
+                };
+            }
+            Err(e) => self.fail_core(e),
+        }
+    }
+
+    /// Schedule the exit-address reading. It is never taken at the instant the
+    /// tunnel reports itself up: the machine's old route can still be in place
+    /// for a moment, and a reading taken then is the user's own address, which
+    /// is exactly what must never be shown as the exit.
+    /// One real upgrade to the server, logged with the status, where it points
+    /// and who answered.
+    ///
+    /// The core reports a refused handshake as "unexpected HTTP response
+    /// status: 308" and says nothing else, which leaves out the two facts that
+    /// decide the diagnosis: the address the request was sent to and the server
+    /// that answered it. This sends the same request the core sends and logs
+    /// the answer, so the log reads "sent to https://... by cloudflare"
+    /// instead of only the code.
+
+    /// Schedule the exit-address reading. It is never taken at the instant the
+    /// tunnel reports itself up: the machine's old route can still be in place
+    /// for a moment, and a reading taken then is the user's own address, which
+    /// is exactly what must never be shown as the exit.
+    /// One real upgrade to the server, logged with the status, where it points
+    /// and who answered.
+    ///
+    /// The core reports a refused handshake as "unexpected HTTP response
+    /// status: 308" and says nothing else, which leaves out the two facts that
+    /// decide the diagnosis: the address the request was sent to and the server
+    /// that answered it. This sends the same request the core sends and logs
+    /// the answer, so the log reads "sent to https://... by cloudflare"
+    /// instead of only the code.
+    pub(crate) fn start_handshake_probe(&mut self) {
+        let srv = match self.st.current().cloned() {
+            Some(s) => s,
+            None => return,
+        };
+        self.handshake_probe_at = Some(Instant::now());
+        self.handshake_probe_len = self.logs.lock().map(|g| g.len()).unwrap_or(0);
+        let logs = self.logs.clone();
+        std::thread::spawn(move || {
+            let line = match v2rayrust::probe::ws_probe(&srv) {
+                Ok(a) => format!("handshake check: {}", a.summary()),
+                Err(e) => format!("handshake check could not be made: {e}"),
+            };
+            core_proc::push(&logs, format!("{} {}", clock(), line));
+        });
+    }
+
+    pub(crate) fn start_traffic(&mut self, port: u16, secret: String) {
+        self.stop_traffic();
+        if let Ok(mut g) = self.traffic.lock() {
+            *g = apps::Snapshot::default();
+        }
+        let shared = self.traffic.clone();
+        let logs = self.logs.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.traffic_stop = Some(stop.clone());
+        // one reading per period, 0.5 s to 2 s; the store still writes to disk
+        // every 5 s, so a faster panel does not mean a faster disk
+        let period = Duration::from_millis(self.st.traffic_period_ms.clamp(500, 2000) as u64);
+        let visible = self.traffic_visible.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let mut runner = apps::Runner::new(port, secret, logs.clone());
+            let mut next = Instant::now() + period;
+            loop {
+                while Instant::now() < next {
+                    if stop.load(Ordering::Relaxed) {
+                        runner.finish();
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                next += period;
+                if next < Instant::now() {
+                    next = Instant::now() + period;
+                }
+                let snap = runner.tick();
+                if let Ok(mut g) = shared.lock() {
+                    *g = snap;
+                }
+                // one frame per reading, and only while the page is on screen:
+                // the panel is not redrawn for numbers nobody is looking at
+                if visible.load(Ordering::Relaxed) {
+                    if let Some(c) = &ctx {
+                        c.request_repaint();
+                    }
+                }
+            }
+        });
+    }
+
+    pub(crate) fn stop_traffic(&mut self) {
+        if let Some(s) = self.traffic_stop.take() {
+            s.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Undo the tunnel, timed. The routes go first in this process, so a
+    /// rollback does not wait on a PowerShell start; the rest follows detached.
+    /// The duration is only said when the detailed log is on, because it is a
+    /// number for diagnosing, not for using.
+
+    /// Undo the tunnel, timed. The routes go first in this process, so a
+    /// rollback does not wait on a PowerShell start; the rest follows detached.
+    /// The duration is only said when the detailed log is on, because it is a
+    /// number for diagnosing, not for using.
+    pub(crate) fn cleanup_tunnel(&mut self) {
+        let t0 = Instant::now();
+        let removed = v2rayrust::netfix::cleanup_routes_direct(vpn::TUN_NAME).unwrap_or(0);
+        netfix::cleanup_tunnel_detached(vpn::TUN_NAME);
+        if self.st.detailed_log {
+            self.log(format!(
+                "Tunnel cleanup: {removed} route(s) removed directly in {} ms, the rest follows detached.",
+                t0.elapsed().as_millis()
+            ));
+        }
+    }
+
+    /// Arm the kill switch when the user turned it on. The decision and both
+    /// sentences live in killswitch, where they are tested.
+
+    /// Arm the kill switch when the user turned it on. The decision and both
+    /// sentences live in killswitch, where they are tested.
+    /// Ask the project for its latest release, on a thread: the answer is the
+    /// only thing that leaves this machine, and nothing comes back but a body.
+    pub(crate) fn check_core_update(&mut self) {
+        if self.rx_update.is_some() {
+            return;
+        }
+        let (tx, rx) = channel();
+        self.rx_update = Some(rx);
+        std::thread::spawn(move || {
+            let res = v2rayrust::net::fetch_text(
+                "https://api.github.com/repos/SagerNet/sing-box/releases/latest",
+            );
+            let _ = tx.send(res);
+        });
+    }
+
+    pub(crate) fn arm_kill_switch(&mut self, srv: &Server) {
+        if !self.st.kill_switch {
+            return;
+        }
+        use v2rayrust::killswitch::Outcome;
+        let core = self.core_path.clone();
+        let o = v2rayrust::killswitch::arm_for_core(&srv.address, srv.port, core.as_deref());
+        self.log(v2rayrust::killswitch::arm_line(&o));
+        match o {
+            Outcome::Armed(n) => {
+                self.ks_filters = n;
+                let _ = std::fs::write(store::data_dir().join("killswitch-active"), b"1");
+            }
+            Outcome::Refused(why) => {
+                self.ks_filters = 0;
+                self.notice = Some(v2rayrust::killswitch::failure_sentence(&why));
+            }
+            Outcome::NoAddress => {}
+        }
+    }
+
+    /// Take the filters off. Called on every way a session can end, and again
+    /// when the switch itself is turned off.
+
+    /// Take the filters off. Called on every way a session can end, and again
+    /// when the switch itself is turned off.
+    pub(crate) fn disarm_kill_switch(&mut self) {
+        self.ks_filters = 0;
+        match v2rayrust::killswitch::disarm() {
+            Ok(0) => {}
+            Ok(n) => {
+                let _ = std::fs::remove_file(store::data_dir().join("killswitch-active"));
+                self.log(v2rayrust::killswitch::line(false, n));
+            }
+            Err(e) => {
+                self.log(format!("warning: the kill switch filters could not be removed: {e}"))
+            }
+        }
+    }
+
+    pub(crate) fn disconnect(&mut self, manual: bool) {
+        self.release_network(v2rayrust::teardown::Failure::Stop);
+        self.probed = false;
+        self.rx_probe = None;
+        // The address this machine has with no tunnel up is learned while idle
+        // and kept for the life of the process - which is wrong the moment the
+        // tunnel it was learned under was not this one. A run that started with
+        // a leftover tunnel up recorded the tunnel's own exit address as the
+        // machine's address, and from then on every reading through the tunnel
+        // looked like one that never left. Forgetting it here makes the next
+        // idle period re-learn it with the network actually restored.
+        self.real_ip = None;
+        if manual {
+            self.attempts = 0;
+            self.reconnect_at = None;
+            self.log("Disconnected. Your network settings are back to normal.");
+        }
+    }
+
+    /// Stop an attempt that is still coming up. The click that started it is
+    /// the click that ends it: the core is killed, the proxy and the routes go
+    /// back, and the retry timer is cleared so nothing fires five seconds later.
+
+    /// Stop an attempt that is still coming up. The click that started it is
+    /// the click that ends it: the core is killed, the proxy and the routes go
+    /// back, and the retry timer is cleared so nothing fires five seconds later.
+    pub(crate) fn cancel_connect(&mut self) {
+        if self.phase != Phase::Connecting {
+            return;
+        }
+        self.attempts = 0;
+        self.reconnect_at = None;
+        self.stop_traffic();
+        self.stats_pending = None;
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        if let Some(b) = self.proxy_backup.take() {
+            if let Err(e) = sysproxy::restore(&b) {
+                self.log(format!("warning: could not restore the system proxy: {e}"));
+            }
+        }
+        self.cleanup_tunnel();
+        let _ = std::fs::remove_file(store::data_dir().join("tunnel-active"));
+        self.disarm_kill_switch();
+        self.phase = Phase::Idle;
+        self.deadline = None;
+        self.probed = false;
+        self.rx_probe = None;
+        // a cancel is not a failure: no red text, no retry, no error line
+        self.last_error = None;
+        self.config_error = false;
+        self.log("Cancelled before the tunnel came up. Your network settings are back to normal.");
+    }
+
+    /// Measure the accounting instead of trusting it: pull a file of known size
+    /// through the tunnel, then compare what arrived with what the core counted
+    /// and with what the per-program rows add up to. One line of numbers comes
+    /// back to the log and to the panel, so a wrong number is reported instead
+    /// of described.
+
+    /// Measure the accounting instead of trusting it: pull a file of known size
+    /// through the tunnel, then compare what arrived with what the core counted
+    /// and with what the per-program rows add up to. One line of numbers comes
+    /// back to the log and to the panel, so a wrong number is reported instead
+    /// of described.
+    pub(crate) fn start_accounting_check(&mut self) {
+        if self.phase != Phase::Connected || self.check_rx.is_some() {
+            return;
+        }
+        if self.stat_port == 0 {
+            self.log(
+                "warning: the accounting check needs the core's stats endpoint, and this core does not offer one.",
+            );
+            self.accounting = Some(
+                "The accounting check needs the core's stats endpoint, which this core does not offer."
+                    .to_string(),
+            );
+            return;
+        }
+        let port = self.stat_port;
+        let secret = self.stat_secret.clone();
+        let proxy = if self.mode == Mode::Proxy {
+            Some(format!("127.0.0.1:{}", self.st.http_port))
+        } else {
+            None
+        };
+        let traffic = self.traffic.clone();
+        let (tx, rx) = channel();
+        self.check_rx = Some(rx);
+        self.accounting = Some("Checking: 8 MB through the tunnel…".to_string());
+        self.log("Accounting check: downloading 8 MB through the tunnel.");
+        std::thread::spawn(move || {
+            let known = 8usize * 1024 * 1024;
+            let urls = [
+                format!("http://speed.cloudflare.com/__down?bytes={known}"),
+                "http://cachefly.cachefly.net/10mb.test".to_string(),
+            ];
+            let read_totals = |p: u16, sec: &str| v2rayrust::stats::totals(p, sec).ok();
+            // a settled reading before the download, so the baseline is not
+            // taken in the middle of the previous interval
+            std::thread::sleep(Duration::from_millis(1200));
+            let before_core = read_totals(port, &secret);
+            let before_app = traffic
+                .lock()
+                .ok()
+                .map(|g| {
+                    (
+                        g.session_down,
+                        g.session_up,
+                        g.session.iter().map(|(_, _, d, _)| *d).sum::<u64>(),
+                    )
+                })
+                .unwrap_or((0, 0, 0));
+            let mut got = 0usize;
+            let mut used = String::new();
+            let mut err = String::new();
+            for u in &urls {
+                match net::count_download(u, proxy.as_deref(), 12 * 1024 * 1024) {
+                    Ok(n) if n > 0 => {
+                        got = n;
+                        used = u.clone();
+                        break;
+                    }
+                    Ok(_) => err = format!("{u} sent no bytes"),
+                    Err(e) => err = format!("{u}: {e}"),
+                }
+            }
+            // let the core write the last of it down and the panel take a reading
+            std::thread::sleep(Duration::from_millis(2200));
+            let after_core = read_totals(port, &secret);
+            let after_app = traffic
+                .lock()
+                .ok()
+                .map(|g| {
+                    (
+                        g.session_down,
+                        g.session.iter().map(|(_, _, d, _)| *d).sum::<u64>(),
+                    )
+                })
+                .unwrap_or((0, 0));
+
+            let app_delta = after_app.0.saturating_sub(before_app.0);
+            // the rows are session-cumulative, so what matters is how much they
+            // grew while the file was downloading, never their total
+            let rows_delta = after_app.1.saturating_sub(before_app.2);
+            let core_delta = match (before_core, after_core) {
+                (Some(b), Some(a)) => a
+                    .down
+                    .unwrap_or(0)
+                    .saturating_sub(b.down.unwrap_or(0)),
+                _ => 0,
+            };
+            let mb = |n: u64| format!("{:.2} MB", n as f64 / (1024.0 * 1024.0));
+            let mut line = format!(
+                "Check: asked {} · got {}{} · app {} · core {} · rows {}",
+                mb(known as u64),
+                mb(got as u64),
+                if used.is_empty() {
+                    format!(" (nothing downloaded: {err})")
+                } else {
+                    String::new()
+                },
+                mb(app_delta),
+                mb(core_delta),
+                mb(rows_delta),
+            );
+            let ok = got >= known * 95 / 100
+                && core_delta >= (got as u64) * 90 / 100
+                && app_delta >= core_delta * 90 / 100
+                && rows_delta >= core_delta * 85 / 100;
+            if ok {
+                line.push_str(" - PASS");
+            } else if got < known * 95 / 100 {
+                line.push_str(" - FAIL: the download itself came up short, so nothing can be compared");
+            } else if core_delta < (got as u64) * 90 / 100 {
+                line.push_str(" - FAIL: the core counted less than the bytes that arrived");
+            } else if app_delta < core_delta * 90 / 100 {
+                line.push_str(" - FAIL: the app's session number is behind the core's counters");
+            } else {
+                line.push_str(" - FAIL: the per-program rows do not add up to the core's total");
+            }
+            let _ = tx.send(line);
+        });
+    }
+
+    /// The one exit path. Everything here is either instant or handed to a
+    /// detached process, and a watchdog ends the process within about a second
+    /// even if a thread or a network call is stuck, so nothing is ever left for
+    /// the user to kill in Task Manager.
+
+    /// The one exit path. Everything here is either instant or handed to a
+    /// detached process, and a watchdog ends the process within about a second
+    /// even if a thread or a network call is stuck, so nothing is ever left for
+    /// the user to kill in Task Manager.
+    pub(crate) fn hard_quit(&mut self, ctx: &egui::Context) {
+        if self.quitting {
+            return;
+        }
+        self.quitting = true;
+        self.stop_traffic();
+        // where the window was, before anything is torn down
+        if let Some(w) = self.win_last {
+            self.st.window = Some(w);
+            self.save();
+        }
+        // armed before anything else can block: whatever happens below, the
+        // process is gone in two seconds
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(2000));
+            std::process::exit(0);
+        });
+        // the icon goes first: nothing may be left in the notification area
+        if let Some(mut t) = self.tray.take() {
+            t.remove();
+        }
+        // kill the core and do not wait for it: a stuck child must not hold us
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+        }
+        // the system proxy comes back now (registry writes only: no network,
+        // no waiting)
+        if let Some(b) = self.proxy_backup.take() {
+            let _ = sysproxy::restore(&b);
+        }
+        // routes and DNS are undone by a detached process that outlives us
+        self.cleanup_tunnel();
+        let _ = std::fs::remove_file(store::data_dir().join("tunnel-active"));
+        self.disarm_kill_switch();
+        self.phase = Phase::Idle;
+        self.deadline = None;
+        self.torn_down = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        // a hidden window can sit in an idle event loop, so poke it: the close
+        // above must be acted on now, not at the next unrelated event
+        ctx.request_repaint();
+        // teardown finished: this line is what tells a clean exit from a crash
+        crash::note_clean_exit();
+    }
+
+    pub(crate) fn tick(&mut self) {
+        if let Some(rx) = &self.rx_probe {
+            if let Ok(res) = rx.try_recv() {
+                self.rx_probe = None;
+                match res {
+                    Ok(ms) => self.log(format!(
+                        "DNS probe: {} resolved through the tunnel in {} ms.",
+                        v2rayrust::probe::PROBE_HOST,
+                        ms
+                    )),
+                    Err(e) => self.log(format!(
+                        "warning: the DNS probe could not resolve {} - {e}. The tunnel is up but names may not resolve; try another resolver in Settings.",
+                        v2rayrust::probe::PROBE_HOST
+                    )),
+                }
+            }
+        }
+        // the address this machine has with no tunnel up, learned while idle
+        if self.phase == Phase::Idle {
+            self.start_real_ip_lookup();
+        }
+        if let Some(rx) = &self.rx_real {
+            if let Ok(res) = rx.try_recv() {
+                self.rx_real = None;
+                if let Ok(ip) = res {
+                    self.real_ip = Some(ip);
+                }
+            }
+        }
+        // the exit address is read after the tunnel has had a moment to take
+        // the machine's traffic, and re-read if the first answer was not taken
+        // through it
+        if self.phase == Phase::Connected && self.rx_ip.is_none() {
+            if let Some(due) = self.ip_due {
+                if Instant::now() >= due {
+                    if self.ip_tries < 3 {
+                        self.ip_tries += 1;
+                        self.ip_due = Some(Instant::now() + Duration::from_secs(5));
+                        self.ip_fetch();
+                    } else {
+                        self.ip_due = None;
+                    }
+                }
+                if let Some(ctx) = &self.ctx {
+                    ctx.request_repaint_after(Duration::from_millis(400));
+                }
+            }
+        }
+        // the ping button's answer clears itself: a number after three seconds,
+        // a timeout or an error after six, so it can be read before it goes
+        if let Some(t) = self.ping_at {
+            let hold = match self.ping {
+                PingState::Timeout | PingState::Failed(_) => 6,
+                _ => 3,
+            };
+            if t.elapsed() >= Duration::from_secs(hold) {
+                self.ping = PingState::Idle;
+                self.ping_at = None;
+            } else if let Some(ctx) = &self.ctx {
+                ctx.request_repaint_after(Duration::from_millis(200));
+            }
+        }
+        if let Some(rx) = &self.rx_ip {
+            if let Ok(res) = rx.try_recv() {
+                self.rx_ip = None;
+                match res {
+                    Ok((ip, _country, _cc)) if Some(&ip) == self.real_ip.as_ref() => {
+                        // the answer is this machine's own address, so this
+                        // reading did not go through the tunnel: it is not the
+                        // exit and it is never shown as one
+                        self.log(format!(
+                            "The address reading came back as this machine's own address ({ip}), so it did not go through the tunnel. Retrying."
+                        ));
+                        self.pub_ip = None;
+                        self.ip_note = Some(
+                            "the reading came back as this machine's own address, so it did not go through the tunnel"
+                                .into(),
+                        );
+                        if SHOW_NO_TRAFFIC && self.ip_tries >= 3 {
+                            self.ip_due = None;
+                        }
+                    }
+                    Ok((ip, country, cc)) => {
+                        let where_ = if country.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({country})")
+                        };
+                        // an IPv6 answer is the server's own address, not this
+                        // machine's, so it is labelled instead of looking like
+                        // the IPv6 block failed
+                        let v6 = if ip.contains(':') {
+                            " - that is the server's own IPv6 address, not this machine's; the IPv6 switch covers this machine's traffic"
+                        } else {
+                            ""
+                        };
+                        self.log(format!("Public address through the tunnel: {ip}{where_}{v6}"));
+                        self.pub_ip = Some((ip, country, cc));
+                        self.ip_note = None;
+                        self.ip_due = None;
+                        self.tunnel_bad = None;
+                    }
+                    Err(e) => {
+                        self.log(format!(
+                            "warning: could not read the public address through the tunnel - {e}"
+                        ));
+                        self.ip_note = Some(e.clone());
+                        // every request through the tunnel failing is the whole
+                        // session failing, not a missing readout
+                        if self.ip_tries >= 3 {
+                            self.tunnel_bad = Some(e.clone());
+                            self.log(format!(
+                                "warning: the tunnel is up but no request has got through it - {e}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        // the timer starts on a confirmed tunnel, not on the button press
+        if self.phase == Phase::Connected && self.session_start.is_none() {
+            self.session_start = Some(Instant::now());
+            self.log("Tunnel confirmed. Session timer started.");
+            self.start_ip_lookup();
+        }
+        if self.phase != Phase::Connected {
+            self.session_start = None;
+            // an address from a past session must never look current
+            self.pub_ip = None;
+            self.ip_note = None;
+            self.rx_ip = None;
+        }
+        if self.last_poll.elapsed() >= Duration::from_millis(1000) {
+            self.last_poll = Instant::now();
+            // what the core carried is the truth for this session; the adapter
+            // counters are only used when the core does not report totals
+            let from_core = self.traffic.lock().ok().and_then(|g| {
+                if g.seen {
+                    g.tot_down.zip(g.tot_up)
+                } else {
+                    None
+                }
+            });
+            match from_core.or_else(|| v2rayrust::usage::read_tunnel(vpn::TUN_NAME)) {
+                Some((i, o)) => {
+                    if let Some((pi, po)) = self.last_counters {
+                        if i >= pi {
+                            self.usage_in += i - pi;
+                        }
+                        if o >= po {
+                            self.usage_out += o - po;
+                        }
+                    }
+                    self.last_counters = Some((i, o));
+                }
+                None => self.last_counters = None,
+            }
+        }
+        let mut done = Vec::new();
+        if let Some(rx) = &self.rx_ping {
+            while let Ok(v) = rx.try_recv() {
+                done.push(v);
+            }
+        }
+        for (idx, res) in done {
+            if let Some(srv) = self.st.servers.get(idx) {
+                self.lat.insert(srv.key(), res);
+            }
+            self.ping_left = self.ping_left.saturating_sub(1);
+        }
+        // Our own leftovers from a run that died: reported only if something
+        // was actually cleaned, and only once.
+        if let Some(rx) = &self.rx_cleanup {
+            if let Ok(done) = rx.try_recv() {
+                self.rx_cleanup = None;
+                if let Some(line) = done.line() {
+                    self.log(line);
+                }
+            }
+        }
+        // A pass is bounded, in the window and in this loop. The core answers a
+        // dead server at the timeout it was asked for, but a name that has to
+        // resolve, or an API that stops answering, must not leave the list
+        // waiting with no end: at the limit the rows still pending say so.
+        if self.rx_ping.is_some() {
+            let waited = self.ping_since.map(|t| t.elapsed()).unwrap_or_default();
+            if waited >= PING_CAP {
+                let keys = self.ping_keys.clone();
+                for k in keys {
+                    self.lat.entry(k).or_insert_with(|| {
+                        Err(format!("no answer inside {} s", PING_CAP.as_secs()))
+                    });
+                }
+                self.log(format!(
+                    "The delay test ran past {} s, so the rows still waiting were marked failed.",
+                    PING_CAP.as_secs()
+                ));
+                self.ping_left = 0;
+            }
+            // numbers have to land while the pass runs, not when it ends
+            if let Some(c) = &self.ctx {
+                c.request_repaint_after(Duration::from_millis(100));
+            }
+        }
+        if self.ping_left == 0 {
+            self.rx_ping = None;
+            self.ping_since = None;
+        }
+        if self.phase == Phase::Connected && !self.probed && self.rx_probe.is_none() {
+            self.probed = true;
+            let mode = self.mode;
+            let socks = self.st.socks_port;
+            let (tx, rx) = channel();
+            self.rx_probe = Some(rx);
+            std::thread::spawn(move || {
+                let r = match mode {
+                    Mode::Vpn => v2rayrust::probe::via_system(v2rayrust::probe::PROBE_HOST),
+                    Mode::Proxy => v2rayrust::probe::via_socks(socks, v2rayrust::probe::PROBE_HOST),
+                };
+                let _ = tx.send(r);
+            });
+        }
+        if let Some(rx) = &self.rx_sub {
+            if let Ok(res) = rx.try_recv() {
+                self.rx_sub = None;
+                self.busy = None;
+                let url = self.sub_pending.take().unwrap_or_default();
+                match res {
+                    Ok(f) => {
+                        let first = self.st.subs.iter().all(|s| s.url != f.url);
+                        self.apply_sub_fetch(f);
+                        if first {
+                            self.dialog = Dialog::None;
+                        }
+                    }
+                    Err(e) => {
+                        // the address itself never goes in the log: its path is
+                        // the credential, and the log is sent to people
+                        self.log(format!(
+                            "warning: {} could not be read: {e}",
+                            v2rayrust::subprofile::mask_url(&url)
+                        ));
+                        if let Some(s) = self.st.subs.iter_mut().find(|s| s.url == url) {
+                            s.last_error = Some(e.clone());
+                            self.save();
+                        }
+                        self.dialog_error = Some(e);
+                    }
+                }
+            }
+        }
+        // The subscriptions look after themselves: a local look every minute,
+        // and a fetch only for a subscription whose interval has passed. Off
+        // when the switch is off, and then the only fetch is the button.
+        // While the kill switch is in force, a fetch would be an error every
+        // cycle: the filters only permit the tunnel's own server. It is skipped
+        // with one line rather than logged as a failure.
+        let ks_armed = v2rayrust::killswitch::is_armed();
+        if ks_armed && self.st.auto_update_subs && !self.ks_skip_logged {
+            self.ks_skip_logged = true;
+            self.log(
+                "Subscription updates are paused while the kill switch is in force: its filters only let the tunnel's own server through, so a fetch would fail every cycle.",
+            );
+        } else if !ks_armed {
+            self.ks_skip_logged = false;
+        }
+        if self.st.auto_update_subs && self.rx_sub.is_none() && !ks_armed {
+            let now = Instant::now();
+            if self.next_sub_check.map(|t| now >= t).unwrap_or(true) {
+                self.next_sub_check = Some(now + Duration::from_secs(60));
+                let now_unix = unix_now();
+                let today = now_unix.div_euclid(86_400);
+                let mut due: Option<String> = None;
+                let mut warn: Option<String> = None;
+                for s in self.st.subs.iter_mut() {
+                    let p = s.profile();
+                    let low = v2rayrust::subprofile::low_quota(&p)
+                        || v2rayrust::subprofile::expiring_soon(&p, now_unix);
+                    if low && s.warned_day != today {
+                        s.warned_day = today;
+                        let summary = v2rayrust::subprofile::quota_summary(&p);
+                        warn = Some(format!("{}: {summary}", s.name));
+                    }
+                    let stale = s
+                        .last_update
+                        .map(|t| now_unix - t >= (s.update_hours.max(1) as i64) * 3600)
+                        .unwrap_or(true);
+                    if stale && due.is_none() {
+                        due = Some(s.url.clone());
+                    }
+                }
+                if let Some(w) = warn {
+                    self.log(format!("warning: the subscription is running out - {w}"));
+                    self.save();
+                }
+                if let Some(url) = due {
+                    self.start_sub_fetch(url);
+                }
+            }
+        }
+        // the ping button's answer, once. Nothing here runs on a timer: a test
+        // starts on a press and its result stays until the next press.
+        if let Some(rx) = &self.ping_rx {
+            if let Ok(r) = rx.try_recv() {
+                self.ping_rx = None;
+                self.ping = match r {
+                    Ok(ms) => PingState::Ok(ms),
+                    Err(v2rayrust::probe::RttErr::Timeout) => PingState::Timeout,
+                    Err(v2rayrust::probe::RttErr::TooFast(ms)) => PingState::Failed(format!(
+                        "the answer came back in {ms} ms, which is too fast for a round trip through the tunnel, so it is not shown as a time"
+                    )),
+                    Err(v2rayrust::probe::RttErr::Other(e)) => PingState::Failed(e),
+                };
+                self.ping_at = Some(Instant::now());
+            }
+        }
+        // the tunnel going down takes the button, and its answer, with it
+        if self.phase != Phase::Connected {
+            self.ping = PingState::Idle;
+            self.ping_rx = None;
+            self.ping_at = None;
+            self.tunnel_bad = None;
+        }
+        if let Some(rx) = &self.check_rx {
+            if let Ok(line) = rx.try_recv() {
+                self.check_rx = None;
+                self.log(line.clone());
+                self.accounting = Some(line);
+            }
+        }
+        if let Some(rx) = &self.rx_lat {
+            if let Ok(res) = rx.try_recv() {
+                self.rx_lat = None;
+                self.latency = Some(res);
+            }
+        }
+        if let Some(rx) = &self.rx_update {
+            if let Ok(res) = rx.try_recv() {
+                self.rx_update = None;
+                self.notice = Some(match res {
+                    Ok(body) => match v2rayrust::update::parse_latest(&body) {
+                        Some(latest) => v2rayrust::update::sentence(
+                            self.core_version
+                                .as_deref()
+                                .and_then(v2rayrust::update::version_of)
+                                .as_deref(),
+                            &latest,
+                        ),
+                        None => "The update check could not read the answer the project sent."
+                            .to_string(),
+                    },
+                    Err(e) => format!("The update check could not run: {e}"),
+                });
+            }
+        }
+        if let Some(rx) = &self.rx_core_version {
+            if let Ok(v) = rx.try_recv() {
+                self.rx_core_version = None;
+                match v {
+                    Some(v) => {
+                        self.core_version = Some(v.clone());
+                        core_proc::push(&self.logs, format!("Core: sing-box.exe ({v})"));
+                    }
+                    None => {
+                        let n = "sing-box.exe is here but did not answer when asked for its \
+                                 version. Antivirus is the usual cause: allow the file in Windows \
+                                 Security, then reopen the app."
+                            .to_string();
+                        core_proc::push(&self.logs, format!("warning: {n}"));
+                        if self.notice.is_none() {
+                            self.notice = Some(n);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(rx) = &self.resolver_rx {
+            if let Ok(res) = rx.try_recv() {
+                self.resolver_rx = None;
+                self.resolver_answers = Some(res);
+            }
+        }
+        // A front that answers something other than 101 refuses every
+        // connection, and a browser asks for many at once: the log fills with
+        // the same line. The counting and the one report per run live in
+        // probe::Refusals, where they are tested; this only says the sentence.
+        let now = Instant::now();
+        let burst = match self.logs.lock() {
+            Ok(g) => self.refusals.scan(&g, now),
+            Err(_) => None,
+        };
+        if let Some((count, code)) = burst {
+            self.log(v2rayrust::probe::burst_line(
+                count,
+                &code.unwrap_or_else(|| "?".to_string()),
+            ));
+            self.probe_hold = Some(now + v2rayrust::probe::BURST_PROBE_HOLD);
+        }
+        // A handshake the front refused is not fatal, and the core's line
+        // carries only the code. One probe turns it into the address the
+        // request was sent to and the server that answered it, and the rate
+        // limit keeps a burst of failed handshakes to one check.
+        let held = self.probe_hold.map(|t| Instant::now() < t).unwrap_or(false);
+        if !held
+            && self
+                .handshake_probe_at
+                .map_or(true, |t| t.elapsed() > Duration::from_secs(15))
+        {
+            // Only a failure that arrived after the last check counts. The
+            // refusal stays in the log for the rest of the session, and reading
+            // it again would send a probe every fifteen seconds for as long as
+            // the window is open: one extra handshake to the server, over and
+            // over, for a fault that may have happened once.
+            let from = self.attempt_from.max(self.handshake_probe_len);
+            let refused = self.logs.lock().ok().and_then(|g| {
+                g.iter()
+                    .skip(from.min(g.len()))
+                    .rev()
+                    .find(|l| {
+                        l.contains("unexpected HTTP response status")
+                            || l.contains("websocket: bad handshake")
+                    })
+                    .cloned()
+            });
+            if refused.is_some() {
+                self.start_handshake_probe();
+            }
+        }
+
+        match self.phase {
+            Phase::Connecting => {
+                let fatal = self.logs.lock().ok().and_then(|g| {
+                    // only the lines this attempt wrote: the previous attempt's
+                    // text must not be carried into this error
+                    g.iter()
+                        .skip(self.attempt_from.min(g.len()))
+                        .rev()
+                        .find(|l| l.contains("FATAL") || l.contains("Failed to start"))
+                        .cloned()
+                });
+                if let Some(f) = fatal {
+                    self.config_error = v2rayrust::diag::config_refused(&f);
+                    // a leftover adapter is not a transient failure either: the
+                    // same start fails the same way until it is gone
+                    if let Some(plain) = diag::tun_blocked(&f) {
+                        self.config_error = true;
+                        self.tun_stuck = true;
+                        self.last_error = Some(plain.clone());
+                        self.log(format!("error: {plain}"));
+                    }
+                    if v2rayrust::vpn::stats_refused(&f) {
+                        // the same refusal at runtime: remember it so the retry
+                        // never builds the section again
+                        self.st.stats_off = true;
+                        self.save();
+                        self.log("warning: the core refused the stats endpoint, so per-app traffic is off. Reconnecting without it.");
+                    }
+                    self.rollback(format!("the core could not start: {f}"));
+                } else {
+                    let ready = match self.mode {
+                        // At the default level the core does not write its
+                        // "tun started" line, so the adapter itself is the
+                        // signal: it exists exactly when the tunnel does. The
+                        // log line still counts when detailed logging is on.
+                        Mode::Vpn => {
+                            // The tunnel is carrying traffic when Windows would
+                            // send an unrouted packet into it: the default route
+                            // belongs to the tunnel adapter. That is later and
+                            // stronger than the adapter merely existing, which is
+                            // true before any route is installed, and true for a
+                            // leftover adapter from an earlier run. The core's own
+                            // line is accepted too, when detailed logging has it
+                            // switched on, and if the route table still does not
+                            // name the tunnel after eight seconds the connection is
+                            // reported as up with a warning rather than left
+                            // waiting forever.
+                            let owns = v2rayrust::usage::tunnel_owns_default_route(
+                                v2rayrust::vpn::TUN_NAME,
+                            );
+                            let by_log = self
+                                .logs
+                                .lock()
+                                .map(|g| {
+                                    g.iter().any(|l| {
+                                        l.contains("inbound/tun") && l.contains("started")
+                                    })
+                                })
+                                .unwrap_or(false);
+                            if owns || by_log {
+                                true
+                            } else if v2rayrust::usage::read_tunnel(v2rayrust::vpn::TUN_NAME)
+                                .is_some()
+                                && self
+                                    .deadline
+                                    .map(|d| Instant::now() + Duration::from_secs(8) > d)
+                                    .unwrap_or(false)
+                            {
+                                if !self.route_warned {
+                                    self.route_warned = true;
+                                    self.log(
+                                        "warning: the tunnel adapter is up but the default route does not point at it yet. Reporting the connection as up; if pages do not load, disconnect and reconnect.",
+                                    );
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        Mode::Proxy => core_proc::port_open(self.st.socks_port),
+                    };
+                    if ready {
+                        self.phase = Phase::Connected;
+                        self.deadline = None;
+                        self.attempts = 0;
+                        if let Some((p, sec)) = self.stats_pending.take() {
+                            self.verify_stats(p, sec.clone());
+                            self.start_traffic(p, sec);
+                        }
+                        match self.mode {
+                            Mode::Vpn => {
+                                self.log("Connected. All traffic is going through the server.");
+                            }
+                            Mode::Proxy => {
+                                if self.st.set_system_proxy {
+                                    let hp = format!("127.0.0.1:{}", self.st.http_port);
+                                    match sysproxy::enable(&hp) {
+                                        Ok(b) => {
+                                            self.proxy_backup = Some(b);
+                                            self.log(format!("Windows system proxy set to {hp}"));
+                                        }
+                                        Err(e) => self.log(format!("warning: {e}")),
+                                    }
+                                }
+                                self.log("Connected.");
+                            }
+                        }
+                    } else if let Some(d) = self.deadline {
+                        if Instant::now() > d {
+                            self.rollback(format!("{} mode did not come up within 30 seconds", self.mode.label()));
+                        }
+                    }
+                }
+            }
+            Phase::Connected => {
+                let exited = match self.child.as_mut() {
+                    Some(c) => matches!(c.try_wait(), Ok(Some(_))),
+                    None => true,
+                };
+                if exited {
+                    self.rollback("the core stopped unexpectedly".into());
+                }
+            }
+            Phase::Idle => {}
+        }
+
+        if let Some(at) = self.reconnect_at {
+            if Instant::now() >= at && self.phase == Phase::Idle {
+                self.reconnect_at = None;
+                self.connect();
+            }
+        }
+    }
+
+    pub(crate) fn restore_network(&mut self) {
+        self.attempts = 0;
+        self.reconnect_at = None;
+        self.disconnect(true);
+        match netfix::restore_network(vpn::TUN_NAME) {
+            Ok(_) => {
+                self.log("Network settings restored.");
+                if netfix::has_default_route() {
+                    self.log("Default route is back.");
+                } else {
+                    self.log("warning: no default route yet. Restart the PC if the internet is still down.");
+                }
+                self.last_error = None;
+                self.page = Page::Log;
+            }
+            Err(e) => {
+                self.log(format!("warning: {e}"));
+                self.page = Page::Log;
+            }
+        }
+    }
+
+}
+
+/// One core holding every server as an outbound, timed one by one, then killed.
+/// Nothing outlives the measurement: no port is left open and no process is
+/// left running, whatever happens in between.
+#[cfg(windows)]
+pub(crate) fn run_delay_core(
+    core: &std::path::Path,
+    servers: &[v2rayrust::link::Server],
+    rows: &[usize],
+    tx: Sender<(usize, Result<v2rayrust::delay::Delay, String>)>,
+) {
+    let port = free_loopback_port();
+    let secret = session_secret();
+    let (cfg, included) = v2rayrust::delay::build(servers, port, &secret);
+    let path = store::data_dir().join("delay-test.json");
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let body = serde_json::to_string(&cfg).unwrap_or_default();
+    if std::fs::write(&path, body).is_err() {
+        for i in rows {
+            let _ = tx.send((*i, Err("could not write the test config".into())));
+        }
+        return;
+    }
+    let logs = core_proc::new_logs();
+    let mut child = match core_proc::start(core, &path, logs.clone(), false) {
+        Ok(c) => c,
+        Err(e) => {
+            for i in rows {
+                let _ = tx.send((*i, Err(e.clone())));
+            }
+            let _ = std::fs::remove_file(&path);
+            return;
+        }
+    };
+    let mut up = false;
+    for _ in 0..60 {
+        if v2rayrust::delay::api_ready(port, &secret) {
+            up = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            break;
+        }
+    }
+    if !up {
+        let why = logs
+            .lock()
+            .ok()
+            .and_then(|g| g.back().cloned())
+            .unwrap_or_else(|| "it did not answer".to_string());
+        for i in rows {
+            let _ = tx.send((*i, Err(format!("the core could not start the test: {why}"))));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_file(&path);
+        return;
+    }
+    // Each server is asked on its own connection and they run together: a dead
+    // server costs the core's full dial timeout, and one after another that
+    // would be fifteen seconds per dead server.
+    let mut threads = Vec::new();
+    for i in rows {
+        let i = *i;
+        let tx = tx.clone();
+        let secret = secret.clone();
+        let built = included.contains(&i);
+        let target = format!("{}:{}", servers[i].address, servers[i].port);
+        threads.push(std::thread::spawn(move || {
+            let r = if !built {
+                Err("these settings cannot be built into a connection".to_string())
+            } else {
+                v2rayrust::delay::query(
+                    port,
+                    &secret,
+                    &v2rayrust::delay::tag(i),
+                    v2rayrust::delay::TEST_TIMEOUT_MS,
+                )
+                .map(|ms| v2rayrust::delay::Delay { ms, target })
+            };
+            let _ = tx.send((i, r));
+        }));
+    }
+    for t in threads {
+        let _ = t.join();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_file(&path);
+}
+
+/// A free loopback port for the core's stats endpoint.
+/// A loopback port for the core's stats endpoint.
+///
+/// Windows keeps ranges of ports back for Hyper-V and WinNAT, and a bind inside
+/// one of those fails with access denied: the core then has no API, our poll
+/// finds nothing listening, and the per-app panel stays empty with no useful
+/// error anywhere. So the port is looked for in the middle of the range first,
+/// where those reservations are rare, and the kernel's own choice is only the
+/// fallback.
+pub(crate) fn free_loopback_port() -> u16 {
+    let mut seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+        ^ ((std::process::id() as u64) << 32);
+    for _ in 0..24 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let port = 20000 + (seed >> 33) as u16 % 25000;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .ok()
+        .and_then(|l| l.local_addr().ok())
+        .map(|a| a.port())
+        .unwrap_or(47312)
+}
+
+/// A secret for this session only: it lives in memory, is never written to the
+/// log, and only ever guards a loopback port.
+pub(crate) fn session_secret() -> String {
+    let n = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut x = n ^ ((std::process::id() as u128) << 64) ^ 0x9E37_79B9_7F4A_7C15;
+    let mut out = String::new();
+    for _ in 0..4 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        out.push_str(&format!("{:08x}", (x & 0xffff_ffff) as u32));
+    }
+    out
+}
+
+/// The command line is one switch: `--selftest` runs the app's own check-up,
+/// headless, and writes a report the user can send. Everything else opens the
+/// window.
+/// Ask Windows for per-monitor-v2 DPI awareness before anything can create a
+/// window. The manifest asks for the same thing; this is the belt to that
+/// braces, and the answer is logged so a soft window is diagnosable instead of
+/// guessed at.
+pub(crate) fn become_dpi_aware() -> String {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::HiDpi::{
+            SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        };
+        unsafe {
+            if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0 {
+                return "per-monitor-v2".to_string();
+            }
+        }
+        return "not granted (the manifest may already have set it)".to_string();
+    }
+    #[cfg(not(windows))]
+    {
+        "not windows".to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+
+    #[test]
+    pub(crate) fn the_stats_port_comes_from_the_middle_of_the_range() {
+        // Windows reserves blocks of ports for Hyper-V and WinNAT, and a bind
+        // inside one of those is denied. The middle of the range is where those
+        // reservations are rare, so that is where the port is looked for.
+        for _ in 0..5 {
+            let p = free_loopback_port();
+            assert!((20000..45000).contains(&p), "{p}");
+        }
+    }
+
+}
+
+/// How long to wait before retrying a dropped or refused connection, by attempt.
+///
+/// The first retry is quick, because most drops are a hiccup. The second and
+/// third are not: a server whose front resets the handshake answers the same way
+/// to a retry a second later, and a client that keeps knocking turns one refusal
+/// into a burst that looks exactly like something worth rate limiting. Five
+/// seconds, then thirty, then two minutes, and a confirmed tunnel resets the
+/// count.
+pub fn retry_wait(attempt: u32) -> Duration {
+    match attempt {
+        0 | 1 => Duration::from_secs(5),
+        2 => Duration::from_secs(30),
+        _ => Duration::from_secs(120),
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[test]
+    fn a_retry_backs_off_and_stops_at_two_minutes() {
+        assert_eq!(retry_wait(1), Duration::from_secs(5));
+        assert_eq!(retry_wait(2), Duration::from_secs(30));
+        assert_eq!(retry_wait(3), Duration::from_secs(120));
+        assert_eq!(retry_wait(9), Duration::from_secs(120));
+        // never zero, and never shorter as it goes on
+        let mut last = Duration::ZERO;
+        for a in 1..=10 {
+            let w = retry_wait(a);
+            assert!(w >= last);
+            last = w;
+        }
+    }
+}

@@ -1,0 +1,28 @@
+proxies:
+  - name: ok1
+    type: vless
+    server: a.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    tls: true
+  - name: hy2
+    type: hysteria2
+    server: h.example.com
+    port: 443
+    password: x
+  - name: ok2
+    type: ss
+    server: b.example.com
+    port: 8388
+    cipher: aes-128-gcm
+    password: y
+  - name: tuic
+    type: tuic
+    server: t.example.com
+    port: 443
+  - name: insecure
+    type: trojan
+    server: c.example.com
+    port: 443
+    password: z
+    skip-cert-verify: true

@@ -1,0 +1,66 @@
+[package]
+name = "v2rayrust"
+version = "1.98.0"
+rust-version = "1.88"
+edition = "2021"
+
+[lib]
+name = "v2rayrust"
+path = "src/lib.rs"
+
+[[bin]]
+name = "V2RayRust"
+path = "src/main.rs"
+required-features = ["gui"]
+
+[features]
+gui = []
+# the standalone design package: the redesign brief, with no classic path and no
+# runtime switch. Built as its own artefact from the same tree.
+design = []
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+egui = "0.29"
+qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
+rqrr = "0.11.0"
+serde_yaml = "0.9.34"
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+
+[target.'cfg(windows)'.dependencies]
+eframe = "0.29"
+# TLS for the button's ping. On Windows this is SChannel: the system's own TLS,
+# the system's trust store, no certificate code and no root bundle in our
+# binary, and validation that cannot be switched off by a flag.
+native-tls = "0.2"
+winreg = "0.52"
+tray-icon = "0.19"
+windows-sys = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    "Win32_Networking_WinSock",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Threading",
+    "Win32_System_Pipes",
+    "Win32_System_IO",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemInformation",
+    "Win32_NetworkManagement_WindowsFilteringPlatform",
+    "Win32_Security",
+    # DPAPI, for sealing the two secrets in the state file
+    "Win32_Security_Cryptography",
+    "Win32_System_Rpc",
+    "Win32_UI_Shell",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true

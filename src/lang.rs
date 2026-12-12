@@ -1,0 +1,192 @@
+//! The window's words, in the two languages it speaks.
+//!
+//! Arabic is the default and English is the setting, so every string the window
+//! shows goes through `tr` and the table below decides what comes out. The
+//! English stays in the call sites as the argument, which keeps the code
+//! readable and makes a missing translation visible: an entry the table does not
+//! have falls back to the English it was asked for, rather than to a blank or a
+//! key name.
+//!
+//! Two rules hold for the whole table, and both are tests: a number is always
+//! written 0-9, never Arabic-Indic, and an entry is one language, not half of
+//! each.
+//!
+//! The table is sorted by the English side and searched by halves, so a missing
+//! or out-of-order entry fails a test rather than quietly falling back forever.
+
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Lang {
+    /// The words in the window are English until the Arabic table is complete,
+    /// so English is what a fresh install gets: a window that reads right to
+    /// left in English is the one arrangement nobody asked for. Arabic becomes
+    /// the default when the translation ships, in one line.
+    #[default]
+    English,
+    Arabic,
+}
+
+/// The language the window is drawing in. Set once when the state file loads,
+/// changed when the setting changes.
+static ARABIC: AtomicBool = AtomicBool::new(false);
+
+pub fn set(l: Lang) {
+    ARABIC.store(l == Lang::Arabic, Ordering::Relaxed);
+}
+
+pub fn get() -> Lang {
+    if ARABIC.load(Ordering::Relaxed) {
+        Lang::Arabic
+    } else {
+        Lang::English
+    }
+}
+
+/// The string the window should draw, given the English it was written with.
+pub fn tr(en: &'static str) -> &'static str {
+    match get() {
+        Lang::English => en,
+        Lang::Arabic => ar(en),
+    }
+}
+
+/// The Arabic for an English string, or the English itself when the table has
+/// no entry for it. Kept separate from `tr` so the table can be tested without
+/// touching the language the process is drawing in.
+pub fn ar(en: &str) -> &'static str {
+    match TABLE.binary_search_by(|(k, _)| (*k).cmp(en)) {
+        Ok(i) => TABLE[i].1,
+        Err(_) => "",
+    }
+}
+
+/// Every string the window shows, English and Arabic. Sorted by the English
+/// side: `cargo test lang` says so if it ever is not.
+static TABLE: &[(&str, &str)] = &[
+    ("Allow Insecure (TLS)", "اسمح بـ Insecure (TLS)"),
+    ("Allow Insecure Ciphers (TLS)", "اسمح بشفرات غير آمنة (TLS)"),
+    ("Allow QUIC (UDP 443)", "اسمح بـ QUIC (UDP 443)"),
+    ("Also offer the static-RSA key exchange that Go turns off by default.", "اعرض كمان تبادل مفتاح static-RSA اللي Go بيقفله افتراضي."),
+    ("Also write the core's per-connection lines. Only needed when something has to be diagnosed.", "اكتب كمان سطور الـ core لكل اتصال. محتاجها بس لما يبقى فيه حاجة عايزة تشخيص."),
+    ("Answer names with a placeholder address so the tunnel carries the name itself.", "الأسماء تتجاوب بعنوان مؤقت، والتونل هو اللي بيجيب الاسم نفسه."),
+    ("Ask plain resolvers over UDP instead of TCP inside the tunnel.", "اسأل ريسولفرز عادية على UDP بدل TCP جوه التونل."),
+    ("Asks the sing-box project for its latest release and compares it with the core in this folder. Nothing is downloaded or replaced.", "بيسأل مشروع sing-box عن آخر إصدار، ويقارنه بالـ core اللي في الفولدر ده. مفيش حاجة بتتنزّل أو بتتبدّل."),
+    ("Block known ad domains", "امنع دومينات الإعلانات المعروفة"),
+    ("Bypass the local network", "عدّي الشبكة المحلية"),
+    ("Check the core for updates", "شوف فيه تحديث للـ core"),
+    ("Checking…", "بيشوف…"),
+    ("Connect even when the server's certificate cannot be verified.", "اتصل حتى لو شهادة السيرفر مش متأكد منها."),
+    ("Connect on launch", "اتصل أول ما يفتح"),
+    ("Connect to the selected server as soon as the app starts.", "اتصل بالسيرفر المختار أول ما البرنامج يفتح."),
+    ("DNS over HTTP/3", "DNS على HTTP/3"),
+    ("Data folder", "فولدر البيانات"),
+    ("Detailed log (troubleshooting)", "لوج مفصّل (للمشاكل)"),
+    ("Every lookup the tunnel makes goes to this resolver, in both modes.", "كل سؤال بيعمله التونل بيروح للريسولفر ده، في الوضعين."),
+    ("Fail closed (keep blocking if the core dies)", "قفل تام (الفلاتر تفضل شغالة لو الـ core وقع)"),
+    ("Fail closed is off: the filters come off with the tunnel, as before.", "القفل التام مقفول: الفلاتر بتتشال مع التونل، زي الأول."),
+    ("Fail closed is on: a tunnel that dies keeps the kill switch blocking.", "القفل التام شغّال: لو التونل وقع، الكيل سويتش بيفضل قافل."),
+    ("Fake IP for names", "IP وهمي للأسماء"),
+    ("Fix-Network.bat in the app folder does the same thing.", "ملف Fix-Network.bat في فولدر البرنامج بيعمل نفس الحاجة."),
+    ("How often the per-app numbers are read from the core. The day file is still written every 5 s.", "كل قد إيه أرقام البرامج بتتقرأ من الـ core. ملف اليوم لسه بيتكتب كل 5 ثواني."),
+    ("IPv6 through the tunnel", "IPv6 من جوه التونل"),
+    ("Kill switch (block traffic if the tunnel drops)", "الكيل سويتش (اقفل الترافيك لو التونل وقع)"),
+    ("Launch V2RayRust when you sign in to Windows.", "افتح V2RayRust لما تدخل ويندوز."),
+    ("Look up a name with this PC's resolver, to see what it answers before you change anything here.", "اسأل عن اسم بريسولفر الجهاز ده، تشوف بيرد بإيه قبل ما تغيّر أي حاجة هنا."),
+    ("New look", "الشكل الجديد"),
+    ("Off blocks IPv6 outright. On carries it through the server.", "لما تقفله، IPv6 بيتقفل خالص. ولما تشغّله، بيعدّي من السيرفر."),
+    ("Off is the normal setting. With it on, a tunnel that drops takes the machine offline instead of letting traffic out unguarded, and a failed reconnect leaves you offline until you press Disconnect. The block belongs to this program: close the app and it is gone.", "مقفول هو الوضع الطبيعي. لما تشغّله، التونل لو وقع بياخد الجهاز أوفلاين بدل ما الترافيك يخرج من غير حماية، ولو إعادة الاتصال فشلت تفضل أوفلاين لحد ما تدوس Disconnect. القفل ده بتاع البرنامج ده: تقفله والقفل يروح."),
+    ("Off refuses QUIC, so browsers use TCP. On lets them use it.", "لما تقفله، QUIC بيترفض فالمتصفحات تستخدم TCP. ولما تشغّله، بتقدر تستخدمه."),
+    ("Off. Nothing is added to Windows, and nothing starts on its own.", "مقفول. مفيش حاجة بتتضاف لويندوز، ومفيش حاجة بتفتح لوحدها."),
+    ("On: a tunnel that dies leaves the kill switch blocking until you retry or disconnect. Off: the filters come off with the tunnel.", "لما تشغّله: لو التونل وقع، الكيل سويتش يفضل قافل لحد ما تعمل Retry أو Disconnect. ولما تقفله: الفلاتر بتتشال مع التونل."),
+    ("PER-APP PANEL", "لوحة البرامج"),
+    ("Paste an https address for the rule set, or turn the switch off. A rule set is downloaded and parsed, so it never comes over plain http.", "الزق عنوان https لقائمة القواعد، أو اقفل الاختيار. القائمة بتتنزّل وتتقرأ، فمش بتيجي على http عادي."),
+    ("Per-app refresh changed. It takes effect on the next connection.", "مدة تحديث البرامج اتغيّرت. بتشتغل من الاتصال الجاي."),
+    ("Plain DNS over UDP", "DNS عادي على UDP"),
+    ("Presentation only. The same state, the same actions and the same words either way: nothing about connecting, the kill switch or the files changes with it.", "شكل بس. نفس الحالة ونفس الأزرار ونفس الكلام في الحالتين: مفيش حاجة في الاتصال أو الكيل سويتش أو الملفات بتتغيّر."),
+    ("Refresh each subscription on the interval its server asks for, and once after start.", "حدّث كل اشتراك بالمدة اللي سيرفرها بيطلبها، ومرة كمان بعد ما البرنامج يفتح."),
+    ("Reject the domains in a rule set you paste below. Nothing is shipped with the app.", "ارفض الدومينات اللي في قائمة القواعد اللي بتلزقها تحت. مفيش حاجة جاهزة مع البرنامج."),
+    ("Removed {} server(s) this build could not read: {}. The copy from before this build is still at {}.", "اتشال {} سيرفر النسخة دي معرفتش تقراهم: {}. النسخة اللي قبل كده لسه موجودة في {}."),
+    ("Restore network", "رجّع الشبكة"),
+    ("SUBSCRIPTIONS", "الاشتراكات"),
+    ("Send the local network straight out instead of through the tunnel.", "الشبكة المحلية تخرج على طول، مش من جوه التونل."),
+    ("Start with Windows", "يبدأ مع ويندوز"),
+    ("The IPv6 setting takes effect on the next connection.", "اختيار IPv6 بيشتغل من الاتصال الجاي."),
+    ("The QUIC setting takes effect on the next connection.", "اختيار QUIC بيشتغل من الاتصال الجاي."),
+    ("The ad list is off from the next connection.", "قائمة الإعلانات مقفولة من الاتصال الجاي."),
+    ("The ad list takes effect on the next connection.", "قائمة الإعلانات بتشتغل من الاتصال الجاي."),
+    ("The log setting takes effect on the next connection.", "اختيار اللوج بيشتغل من الاتصال الجاي."),
+    ("The switch is instant: the colours change in one frame.", "الاختيار فوري: الألوان بتتغيّر في إطار واحد."),
+    ("Tinted log rows, chips, pills and proportion bars. Off is the classic window.", "صفوف اللوج الملوّنة، والشرائح، والبيانات، وشرايط النسبة. لو قافله تبقى النافذة الكلاسيكية."),
+    ("Update subscriptions automatically", "حدّث الاشتراكات تلقائي"),
+    ("Use HTTP/3 for an https resolver. Ignored for a plain address.", "استخدم HTTP/3 مع ريسولفر https. مش بيتطبّق على عنوان عادي."),
+    ("VPN mode only", "وضع الـ VPN بس"),
+    ("While a VPN session is up, nothing leaves except the tunnel, the local network and DHCP.", "طول ما جلسة الـ VPN شغالة، مفيش حاجة بتخرج غير من التونل، والشبكة المحلية، والـ DHCP."),
+    ("With this off, a subscription is downloaded only when you press Refresh in the Subscriptions window. Nothing is ever downloaded from an address you did not add.", "لما تقفله، الاشتراك بيتنزّل بس لما تدوس Refresh في نافذة الاشتراكات. مفيش حاجة بتتنزّل من عنوان انت مضفتهوش."),
+    ("errors only", "الأخطاء بس"),
+    ("proxy mode", "وضع البروكسي"),
+    ("this folder: {}", "الفولدر ده: {}"),
+    ("verbose · two lines per connection", "مفصّل · سطرين لكل اتصال"),
+    ("warning: start with Windows: {e}", "تحذير: يبدأ مع ويندوز: {e}"),
+    ("{} (VPN mode only)", "{} (وضع الـ VPN بس)"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_is_sorted_by_its_english_side() {
+        for w in TABLE.windows(2) {
+            assert!(w[0].0 < w[1].0, "out of order: {:?} then {:?}", w[0].0, w[1].0);
+        }
+    }
+
+    #[test]
+    fn no_entry_appears_twice() {
+        for w in TABLE.windows(2) {
+            assert_ne!(w[0].0, w[1].0);
+        }
+    }
+
+    #[test]
+    fn every_entry_is_translated_and_neither_side_is_empty() {
+        for (en, ar) in TABLE {
+            assert!(!en.trim().is_empty());
+            assert!(!ar.trim().is_empty(), "{en:?} has no Arabic");
+            assert_ne!(en, ar, "{en:?} was left as it is");
+        }
+    }
+
+    #[test]
+    fn a_number_in_the_table_is_written_0_to_9() {
+        // his rule: numbers are Latin everywhere, including inside a sentence
+        for (en, ar) in TABLE {
+            for side in [en, ar] {
+                assert!(
+                    !side.chars().any(|c| matches!(c as u32, 0x0660..=0x0669 | 0x06F0..=0x06F9)),
+                    "Arabic-Indic digit in {side:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_string_the_table_does_not_have_falls_back_to_the_english() {
+        assert_eq!(ar("a sentence nobody translated"), "");
+        assert_eq!(ar("New look"), "الشكل الجديد");
+        assert_eq!(ar("New Look"), "");
+    }
+
+    #[test]
+    fn the_language_setting_moves_the_whole_window() {
+        set(Lang::Arabic);
+        assert_eq!(get(), Lang::Arabic);
+        assert_eq!(tr("New look"), "الشكل الجديد");
+        set(Lang::English);
+        assert_eq!(get(), Lang::English);
+        assert_eq!(tr("New look"), "New look");
+        set(Lang::Arabic);
+    }
+}

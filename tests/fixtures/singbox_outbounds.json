@@ -1,0 +1,6 @@
+{
+  "outbounds": [
+    {"type": "vless", "tag": "one", "server": "v.example.com", "server_port": 443, "uuid": "33333333-4444-5555-6666-777777777777", "tls": {"enabled": true, "server_name": "v.example.com"}},
+    {"type": "direct", "tag": "direct"}
+  ]
+}

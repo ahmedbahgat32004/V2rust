@@ -1,0 +1,62 @@
+//! Core logic for a small NetMod-like V2Ray/Xray client.
+//!
+//! This crate holds everything that is not the GUI: link parsing, Xray config
+//! generation, server storage and subscription decoding. It builds and tests on
+//! any platform; the Windows-only pieces (process control, system proxy,
+//! WinHTTP download) are behind `cfg(windows)`.
+
+/// The log every thread writes to: one queue, shared, so a line from a
+/// background thread lands in the same order the window shows.
+pub type Logs = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>;
+
+pub mod accounting;
+pub mod anim;
+pub mod arabic;
+pub mod autostart;
+pub mod chart;
+pub mod crash;
+pub mod diag;
+pub mod diagbundle;
+pub mod dayfile;
+pub mod delay;
+pub mod design;
+pub mod dns;
+pub mod icons;
+pub mod instance;
+pub mod killswitch;
+pub mod lang;
+pub mod link;
+pub mod probe;
+pub mod programicon;
+pub mod qr;
+pub mod settings_search;
+pub mod store;
+pub mod sub;
+pub mod svcpipe;
+pub mod svcserve;
+pub mod svcwire;
+pub mod subprofile;
+#[cfg(windows)]
+pub mod net;
+
+#[cfg(windows)]
+pub mod admin;
+#[cfg(windows)]
+pub mod core_proc;
+#[cfg(windows)]
+pub mod netfix;
+pub mod netwait;
+#[cfg(windows)]
+pub mod sysproxy;
+pub mod secret;
+pub mod select;
+pub mod startup;
+pub mod stats;
+pub mod status;
+pub mod teardown;
+pub mod update;
+pub mod theme;
+pub mod usage;
+pub mod vpn;
+
+pub const APP_NAME: &str = "V2RayRust";

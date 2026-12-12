@@ -1,0 +1,408 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod apps;
+mod selftest;
+mod session;
+mod tray;
+mod ui;
+
+pub(crate) use ui::ChipTone;
+mod win;
+
+use eframe::egui;
+use std::path::PathBuf;
+use std::process::Child;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use v2rayrust::core_proc::Logs;
+use v2rayrust::crash;
+use v2rayrust::link::Server;
+use v2rayrust::instance;
+use v2rayrust::store::{self, AppState};
+use v2rayrust::sysproxy::ProxyBackup;
+use v2rayrust::theme::Pal;
+use v2rayrust::vpn::Mode;
+
+use crate::session::become_dpi_aware;
+use crate::ui::{app_icon, window_from_state, Page, Period, PingState, SubFetch};
+
+// Every icon is a glyph from a 5 KB subset of the Lucide font embedded in the
+// binary. Nothing comes from a system font, so no icon can render as a box.
+const I_SHARE: &str = "\u{e156}";
+
+const I_PENCIL: &str = "\u{e1f9}";
+
+const I_TRASH: &str = "\u{e18d}";
+
+const I_SUN: &str = "\u{e178}";
+
+const I_MOON: &str = "\u{e11e}";
+
+const I_SHIELD: &str = "\u{e1ff}";
+
+const I_DOWN: &str = "\u{e042}";
+
+const I_UP: &str = "\u{e04a}";
+
+// Rail glyphs from a 1.8 KB subset of the Nerd Fonts symbol font. Filled and
+// terminal-flavoured, which is the look he asked for. The small card actions
+// stay on Lucide on purpose: a trash can and a shield have to be unmistakable.
+const NF_SERVER: &str = "\u{f233}";
+
+const NF_TERMINAL: &str = "\u{f120}";
+
+const NF_GEAR: &str = "\u{f013}";
+
+const NF_CHART: &str = "\u{f080}";
+
+const NF_GLOBE: &str = "\u{f0ac}";
+
+/// a gauge: the ping test button's mark
+const NF_GAUGE: &str = "\u{f04c5}";
+
+/// nf-fa-app_store: 348 bytes copied from the Nerd Fonts symbol set into
+/// assets/nf.ttf. Bundling the whole symbol font would have cost 2.5 MB.
+const NF_APPS: &str = "\u{f0bd}";
+
+/// The "connected but nothing is getting through" state, held until he decides.
+const SHOW_NO_TRAFFIC: bool = false;
+
+/// How long one pass of the delay test may take, start to finish. Past this the
+/// rows still waiting are marked failed: the list never sits pending with no end.
+const PING_CAP: Duration = Duration::from_secs(12);
+
+/// One definition, in the design layer: the matrix reads what the window draws.
+pub(crate) use v2rayrust::design::state::Phase;
+
+
+/// The dialog that is open, if one is. One at a time, and every one of them is
+/// closed by the same Esc.
+#[derive(Clone, PartialEq)]
+enum Dialog {
+    None,
+    Add,
+    Sub,
+    Edit,
+    Delete,
+    DeleteMany,
+}
+
+struct App {
+    st: AppState,
+    mode: Mode,
+    elevated: bool,
+    core_path: Option<PathBuf>,
+    core_version: Option<String>,
+    phase: Phase,
+    child: Option<Child>,
+    logs: Logs,
+    deadline: Option<Instant>,
+    proxy_backup: Option<ProxyBackup>,
+    auto_reconnect: bool,
+    reconnect_at: Option<Instant>,
+    attempts: u32,
+    /// the filters the kill switch put in the firewall, from the arming plan
+    ks_filters: usize,
+    last_error: Option<String>,
+    /// the failure was the core refusing the config, not the network: retrying
+    /// the same config would fail the same way, so it stops and offers a retry
+    config_error: bool,
+    /// a tunnel adapter is still on the machine that this process could not
+    /// remove: the fix needs elevation, so the window offers to do that
+    tun_stuck: bool,
+    /// how many log lines were already there when this attempt started, so a
+    /// failure reports only this attempt's text
+    attempt_from: usize,
+    dialog: Dialog,
+    add_text: String,
+    sub_url: String,
+    /// the url of the fetch in flight, so a failure can be filed against the
+    /// subscription it belongs to
+    sub_pending: Option<String>,
+    /// when the next look at the subscriptions happens. A look is local; a
+    /// fetch only happens when one is due.
+    next_sub_check: Option<Instant>,
+    /// program icons, read from the executable once per path and then held as
+    /// pictures: nothing here is read twice, and nothing is read per frame
+    icons: std::collections::HashMap<String, Option<egui::TextureHandle>>,
+    /// program name to the executable it runs from, from the per-app sampler,
+    /// so a row can find its icon without another process query
+    name_paths: std::collections::HashMap<String, String>,
+    /// the share link on screen as a QR code, and the picture of it
+    qr_open: bool,
+    qr_tex: Option<egui::TextureHandle>,
+    dialog_error: Option<String>,
+    busy: Option<&'static str>,
+    rx_sub: Option<Receiver<Result<SubFetch, String>>>,
+    rx_lat: Option<Receiver<Result<u32, String>>>,
+    latency: Option<Result<u32, String>>,
+    /// the last download measurement: the server key it was taken on, and the
+    /// reading. Nothing writes here unless the user presses Speed, and nothing
+    /// the run in flight, if any
+    /// the flag the run in flight watches: setting it stops the run
+    edit_idx: usize,
+    edit_name: String,
+    edit_addr: String,
+    edit_port: String,
+    edit_uuid: String,
+    edit_path: String,
+    edit_host: String,
+    edit_network: String,
+    edit_service: String,
+    edit_security: String,
+    edit_sni: String,
+    edit_fp: String,
+    edit_alpn: String,
+    edit_mux: bool,
+    edit_fragment: bool,
+    pal: Pal,
+    page: Page,
+    to_copy: Option<String>,
+    dns_custom: String,
+    dns_error: Option<String>,
+    rx_probe: Option<Receiver<Result<u32, String>>>,
+    probed: bool,
+    /// the last reading per server, kept under the server's own key so a delete
+    /// or a reorder elsewhere in the list cannot blank it
+    lat: std::collections::HashMap<String, Result<v2rayrust::delay::Delay, String>>,
+    /// the keys this pass is measuring, so the cap knows which rows are pending
+    ping_keys: Vec<String>,
+    /// what startup cleanup found, delivered once when it finishes
+    rx_cleanup: Option<Receiver<v2rayrust::startup::Cleaned>>,
+    rx_ping: Option<Receiver<(usize, Result<v2rayrust::delay::Delay, String>)>>,
+    ping_left: usize,
+    /// when the running pass started, so a waiting row can show its own clock
+    ping_since: Option<Instant>,
+    session_start: Option<Instant>,
+    /// when this attempt started, so the card can say how long it has tried
+    connect_started: Option<Instant>,
+    #[cfg(feature = "design")]
+    search: String,   // design package: search box, row order, rail mark
+    #[cfg(feature = "design")]
+    sort_by: v2rayrust::design::servers::SortBy,
+    #[cfg(feature = "design")]
+    logo: Option<egui::TextureHandle>,
+    #[cfg(feature = "design")]
+    apps_rules_only: bool,   // design package: all rows, or only those with a rule
+    usage_in: u64,
+    usage_out: u64,
+    last_counters: Option<(u64, u64)>,
+    last_poll: Instant,
+    tray: Option<tray::Tray>,
+    /// live per-app numbers, published by the sampler thread
+    traffic: Arc<Mutex<apps::Snapshot>>,
+    traffic_stop: Option<Arc<AtomicBool>>,
+    /// the stats port and secret for this attempt, started only once the core
+    /// is actually up: polling a port the core has not opened yet is what wrote
+    /// "per-app traffic: stats port: connection timed out" while nothing ran
+    stats_pending: Option<(u16, String)>,
+    /// true while the per-app page is on screen: the sampler only asks for a
+    /// repaint when someone is looking at the numbers
+    traffic_visible: Arc<AtomicBool>,
+    /// the window context, so the sampler thread can ask for one frame when a
+    /// reading lands instead of the panel redrawing on a timer
+    ctx: Option<egui::Context>,
+    period: Period,
+    /// cached rollup of the day files, so the panel does not read the disk
+    /// every frame
+    rollup: Option<(Instant, Period, Vec<(String, u64, u64)>)>,
+    /// cached seven-day totals for the little chart
+    chart: Option<(Instant, Vec<(String, u64, u64)>)>,
+    /// The day picked on the Traffic chart, as its file name, while the panel
+    /// answers with that day instead of the session. A view decision, not a
+    /// setting: a click anywhere else puts the session figures back.
+    picked_day: Option<String>,
+    /// the picked day's own rows, read from its file once per pick
+    picked_rows: Vec<(String, u64, u64)>,
+    /// rows picked with Ctrl or Shift, on top of the active row
+    sel: v2rayrust::select::Selection,
+    /// what Windows said about DPI awareness, and whether the display numbers
+    /// have been written to the log yet
+    dpi_awareness: String,
+    dpi_logged: bool,
+    /// the stats port and secret of the live attempt, kept so the accounting
+    /// check can ask the core for its own totals while it runs
+    stat_port: u16,
+    stat_secret: String,
+    /// the ping button: one press, one test, and the answer it last got
+    ping: PingState,
+    ping_rx: Option<Receiver<Result<u32, v2rayrust::probe::RttErr>>>,
+    /// the running accounting check, and its last answer
+    check_rx: Option<Receiver<String>>,
+    accounting: Option<String>,
+    /// did this frame's click land on a row or on the selection bar? A click
+    /// anywhere else clears a multi-selection.
+    row_hit: bool,
+    quitting: bool,
+    /// set once the exit teardown has run, so on_exit never repeats it
+    torn_down: bool,
+    hidden: bool,
+    /// when the current rail page was opened, for the fade
+    page_anim: Option<Instant>,
+    /// the totals as drawn, eased toward the real counters
+    shown_in: f32,
+    shown_out: f32,
+    /// public address the world sees while connected: ip, country, country code
+    pub_ip: Option<(String, String, String)>,
+    /// the address this machine has with no tunnel up: the yardstick for
+    /// "did this reading actually go through the tunnel"
+    real_ip: Option<String>,
+    rx_real: Option<Receiver<Result<String, String>>>,
+    real_next: Option<Instant>,
+    /// when the post-connect reading is next due, and how many have been tried
+    ip_due: Option<Instant>,
+    ip_tries: u8,
+    /// when the ping button's answer appeared, so it can clear itself
+    ping_at: Option<Instant>,
+    /// when the last handshake check ran, so a burst of failed handshakes in
+    /// the core's log produces one check and not one per line
+    handshake_probe_at: Option<Instant>,
+    /// how long the log was when the last check ran: only a refusal that
+    /// arrived after that point is a new reason to check again
+    handshake_probe_len: usize,
+    /// the route warning is written once per connection, not once per frame
+    route_warned: bool,
+    /// the hostname lookup: what was typed, what came back, and the lookup in
+    /// flight (a name that does not answer must not freeze the window)
+    resolver_input: String,
+    resolver_rx: Option<Receiver<Result<Vec<std::net::IpAddr>, String>>>,
+    resolver_answers: Option<Result<Vec<std::net::IpAddr>, String>>,
+    /// the core's version, read on a thread so the window does not wait for it
+    rx_core_version: Option<Receiver<Option<String>>>,
+    rx_update: Option<Receiver<Result<String, String>>>,   // the core's update check
+    holding: bool,   // fail-closed: tunnel down, filters still on
+    /// the inputs of the last config that passed the core's own check, so the
+    /// same config is not validated twice by a second core process
+    checked_cfg: Option<String>,
+    /// how often the tick thread redraws: fast while something is happening,
+    /// slow when the app is idle
+    tick_ms: Arc<std::sync::atomic::AtomicU64>,
+    /// has a session already been logged in this run? The first connection
+    /// keeps the startup lines (a warning about the last run lives there), and
+    /// every connection after it starts on an empty log
+    session_logged: bool,
+    /// set when the tunnel is up but nothing is getting through it: a session
+    /// that carries no traffic is not a healthy session and must not look green
+    tunnel_bad: Option<String>,
+    /// why the address could not be read, when it could not
+    ip_note: Option<String>,
+    rx_ip: Option<Receiver<Result<(String, String, String), String>>>,
+    /// the window was maximised when it was last closed
+    restore_max: bool,
+    /// where the window was last seen, kept up to date as it moves
+    win_last: Option<store::WinRect>,
+    win_saved_at: Instant,
+    /// something the user must know at startup (missing core, blocked file)
+    notice: Option<String>,
+    /// first run: shrink the window if it does not fit the screen it opened on
+    fit_screen: bool,
+    /// connect on the first frame, when the setting asks for it
+    autoconnect: bool,
+    /// the launch path waiting for a network that is not up yet: the worker, and
+    /// when the wait began, so a cold boot can say what it cost
+    launch_wait: Option<Receiver<Result<Duration, String>>>,
+    launch_wait_at: Option<Instant>,
+    /// claimed the moment a connection starts, so the launch-time sweep of a
+    /// dead run's leftovers stands down instead of pulling the adapter out from
+    /// under a tunnel that is coming up. One lock, shared with the sweep, so the
+    /// claim and the removal cannot interleave.
+    session_started: std::sync::Arc<v2rayrust::startup::Gate>,
+    /// what is typed in the Settings search box. A view of the page, not a
+    /// setting: it is never written to the state file.
+    settings_query: String,
+    /// the state file gave back less than it holds, so this run must not write
+    /// over it until the user has looked
+    protect_state: bool,
+    /// the warning about that has already been written once
+    protect_logged: bool,
+    /// the running count of refused upgrades, and its one report per run
+    refusals: v2rayrust::probe::Refusals,
+    /// the pause of subscription updates under the kill switch has been said
+    ks_skip_logged: bool,
+    /// the handshake check stays quiet until this moment, during a burst
+    probe_hold: Option<Instant>,
+    /// kept only so the old field in a saved state file still loads
+    knob: Option<(f32, Instant)>,
+    /// the palette the egui style was last built from, so a still frame does
+    /// not rebuild the style and force a re-layout
+    styled: Option<Pal>,
+}
+
+fn main() -> eframe::Result<()> {
+    let dpi = become_dpi_aware();
+    if std::env::args().any(|a| a == "--selftest") {
+        // first thing, before any thread exists: from here on a panic leaves a file
+        crash::init();
+        let code = selftest::run();
+        std::process::exit(code);
+    }
+
+    // One instance only. A second launch asks the running app to come forward
+    // and leaves; a port held by some other program does not stop the app.
+    let dpi_awareness = dpi;
+    let listener = match instance::claim(instance::PORT) {
+        instance::Claim::First(l) => Some(l),
+        instance::Claim::AlreadyRunning => {
+            // give the running instance a moment to bring itself up
+            std::thread::sleep(Duration::from_millis(250));
+            return Ok(());
+        }
+        instance::Claim::Taken => None,
+    };
+    // Only the instance that owns the app opens a session in the log. A second
+    // launch used to write a start line here and then leave without an exit
+    // line, so the next start reported that the previous run did not end
+    // cleanly when nothing had gone wrong.
+    crash::init();
+
+    // Where the window was left. A saved position on a monitor that is no
+    // longer there is dropped, because an app that opens off-screen looks
+    // exactly like an app that does not open.
+    let saved = store::AppState::load(&store::state_path());
+    let mut size = egui::vec2(1040.0, 720.0);
+    let mut pos: Option<egui::Pos2> = None;
+    let mut restore_max = false;
+    if let Some(w) = window_from_state(&saved.window) {
+        size = egui::vec2(w.w, w.h);
+        if win::on_a_monitor(w.x, w.y, w.w, w.h) {
+            pos = Some(egui::pos2(w.x, w.y));
+        }
+        restore_max = w.maximized;
+    }
+
+    let icon = app_icon();
+    let mut vp = egui::ViewportBuilder::default()
+        .with_inner_size(size)
+        .with_min_inner_size(egui::vec2(520.0, 420.0))
+        .with_title("V2RayRust")
+        .with_icon(icon);
+    if let Some(p) = pos {
+        vp = vp.with_position(p);
+    }
+    let options = eframe::NativeOptions {
+        viewport: vp,
+        ..Default::default()
+    };
+    let out = eframe::run_native(
+        "V2RayRust",
+        options,
+        Box::new(move |cc| {
+            Ok(Box::new(App::new(
+                cc,
+                listener,
+                restore_max,
+                dpi_awareness.clone(),
+            )))
+        }),
+    );
+    // The event loop returned by itself. Every ordinary close goes through
+    // hard_quit and has already written its line; this covers any other way the
+    // loop can end, so a normal close is never recorded as a run that died.
+    if out.is_ok() && !crash::ended() {
+        crash::note_clean_exit();
+    }
+    out
+}

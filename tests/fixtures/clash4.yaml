@@ -1,0 +1,52 @@
+port: 7890
+mode: rule
+proxies:
+  - name: "reality node"
+    type: vless
+    server: r.example.com
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: tcp
+    tls: true
+    servername: r.example.com
+    flow: xtls-rprx-vision
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: PUBKEYPUBKEYPUBKEYPUBKEYPUBKEYPUBKEYPUBKE
+      short-id: ab12
+  - name: "ws node"
+    type: vmess
+    server: w.example.com
+    port: 8443
+    uuid: 22222222-3333-4444-5555-666666666666
+    alterId: 0
+    cipher: auto
+    network: ws
+    tls: true
+    servername: cdn.example.com
+    ws-opts:
+      path: /ray
+      headers:
+        Host: cdn.example.com
+  - name: "grpc trojan"
+    type: trojan
+    server: g.example.com
+    port: 443
+    password: hunter2
+    network: grpc
+    tls: true
+    sni: g.example.com
+    alpn:
+      - h2
+    grpc-opts:
+      grpc-service-name: tunnel
+  - name: "ss node"
+    type: ss
+    server: s.example.com
+    port: 8388
+    cipher: aes-256-gcm
+    password: sspass
+proxy-groups:
+  - name: auto
+    type: select
+    proxies: [reality node, ws node]

@@ -1,0 +1,7 @@
+# The toolchain the releases are built with. The MSRV in Cargo.toml is 1.88 and
+# CI runs the tests on it, because a declared minimum that nothing tests is the
+# same as no minimum at all.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

@@ -1,0 +1,213 @@
+//! Starting, watching and stopping the bundled Xray core on Windows.
+
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader};
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub type Logs = crate::Logs;
+
+pub fn new_logs() -> Logs {
+    Arc::new(Mutex::new(VecDeque::new()))
+}
+
+/// Keep what the log holds as a file, then empty it.
+///
+/// The panel is what the user is looking at, and it has to be this session and
+/// nothing else. The lines are not thrown away: they go to `log-previous.txt`
+/// in the data folder, which is the file to send after something went wrong.
+/// One file, overwritten each time, so a session that logs heavily cannot fill
+/// the disk.
+pub fn rotate(logs: &Logs) {
+    if let Ok(mut g) = logs.lock() {
+        if g.is_empty() {
+            return;
+        }
+        let mut text = String::with_capacity(g.iter().map(|l| l.len() + 1).sum());
+        for line in g.iter() {
+            text.push_str(line);
+            text.push('\n');
+        }
+        let dir = crate::store::data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("log-previous.txt"), text);
+        g.clear();
+    }
+}
+
+pub fn push(logs: &Logs, line: impl Into<String>) {
+    let line = strip_ansi(&line.into());
+    if let Ok(mut g) = logs.lock() {
+        if g.len() > 2000 {
+            g.pop_front();
+        }
+        g.push_back(line);
+    }
+}
+
+/// sing-box writes coloured output; the log panel draws plain text, so drop the
+/// escape sequences instead of showing them raw.
+pub fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\u{1b}' {
+            if it.peek() == Some(&'[') {
+                it.next();
+                while let Some(n) = it.next() {
+                    if ('@'..='~').contains(&n) {
+                        break;
+                    }
+                }
+                continue;
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Look for a bundled core exe next to our own exe, in a `core` subfolder,
+/// then in the app data folder.
+pub fn find_exe(exe_dir: &Path, name: &str) -> Option<PathBuf> {
+    let mut tries: Vec<PathBuf> = vec![
+        exe_dir.join(name),
+        exe_dir.join("core").join(name),
+        crate::store::data_dir().join(name),
+    ];
+    if let Ok(p) = std::env::current_exe() {
+        if let Some(d) = p.parent() {
+            tries.push(d.join(name));
+            tries.push(d.join("core").join(name));
+        }
+    }
+    tries.into_iter().find(|p| p.is_file())
+}
+
+pub fn find_core(exe_dir: &Path) -> Option<PathBuf> {
+    find_exe(exe_dir, "xray.exe")
+}
+
+pub fn find_vpn_core(exe_dir: &Path) -> Option<PathBuf> {
+    find_exe(exe_dir, "sing-box.exe")
+}
+
+/// The adapter library the core needs for VPN mode. Its absence is a plain
+/// sentence in the window, not a core stack trace.
+pub fn find_wintun(exe_dir: &Path) -> Option<PathBuf> {
+    find_exe(exe_dir, "wintun.dll")
+}
+
+pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> Result<Child, String> {
+    let mut cmd = Command::new(core);
+    cmd.arg("run")
+        .arg("--disable-color")
+        .arg("-c")
+        .arg(config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW);
+    if insecure_ciphers {
+        // Go disables static-RSA key exchange by default; this is the switch
+        // that puts it back. Verified: without it the server sees no shared
+        // cipher, with it the RSA handshake completes.
+        cmd.env("GODEBUG", "tlsrsakex=1");
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("could not start the core: {e}"))?;
+    if let Some(out) = child.stdout.take() {
+        pump(out, logs.clone());
+    }
+    if let Some(err) = child.stderr.take() {
+        pump(err, logs);
+    }
+    Ok(child)
+}
+
+fn pump<R: std::io::Read + Send + 'static>(r: R, logs: Logs) {
+    std::thread::spawn(move || {
+        let br = BufReader::new(r);
+        for line in br.lines().map_while(Result::ok) {
+            let l = line.trim().to_string();
+            if !l.is_empty() {
+                push(&logs, l);
+            }
+        }
+    });
+}
+
+pub fn port_open(port: u16) -> bool {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
+}
+
+/// `xray version` first line, for the About row.
+pub fn core_version(core: &Path) -> Option<String> {
+    let run = |args: &[&str]| -> Option<String> {
+        let out = Command::new(core)
+            .args(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .output()
+            .ok()?;
+        let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if t.is_empty() {
+            None
+        } else {
+            Some(t)
+        }
+    };
+    // `version -n` prints the bare version number
+    if let Some(v) = run(&["version", "-n"]) {
+        let v = v.lines().next().unwrap_or("").trim().to_string();
+        if !v.is_empty() && v != "unknown" {
+            return Some(v);
+        }
+    }
+    let full = run(&["version"])?;
+    let first = full.lines().next().unwrap_or("").trim().to_string();
+    let tok = first.split_whitespace().last().unwrap_or("").to_string();
+    if tok.is_empty() || tok == "unknown" {
+        None
+    } else {
+        Some(tok)
+    }
+}
+
+/// Validate an Xray config with `xray run -test` before we use it.
+pub fn check_config(core: &Path, config: &Path) -> Result<(), String> {
+    check_with(core, &["run", "-test", "-c"], config)
+}
+
+/// Validate a sing-box config with `sing-box check`.
+pub fn check_singbox(core: &Path, config: &Path) -> Result<(), String> {
+    check_with(core, &["check", "-c"], config)
+}
+
+fn check_with(core: &Path, args: &[&str], config: &Path) -> Result<(), String> {
+    let mut cmd = Command::new(core);
+    for a in args {
+        cmd.arg(a);
+    }
+    let out = cmd
+        .arg(config)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("could not run the core to test the config: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let mut msg = String::from_utf8_lossy(&out.stderr).to_string();
+        msg.push_str(&String::from_utf8_lossy(&out.stdout));
+        Err(format!("the core rejected this config: {}", msg.trim()))
+    }
+}

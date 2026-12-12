@@ -1,0 +1,714 @@
+//! One DNS lookup through whatever the connection is actually using, so a
+//! resolver that is well formed but dead shows up as a log line instead of as
+//! "the internet is broken".
+
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::{Duration, Instant};
+
+pub const PROBE_HOST: &str = "example.com";
+
+/// VPN mode: the tunnel hijacks DNS, so the system resolver is the tunnel.
+pub fn via_system(host: &str) -> Result<u32, String> {
+    let t0 = Instant::now();
+    let addrs: Vec<_> = (host, 443)
+        .to_socket_addrs()
+        .map_err(|e| format!("{e}"))?
+        .collect();
+    if addrs.is_empty() {
+        return Err("no address came back".into());
+    }
+    Ok(t0.elapsed().as_millis() as u32)
+}
+
+/// Proxy mode: ask the core to resolve the name by opening a SOCKS5 connection
+/// to it by hostname. That forces the core's own resolver, which is the one the
+/// DNS setting changes; the system resolver would prove nothing here.
+pub fn via_socks(socks_port: u16, host: &str) -> Result<u32, String> {
+    let t0 = Instant::now();
+    let addr = format!("127.0.0.1:{socks_port}");
+    let sa = addr
+        .to_socket_addrs()
+        .map_err(|e| format!("{e}"))?
+        .next()
+        .ok_or("no local proxy port")?;
+    let mut s = TcpStream::connect_timeout(&sa, Duration::from_secs(4))
+        .map_err(|e| format!("local proxy port: {e}"))?;
+    s.set_read_timeout(Some(Duration::from_secs(6))).ok();
+    s.set_write_timeout(Some(Duration::from_secs(4))).ok();
+
+    s.write_all(&[5, 1, 0]).map_err(|e| e.to_string())?;
+    let mut hello = [0u8; 2];
+    s.read_exact(&mut hello).map_err(|e| e.to_string())?;
+    if hello[0] != 5 || hello[1] != 0 {
+        return Err("the local proxy refused a plain handshake".into());
+    }
+    let mut req = vec![5u8, 1, 0, 3, host.len() as u8];
+    req.extend_from_slice(host.as_bytes());
+    req.extend_from_slice(&443u16.to_be_bytes());
+    s.write_all(&req).map_err(|e| e.to_string())?;
+    let mut head = [0u8; 4];
+    s.read_exact(&mut head).map_err(|e| e.to_string())?;
+    if head[1] != 0 {
+        return Err(format!("the proxy could not reach {host} (code {})", head[1]));
+    }
+    Ok(t0.elapsed().as_millis() as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_response_line_is_an_answer_and_stray_bytes_are_not() {
+        assert!(http_answer(b"HTTP/1.1 204 No Content\r\n"));
+        assert!(!http_answer(b"\x16\x03\x01\x00\x05"));
+        assert!(!http_answer(b"SSH-2.0-OpenSSH"));
+    }
+
+    #[test]
+    fn a_millisecond_answer_is_refused_instead_of_shown() {
+        assert_eq!(plausible(1), Err(RttErr::TooFast(1)));
+        assert_eq!(plausible(4), Err(RttErr::TooFast(4)));
+        assert_eq!(plausible(5), Ok(5));
+        assert_eq!(plausible(48), Ok(48));
+    }
+
+    #[test]
+    fn the_request_asks_for_the_endpoint_by_name() {
+        assert_eq!(RTT_HOST, "www.google.com");
+        assert_eq!(RTT_PORT, 443);
+        assert_eq!(RTT_PATH, "/generate_204");
+    }
+
+    /// Not part of the normal run: it needs a live path to the site.
+    #[test]
+    #[ignore]
+    fn a_real_request_gets_a_real_answer() {
+        let ms = https_rtt(None).expect("a direct round trip");
+        println!("direct round trip to {RTT_HOST}{RTT_PATH}: {ms} ms");
+        assert!(ms >= MIN_PLAUSIBLE_MS);
+    }
+
+    #[test]
+    fn system_lookup_works_for_a_real_name() {
+        assert!(via_system(PROBE_HOST).is_ok());
+    }
+}
+
+/// What the ping button measures: a real HTTPS request to a real site, timed
+/// from the moment it is issued until that site's answer starts coming back.
+///
+/// HTTPS and not plain HTTP, because the answer has to prove more than "some
+/// bytes came back". A plain request can be answered by anything sitting on the
+/// path, including a machine-in-the-middle, and a ping that says "healthy" for
+/// an intercepted tunnel is worse than no ping. This is TLS to Google with the
+/// certificate chain and the host name checked, so only Google can produce the
+/// answer.
+///
+/// The server's own transport does not matter here: a plain ws server on port
+/// 80 is only the carriage. The request inside it is still TLS from this
+/// machine to Google, end to end.
+pub const RTT_HOST: &str = "www.google.com";
+pub const RTT_PORT: u16 = 443;
+pub const RTT_PATH: &str = "/generate_204";
+
+/// Below this, an answer cannot have come from the far side of a tunnel. It is
+/// a measurement bug, and it is reported as one instead of as a number: a
+/// local socket accepting a connection takes about a millisecond, and that is
+/// exactly the number this must never show.
+pub const MIN_PLAUSIBLE_MS: u32 = 5;
+
+/// Why a tunnel round trip came back with no time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RttErr {
+    /// the far end never answered inside the timeout
+    Timeout,
+    /// an answer arrived too fast to have crossed the tunnel: a bug, not a time
+    TooFast(u32),
+    /// something answered, and it was not the site
+    Other(String),
+}
+
+/// One real HTTPS request through the tunnel, timed until the response arrives.
+///
+/// The timer starts before the socket exists and stops when the first bytes of
+/// the response come back, so a socket that a local stack accepts in a
+/// millisecond cannot produce a number: only the site answering can. The TLS
+/// handshake is inside the measured time, because it is part of what the tunnel
+/// has to carry.
+pub fn https_rtt(socks: Option<u16>) -> Result<u32, RttErr> {
+    let t0 = Instant::now();
+    let tcp = dial(socks, RTT_PORT)?;
+    let req = format!(
+        "GET {RTT_PATH} HTTP/1.1\r\nHost: {RTT_HOST}\r\nConnection: close\r\nUser-Agent: V2RayRust\r\n\r\n"
+    );
+    let mut got = 0usize;
+    let mut buf = [0u8; 64];
+    {
+        // certificate chain and host name are checked against the system trust
+        // store; there is no setting here that turns that off
+        let mut tls = tls_connect(tcp)?;
+        tls.write_all(req.as_bytes())
+            .map_err(|e| classify(&e.to_string(), &e))?;
+        // read until there is enough to recognise a response, or the deadline
+        while got < 5 {
+            match tls.read(&mut buf[got..]) {
+                Ok(0) => {
+                    return Err(RttErr::Other("the far end closed without answering".into()))
+                }
+                Ok(n) => got += n,
+                Err(e) => return Err(classify(&e.to_string(), &e)),
+            }
+        }
+    }
+    let ms = t0.elapsed().as_millis() as u32;
+    if !http_answer(&buf[..got]) {
+        return Err(RttErr::Other(
+            "the answer was not an HTTP response, so the path is not carrying the request".into(),
+        ));
+    }
+    plausible(ms)
+}
+
+/// Wrap the socket in TLS. On Windows this is the system's own SChannel: it
+/// validates the chain and the host name against the Windows trust store, and a
+/// failure is reported as the reason rather than as a number.
+#[cfg(windows)]
+fn tls_connect(
+    tcp: TcpStream,
+) -> Result<native_tls::TlsStream<TcpStream>, RttErr> {
+    let connector = native_tls::TlsConnector::builder()
+        .min_protocol_version(Some(native_tls::Protocol::Tlsv12))
+        .build()
+        .map_err(|e| RttErr::Other(format!("TLS could not be set up: {e}")))?;
+    connector.connect(RTT_HOST, tcp).map_err(|e| {
+        let why = e.to_string();
+        if why.to_ascii_lowercase().contains("certificate") {
+            RttErr::Other(format!(
+                "the certificate was not accepted, so this is not {RTT_HOST}: {why}"
+            ))
+        } else {
+            RttErr::Other(format!("the TLS handshake failed: {why}"))
+        }
+    })
+}
+
+/// Not Windows: the app ships for Windows only, and the tests on this platform
+/// do not reach the network.
+#[cfg(not(windows))]
+fn tls_connect(_tcp: TcpStream) -> Result<TlsStream, RttErr> {
+    Err(RttErr::Other(
+        "TLS is only wired up in the Windows build".into(),
+    ))
+}
+
+/// The stand-in type the non-Windows build names, so the same code compiles
+/// everywhere the tests run.
+#[cfg(not(windows))]
+pub struct TlsStream(
+    #[cfg_attr(not(windows), allow(dead_code))] std::net::TcpStream,
+);
+#[cfg(not(windows))]
+impl Read for TlsStream {
+    fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        Ok(0)
+    }
+}
+#[cfg(not(windows))]
+impl Write for TlsStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A response line, not stray bytes: the site has to have spoken HTTP.
+fn http_answer(b: &[u8]) -> bool {
+    b.starts_with(b"HTTP/")
+}
+
+/// A number this low did not come across a tunnel. Refuse it.
+fn plausible(ms: u32) -> Result<u32, RttErr> {
+    if ms < MIN_PLAUSIBLE_MS {
+        Err(RttErr::TooFast(ms))
+    } else {
+        Ok(ms)
+    }
+}
+
+/// Open the socket the request will go out on. In proxy mode the core resolves
+/// the name and dials it, so nothing here touches the local resolver; in VPN
+/// mode the system resolver is already the tunnel.
+fn dial(socks: Option<u16>, port: u16) -> Result<TcpStream, RttErr> {
+    match socks {
+        Some(port) => {
+            let sa = format!("127.0.0.1:{port}");
+            let local = sa
+                .to_socket_addrs()
+                .map_err(|e| RttErr::Other(format!("{e}")))?
+                .next()
+                .ok_or_else(|| RttErr::Other("no local proxy port".into()))?;
+            let mut s = TcpStream::connect_timeout(&local, Duration::from_secs(4))
+                .map_err(|e| classify(&format!("local proxy port: {e}"), &e))?;
+            s.set_read_timeout(Some(Duration::from_secs(8))).ok();
+            s.set_write_timeout(Some(Duration::from_secs(4))).ok();
+            s.write_all(&[5, 1, 0])
+                .map_err(|e| classify(&e.to_string(), &e))?;
+            let mut hello = [0u8; 2];
+            s.read_exact(&mut hello)
+                .map_err(|e| classify(&e.to_string(), &e))?;
+            if hello[0] != 5 || hello[1] != 0 {
+                return Err(RttErr::Other(
+                    "the local proxy refused a plain handshake".into(),
+                ));
+            }
+            // ATYP 3: the name goes to the core, which resolves it out there
+            let name = RTT_HOST.as_bytes();
+            let mut req = vec![5u8, 1, 0, 3, name.len() as u8];
+            req.extend_from_slice(name);
+            req.extend_from_slice(&port.to_be_bytes());
+            s.write_all(&req).map_err(|e| classify(&e.to_string(), &e))?;
+            let mut head = [0u8; 4];
+            s.read_exact(&mut head)
+                .map_err(|e| classify(&e.to_string(), &e))?;
+            if head[1] != 0 {
+                return Err(RttErr::Other(format!(
+                    "the tunnel could not reach {RTT_HOST} (code {})",
+                    head[1]
+                )));
+            }
+            Ok(s)
+        }
+        None => {
+            let addrs = (RTT_HOST, port)
+                .to_socket_addrs()
+                .map_err(|e| RttErr::Other(format!("could not resolve {RTT_HOST}: {e}")))?;
+            let mut last: Option<std::io::Error> = None;
+            for a in addrs {
+                match TcpStream::connect_timeout(&a, Duration::from_secs(6)) {
+                    Ok(s) => return Ok(s),
+                    Err(e) => last = Some(e),
+                }
+            }
+            Err(match last {
+                Some(e) => classify(&format!("could not reach {RTT_HOST}: {e}"), &e),
+                None => RttErr::Other(format!("{RTT_HOST} has no address")),
+            })
+        }
+    }
+}
+
+fn classify(msg: &str, e: &std::io::Error) -> RttErr {
+    match e.kind() {
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => RttErr::Timeout,
+        _ => RttErr::Other(msg.to_string()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The handshake check.
+//
+// The core says only "unexpected HTTP response status: 308". That code on its
+// own says nothing about where the request was sent or who answered it, and
+// those two facts are the whole diagnosis. So the app sends one upgrade of its
+// own, the same request the core sends, and reads the answer: the status line,
+// where it points, and the server that answered.
+// ---------------------------------------------------------------------------
+
+/// What one upgrade came back with.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WsAnswer {
+    pub status: String,
+    pub location: String,
+    pub server: String,
+    pub ms: u32,
+}
+
+impl WsAnswer {
+    /// One line for the log: the code, where it was sent, who answered.
+    pub fn summary(&self) -> String {
+        let mut parts = vec![if self.status.is_empty() {
+            "no status line".to_string()
+        } else {
+            self.status.clone()
+        }];
+        if !self.location.is_empty() {
+            parts.push(format!("Location: {}", self.location));
+        }
+        if !self.server.is_empty() {
+            parts.push(format!("Server: {}", self.server));
+        }
+        format!("{} (in {} ms)", parts.join(" | "), self.ms)
+    }
+
+    /// The answer a working tunnel gets.
+    pub fn is_switching(&self) -> bool {
+        self.status.contains(" 101 ")
+    }
+}
+
+/// A run of refusals, and how it is judged.
+///
+/// A front that answers 520 or 404 instead of 101 refuses every connection it
+/// is asked for, and a browser opens many at once. The client cannot fix the
+/// server, but it can stop adding to the pile and say one sentence about what
+/// it is seeing instead of leaving a wall of identical errors.
+pub const BURST_COUNT: usize = 3;
+pub const BURST_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long the handshake check keeps quiet while a burst is going on: it is a
+/// real handshake to the same server, and during a refusal it only adds to it.
+pub const BURST_PROBE_HOLD: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// True when `times` holds `count` refusals inside the `window` before `now`.
+pub fn is_burst(
+    times: &[std::time::Instant],
+    now: std::time::Instant,
+    count: usize,
+    window: std::time::Duration,
+) -> bool {
+    times
+        .iter()
+        .filter(|t| now.duration_since(**t) <= window)
+        .count()
+        >= count
+}
+
+/// The status code a refusal line carries, for the one line the log gets.
+/// `connection: open connection to ...: unexpected HTTP response status: 520`
+/// gives `520`.
+pub fn refusal_code(line: &str) -> Option<&str> {
+    let rest = line.split("unexpected HTTP response status:").nth(1)?;
+    let code = rest.trim().split_whitespace().next()?;
+    if (code.len() == 3 || code.len() == 2) && code.chars().all(|c| c.is_ascii_digit()) {
+        Some(code)
+    } else {
+        None
+    }
+}
+
+/// The running count of refused upgrades, and the one report per run.
+///
+/// It lives here rather than in the window so the counting can be tested: the
+/// window only asks "anything new to say" and "is a run still going".
+#[derive(Debug, Default)]
+pub struct Refusals {
+    times: Vec<std::time::Instant>,
+    reported: bool,
+    scanned: usize,
+}
+
+impl Refusals {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Fold the log lines this tick has not seen yet into the count, and say
+    /// whether this tick completes a run that has not been reported.
+    pub fn scan(
+        &mut self,
+        lines: &std::collections::VecDeque<String>,
+        now: std::time::Instant,
+    ) -> Option<(usize, Option<String>)> {
+        for line in lines.iter().skip(self.scanned.min(lines.len())) {
+            if refusal_code(line).is_some() {
+                self.times.push(now);
+            }
+        }
+        self.scanned = lines.len();
+        self.times
+            .retain(|t| now.duration_since(*t) <= BURST_WINDOW);
+        if self.times.is_empty() {
+            self.reported = false;
+            return None;
+        }
+        if self.reported || !is_burst(&self.times, now, BURST_COUNT, BURST_WINDOW) {
+            return None;
+        }
+        self.reported = true;
+        let code = lines
+            .iter()
+            .rev()
+            .find_map(|l| refusal_code(l))
+            .map(|c| c.to_string());
+        Some((self.times.len(), code))
+    }
+
+    /// A run is still going: the handshake check stays quiet.
+    pub fn active(&self, now: std::time::Instant) -> bool {
+        !self.times.is_empty() && is_burst(&self.times, now, BURST_COUNT, BURST_WINDOW)
+    }
+}
+
+/// The one line a refusal run gets, so the window does not have to build it.
+pub fn burst_line(count: usize, code: &str) -> String {
+    format!(
+        "warning: {count} connections were refused by the server's front in the last {} s, the last one with HTTP {code}. The front answered instead of switching protocols, so nothing was tunnelled: this is the server, not this app. The handshake check now waits {} s before trying again so it does not add to it.",
+        BURST_WINDOW.as_secs(),
+        BURST_PROBE_HOLD.as_secs()
+    )
+}
+
+/// Read a response head into the three facts worth keeping. Separate from the
+/// socket so it can be tested against real answers.
+pub fn parse_ws_answer(head: &str, ms: u32) -> WsAnswer {
+    let mut a = WsAnswer { ms, ..Default::default() };
+    for (i, line) in head.split("\r\n").enumerate() {
+        if i == 0 {
+            a.status = line.trim().to_string();
+            continue;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            let k = k.trim().to_ascii_lowercase();
+            let v = v.trim().to_string();
+            match k.as_str() {
+                "location" if a.location.is_empty() => a.location = v,
+                "server" if a.server.is_empty() => a.server = v,
+                _ => {}
+            }
+        }
+    }
+    a
+}
+
+/// A socket the probe can talk over, plain or wrapped in TLS.
+trait ReadWrite: Read + Write {}
+impl<T: Read + Write> ReadWrite for T {}
+
+/// Every address a name answered with, duplicates dropped, IPv4 before IPv6,
+/// and the resolver's own order kept inside each family.
+///
+/// The Resolver tab shows all of them, so the list has to be complete and the
+/// two families must not interleave: a reader comparing an answer with what the
+/// tunnel dialled needs to see the IPv4 group as one group.
+pub fn order_answers(addrs: Vec<std::net::IpAddr>) -> Vec<std::net::IpAddr> {
+    let mut seen: Vec<std::net::IpAddr> = Vec::new();
+    for a in addrs {
+        if !seen.contains(&a) {
+            seen.push(a);
+        }
+    }
+    let mut out: Vec<std::net::IpAddr> = seen.iter().copied().filter(|a| a.is_ipv4()).collect();
+    out.extend(seen.iter().copied().filter(|a| a.is_ipv6()));
+    out
+}
+
+/// Send one real WebSocket upgrade to this server and report the answer.
+///
+/// It dials the same address the tunnel dials, sends the same path and the same
+/// headers the core sends, and reads only the response head. It is a read: it
+/// opens one connection, asks, and closes.
+pub fn ws_probe(srv: &crate::link::Server) -> Result<WsAnswer, String> {
+    if !matches!(srv.network.as_str(), "ws" | "") {
+        return Err(format!(
+            "this server uses the {} transport, so there is no WebSocket upgrade to check",
+            srv.network
+        ));
+    }
+    let (pinned, _how) = crate::vpn::pin_dial(srv)?;
+    let sa = format!("{}:{}", pinned.address, pinned.port);
+    let target = sa
+        .to_socket_addrs()
+        .map_err(|e| format!("{sa}: {e}"))?
+        .next()
+        .ok_or_else(|| format!("{sa} has no address"))?;
+    let t0 = Instant::now();
+    let tcp = TcpStream::connect_timeout(&target, Duration::from_secs(5))
+        .map_err(|e| format!("could not connect to {sa}: {e}"))?;
+    tcp.set_read_timeout(Some(Duration::from_secs(8))).ok();
+    tcp.set_write_timeout(Some(Duration::from_secs(5))).ok();
+    let mut io: Box<dyn ReadWrite> = match pinned.security.as_str() {
+        "tls" | "reality" => {
+            let name = if pinned.sni.trim().is_empty() {
+                pinned.address.clone()
+            } else {
+                pinned.sni.clone()
+            };
+            Box::new(tls_probe(tcp, &name)?)
+        }
+        _ => Box::new(tcp),
+    };
+    let mut req = format!("GET {} HTTP/1.1\r\n", crate::vpn::upgrade_path(&pinned));
+    for (k, v) in crate::vpn::upgrade_headers(&pinned) {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    // the key is the one from the protocol's own example: a server checks that
+    // it is a valid key, not that it is fresh
+    req.push_str(
+        "Connection: Upgrade\r\nUpgrade: websocket\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+    );
+    io.write_all(req.as_bytes())
+        .map_err(|e| format!("could not send the upgrade: {e}"))?;
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 2048];
+    loop {
+        match io.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.len() > 8192 {
+                    break;
+                }
+            }
+            Err(e) => {
+                if buf.is_empty() {
+                    return Err(format!("no answer came back: {e}"));
+                }
+                break;
+            }
+        }
+    }
+    let ms = t0.elapsed().as_millis() as u32;
+    if buf.is_empty() {
+        return Err("the server closed the connection without answering".into());
+    }
+    Ok(parse_ws_answer(&String::from_utf8_lossy(&buf), ms))
+}
+
+/// TLS for the probe only. A certificate the probe does not like is something
+/// to see and report, not a reason to show nothing, so the chain and the name
+/// are not enforced here. This probe decides nothing about trust: the tunnel's
+/// own connection still validates what it always validated.
+#[cfg(windows)]
+fn tls_probe(
+    tcp: TcpStream,
+    name: &str,
+) -> Result<native_tls::TlsStream<TcpStream>, String> {
+    let c = native_tls::TlsConnector::builder()
+        .danger_accept_invalid_certs(true)
+        .danger_accept_invalid_hostnames(true)
+        .build()
+        .map_err(|e| format!("TLS could not be set up: {e}"))?;
+    c.connect(name, tcp)
+        .map_err(|e| format!("the TLS handshake failed: {e}"))
+}
+
+#[cfg(not(windows))]
+pub struct NoTls;
+#[cfg(not(windows))]
+impl Read for NoTls {
+    fn read(&mut self, _b: &mut [u8]) -> std::io::Result<usize> {
+        Ok(0)
+    }
+}
+#[cfg(not(windows))]
+impl Write for NoTls {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+#[cfg(not(windows))]
+fn tls_probe(_tcp: TcpStream, _name: &str) -> Result<NoTls, String> {
+    Err("TLS is only wired up in the Windows build".into())
+}
+
+#[cfg(test)]
+mod handshake_tests {
+    use super::*;
+
+    #[test]
+    fn a_redirect_says_where_it_points_and_who_answered() {
+        let head = "HTTP/1.1 308 Permanent Redirect\r\nContent-Length: 0\r\n\
+                    Location: https://www.nagwa.com.ahmedmedo.bond/ahmedmedo\r\n\
+                    Server: cloudflare\r\nUpgrade: websocket\r\n\r\n";
+        let a = parse_ws_answer(head, 268);
+        assert_eq!(a.status, "HTTP/1.1 308 Permanent Redirect");
+        assert_eq!(a.location, "https://www.nagwa.com.ahmedmedo.bond/ahmedmedo");
+        assert_eq!(a.server, "cloudflare");
+        assert!(!a.is_switching());
+        assert_eq!(
+            a.summary(),
+            "HTTP/1.1 308 Permanent Redirect | Location: https://www.nagwa.com.ahmedmedo.bond/ahmedmedo | Server: cloudflare (in 268 ms)"
+        );
+    }
+
+    #[test]
+    fn a_working_upgrade_is_recognised_and_says_nothing_it_does_not_know() {
+        let head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+                    Connection: upgrade\r\nSec-Websocket-Accept: abc=\r\n\r\n";
+        let a = parse_ws_answer(head, 301);
+        assert!(a.is_switching());
+        assert!(a.location.is_empty() && a.server.is_empty());
+        assert_eq!(a.summary(), "HTTP/1.1 101 Switching Protocols (in 301 ms)");
+    }
+
+    #[test]
+    fn every_answer_is_kept_and_the_families_stay_apart() {
+        use std::net::IpAddr;
+        let a: IpAddr = "104.26.15.217".parse().unwrap();
+        let b: IpAddr = "172.67.69.52".parse().unwrap();
+        let c: IpAddr = "2606:4700:20::681a:ed9".parse().unwrap();
+        let out = order_answers(vec![c, a, c, b]);
+        assert_eq!(out, vec![a, b, c]);
+        assert!(order_answers(vec![]).is_empty());
+        // one address is still one address, and the order is the resolver's
+        assert_eq!(order_answers(vec![b, a]), vec![b, a]);
+    }
+
+    #[test]
+    fn header_case_does_not_matter() {
+        let head = "HTTP/1.1 308 Permanent Redirect\r\nLOCATION: https://x/y\r\nserver: nginx\r\n\r\n";
+        let a = parse_ws_answer(head, 5);
+        assert_eq!(a.location, "https://x/y");
+        assert_eq!(a.server, "nginx");
+    }
+
+    #[test]
+    fn a_burst_is_three_refusals_inside_the_window() {
+        let now = std::time::Instant::now();
+        let at = |s: u64| now.checked_sub(std::time::Duration::from_secs(s)).unwrap();
+        let w = std::time::Duration::from_secs(10);
+        assert!(is_burst(&[at(0), at(2), at(9)], now, 3, w), "three inside");
+        assert!(!is_burst(&[at(0), at(11), at(22)], now, 3, w), "spread out");
+        assert!(!is_burst(&[at(1), at(2)], now, 3, w), "two is not a burst");
+        assert!(!is_burst(&[], now, 3, w), "nothing is not a burst");
+    }
+
+    #[test]
+    fn the_refusal_code_is_read_out_of_the_cores_line() {
+        let line = "+0200 2026-12-11 20:13:42 ERROR [4192315804 12.83s] connection: open connection to 149.154.175.60:80 using outbound/vless[proxy]: unexpected HTTP response status: 520";
+        assert_eq!(refusal_code(line), Some("520"));
+        let line = "connection: listen packet connection using outbound/vless[proxy]: unexpected HTTP response status: 404";
+        assert_eq!(refusal_code(line), Some("404"));
+        assert_eq!(refusal_code("connection: something else entirely"), None);
+        assert_eq!(refusal_code("unexpected HTTP response status: nope"), None);
+    }
+
+    #[test]
+    fn a_refusal_run_is_reported_once_and_goes_quiet_when_it_ends() {
+        let mut r = Refusals::new();
+        let now = std::time::Instant::now();
+        let line = "connection: open connection to 1.2.3.4:80 using outbound/vless[proxy]: unexpected HTTP response status: 520";
+        let mut log: std::collections::VecDeque<String> = std::collections::VecDeque::new();
+        log.push_back(line.to_string());
+        // one refusal: nothing to say yet
+        assert_eq!(r.scan(&log, now), None);
+        // two: still nothing
+        log.push_back(line.to_string());
+        assert_eq!(r.scan(&log, now), None);
+        // the third completes the run, and it is said once
+        log.push_back(line.to_string());
+        let said = r.scan(&log, now).expect("a run is reported");
+        assert_eq!(said.0, 3);
+        assert_eq!(said.1.as_deref(), Some("520"));
+        assert!(r.active(now));
+        // the same lines are never counted or reported twice
+        assert_eq!(r.scan(&log, now), None);
+        // once the window has passed the run is over
+        let later = now + BURST_WINDOW + std::time::Duration::from_secs(1);
+        assert!(!r.active(later));
+        assert_eq!(r.scan(&log, later), None);
+        // and the next run is reported again
+        for _ in 0..3 {
+            log.push_back(line.to_string());
+        }
+        let again = r.scan(&log, later).expect("the next run is reported");
+        assert_eq!(again.0, 3);
+    }
+}

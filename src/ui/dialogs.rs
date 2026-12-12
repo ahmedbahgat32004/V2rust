@@ -1,0 +1,831 @@
+//! The dialogs: add, edit, share and the rest.
+
+use crate::*;
+use super::*;
+use eframe::egui;
+use egui::{Align, RichText, Rounding, TextStyle};
+use v2rayrust::vpn::{self};
+
+/// An address with its key hidden: the query string can carry a token, and a
+/// dialog is not the place to print one in full.
+#[cfg(feature = "design")]
+fn mask_url(url: &str) -> String {
+    match url.split_once('?') {
+        Some((base, _)) => format!("{base}?…"),
+        None => url.to_string(),
+    }
+}
+
+/// A rough age in words, for "updated 3 h ago". Coarse on purpose: the exact
+/// minute of a refresh is not a thing anybody acts on.
+#[cfg(feature = "design")]
+fn ago(secs: i64) -> String {
+    let s = secs.max(0);
+    if s < 90 {
+        "a minute".to_string()
+    } else if s < 5400 {
+        format!("{} min", s / 60)
+    } else if s < 172800 {
+        format!("{} h", s / 3600)
+    } else {
+        format!("{} d", s / 86400)
+    }
+}
+
+impl App {
+
+    pub(crate) fn dialogs(&mut self, ctx: &egui::Context) {
+        // When this dialog was opened, so it can fade and settle instead of
+        // appearing in one frame. The instant lives in egui's own memory, keyed
+        // by which dialog it is: opening another one starts its own move.
+        let which = match self.dialog {
+            Dialog::None => 0u8,
+            Dialog::Add => 1,
+            Dialog::Sub => 2,
+            Dialog::Edit => 3,
+            Dialog::Delete => 4,
+            Dialog::DeleteMany => 5,
+        };
+        let id = egui::Id::new("dialog_opened").with(which);
+        if ctx.memory(|m| m.data.get_temp::<std::time::Instant>(id)).is_none() {
+            ctx.memory_mut(|m| m.data.insert_temp(id, std::time::Instant::now()));
+        }
+        let opened = ctx
+            .memory(|m| m.data.get_temp::<std::time::Instant>(id))
+            .unwrap_or_else(std::time::Instant::now);
+        let now = std::time::Instant::now();
+        let t = v2rayrust::anim::progress(opened, now, v2rayrust::anim::NORMAL);
+        if v2rayrust::anim::moving(opened, now, v2rayrust::anim::NORMAL) {
+            // only while it is moving: a settled dialog costs no frames
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
+        if self.dialog == Dialog::None {
+            ctx.memory_mut(|m| m.data.remove::<std::time::Instant>(id));
+        }
+        match self.dialog {
+            Dialog::Add => {
+                let mut open = true;
+                egui::Window::new("Add server")
+                    .collapsible(false)
+                    .resizable(false)
+                    .open(&mut open)
+                    .default_width(540.0)
+                    .show(ctx, |ui| {
+                        ui.set_opacity(0.4 + 0.6 * t);
+                        ui.label(
+                            RichText::new(
+                                "Paste one or more share links, a subscription body, or a whole v2ray/xray config file.",
+                            )
+                            .size(11.5)
+                            .color(self.pal.muted),
+                        );
+                        ui.add_space(10.0);
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.add_text)
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(9)
+                                .hint_text("vless://…   vmess://…   trojan://…   ss://…   { \"outbounds\": … }")
+                                .font(TextStyle::Monospace),
+                        );
+                        // The design build says what each of the three things
+                        // this box takes actually carries, because they differ:
+                        // one server, many servers, or a whole config whose
+                        // rules are not imported.
+                        #[cfg(feature = "design")]
+                        {
+                            ui.add_space(6.0);
+                            for line in [
+                                "A share link carries one server: its address, its transport and its key.",
+                                "A subscription body carries many servers, and the app keeps the address it came from.",
+                                "A config file carries the servers it names; its routing rules are not imported.",
+                            ] {
+                                ui.label(
+                                    RichText::new(line).size(10.5).color(self.pal.muted),
+                                );
+                            }
+                        }
+                        if let Some(e) = &self.dialog_error {
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(e.clone()).size(11.5).color(self.pal.err));
+                        }
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            let b = egui::Button::new(RichText::new("Add").size(13.0).color(self.pal.on_accent).strong())
+                                .fill(self.pal.accent)
+                                .rounding(Rounding::same(7.0))
+                                .min_size(egui::vec2(90.0, 30.0));
+                            if ui.add(b).clicked() {
+                                let text = self.add_text.clone();
+                                self.add_from_text(&text);
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Paste a QR from the clipboard").size(11.5).color(self.pal.text),
+                                    )
+                                    .fill(self.pal.card_hi)
+                                    .rounding(Rounding::same(7.0)),
+                                )
+                                .on_hover_text(
+                                    "Take a screenshot of a QR code the other device shows, copy it, and press this. Nothing leaves this machine.",
+                                )
+                                .clicked()
+                            {
+                                match clipboard_image()
+                                    .and_then(|(w, h, px)| v2rayrust::qr::decode_rgba(w, h, &px))
+                                {
+                                    Ok(text) => {
+                                        let t = text.trim().to_string();
+                                        if t.starts_with("http://") || t.starts_with("https://") {
+                                            self.sub_url = t;
+                                            self.dialog_error = Some(
+                                                "that QR code holds a subscription address. Open Subscription and press Add there."
+                                                    .into(),
+                                            );
+                                        } else {
+                                            self.add_text = t;
+                                            self.dialog_error = None;
+                                        }
+                                    }
+                                    Err(e) => self.dialog_error = Some(e),
+                                }
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("Cancel").size(12.5).color(self.pal.muted))
+                                        .fill(self.pal.card_hi)
+                                        .rounding(Rounding::same(7.0)),
+                                )
+                                .clicked()
+                            {
+                                self.dialog = Dialog::None;
+                                self.dialog_error = None;
+                            }
+                        });
+                    });
+                if !open {
+                    self.dialog = Dialog::None;
+                }
+            }
+            Dialog::Sub => {
+                let mut open = true;
+                egui::Window::new("Subscriptions")
+                    .collapsible(false)
+                    .resizable(false)
+                    .open(&mut open)
+                    .default_width(560.0)
+                    .show(ctx, |ui| {
+                        ui.set_opacity(0.4 + 0.6 * t);
+                        ui.label(
+                            RichText::new(
+                                "A subscription is a list your provider keeps up to date. Nothing is downloaded until you add an address here, and it is only ever downloaded from that address.",
+                            )
+                            .size(11.5)
+                            .color(self.pal.muted),
+                        );
+                        ui.add_space(10.0);
+                        if self.st.subs.is_empty() {
+                            ui.label(RichText::new("No subscriptions yet.").size(11.5).color(self.pal.muted));
+                        }
+                        // what the user pressed, applied after the list is read
+                        let mut act: Option<(u8, String)> = None;
+                        for sub in &self.st.subs {
+                            let line = v2rayrust::subprofile::quota_summary(&sub.profile());
+                            ui.horizontal(|ui| {
+                                if sub.last_error.is_some() {
+                                    let (dot, _) = ui
+                                        .allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                                    ui.painter().circle_filled(dot.center(), 3.5, self.pal.err);
+                                }
+                                ui.label(RichText::new(&sub.name).size(12.5).color(self.pal.text));
+                                if !line.is_empty() {
+                                    ui.label(RichText::new(format!("· {line}")).size(10.5).color(self.pal.muted));
+                                }
+                                ui.with_layout(Self::trailing_layout(), |ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new("Remove").size(10.5).color(self.pal.muted))
+                                                .fill(self.pal.card_hi)
+                                                .rounding(Rounding::same(6.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        act = Some((1, sub.id.clone()));
+                                    }
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new("Refresh").size(10.5).color(self.pal.text))
+                                                .fill(self.pal.card_hi)
+                                                .rounding(Rounding::same(6.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        act = Some((0, sub.url.clone()));
+                                    }
+                                });
+                            });
+                            if let Some(e) = &sub.last_error {
+                                ui.label(
+                                    RichText::new(format!("the last try failed: {e}")).size(10.5).color(self.pal.err),
+                                );
+                                // the sentence that matters after a failure: a
+                                // refresh that failed changes nothing, and the
+                                // servers that came from it are still there
+                                #[cfg(feature = "design")]
+                                ui.label(
+                                    RichText::new("Nothing was deleted: the servers this subscription brought are still in the list.")
+                                        .size(10.5)
+                                        .color(self.pal.muted),
+                                );
+                            }
+                            // The design build shows the card the brief asks
+                            // for: a usage bar, the address with its key masked,
+                            // when it last updated and how often it will, and
+                            // the servers a refresh had to skip.
+                            #[cfg(feature = "design")]
+                            {
+                                let prof = sub.profile();
+                                if prof.userinfo && prof.total > 0 {
+                                    let used = prof.upload.saturating_add(prof.download);
+                                    let frac = (used as f32 / prof.total as f32).clamp(0.0, 1.0);
+                                    let (bar, _) = ui.allocate_exact_size(
+                                        egui::vec2(ui.available_width() - 4.0, 6.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(bar, Rounding::same(3.0), self.pal.card_hi);
+                                    let mut fill = bar;
+                                    fill.set_width(bar.width() * frac);
+                                    let tone = if frac > 0.9 { self.pal.err } else { self.pal.accent };
+                                    ui.painter().rect_filled(fill, Rounding::same(3.0), tone);
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} of {} used",
+                                            v2rayrust::usage::fmt_short(used),
+                                            v2rayrust::usage::fmt_short(prof.total)
+                                        ))
+                                        .size(10.0)
+                                        .color(self.pal.muted),
+                                    );
+                                }
+                                let masked = mask_url(&sub.url);
+                                ui.label(
+                                    RichText::new(masked).size(10.0).monospace().color(self.pal.overlay0),
+                                );
+                                if sub.skipped > 0 {
+                                    let why = if sub.skip_reasons.is_empty() {
+                                        "no reason given".to_string()
+                                    } else {
+                                        sub.skip_reasons.join("; ")
+                                    };
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} server(s) left out of the last update: {why}",
+                                            sub.skipped
+                                        ))
+                                        .size(10.0)
+                                        .color(self.pal.warn),
+                                    );
+                                }
+                                let when = match sub.last_update {
+                                    Some(t) => format!(
+                                        "updated {} ago, every {} h",
+                                        ago(unix_now() - t),
+                                        sub.update_hours
+                                    ),
+                                    None => format!("never updated, every {} h", sub.update_hours),
+                                };
+                                ui.label(RichText::new(when).size(10.0).color(self.pal.muted));
+
+                            }
+                            if let Some(a) = &sub.announce {
+                                ui.label(RichText::new(a).size(10.5).color(self.pal.muted));
+                            }
+                            if let Some(u) = &sub.support_url {
+                                ui.label(RichText::new(format!("support: {u}")).size(10.5).color(self.pal.muted));
+                            }
+                            ui.add_space(6.0);
+                        }
+                        if let Some((what, arg)) = act {
+                            match what {
+                                0 => self.start_sub_fetch(arg),
+                                _ => self.remove_subscription(&arg),
+                            }
+                        }
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Add a subscription").size(11.0).strong().color(self.pal.text));
+                        ui.add_space(6.0);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.sub_url)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("https://…")
+                                .font(TextStyle::Monospace),
+                        );
+                        if let Some(e) = &self.dialog_error {
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(e.clone()).size(11.5).color(self.pal.err));
+                        }
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            if self.busy.is_some() {
+                                ui.spinner();
+                                ui.label(RichText::new(self.busy.unwrap_or("")).size(12.0).color(self.pal.muted));
+                            } else {
+                                let b = egui::Button::new(
+                                    RichText::new("Add").size(13.0).color(self.pal.on_accent).strong(),
+                                )
+                                .fill(self.pal.accent)
+                                .rounding(Rounding::same(7.0))
+                                .min_size(egui::vec2(110.0, 30.0));
+                                if ui.add(b).clicked() {
+                                    self.start_subscription();
+                                }
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new("Close").size(12.5).color(self.pal.muted))
+                                            .fill(self.pal.card_hi)
+                                            .rounding(Rounding::same(7.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.dialog = Dialog::None;
+                                    self.dialog_error = None;
+                                }
+                            }
+                        });
+                    });
+                if !open {
+                    self.dialog = Dialog::None;
+                }
+            }
+            Dialog::Edit => {
+                let mut open = true;
+                egui::Window::new("Edit server")
+                    .collapsible(false)
+                    .resizable(false)
+                    .open(&mut open)
+                    .default_width(520.0)
+                    .show(ctx, |ui| {
+                        ui.set_opacity(0.4 + 0.6 * t);
+                        ui.label(
+                            RichText::new(
+                                "Change anything here and save. The connection is built from these fields.",
+                            )
+                            .size(11.5)
+                            .color(self.pal.muted),
+                        );
+                        ui.add_space(10.0);
+                        let label_w = 112.0;
+                        // The design build groups the editor into the brief's
+                        // sections and puts each label above its value, so the
+                        // form reads top to bottom instead of label, value,
+                        // label, value. The fields themselves are the same ones
+                        // in the same order: nothing moves between protocols,
+                        // because the protocol is not a page here.
+                        let heading = |ui: &mut egui::Ui, text: &str| {
+                            #[cfg(feature = "design")]
+                            {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new(text).size(9.5).strong().color(self.pal.muted),
+                                );
+                                ui.add_space(2.0);
+                            }
+                            #[cfg(not(feature = "design"))]
+                            let _ = (ui, text);
+                        };
+                        let field = |ui: &mut egui::Ui, label: &str, buf: &mut String, hint: &str| {
+                            #[cfg(feature = "design")]
+                            {
+                                ui.label(RichText::new(label).size(10.0).color(self.pal.muted));
+                                ui.add(
+                                    egui::TextEdit::singleline(buf)
+                                        .desired_width(460.0)
+                                        .hint_text(hint)
+                                        .font(TextStyle::Monospace),
+                                );
+                                ui.add_space(6.0);
+                            }
+                            #[cfg(not(feature = "design"))]
+                            ui.horizontal(|ui| {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(label_w, 22.0),
+                                    egui::Layout::left_to_right(Align::Center),
+                                    |ui| {
+                                        ui.label(RichText::new(label).size(12.0).color(self.pal.muted));
+                                    },
+                                );
+                                ui.add(
+                                    egui::TextEdit::singleline(buf)
+                                        .desired_width(348.0)
+                                        .hint_text(hint)
+                                        .font(TextStyle::Monospace),
+                                );
+                            });
+                            #[cfg(not(feature = "design"))]
+                            ui.add_space(6.0);
+                        };
+                        heading(ui, "ADDRESS");
+                        field(ui, "Name", &mut self.edit_name, "a label for the list");
+                        field(ui, "Address", &mut self.edit_addr, "example.com or 1.2.3.4");
+                        field(ui, "Port", &mut self.edit_port, "443");
+                        field(ui, "UUID / password", &mut self.edit_uuid, "the id from your config");
+                        // only the fields that mean something for the chosen
+                        // transport are shown, so a tcp server never asks for a
+                        // ws path and a plain one never asks for a fingerprint
+                        let combo = |ui: &mut egui::Ui,
+                                     label: &str,
+                                     buf: &mut String,
+                                     id: &str,
+                                     opts: &[&str]| {
+                            ui.horizontal(|ui| {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(label_w, 22.0),
+                                    egui::Layout::left_to_right(Align::Center),
+                                    |ui| {
+                                        ui.label(RichText::new(label).size(12.0).color(self.pal.muted));
+                                    },
+                                );
+                                let shown = if buf.trim().is_empty() {
+                                    "none".to_string()
+                                } else {
+                                    buf.clone()
+                                };
+                                egui::ComboBox::from_id_salt(id)
+                                    .selected_text(RichText::new(shown).size(12.0).color(self.pal.text))
+                                    .width(348.0)
+                                    .show_ui(ui, |ui| {
+                                        for o in opts {
+                                            let val = if *o == "none" { String::new() } else { (*o).to_string() };
+                                            ui.selectable_value(buf, val, RichText::new(*o).size(12.0));
+                                        }
+                                    });
+                            });
+                            ui.add_space(6.0);
+                        };
+                        heading(ui, "TRANSPORT");
+                        combo(
+                            ui,
+                            "Transport",
+                            &mut self.edit_network,
+                            "edit_network",
+                            &["tcp", "ws", "grpc", "h2", "httpupgrade"],
+                        );
+                        if self.edit_network == "grpc" {
+                            field(
+                                ui,
+                                "Service name",
+                                &mut self.edit_service,
+                                "the gRPC service name, if the server sets one",
+                            );
+                        } else if self.edit_network == "ws" || self.edit_network == "h2" {
+                            field(ui, "Path", &mut self.edit_path, "/the path the server uses");
+                            field(ui, "Host header", &mut self.edit_host, "the Host the server expects");
+                        }
+                        heading(ui, "TLS");
+                        combo(
+                            ui,
+                            "TLS",
+                            &mut self.edit_security,
+                            "edit_security",
+                            &["none", "tls", "reality"],
+                        );
+                        if self.edit_security != "none" {
+                            field(ui, "SNI", &mut self.edit_sni, "the name the server presents");
+                            combo(
+                                ui,
+                                "Fingerprint",
+                                &mut self.edit_fp,
+                                "edit_fp",
+                                &[
+                                    "none",
+                                    "chrome",
+                                    "firefox",
+                                    "safari",
+                                    "ios",
+                                    "android",
+                                    "edge",
+                                    "360",
+                                    "qq",
+                                    "random",
+                                    "randomized",
+                                ],
+                            );
+                            combo(
+                                ui,
+                                "ALPN",
+                                &mut self.edit_alpn,
+                                "edit_alpn",
+                                &["none", "h2", "http/1.1", "h2,http/1.1"],
+                            );
+                            ui.label(
+                                RichText::new(
+                                    "none = no list of our own.\n\
+                                     A fingerprint sends its own list, and\n\
+                                     WebSocket always speaks HTTP/1.1.",
+                                )
+                                .size(10.5)
+                                .color(self.pal.muted),
+                            );
+                            if self.edit_network == "ws" && !self.edit_fp.trim().is_empty() {
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(
+                                        "With a fingerprint set, the WebSocket request carries the browser\n\
+                                         headers Xray sends, so the server sees the same request v2rayN sends.",
+                                    )
+                                    .size(10.5)
+                                    .color(self.pal.muted),
+                                );
+                            }
+                        }
+                        if !self
+                            .st
+                            .servers
+                            .get(self.edit_idx)
+                            .map(|s| s.raw.trim().is_empty())
+                            .unwrap_or(true)
+                        {
+                            ui.add_space(2.0);
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("Show QR").size(11.5).color(self.pal.text))
+                                        .fill(self.pal.card_hi)
+                                        .rounding(Rounding::same(6.0)),
+                                )
+                                .on_hover_text("Show this server's share link as a QR code, for another device.")
+                                .clicked()
+                            {
+                                self.open_qr(ui.ctx());
+                            }
+                        }
+                        if let Some(e) = &self.dialog_error {
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(e.clone()).size(11.5).color(self.pal.err));
+                        }
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            let save = egui::Button::new(
+                                RichText::new("Save").size(13.0).color(self.pal.on_accent).strong(),
+                            )
+                            .fill(self.pal.accent)
+                            .rounding(Rounding::same(7.0))
+                            .min_size(egui::vec2(90.0, 30.0));
+                            if ui.add(save).clicked() {
+                                let addr = self.edit_addr.trim().to_string();
+                                let port: u16 = self.edit_port.trim().parse().unwrap_or(0);
+                                if addr.is_empty() {
+                                    self.dialog_error = Some("Address cannot be empty.".into());
+                                } else if port == 0 {
+                                    self.dialog_error =
+                                        Some("Port must be a number between 1 and 65535.".into());
+                                } else {
+                                    let idx = self.edit_idx;
+                                    let name = self.edit_name.trim().to_string();
+                                    let uuid = self.edit_uuid.trim().to_string();
+                                    let path = self.edit_path.trim().to_string();
+                                    let host = self.edit_host.trim().to_string();
+                                    let network = self.edit_network.trim().to_string();
+                                    let service = self.edit_service.trim().to_string();
+                                    let security = self.edit_security.trim().to_string();
+                                    let sni = self.edit_sni.trim().to_string();
+                                    let fp = self.edit_fp.trim().to_string();
+                                    let alpn = self.edit_alpn.trim().to_string();
+                                    // The server as it will be saved, checked before it
+                                    // is saved: the same call the import path and connect()
+                                    // make, so a transport this core cannot carry is refused
+                                    // here, where the user can still change it, instead of
+                                    // at the next connection attempt.
+                                    if let Some(existing) = self.st.servers.get(idx).cloned() {
+                                        let mut cand = existing;
+                                        if !name.is_empty() {
+                                            cand.name = name;
+                                        }
+                                        cand.address = addr;
+                                        cand.port = port;
+                                        cand.uuid = uuid;
+                                        cand.path = path;
+                                        cand.host = host;
+                                        cand.network = if network.is_empty() { "tcp".to_string() } else { network };
+                                        cand.service_name = service;
+                                        cand.security = if security.is_empty() { "none".to_string() } else { security };
+                                        cand.sni = sni;
+                                        cand.fingerprint = fp;
+                                        cand.alpn = alpn;
+                                        cand.mux = self.edit_mux;
+                                        cand.fragment = self.edit_fragment;
+                                        match vpn::check_supported(&cand, self.mode) {
+                                            Ok(()) => {
+                                                // these fields are now the source of truth
+                                                cand.raw.clear();
+                                                self.st.servers[idx] = cand;
+                                                self.latency = None;
+                                                self.dialog = Dialog::None;
+                                                self.dialog_error = None;
+                                                self.log("Server updated.");
+                                                self.save();
+                                            }
+                                            Err(e) => self.dialog_error = Some(e),
+                                        }
+                                    }
+                                }
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("Cancel").size(12.5).color(self.pal.muted))
+                                        .fill(self.pal.card_hi)
+                                        .rounding(Rounding::same(7.0)),
+                                )
+                                .clicked()
+                            {
+                                self.dialog = Dialog::None;
+                                self.dialog_error = None;
+                            }
+                        });
+                    });
+                if !open {
+                    self.dialog = Dialog::None;
+                }
+                if self.qr_open {
+                    if let Some(tex) = &self.qr_tex {
+                        let mut qopen = true;
+                        egui::Window::new("QR")
+                            .collapsible(false)
+                            .resizable(false)
+                            .open(&mut qopen)
+                            .show(ctx, |ui| {
+                                ui.image(egui::load::SizedTexture::new(
+                                    tex.id(),
+                                    egui::vec2(240.0, 240.0),
+                                ));
+                                ui.label(
+                                    RichText::new("Scan this with the other device to add the same server.")
+                                        .size(10.5)
+                                        .color(self.pal.muted),
+                                );
+                            });
+                        if !qopen {
+                            self.qr_open = false;
+                        }
+                    }
+                }
+            }
+            Dialog::Delete => {
+                let mut open = true;
+                let name = self.st.current().map(|s| s.name.clone()).unwrap_or_default();
+                egui::Window::new("Delete server")
+                    .collapsible(false)
+                    .resizable(false)
+                    .open(&mut open)
+                    .show(ctx, |ui| {
+                        ui.set_opacity(0.4 + 0.6 * t);
+                        ui.label(RichText::new(format!("Remove \"{name}\" from the list?")).size(12.5).color(self.pal.text));
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("Delete").size(12.5).color(self.pal.on_accent))
+                                        .fill(self.pal.err)
+                                        .rounding(Rounding::same(7.0)),
+                                )
+                                .clicked()
+                            {
+                                if self.st.selected < self.st.servers.len() {
+                                    self.st.servers.remove(self.st.selected);
+                                }
+                                if self.st.selected >= self.st.servers.len() {
+                                    self.st.selected = self.st.servers.len().saturating_sub(1);
+                                }
+                                self.sel.prune(self.st.servers.len());
+                                self.save();
+                                self.dialog = Dialog::None;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("Cancel").size(12.5).color(self.pal.muted))
+                                        .fill(self.pal.card_hi)
+                                        .rounding(Rounding::same(7.0)),
+                                )
+                                .clicked()
+                            {
+                                self.dialog = Dialog::None;
+                            }
+                        });
+                    });
+                if !open {
+                    self.dialog = Dialog::None;
+                }
+            }
+
+            Dialog::DeleteMany => {
+                let mut open = true;
+                let doomed = self.ms_delete_list();
+                let n = doomed.len();
+                egui::Window::new("Delete servers")
+                    .collapsible(false)
+                    .resizable(false)
+                    .open(&mut open)
+                    .show(ctx, |ui| {
+                        ui.set_opacity(0.4 + 0.6 * t);
+                        ui.label(
+                            RichText::new(format!(
+                                "Remove {n} server{} from the list?",
+                                if n == 1 { "" } else { "s" }
+                            ))
+                            .size(12.5)
+                            .color(self.pal.text),
+                        );
+                        if self.sel.len() > n {
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(
+                                    "The server the tunnel is using stays: disconnect first to remove it.",
+                                )
+                                .size(11.5)
+                                .color(self.pal.muted),
+                            );
+                        }
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Delete").size(12.5).color(self.pal.on_accent),
+                                    )
+                                    .fill(self.pal.err)
+                                    .rounding(Rounding::same(7.0)),
+                                )
+                                .clicked()
+                            {
+                                // highest index first, so the lower ones keep
+                                // their places while the list shrinks
+                                let mut gone = 0usize;
+                                for i in doomed.iter().rev() {
+                                    if *i < self.st.servers.len() {
+                                        self.st.servers.remove(*i);
+                                        gone += 1;
+                                    }
+                                }
+                                if self.st.selected >= self.st.servers.len() {
+                                    self.st.selected =
+                                        self.st.servers.len().saturating_sub(1);
+                                }
+                                self.ms_clear();
+                                self.save();
+                                self.log(format!(
+                                    "Removed {gone} server{} from the list.",
+                                    if gone == 1 { "" } else { "s" }
+                                ));
+                                self.dialog = Dialog::None;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Cancel").size(12.5).color(self.pal.muted),
+                                    )
+                                    .fill(self.pal.card_hi)
+                                    .rounding(Rounding::same(7.0)),
+                                )
+                                .clicked()
+                            {
+                                self.dialog = Dialog::None;
+                            }
+                        });
+                    });
+                if !open {
+                    self.dialog = Dialog::None;
+                }
+            }
+
+            Dialog::None => {}
+        }
+    }
+
+    pub(crate) fn open_edit(&mut self) {
+        let i = self.st.selected.min(self.st.servers.len().saturating_sub(1));
+        let Some(srv) = self.st.servers.get(i).cloned() else {
+            return;
+        };
+        self.edit_idx = i;
+        self.edit_name = srv.name.clone();
+        self.edit_addr = srv.address.clone();
+        self.edit_port = srv.port.to_string();
+        self.edit_uuid = srv.uuid.clone();
+        self.edit_path = srv.path.clone();
+        self.edit_host = srv.host.clone();
+        self.edit_network = if srv.network.is_empty() { "tcp".to_string() } else { srv.network.clone() };
+        self.edit_service = srv.service_name.clone();
+        self.edit_security = match srv.security.as_str() {
+            "tls" => "tls".to_string(),
+            "reality" => "reality".to_string(),
+            _ => "none".to_string(),
+        };
+        self.edit_sni = srv.sni.clone();
+        self.edit_fp = srv.fingerprint.clone();
+        self.edit_alpn = srv.alpn.clone();
+        self.edit_mux = srv.mux;
+        self.edit_fragment = srv.fragment;
+        self.dialog = Dialog::Edit;
+        self.dialog_error = None;
+    }
+
+}

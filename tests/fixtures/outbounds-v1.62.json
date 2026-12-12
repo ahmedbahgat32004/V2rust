@@ -1,0 +1,124 @@
+{
+  "note": "captured from the code before the phase 4 protocol refactor; do not edit by hand",
+  "servers": [
+    {
+      "name": "reality ws",
+      "outbound": {
+        "flow": "xtls-rprx-vision",
+        "multiplex": {
+          "enabled": true,
+          "max_streams": 8,
+          "padding": true,
+          "protocol": "smux"
+        },
+        "server": "nl1.example.com",
+        "server_port": 443,
+        "tag": "proxy",
+        "tls": {
+          "enabled": true,
+          "reality": {
+            "enabled": true,
+            "public_key": "PUBLIC-KEY-BASE64",
+            "short_id": "ab12"
+          },
+          "server_name": "www.example.com",
+          "utls": {
+            "enabled": true,
+            "fingerprint": "chrome"
+          }
+        },
+        "transport": {
+          "early_data_header_name": "Sec-WebSocket-Protocol",
+          "headers": {
+            "Accept": "*/*",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Cache-Control": "no-cache",
+            "DNT": "1",
+            "Host": "cdn.example.com",
+            "Pragma": "no-cache",
+            "Sec-CH-UA": "\"Chromium\";v=\"152\", \"Not?A_Brand\";v=\"24\", \"Google Chrome\";v=\"152\"",
+            "Sec-CH-UA-Mobile": "?0",
+            "Sec-CH-UA-Platform": "\"Windows\"",
+            "Sec-Fetch-Dest": "empty",
+            "Sec-Fetch-Mode": "websocket",
+            "Sec-Fetch-Site": "same-origin",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+          },
+          "max_early_data": 2048,
+          "path": "/ray",
+          "type": "ws"
+        },
+        "type": "vless",
+        "uuid": "11111111-2222-3333-4444-555555555555"
+      },
+      "protocol": "vless",
+      "sub_id": null
+    },
+    {
+      "name": "vmess tls",
+      "outbound": {
+        "alter_id": 0,
+        "security": "auto",
+        "server": "de.example.com",
+        "server_port": 8443,
+        "tag": "proxy",
+        "tls": {
+          "alpn": [
+            "h2",
+            "http/1.1"
+          ],
+          "enabled": true,
+          "fragment": true,
+          "fragment_fallback_delay": "500ms",
+          "insecure": false,
+          "server_name": "de.example.com"
+        },
+        "type": "vmess",
+        "uuid": "66666666-7777-8888-9999-000000000000"
+      },
+      "protocol": "vmess",
+      "sub_id": "sub-a"
+    },
+    {
+      "name": "trojan grpc",
+      "outbound": {
+        "password": "s3cret",
+        "server": "fr.example.com",
+        "server_port": 443,
+        "tag": "proxy",
+        "tls": {
+          "enabled": true,
+          "insecure": false,
+          "server_name": "fr.example.com"
+        },
+        "transport": {
+          "service_name": "trojan-grpc",
+          "type": "grpc"
+        },
+        "type": "trojan"
+      },
+      "protocol": "trojan",
+      "sub_id": "sub-a"
+    },
+    {
+      "name": "ss 2022",
+      "outbound": {
+        "method": "2022-blake3-aes-128-gcm",
+        "password": "cGFzc3dvcmQ=",
+        "server": "5.6.7.8",
+        "server_port": 8388,
+        "tag": "proxy",
+        "type": "shadowsocks"
+      },
+      "protocol": "shadowsocks",
+      "sub_id": null
+    }
+  ],
+  "settings": {
+    "mode": "proxy",
+    "selected": 2,
+    "set_system_proxy": true,
+    "socks_port": 2080,
+    "subs": 1
+  }
+}

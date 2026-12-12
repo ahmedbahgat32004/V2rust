@@ -1,0 +1,43 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  # The full gate on the platform the app ships on.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: cargo test --lib
+      - run: cargo test --tests
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo build --release --features gui
+
+  # The logic has to build and pass on a plain Linux box too: that is what makes
+  # the pure parts testable without a window.
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --lib
+      - run: cargo test --tests
+
+  # The declared minimum, actually run. A rust-version that CI never uses is the
+  # same lie as no rust-version at all.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - run: cargo test --lib
+        env:
+          RUSTUP_TOOLCHAIN: "1.88.0"
+      - run: cargo test --tests
+        env:
+          RUSTUP_TOOLCHAIN: "1.88.0"
