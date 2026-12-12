@@ -135,6 +135,65 @@ impl App {
         }
     }
 
+    /// Tessellate one screenful of the list - eight cards, each with a rounded
+    /// body, a border and its own line of text - and say what it produced and
+    /// what it cost. egui keeps its own paint stats to itself in this version, so
+    /// this is the measurement we can make: if eight cards tessellate in a
+    /// fraction of a millisecond, the rest of a frame is the driver and the
+    /// present, and no amount of drawing less would bring it down.
+    fn tessellation_probe(&self, ctx: &egui::Context) -> String {
+        let ppp = ctx.pixels_per_point();
+        let galley = ctx.fonts(|f| {
+            f.layout_no_wrap(
+                "Server-000  203.0.113.10:443  vless+ws+tls".to_owned(),
+                egui::FontId::proportional(12.0),
+                egui::Color32::WHITE,
+            )
+        });
+        let clip = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(440.0, 720.0));
+        let mut shapes: Vec<egui::epaint::ClippedShape> = Vec::new();
+        for i in 0..8 {
+            let y = 10.0 + i as f32 * 76.0;
+            let r = egui::Rect::from_min_size(egui::pos2(10.0, y), egui::vec2(400.0, 68.0));
+            shapes.push(egui::epaint::ClippedShape {
+                clip_rect: clip,
+                shape: egui::Shape::rect_filled(r, egui::Rounding::same(10.0), egui::Color32::from_rgb(30, 30, 34)),
+            });
+            shapes.push(egui::epaint::ClippedShape {
+                clip_rect: clip,
+                shape: egui::Shape::rect_stroke(
+                    r,
+                    egui::Rounding::same(10.0),
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(60, 60, 70)),
+                ),
+            });
+            shapes.push(egui::epaint::ClippedShape {
+                clip_rect: clip,
+                shape: egui::Shape::galley(
+                    egui::pos2(20.0, y + 20.0),
+                    galley.clone(),
+                    egui::Color32::WHITE,
+                ),
+            });
+        }
+        let n_shapes = shapes.len();
+        let t = std::time::Instant::now();
+        let prims = ctx.tessellate(shapes, ppp);
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        let (mut verts, mut idxs) = (0usize, 0usize);
+        for p in &prims {
+            if let egui::epaint::Primitive::Mesh(m) = &p.primitive {
+                verts += m.vertices.len();
+                idxs += m.indices.len();
+            }
+        }
+        format!(
+            "tessellation: 8 cards, {n_shapes} shapes, {verts} vertices, {idxs} indices, {} draw call(s) in {:.2} ms",
+            prims.len(),
+            ms
+        )
+    }
+
     pub(crate) fn save(&mut self) {
         self.st.clamp_selection();
         if self.protect_state {
@@ -763,6 +822,18 @@ impl eframe::App for App {
         v2rayrust::cpuprof::register_here("ui");
         v2rayrust::wakes::frame_start();
         let build_t0 = std::time::Instant::now();
+        // The wall clock from our last frame ending to this one starting: with
+        // eframe, that is the previous frame's tessellation, its GL submit and
+        // its present. Counted only for frames that came close together, because
+        // a frame a second later measures the wait for the next event, not the
+        // cost of a repaint.
+        if let (Some(end), Some(start)) = (self.last_frame_end, self.last_frame_start) {
+            if build_t0.duration_since(start) < Duration::from_millis(50) {
+                self.frame_after_ms += build_t0.duration_since(end).as_secs_f64() * 1000.0;
+                self.frame_after_n += 1;
+            }
+        }
+        self.last_frame_start = Some(build_t0);
         // One line every ten seconds: how many frames this window drew. A
         // connected window with nothing happening should be one or two a second,
         // not sixty, and this is the number that says which it is.
@@ -789,11 +860,12 @@ impl eframe::App for App {
                     None => String::new(),
                 };
                 self.log(format!(
-                    "frames: {} in {:.1} s ({:.1}/s), our frame {:.1} ms, surface {}x{} px at {:.2}x, phase {}; cpu: {}",
+                    "frames: {} in {:.1} s ({:.1}/s), our frame {:.1} ms, after our frame {:.1} ms, surface {}x{} px at {:.2}x, phase {}; cpu: {}",
                     self.frames_drawn,
                     secs,
                     per,
                     self.frame_build_ms / self.frames_drawn.max(1) as f64,
+                    self.frame_after_ms / self.frame_after_n.max(1) as f64,
                     (ctx.screen_rect().width() * ctx.pixels_per_point()).round() as i64,
                     (ctx.screen_rect().height() * ctx.pixels_per_point()).round() as i64,
                     ctx.pixels_per_point(),
@@ -801,6 +873,10 @@ impl eframe::App for App {
                     if threads.is_empty() { "no named thread has used measurable time".to_string() } else { threads }
                 ));
                 self.frame_build_ms = 0.0;
+                self.frame_after_ms = 0.0;
+                self.frame_after_n = 0;
+                // what one screenful costs epaint, measured here
+                self.log(self.tessellation_probe(ctx));
                 if !split.is_empty() {
                     self.log(format!("cpu: {split}"));
                 }
@@ -1228,6 +1304,7 @@ impl eframe::App for App {
         // this is subtracted is the tessellation, the driver and the present,
         // which are not ours to fix with a faster draw
         self.frame_build_ms += build_t0.elapsed().as_secs_f64() * 1000.0;
+        self.last_frame_end = Some(std::time::Instant::now());
         v2rayrust::wakes::frame_end();
     }
 

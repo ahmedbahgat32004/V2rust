@@ -287,6 +287,13 @@ struct App {
     /// the log page's rows, built once per change of the log instead of once
     /// per frame, and the fingerprint of the log they were built from
     log_rows: v2rayrust::refcache::RefCache<v2rayrust::logrows::LogRow>,
+    /// the wall clock between our frame ending and the next one starting, added
+    /// up over the frames that came close together: the tessellation, the driver
+    /// and the present, which is everything the frame costs that is not ours
+    frame_after_ms: f64,
+    frame_after_n: u32,
+    last_frame_end: Option<Instant>,
+    last_frame_start: Option<Instant>,
     /// how long our own frame took, added up since the last ten-second line:
     /// what is left of the frame's cost after this is subtracted is not ours
     frame_build_ms: f64,
