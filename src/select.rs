@@ -171,7 +171,7 @@ mod tests {
     #[test]
     fn the_live_row_is_never_in_a_batch_delete() {
         let mut s = Selection::new();
-        let mut active = 0usize;
+        let active = 0usize;
         s.all(active, 4);
         assert_eq!(s.delete_list(4, None), vec![0, 1, 2, 3]);
         assert_eq!(s.delete_list(4, Some(1)), vec![0, 2, 3]);
@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn clearing_and_pruning_leave_no_ghosts() {
         let mut s = Selection::new();
-        let mut active = 0usize;
+        let active = 0usize;
         s.all(active, 3);
         assert!(s.is_multi());
         s.clear();
