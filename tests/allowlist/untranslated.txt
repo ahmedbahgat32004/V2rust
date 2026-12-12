@@ -271,3 +271,5 @@ no-site(egui)  |  an internal label for the frame-wake report, never drawn
 mem: {head}; buffers: log {:.0} KB, servers {:.0} KB, traffic {:.0} KB, config {:.0} KB ({} KB together)  |  an app log line: the log is the diagnostic record and stays English
 working set {:.1} MB, private {:.1} MB  |  an app log line: the log is the diagnostic record and stays English
 working set unknown  |  an app log line: the log is the diagnostic record and stays English
+\u{25b8} \u{00d7}{}  {}  |  the collapsed log row: a triangle, a multiplication sign and a count, then the line the log itself wrote (English by rule)
+\u{25b8} \u{00d7}1  {l}  |  the collapsed log row before it repeats: same symbols, no words of its own

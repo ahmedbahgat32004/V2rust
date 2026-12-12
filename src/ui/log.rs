@@ -121,138 +121,75 @@ impl App {
                 .memory_mut(|mem| mem.data.insert_temp(egui::Id::new("log_level"), level));
         }
         ui.add_space(4.0);
-        let lines: Vec<String> = self
+        // What the page draws, computed once per change of the log instead of
+        // once per frame: the level test, the search, the run of repeated lines,
+        // the timestamp split, the colour and the shaped text. Every one of those
+        // used to run for every line on every frame, which is work that grows
+        // with a log that only grows.
+        let (n_lines, last) = self
             .logs
             .lock()
-            .map(|g| g.iter().cloned().collect())
-            .unwrap_or_default();
+            .map(|g| (g.len(), g.back().cloned().unwrap_or_default()))
+            .unwrap_or((0, String::new()));
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            n_lines.hash(&mut h);
+            last.hash(&mut h);
+            log_level.hash(&mut h);
+            log_search.hash(&mut h);
+            h.finish()
+        };
+        let rows: std::sync::Arc<Vec<LogRow>> = match self.log_rows.borrow().as_ref() {
+            Some((k, v)) if *k == key => v.clone(),
+            _ => {
+                let lines: Vec<String> = self
+                    .logs
+                    .lock()
+                    .map(|g| g.iter().cloned().collect())
+                    .unwrap_or_default();
+                let built = std::sync::Arc::new(build_rows(&lines, log_level, &log_search));
+                *self.log_rows.borrow_mut() = Some((key, built.clone()));
+                built
+            }
+        };
         page_scroll(ui, "scroll-log-lines", true, None, |ui| {
-                if lines.is_empty() {
+                if rows.is_empty() {
                     ui.label(RichText::new(t("Nothing logged yet.")).size(11.0).color(p.muted));
                 }
-                                let shown: Vec<(String, usize)> = {
-                    let keep = |l: &String| {
-                        let low = l.to_lowercase();
-                        let is_err =
-                            low.contains("error") || low.contains("failed") || low.contains("rejected");
-                        let is_warn = low.contains("warning") || low.contains("retrying");
-                        let level_ok = match log_level {
-                            0 => is_err,
-                            1 => is_err || is_warn,
-                            _ => true,
-                        };
-                        let q = log_search.trim().to_lowercase();
-                        level_ok && (q.is_empty() || low.contains(&q))
-                    };
-                    let mut out: Vec<(String, usize)> = Vec::new();
-                    for l in lines.iter().filter(|l| keep(l)) {
-                        match out.last_mut() {
-                            Some((t, n)) if t == l => *n += 1,
-                            _ => out.push((l.clone(), 1)),
-                        }
-                    }
-                    out
-                };
-                                let mut new_open: std::collections::HashSet<String> = std::collections::HashSet::new();
-                
-                for (l, n) in &shown {
-                                        let l = l;
-                                        let n = *n;
-                    
-                    let low = l.to_lowercase();
-                    #[allow(unused_variables)]
-                    let c = if low.contains("error") || low.contains("failed") || low.contains("rejected") {
-                        p.red
-                    } else if low.contains("warning") || low.contains("retrying") {
-                        p.warn
-                    } else if low.contains("connected") || low.contains("rolled back") || low.contains("restored") {
-                        p.ok
-                    } else {
-                        p.accent
-                    };
-                    // The row itself is tinted, so a run of warnings or errors
-                    // reads as a block the way the state map does, instead of
-                    // being found by reading the words. The tint is the same
-                    // token at low alpha: no new colour, and the text keeps its
-                    // own contrast against it.
-                                        let collapsed = n > 1 && !open.contains(l);
-                    
-                                        if collapsed {
-                        // one row for a run of the same line, with its count,
-                        // and a click opens the individual entries
+                let mut new_open: std::collections::HashSet<String> = std::collections::HashSet::new();
+                for r in rows.iter() {
+                    let collapsed = r.n > 1 && !open.contains(&r.text);
+                    if collapsed {
+                        // one row for a run of the same line, with its count, and
+                        // a click opens the individual entries
                         let row = ui.add(
                             egui::Label::new(
-                                RichText::new(format!("\u{25b8} \u{00d7}{n}  {l}"))
+                                RichText::new(&r.collapsed)
                                     .monospace()
                                     .size(10.5)
-                                    .color(c),
+                                    .color(match r.collapse_ink {
+                                        Ink::Err => p.red,
+                                        Ink::Warn => p.warn,
+                                        Ink::Ok => p.ok,
+                                        Ink::Text => p.accent,
+                                    }),
                             )
                             .sense(egui::Sense::click()),
                         );
                         if row.clicked() {
-                            new_open.insert(l.clone());
+                            new_open.insert(r.text.clone());
                         }
                         continue;
                     }
-                                        if n > 1 {
-                        new_open.insert(l.clone());
+                    if r.n > 1 {
+                        new_open.insert(r.text.clone());
                     }
-                    // the timestamp is its own column: split off first, so the
-                    // sentence never carries it
-                    let cut = l
-                        .find(' ')
-                        .filter(|i| *i <= 9 && l[..*i].contains(':'))
-                        .unwrap_or(0);
-                    let (ts, rest) = l.split_at(cut);
-                    // The reference row: the level is the whole row's band at a
-                    // low alpha over the base, the timestamp is its own column at
-                    // the trailing edge, and the text is right aligned against it
-                    // and coloured by level. Wrapped inside its own column, so a
-                    // long error ends where the eye expects it to end instead of
-                    // running off the edge.
-                    // his map: ordinary lines are plain text on the app's own
-                    // background with no tint, information and basics are green,
-                    // warnings are yellow with the row tinted, errors are red with
-                    // the row tinted
-                    // A retry that is still going is not an error: the per-app
-                    // probe's first attempt times out on almost every connect and
-                    // the second answers, and painting that red teaches the eye to
-                    // ignore red. Only the last attempt of a run can be a failure,
-                    // and this line is not the last one.
-                    let retrying = low.contains("attempt ") && !low.contains("of 1 ");
-                    let is_err = !retrying
-                        && (low.contains("error") || low.contains("failed") || low.contains("rejected"));
-                    let is_warn = !is_err && (low.contains("warning") || low.contains("retrying"));
-                    let is_info = !is_err
-                        && !is_warn
-                        && (low.contains("connected")
-                            || low.contains("rolled back")
-                            || low.contains("restored")
-                            || low.contains("tunnel confirmed")
-                            || low.contains("dns probe")
-                            || low.contains("per-app stats")
-                            || low.contains("handshake check")
-                            || low.contains("core:"));
-                    let ink = if is_err {
-                        p.err
-                    } else if is_warn {
-                        p.warn
-                    } else if is_info {
-                        p.ok
-                    } else {
-                        p.text
-                    };
-                    // a trailing count is drawn beside the time, where the
-                    // reference puts it, not inside the sentence
-                    let (body, count) = match l.rsplit_once(' ') {
-                        Some((head, tail))
-                            if tail.ends_with('x')
-                                && tail[..tail.len() - 1].chars().all(|ch| ch.is_ascii_digit())
-                                && !tail[..tail.len() - 1].is_empty() =>
-                        {
-                            (head.to_string(), Some(tail.to_string()))
-                        }
-                        _ => (rest.to_string(), None),
+                    let ink = match r.ink {
+                        Ink::Err => p.err,
+                        Ink::Warn => p.warn,
+                        Ink::Ok => p.ok,
+                        Ink::Text => p.text,
                     };
                     let font = FontId::new(10.5, FontFamily::Monospace);
                     // the time is the first word of every line: its own column at
@@ -265,20 +202,18 @@ impl App {
                     let full = ui.available_width();
                     let text_x = row_left_pad(pad, ts_w);
                     let galley = ui.painter().layout(
-                        v2rayrust::arabic::shape(&body).into_owned(),
+                        r.body.clone(),
                         font.clone(),
                         ink,
                         (full - text_x - count_w - pad).max(80.0),
                     );
                     let h = galley.size().y.max(13.0) + 3.0;
-                    let (row, _) = ui.allocate_exact_size(
-                        egui::vec2(full, h),
-                        egui::Sense::hover(),
-                    );
-                    if is_err || is_warn {
+                    let (row, _) =
+                        ui.allocate_exact_size(egui::vec2(full, h), egui::Sense::hover());
+                    if matches!(r.ink, Ink::Err | Ink::Warn) {
                         // the reference's own band, not a tint: a band that is
                         // lighter than the page does not read as a level
-                        let band = if is_err {
+                        let band = if matches!(r.ink, Ink::Err) {
                             v2rayrust::theme::BAND_ERR
                         } else {
                             v2rayrust::theme::BAND_WARN
@@ -297,7 +232,7 @@ impl App {
                     );
                     ui.painter()
                         .galley(egui::pos2(row.left() + text_x, row.top() + 1.5), galley, ink);
-                    if let Some(n) = count {
+                    if let Some(n) = &r.count {
                         ui.painter().text(
                             egui::pos2(row.right() - pad, row.center().y),
                             Align2::RIGHT_CENTER,
@@ -306,22 +241,141 @@ impl App {
                             ink,
                         );
                     }
-                    if !ts.is_empty() {
+                    if !r.ts.is_empty() {
                         ui.painter().text(
                             egui::pos2(row.left() + pad, row.center().y),
                             Align2::LEFT_CENTER,
-                            ts.trim(),
+                            r.ts.trim(),
                             font,
                             p.muted,
                         );
                     }
                 }
-                                ui.ctx().memory_mut(|mem| {
+                ui.ctx().memory_mut(|mem| {
                     mem.data.insert_temp(egui::Id::new("log_open"), new_open);
                 });
             });
     }
 
+}
+
+/// The colour a row's level calls for. Two of these are needed per row: a full
+/// row reads information in the page's own ink, while the collapsed one-word row
+/// reads it in the accent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ink {
+    Text,
+    Ok,
+    Warn,
+    Err,
+}
+
+/// One drawn row of the log, with everything the drawing needs already worked
+/// out: the line, how many times it repeated, the timestamp split, the shaped
+/// text, the count, and both colours.
+pub(crate) struct LogRow {
+    pub(crate) text: String,
+    pub(crate) n: usize,
+    pub(crate) collapsed: String,
+    pub(crate) ts: String,
+    pub(crate) body: String,
+    pub(crate) count: Option<String>,
+    pub(crate) ink: Ink,
+    pub(crate) collapse_ink: Ink,
+}
+
+/// Keep what the level and the search ask for, fold each run of the same line
+/// into one row with its count, and work out everything the row draws.
+fn build_rows(lines: &[String], log_level: u8, log_search: &str) -> Vec<LogRow> {
+    let q = log_search.trim().to_lowercase();
+    let mut out: Vec<LogRow> = Vec::new();
+    for l in lines {
+        let low = l.to_lowercase();
+        let is_err = low.contains("error") || low.contains("failed") || low.contains("rejected");
+        let is_warn = low.contains("warning") || low.contains("retrying");
+        let level_ok = match log_level {
+            0 => is_err,
+            1 => is_err || is_warn,
+            _ => true,
+        };
+        if !level_ok || (!q.is_empty() && !low.contains(&q)) {
+            continue;
+        }
+        match out.last_mut() {
+            Some(r) if r.text == *l => {
+                r.n += 1;
+                r.collapsed = format!("\u{25b8} \u{00d7}{}  {}", r.n, r.text);
+            }
+            _ => {
+                // the row's own level: a retry that is still going is not an
+                // error, and only the last attempt of a run can be a failure
+                let retrying = low.contains("attempt ") && !low.contains("of 1 ");
+                let err = !retrying && is_err;
+                let warn = !err && is_warn;
+                let info = !err
+                    && !warn
+                    && (low.contains("connected")
+                        || low.contains("rolled back")
+                        || low.contains("restored")
+                        || low.contains("tunnel confirmed")
+                        || low.contains("dns probe")
+                        || low.contains("per-app stats")
+                        || low.contains("handshake check")
+                        || low.contains("core:"));
+                let ink = if err {
+                    Ink::Err
+                } else if warn {
+                    Ink::Warn
+                } else if info {
+                    Ink::Ok
+                } else {
+                    Ink::Text
+                };
+                let collapse_ink = if is_err {
+                    Ink::Err
+                } else if is_warn {
+                    Ink::Warn
+                } else if info {
+                    Ink::Ok
+                } else {
+                    Ink::Text
+                };
+                // the timestamp is its own column: split off first, so the
+                // sentence never carries it
+                let cut = l
+                    .find(' ')
+                    .filter(|i| *i <= 9 && l[..*i].contains(':'))
+                    .unwrap_or(0);
+                let (ts, rest) = l.split_at(cut);
+                // a trailing count is drawn beside the time, where the reference
+                // puts it, not inside the sentence
+                // the whole line, as before: a line that ends in a count keeps
+                // its timestamp at the head of the body, which is what the page
+                // has always drawn and not mine to change here
+                let (body, count) = match l.rsplit_once(' ') {
+                    Some((head, tail))
+                        if tail.ends_with('x')
+                            && tail[..tail.len() - 1].chars().all(|ch| ch.is_ascii_digit())
+                            && !tail[..tail.len() - 1].is_empty() =>
+                    {
+                        (head.to_string(), Some(tail.to_string()))
+                    }
+                    _ => (rest.to_string(), None),
+                };
+                out.push(LogRow {
+                    text: l.clone(),
+                    n: 1,
+                    collapsed: format!("\u{25b8} \u{00d7}1  {l}"),
+                    ts: ts.to_string(),
+                    body: v2rayrust::arabic::shape(&body).into_owned(),
+                    count,
+                    ink,
+                    collapse_ink,
+                });
+            }
+        }
+    }
+    out
 }
 
 /// Where a line's text starts: after the padding and the time's own column.

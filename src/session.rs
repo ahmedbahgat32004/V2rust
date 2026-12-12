@@ -351,6 +351,7 @@ impl App {
             check_ok_key: None,
             order_cache: std::cell::RefCell::new(None),
             row_h: std::cell::RefCell::new(Vec::new()),
+            log_rows: std::cell::RefCell::new(None),
             tick_ms,
             tunnel_bad: None,
             ip_note: None,

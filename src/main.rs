@@ -279,6 +279,9 @@ struct App {
     /// the inputs of the last config that passed the core's own check, so the
     /// same config is not validated twice by a second core process
     checked_cfg: Option<String>,
+    /// the log page's rows, built once per change of the log instead of once
+    /// per frame, and the fingerprint of the log they were built from
+    log_rows: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<crate::ui::log::LogRow>>)>>,
     /// how tall each row of the drawn list was the last time it was drawn, in
     /// drawing order: a row that is off screen is skipped and its height is
     /// added back as space, so the scroll range does not change
