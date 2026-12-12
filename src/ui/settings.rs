@@ -1,6 +1,7 @@
 //! The Settings page, the start-with-Windows switch and the diagnostics bundle.
 
 use crate::*;
+use crate::ui::{tr, trf};
 use eframe::egui;
 use egui::{Align, Align2, FontId, RichText, Rounding, Stroke, TextStyle};
 use std::path::PathBuf;
@@ -98,7 +99,7 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "Off is the normal setting, and it is what the app has always done: a dead tunnel releases the filters, so the machine goes back to its ordinary network. On is for someone who would rather have no network than an unguarded one: the window then says traffic is blocked and offers Retry and Disconnect. Quitting, exiting, disconnecting and a crash all still release the filters - the crash case because the filters live in a session Windows tears down with the process.",
+                        tr("Off is the normal setting, and it is what the app has always done: a dead tunnel releases the filters, so the machine goes back to its ordinary network. On is for someone who would rather have no network than an unguarded one: the window then says traffic is blocked and offers Retry and Disconnect. Quitting, exiting, disconnecting and a crash all still release the filters - the crash case because the filters live in a session Windows tears down with the process."),
                     )
                     .size(11.0)
                     .color(p.muted),
@@ -122,7 +123,7 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "Off is the normal setting. With it on, a tunnel that drops takes the machine offline instead of letting traffic out unguarded, and a failed reconnect leaves you offline until you press Disconnect. The block belongs to this program: close the app and it is gone.",
+                        tr("Off is the normal setting. With it on, a tunnel that drops takes the machine offline instead of letting traffic out unguarded, and a failed reconnect leaves you offline until you press Disconnect. The block belongs to this program: close the app and it is gone."),
                     )
                     .size(11.0)
                     .color(p.muted),
@@ -223,7 +224,7 @@ impl App {
                                 {
                     ui.label(
                         RichText::new(
-                            "Look up a name with this PC's resolver, to see what it answers before you change anything here.",
+                            tr("Look up a name with this PC's resolver, to see what it answers before you change anything here."),
                         )
                         .size(11.0)
                         .color(p.muted),
@@ -323,7 +324,7 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "With this off, a subscription is downloaded only when you press Refresh in the Subscriptions window. Nothing is ever downloaded from an address you did not add.",
+                        tr("With this off, a subscription is downloaded only when you press Refresh in the Subscriptions window. Nothing is ever downloaded from an address you did not add."),
                     )
                     .size(11.0)
                     .color(p.muted),
@@ -351,10 +352,10 @@ impl App {
                 );
 
                 ui.add_space(18.0);
-                let rules_chip = format!("rules {}", self.st.split.len());
-                let dns_chip = format!(
+                let rules_chip = trf("rules {}", &[&self.st.split.len()]);
+                let dns_chip = trf(
                     "auto · Fake-IP {}",
-                    if self.st.dns_fakeip { "on" } else { "off" }
+                    &[&tr(if self.st.dns_fakeip { "on" } else { "off" })],
                 );
                 // the kill switch only arms in VPN mode, so a switch that is on
                 // in proxy mode is a state worth seeing in red before the row is
@@ -384,7 +385,7 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "Off is the safe setting: with it off, no IPv6 traffic leaves this machine on a path the server does not carry. On means IPv6 addresses travel inside the connection to the server, which is fine for a server that only has IPv4, and slower than IPv4. Turn it on only if something you use needs IPv6. Either way it takes effect on the next connection.",
+                        tr("Off is the safe setting: with it off, no IPv6 traffic leaves this machine on a path the server does not carry. On means IPv6 addresses travel inside the connection to the server, which is fine for a server that only has IPv4, and slower than IPv4. Turn it on only if something you use needs IPv6. Either way it takes effect on the next connection."),
                     )
                     .size(11.0)
                     .color(p.muted),
@@ -405,7 +406,7 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "Off is the safe setting: a QUIC connection is refused with an immediate error and the browser retries the same request over TCP without any wait, so pages load the same and only the UDP path is gone. Turn it on if an app or a game that uses UDP 443 stops working. Either way it takes effect on the next connection.",
+                        tr("Off is the safe setting: a QUIC connection is refused with an immediate error and the browser retries the same request over TCP without any wait, so pages load the same and only the UDP path is gone. Turn it on if an app or a game that uses UDP 443 stops working. Either way it takes effect on the next connection."),
                     )
                     .size(11.0)
                     .color(p.muted),
@@ -475,7 +476,7 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "Off is the normal setting, and it is what keeps the app light: with it on, the core writes two lines for every connection a program opens, which is hundreds a second while a browser is busy. Errors and warnings are written either way, so a failure is never hidden. Turn it on only when you are asked for a log.",
+                        tr("Off is the normal setting, and it is what keeps the app light: with it on, the core writes two lines for every connection a program opens, which is hundreds a second while a browser is busy. Errors and warnings are written either way, so a failure is never hidden. Turn it on only when you are asked for a log."),
                     )
                     .size(11.0)
                     .color(p.muted),
@@ -526,8 +527,7 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "Arabic is the default. English changes the words, not the design: the \
-                         same rows, the same order, the same colours.",
+                        tr("Arabic is the default. English changes the words, not the design: the same rows, the same order, the same colours."),
                     )
                     .size(11.0)
                     .color(p.muted),
@@ -601,9 +601,9 @@ impl App {
                             !busy,
                             egui::Button::new(
                                 RichText::new(if busy {
-                                    "Checking\u{2026}"
+                                    tr("Checking…")
                                 } else {
-                                    "Check the core for updates"
+                                    tr("Check the core for updates")
                                 })
                                 .size(11.5)
                                 .color(p.text),
@@ -612,16 +612,16 @@ impl App {
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
                         )
-                        .on_hover_text(
+                        .on_hover_text(tr(
                             "Asks the sing-box project for its latest release and compares it with the core in this folder. Nothing is downloaded or replaced.",
-                        )
+                        ))
                         .clicked()
                     {
                         self.check_core_update();
                     }
                     if let Some(v) = &self.core_version {
                         ui.label(
-                            RichText::new(format!("this folder: {}", v.trim()))
+                            RichText::new(trf("this folder: {}", &[&v.trim()]))
                                 .size(10.5)
                                 .color(p.muted),
                         );
@@ -636,7 +636,7 @@ impl App {
                 for (k, v) in [
                     ("App", format!("V2RayRust {}", env!("CARGO_PKG_VERSION"))),
                     ("Core", core),
-                    ("Adapter", format!("{} (VPN mode only)", vpn::TUN_NAME)),
+                    ("Adapter", trf("{} (VPN mode only)", &[&vpn::TUN_NAME])),
                     ("Data folder", store::data_dir().display().to_string()),
                     ("Self-test", "V2RayRust.exe --selftest".to_string()),
                 ] {

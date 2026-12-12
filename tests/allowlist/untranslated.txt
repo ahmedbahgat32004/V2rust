@@ -8,3 +8,47 @@ per-app stats: the core answered on 127.0.0.1:{port}.  |  an app log line: the l
 per-app stats: the core answered on 127.0.0.1:{port} but the answer could not be read: {e}  |  an app log line: the log is the diagnostic record and stays English
 per-app stats: {e}. The per-app list stays empty until this is fixed.  |  an app log line: the log is the diagnostic record and stays English
 {}{unit}  |  a number and its unit, no words: the digits and the unit stay as they are
+custom:{v}  |  a stored value prefix, not a label: the custom: form of a DNS choice
+sing-box {v}  |  a product name and its version: sing-box stays Latin
+V2RayRust {}  |  the app's own name and its version
+{title} {desc} {other}  |  a search index string, not a label
+Removed {} server(s) this build could not read: {}. The copy from before this build is still at {}.  |  an app log line: the log is the diagnostic record and stays English
+warning: start with Windows: {e}  |  an app log line: the log is the diagnostic record and stays English
+{} · {line}  |  a server name joined to the provider's own summary line, no words of its own
+error: the repair did not run: {e}  |  an app log line: the log is the diagnostic record and stays English
+Row {idx} clicked: ctrl={ctrl} shift={shift}, {} row(s) picked.  |  an app log line: the log is the diagnostic record and stays English
+{:.0} ms  |  a number and its unit, no words: the digits and the unit stay as they are
+{:.0}s  |  a number and its unit, no words: the digits and the unit stay as they are
+warning: {e}  |  an app log line: the log is the diagnostic record and stays English
+Timing {} server(s) with the core's own delay test.  |  an app log line: the log is the diagnostic record and stays English
+name:{name}  |  a texture cache key, not a label
+icon:{key}  |  a texture name, not a label
+{exe}: {}. Takes effect on the next connection.  |  an app log line: the log is the diagnostic record and stays English
+warning: {exe}: {} was not written as a rule, because this app cannot read it as a program file. Nothing changed.  |  an app log line: the log is the diagnostic record and stays English
+{base}?…  |  a masked URL, not a label: the query string is cut so a token is not printed
+· {line}  |  a bullet and the provider's own summary line, no words of its own
+Diagnostics saved to {}  |  an app log line: the log is the diagnostic record and stays English
+warning: could not save the diagnostics: {e}  |  an app log line: the log is the diagnostic record and stays English
+\u{25b8} \u{00d7}{n}  {l}  |  an app log row: a triangle, a count and the core's own line, which stays left to right
+Added {n} server(s).  |  an app log line: the log is the diagnostic record and stays English
+left out {} server(s) this core cannot carry: {}  |  an app log line: the log is the diagnostic record and stays English
+{name}: {} added, {} updated  |  an app log line: the log is the diagnostic record and stays English
+, {} kept as you edited them  |  an app log line: the log is the diagnostic record and stays English
+, {} no longer in it and kept  |  an app log line: the log is the diagnostic record and stays English
+{name}: {n}  |  an app log line: the log is the diagnostic record and stays English
+{name}: removed, with {gone} server(s) it brought.  |  an app log line: the log is the diagnostic record and stays English
+warning: could not save the settings: {e}  |  an app log line: the log is the diagnostic record and stays English
+Saved a copy of the server file from before this build at {}.  |  an app log line: the log is the diagnostic record and stays English
+warning: could not copy the server file before saving: {e}  |  an app log line: the log is the diagnostic record and stays English
+warning: could not save the server list: {e}  |  an app log line: the log is the diagnostic record and stays English
+The save failed, so the file was put back from {}.  |  an app log line: the log is the diagnostic record and stays English
+warning: the save failed and the backup could not be put back: {e2}  |  an app log line: the log is the diagnostic record and stays English
+{ip}  \u{b7}  {country}  |  an address and a country, no words of its own
+{ip}  \u{b7}  {cc}  |  an address and a country code, no words of its own
+ ({country})  |  a country in brackets, no words of its own
+Waited {} ms for the network before connecting.  |  an app log line: the log is the diagnostic record and stays English
+The network was not ready: {e}. Connecting anyway.  |  an app log line: the log is the diagnostic record and stays English
+Display: scale {ppp}x, window {:.0}x{:.0} points = {:.0}x{:.0} real pixels, monitor {:.0}x{:.0} points, DPI awareness: {}  |  an app log line: the log is the diagnostic record and stays English
+error: {e}  |  an app log line: the log is the diagnostic record and stays English
+could not read the clipboard: {e}  |  an error string from the clipboard read, shown in the log
+Removed {gone} server{} from the list.  |  an app log line: the log is the diagnostic record and stays English

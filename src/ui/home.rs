@@ -109,7 +109,7 @@ impl App {
                                     .min_size(egui::vec2(0.0, 24.0)),
                                 )
                                 .on_hover_text(
-                                    "Drop the servers this build could not read. The file from before this build is kept as a backup.",
+                                    tr("Drop the servers this build could not read. The file from before this build is kept as a backup."),
                                 )
                                 .clicked()
                         {
@@ -157,9 +157,9 @@ impl App {
             }
             ui.label(
                 RichText::new(if self.st.servers.len() == 1 {
-                    "1 server".to_string()
+                    tr("1 server").to_string()
                 } else {
-                    format!("{} servers", self.st.servers.len())
+                    trf("{} servers", &[&self.st.servers.len()])
                 })
                     .size(11.5)
                     .color(p.muted),
@@ -204,7 +204,7 @@ impl App {
                             .min_size(egui::vec2(0.0, 26.0)),
                     )
                     .on_hover_text(
-                        "The core makes a real request through each server and times it. A server that cannot carry the request says failed instead of showing a number.",
+                        tr("The core makes a real request through each server and times it. A server that cannot carry the request says failed instead of showing a number."),
                     )
                     .clicked()
                 {
@@ -232,7 +232,7 @@ impl App {
                                 if self.config_error {
                                     ui.label(
                                         RichText::new(
-                                            "The core refused this config. Retrying it unchanged cannot work.",
+                                            tr("The core refused this config. Retrying it unchanged cannot work."),
                                         )
                                         .size(10.5)
                                         .color(p.muted),
@@ -289,7 +289,7 @@ impl App {
                                                 .min_size(egui::vec2(0.0, 26.0)),
                                             )
                                             .on_hover_text(
-                                                "Asks Windows for administrator rights once, then removes the leftover V2RayRust tunnel adapter, its routes and its DNS settings.",
+                                                tr("Asks Windows for administrator rights once, then removes the leftover V2RayRust tunnel adapter, its routes and its DNS settings."),
                                             )
                                             .clicked()
                                         {
@@ -327,7 +327,7 @@ impl App {
             let held = sel_n - doomed;
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!("{sel_n} selected"))
+                    RichText::new(trf("{} selected", &[&sel_n]))
                         .size(12.0)
                         .strong()
                         .color(p.mauve),
@@ -340,7 +340,7 @@ impl App {
                             .color(p.muted),
                     )
                     .on_hover_text(
-                        "The server the tunnel is using cannot be deleted while it is connected. Disconnect first to remove it.",
+                        tr("The server the tunnel is using cannot be deleted while it is connected. Disconnect first to remove it."),
                     );
                 }
                 ui.add_space(8.0);
@@ -368,7 +368,7 @@ impl App {
                             .min_size(egui::vec2(0.0, 26.0)),
                     )
                     .on_hover_text(
-                        "Put the selected servers at the top of the list, in the order they are in now.",
+                        tr("Put the selected servers at the top of the list, in the order they are in now."),
                     )
                     .clicked()
                 {
@@ -594,19 +594,21 @@ impl App {
                 Some(Ok(pg)) => (
                     format!("{:.0} ms", pg.ms),
                     p.ping_ink(p.ping_band(pg.ms as f32, best)),
-                    format!(
-                        "{:.0} ms, from the core's own delay test.\nThe core fetched {} through {} and timed it, so the number is what this server did with a real request, not how fast something answered its address.",
-                        pg.ms,
-                        v2rayrust::delay::TEST_URL,
-                        pg.target
+                    trf(
+                        "{} ms, from the core's own delay test. The core fetched {} through {} and timed it, so the number is what this server did with a real request, not how fast something answered its address.",
+                        &[
+                            &format!("{:.0}", pg.ms),
+                            &v2rayrust::delay::TEST_URL.to_string(),
+                            &pg.target,
+                        ],
                     ),
                 ),
                 Some(Err(e)) => (
                     "failed".to_string(),
                     p.err,
-                    format!(
-                        "No number for this server.\n{}\nThe core tried a real request through it and did not get an answer back.",
-                        e
+                    trf(
+                        "No number for this server. {}. The core tried a real request through it and did not get an answer back.",
+                        &[&e],
                     ),
                 ),
                 None => {
@@ -617,10 +619,12 @@ impl App {
                         (
                             format!("{:.0}s", waited.as_secs_f32()),
                             p.muted,
-                            format!(
-                                "Still measuring.\nThe core has been waiting {:.1} s for this server to carry a request.\nThe pass gives up at {} s and marks the row failed.",
-                                waited.as_secs_f32(),
-                                PING_CAP.as_secs()
+                            trf(
+                                "Still measuring. The core has been waiting {} s for this server to carry a request. The pass gives up at {} s and marks the row failed.",
+                                &[
+                                    &format!("{:.1}", waited.as_secs_f32()),
+                                    &PING_CAP.as_secs().to_string(),
+                                ],
                             ),
                         )
                     } else {
@@ -644,7 +648,7 @@ impl App {
                 // measures the path to the server, not the tunnel
                 let resp = ui.interact(lr, ui.id().with(("ping", idx)), egui::Sense::click());
                 if resp
-                    .on_hover_text(format!("{tip}\nClick to ping this server again"))
+                    .on_hover_text(trf("{} Click to ping this server again", &[&tip]))
                     .clicked()
                 {
                     self.row_hit = true;
@@ -751,7 +755,7 @@ impl App {
         ui.painter().text(
             egui::pos2(rect.right() - 14.0, rect.top() + 16.0),
             Align2::RIGHT_CENTER,
-            format!("{count} servers"),
+            trf("{} servers", &[&count]),
             FontId::proportional(10.0),
             p.muted,
         );

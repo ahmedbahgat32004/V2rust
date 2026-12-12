@@ -1,6 +1,7 @@
 //! The Resolver page: DNS answers for a name, and the public address lookups.
 
 use crate::*;
+use crate::ui::{tr, trf};
 use eframe::egui;
 use egui::{FontId, RichText, Rounding, TextStyle};
 use std::sync::mpsc::channel;
@@ -38,7 +39,7 @@ impl App {
                 let body = v2rayrust::net::fetch_text_direct(url)?;
                 parse_ip_json(&body)
                     .map(|(ip, _, _)| ip)
-                    .ok_or_else(|| format!("unexpected answer from {url}"))
+                    .ok_or_else(|| trf("unexpected answer from {}", &[&url]))
             };
             let r = ask("https://api.country.is/").or_else(|_| ask("https://ipwho.is/"));
             let _ = tx.send(r);
@@ -71,7 +72,7 @@ impl App {
                     Some(p) => v2rayrust::net::fetch_text_via(url, p),
                     None => v2rayrust::net::fetch_text_direct(url),
                 }?;
-                parse_ip_json(&body).ok_or_else(|| format!("unexpected answer from {url}"))
+                parse_ip_json(&body).ok_or_else(|| trf("unexpected answer from {}", &[&url]))
             };
             // One answer carries the address and the country together, so the
             // two can never disagree about which machine this is. ipinfo.io
@@ -131,8 +132,9 @@ impl App {
                     let all: Vec<std::net::IpAddr> = it.map(|sa| sa.ip()).collect();
                     Ok(v2rayrust::probe::order_answers(all))
                 }
-                Err(e) => Err(format!(
-                    "Could not look up {host}: {e}. Check the spelling of the name, and check that this PC is online."
+                Err(e) => Err(trf(
+                    "Could not look up {}: {}. Check the spelling of the name, and check that this PC is online.",
+                    &[&host.to_string(), &e.to_string()],
                 )),
             };
             let _ = tx.send(r);
@@ -171,7 +173,7 @@ impl App {
                     }
                     ui.add_space(8.0);
                     let busy = self.resolver_rx.is_some();
-                    let label = if busy { "Resolving\u{2026}" } else { "Resolve" };
+                    let label = if busy { tr("Resolving…") } else { tr("Resolve") };
                     if ui
                         .add_enabled(
                             !busy,
@@ -206,7 +208,7 @@ impl App {
                     None => {
                         ui.label(
                             RichText::new(
-                                "Type a name and press Resolve. Every address it answers with is listed, IPv4 and IPv6 apart.",
+                                tr("Type a name and press Resolve. Every address it answers with is listed, IPv4 and IPv6 apart."),
                             )
                             .size(12.0)
                             .color(p.muted),
@@ -226,11 +228,11 @@ impl App {
                         let v4 = list.iter().filter(|a| a.is_ipv4()).count();
                         let v6 = list.len() - v4;
                         ui.label(
-                            RichText::new(format!(
-                                "{} address{}: {v4} IPv4, {v6} IPv6",
-                                list.len(),
-                                if list.len() == 1 { "" } else { "es" }
-                            ))
+                            RichText::new(if list.len() == 1 {
+                                trf("1 address: {} IPv4, {} IPv6", &[&v4, &v6])
+                            } else {
+                                trf("{} addresses: {} IPv4, {} IPv6", &[&list.len(), &v4, &v6])
+                            })
                             .size(11.0)
                             .color(p.muted),
                         );

@@ -1,6 +1,7 @@
 //! The Log panel.
 
 use crate::*;
+use crate::ui::tr;
 use crate::ui::page_scroll;
 use eframe::egui;
 use egui::{Align2, FontFamily, FontId, RichText, Rounding, Stroke};
@@ -58,9 +59,7 @@ impl App {
                             .rounding(Rounding::same(6.0)),
                     )
                     .on_hover_text(
-                        "One text file with the versions, this log, how the last run ended and the \
-                         config that was built. Every password, uuid and key in it is replaced \
-                         with ***, so the file can be sent as it is.",
+                        tr("One text file with the versions, this log, how the last run ended and the config that was built. Every password, uuid and key in it is replaced with ***, so the file can be sent as it is."),
                     )
                     .clicked()
                 {

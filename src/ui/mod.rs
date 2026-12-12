@@ -426,9 +426,9 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             FontId::monospace(10.0),
             if live { p.text } else { p.muted },
         );
-        resp.on_hover_text(format!(
-            "{}\nSession time starts when the tunnel is confirmed.",
-            self.status_text()
+        resp.on_hover_text(trf(
+            "{} Session time starts when the tunnel is confirmed.",
+            &[&self.status_text()],
         ));
     }
 
@@ -502,13 +502,17 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                     );
                     ui.add_space(4.0);
                     ui.label(RichText::new(shown).font(ipfont).color(p.muted))
-                        .on_hover_text(format!(
-                            "The address the world sees while you are connected: {ip}{}.\nThis is your server's address, not this PC's: the request leaves through the tunnel over IPv4 and your server makes the last hop with its own address. The IPv6 switch covers traffic from this PC, not the server's own outbound.\nRead through the tunnel just now, not from your config.",
-                            if country.is_empty() {
-                                String::new()
-                            } else {
-                                format!(" ({country})")
-                            }
+                        .on_hover_text(trf(
+                            "The address the world sees while you are connected: {}{}. This is your server's address, not this PC's: the request leaves through the tunnel over IPv4 and your server makes the last hop with its own address. The IPv6 switch covers traffic from this PC, not the server's own outbound. Read through the tunnel just now, not from your config.",
+                            &[
+                                &ip,
+                                &(if country.is_empty() {
+                                    String::new()
+                                } else {
+                                    // the country, in brackets, only when the reading has one
+                                    format!("{}{}{}", " (", country, ")")
+                                }),
+                            ],
                         ));
                     ui.add_space(8.0);
                 }
@@ -533,9 +537,9 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                             .font(FontId::monospace(11.0))
                             .color(p.warn),
                     )
-                    .on_hover_text(format!(
-                        "The tunnel is up, but nothing is getting through it.\n{}",
-                        diag::plain(&e.to_string())
+                    .on_hover_text(trf(
+                        "The tunnel is up, but nothing is getting through it. {}",
+                        &[&diag::plain(&e.to_string())],
                     ));
                     ui.add_space(8.0);
                 }
@@ -546,9 +550,9 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                             .font(FontId::monospace(11.0))
                             .color(p.muted),
                     )
-                    .on_hover_text(format!(
+                    .on_hover_text(trf(
                         "Could not read the public address through the tunnel: {}",
-                        diag::plain(&e.to_string())
+                        &[&diag::plain(&e.to_string())],
                     ));
                     ui.add_space(8.0);
                 }
@@ -611,9 +615,9 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                     if k > 0.5 { p.lavender } else { p.yellow },
                 );
                 let tip = if self.st.theme == "light" {
-                    "Switch to dark"
+                    v2rayrust::lang::tr("Switch to dark")
                 } else {
-                    "Switch to light"
+                    v2rayrust::lang::tr("Switch to light")
                 };
                 if tresp.on_hover_text(tip).clicked() {
                     let next = if self.st.theme == "light" { "dark" } else { "light" };

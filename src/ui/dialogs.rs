@@ -20,13 +20,13 @@ fn mask_url(url: &str) -> String {
 fn ago(secs: i64) -> String {
     let s = secs.max(0);
     if s < 90 {
-        "a minute".to_string()
+        tr("a minute").to_string()
     } else if s < 5400 {
-        format!("{} min", s / 60)
+        trf("{} min", &[&(s / 60)])
     } else if s < 172800 {
-        format!("{} h", s / 3600)
+        trf("{} h", &[&(s / 3600)])
     } else {
-        format!("{} d", s / 86400)
+        trf("{} d", &[&(s / 86400)])
     }
 }
 
@@ -72,7 +72,7 @@ impl App {
                         ui.set_opacity(0.4 + 0.6 * t);
                         ui.label(
                             RichText::new(
-                                "Paste one or more share links, a subscription body, or a whole v2ray/xray config file.",
+                                tr("Paste one or more share links, a subscription body, or a whole v2ray/xray config file."),
                             )
                             .size(11.5)
                             .color(self.pal.muted),
@@ -124,7 +124,7 @@ impl App {
                                     .rounding(Rounding::same(7.0)),
                                 )
                                 .on_hover_text(
-                                    "Take a screenshot of a QR code the other device shows, copy it, and press this. Nothing leaves this machine.",
+                                    tr("Take a screenshot of a QR code the other device shows, copy it, and press this. Nothing leaves this machine."),
                                 )
                                 .clicked()
                             {
@@ -175,7 +175,7 @@ impl App {
                         ui.set_opacity(0.4 + 0.6 * t);
                         ui.label(
                             RichText::new(
-                                "A subscription is a list your provider keeps up to date. Nothing is downloaded until you add an address here, and it is only ever downloaded from that address.",
+                                tr("A subscription is a list your provider keeps up to date. Nothing is downloaded until you add an address here, and it is only ever downloaded from that address."),
                             )
                             .size(11.5)
                             .color(self.pal.muted),
@@ -223,7 +223,7 @@ impl App {
                             });
                             if let Some(e) = &sub.last_error {
                                 ui.label(
-                                    RichText::new(format!("the last try failed: {e}")).size(10.5).color(self.pal.err),
+                                    RichText::new(trf("the last try failed: {}", &[&e])).size(10.5).color(self.pal.err),
                                 );
                                 // the sentence that matters after a failure: a
                                 // refresh that failed changes nothing, and the
@@ -253,10 +253,12 @@ impl App {
                                     let tone = if frac > 0.9 { self.pal.err } else { self.pal.accent };
                                     ui.painter().rect_filled(fill, Rounding::same(3.0), tone);
                                     ui.label(
-                                        RichText::new(format!(
+                                        RichText::new(trf(
                                             "{} of {} used",
-                                            v2rayrust::usage::fmt_short(used),
-                                            v2rayrust::usage::fmt_short(prof.total)
+                                            &[
+                                                &v2rayrust::usage::fmt_short(used),
+                                                &v2rayrust::usage::fmt_short(prof.total),
+                                            ],
                                         ))
                                         .size(10.0)
                                         .color(self.pal.muted),
@@ -273,21 +275,23 @@ impl App {
                                         sub.skip_reasons.join("; ")
                                     };
                                     ui.label(
-                                        RichText::new(format!(
-                                            "{} server(s) left out of the last update: {why}",
-                                            sub.skipped
+                                        RichText::new(trf(
+                                            "{} servers left out of the last update: {}",
+                                            &[&sub.skipped.to_string(), &why],
                                         ))
                                         .size(10.0)
                                         .color(self.pal.warn),
                                     );
                                 }
                                 let when = match sub.last_update {
-                                    Some(t) => format!(
+                                    Some(t) => trf(
                                         "updated {} ago, every {} h",
-                                        ago(unix_now() - t),
-                                        sub.update_hours
+                                        &[&ago(unix_now() - t), &sub.update_hours.to_string()],
                                     ),
-                                    None => format!("never updated, every {} h", sub.update_hours),
+                                    None => trf(
+                                        "never updated, every {} h",
+                                        &[&sub.update_hours.to_string()],
+                                    ),
                                 };
                                 ui.label(RichText::new(when).size(10.0).color(self.pal.muted));
 
@@ -296,7 +300,7 @@ impl App {
                                 ui.label(RichText::new(a).size(10.5).color(self.pal.muted));
                             }
                             if let Some(u) = &sub.support_url {
-                                ui.label(RichText::new(format!("support: {u}")).size(10.5).color(self.pal.muted));
+                                ui.label(RichText::new(trf("support: {}", &[&u])).size(10.5).color(self.pal.muted));
                             }
                             ui.add_space(6.0);
                         }
@@ -363,7 +367,7 @@ impl App {
                         ui.set_opacity(0.4 + 0.6 * t);
                         ui.label(
                             RichText::new(
-                                "Change anything here and save. The connection is built from these fields.",
+                                tr("Change anything here and save. The connection is built from these fields."),
                             )
                             .size(11.5)
                             .color(self.pal.muted),
@@ -495,9 +499,7 @@ impl App {
                             );
                             ui.label(
                                 RichText::new(
-                                    "none = no list of our own.\n\
-                                     A fingerprint sends its own list, and\n\
-                                     WebSocket always speaks HTTP/1.1.",
+                                    tr("none = no list of our own. A fingerprint sends its own list, and WebSocket always speaks HTTP/1.1."),
                                 )
                                 .size(10.5)
                                 .color(self.pal.muted),
@@ -506,8 +508,7 @@ impl App {
                                 ui.add_space(4.0);
                                 ui.label(
                                     RichText::new(
-                                        "With a fingerprint set, the WebSocket request carries the browser\n\
-                                         headers Xray sends, so the server sees the same request v2rayN sends.",
+                                        tr("With a fingerprint set, the WebSocket request carries the browser headers Xray sends, so the server sees the same request v2rayN sends."),
                                     )
                                     .size(10.5)
                                     .color(self.pal.muted),
@@ -654,7 +655,11 @@ impl App {
                     .open(&mut open)
                     .show(ctx, |ui| {
                         ui.set_opacity(0.4 + 0.6 * t);
-                        ui.label(RichText::new(format!("Remove \"{name}\" from the list?")).size(12.5).color(self.pal.text));
+                        ui.label(
+                            RichText::new(trf("Remove {} from the list?", &[&format!("\"{}\"", name)]))
+                                .size(12.5)
+                                .color(self.pal.text),
+                        );
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
                             if ui
@@ -703,10 +708,11 @@ impl App {
                     .show(ctx, |ui| {
                         ui.set_opacity(0.4 + 0.6 * t);
                         ui.label(
-                            RichText::new(format!(
-                                "Remove {n} server{} from the list?",
-                                if n == 1 { "" } else { "s" }
-                            ))
+                            RichText::new(if n == 1 {
+                                trf("Remove {} server from the list?", &[&n])
+                            } else {
+                                trf("Remove {} servers from the list?", &[&n])
+                            })
                             .size(12.5)
                             .color(self.pal.text),
                         );
@@ -714,7 +720,7 @@ impl App {
                             ui.add_space(6.0);
                             ui.label(
                                 RichText::new(
-                                    "The server the tunnel is using stays: disconnect first to remove it.",
+                                    tr("The server the tunnel is using stays: disconnect first to remove it."),
                                 )
                                 .size(11.5)
                                 .color(self.pal.muted),

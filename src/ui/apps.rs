@@ -1,6 +1,7 @@
 //! The Apps page: one row per program the tunnel has carried, and the rule each row holds.
 
 use crate::*;
+use crate::ui::{tr, trf};
 use eframe::egui;
 use egui::{Align2, FontFamily, FontId, RichText, Rounding};
 use v2rayrust::store::{self};
@@ -15,7 +16,7 @@ impl App {
         let snap = self.traffic.lock().map(|g| g.session.clone()).unwrap_or_default();
         ui.label(
             RichText::new(
-                "Every program goes through the tunnel unless you say otherwise here. A rule takes effect on the next connection, and a name this app cannot read as a program file is ignored, so the traffic stays in the tunnel.",
+                tr("Every program goes through the tunnel unless you say otherwise here. A rule takes effect on the next connection, and a name this app cannot read as a program file is ignored, so the traffic stays in the tunnel."),
             )
             .size(11.5)
             .color(p.muted),
@@ -31,9 +32,9 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let label = if in_config == 1 {
-                    "1 rule in the config".to_string()
+                    tr("1 rule in the config").to_string()
                 } else {
-                    format!("{in_config} rules in the config")
+                    trf("{} rules in the config", &[&in_config])
                 };
                 let tone = if in_config == stored { ChipTone::Neutral } else { ChipTone::Warn };
                 Self::chip(ui, &p, &label, tone);
@@ -41,12 +42,12 @@ impl App {
                     Self::chip(
                         ui,
                         &p,
-                        &format!("{} stored, {} ignored", stored, stored - in_config),
+                        &trf("{} stored, {} ignored", &[&stored, &(stored - in_config)]),
                         ChipTone::Warn,
                     );
                 }
                 ui.with_layout(Self::trailing_layout(), |ui| {
-                    for (text, only) in [("rules only", true), ("all", false)] {
+                    for (text, only) in [(tr("rules only"), true), (tr("all"), false)] {
                         let on = self.apps_rules_only == only;
                         if ui
                             .add(
@@ -72,7 +73,7 @@ impl App {
         if snap.is_empty() {
             ui.label(
                 RichText::new(
-                    "No programs seen yet. Connect once and this list fills with the executables that used the tunnel.",
+                    tr("No programs seen yet. Connect once and this list fills with the executables that used the tunnel."),
                 )
                 .size(11.5)
                 .color(p.muted),
@@ -121,7 +122,7 @@ impl App {
             }
             let hover = match path.as_deref() {
                 Some(p) => p.to_string(),
-                None => format!("{name} has no program file behind it, so it cannot be a rule."),
+                None => trf("{} has no program file behind it, so it cannot be a rule.", &[&name]),
             };
             ui.horizontal(|ui| {
                 match self.icons.get(&key).and_then(|t| t.as_ref()) {
