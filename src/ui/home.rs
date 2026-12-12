@@ -52,9 +52,9 @@ impl App {
         // the bottom of the page and the list must not grow under it.
                 let strip_h = {
             let before = ui.available_height();
-            if let Some(a) = self.draw_risk_strip(ui) {
-                self.strip_action(a);
-            }
+            // The status strip is gone: the green line, the mode chip, the kill
+            // switch count, split, DNS and ads. He asked for it twice, and none
+            // of it is a thing he acts on from this page.
             ui.add_space(6.0);
             if let Some(a) = self.draw_status_card(ui) {
                 self.card_action(a);
@@ -1045,15 +1045,24 @@ impl App {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
             }
         } else {
-            // the word, not a glyph: the icon subset that carried the gauge was
-            // dropped with the redesign, and a disc with a word in it is one
-            // nobody has to learn
-            ui.painter().text(
-                pc,
-                Align2::CENTER_CENTER,
-                tr("Test"),
-                FontId::proportional(11.5),
-                tone,
+            // A gauge, drawn rather than typed: the icon font that carried this
+            // mark was dropped with the redesign, and a disc with the word
+            // "Test" in it is not what this button was. The needle and the ring
+            // are the same two strokes in every state, only their colour moves.
+            let rr = snap(7.0, ppp);
+            let mut pts: Vec<egui::Pos2> = Vec::with_capacity(15);
+            for k in 0..=14 {
+                let a = std::f32::consts::PI + (k as f32 / 14.0) * std::f32::consts::PI;
+                pts.push(egui::pos2(pc.x + rr * a.cos(), pc.y + rr * a.sin() * 0.9 + 2.0));
+            }
+            ui.painter()
+                .add(egui::Shape::line(pts, Stroke::new(1.6_f32, tone)));
+            ui.painter().line_segment(
+                [
+                    egui::pos2(pc.x, pc.y + 2.0),
+                    egui::pos2(pc.x + rr * 0.62, pc.y + 2.0 - rr * 0.62),
+                ],
+                Stroke::new(1.6_f32, tone),
             );
         }
         // the answer sits beside the disc, never under it: the two discs are

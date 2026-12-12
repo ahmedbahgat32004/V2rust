@@ -42,12 +42,12 @@ impl App {
         egui::Frame::none()
             .fill(v2rayrust::theme::tint(neon, p.bg, 0.28))
             .stroke(Stroke::new(1.0_f32, neon.gamma_multiply(0.60)))
-            .rounding(Rounding::same(4.0))
-            .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+            .rounding(Rounding::same(5.0))
+            .inner_margin(egui::Margin::symmetric(8.0, 3.0))
             .show(ui, |ui| {
                 let r = ui.label(
                     RichText::new(v2rayrust::lang::tr_any_shaped(text))
-                        .size(9.5)
+                        .size(11.5)
                         .strong()
                         .color(neon),
                 );

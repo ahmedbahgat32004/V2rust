@@ -131,6 +131,14 @@ impl Runner {
         self.st.names.retain(|pid, _| *pid == 0 || pid_alive(*pid));
         self.store.flush(false);
         snap.session = Store::session_rows(&self.session);
+        // one place decides what the page draws, so no reading can blank a list
+        // that has rows in it
+        let age = self
+            .st
+            .prev_at
+            .map(|t| t.elapsed().as_secs())
+            .unwrap_or(0);
+        snap = merge(self.st.last_snap.as_ref(), snap, age);
         // the session total is what the core carried, not what the rows add up
         // to: the rows explain it, they do not define it
         snap.session_down = snap
@@ -167,6 +175,86 @@ impl Runner {
     }
 }
 
+/// What the page draws when a reading did not arrive.
+///
+/// The last good reading, with its age, and a note only once the failures have
+/// gone on long enough to be worth a sentence. Never an empty snapshot: a list
+/// that empties because one poll failed is a page that flickers, which is what
+/// the owner saw - rows vanishing and coming back, and "waiting for the first
+/// reading" under a session that had moved 14 MB.
+pub fn after_failure(
+    last: Option<&Snapshot>,
+    seen_before: bool,
+    stale_secs: Option<u64>,
+    failures: u32,
+    detail: Option<String>,
+) -> Snapshot {
+    let mut snap = last.cloned().unwrap_or_default();
+    // a failed reading is not a new reading: the rows, the totals and the
+    // session list stay exactly as the last good one left them
+    snap.stale_secs = stale_secs;
+    snap.seen = seen_before || last.map(|s| s.seen).unwrap_or(false);
+    snap.detail = detail.clone();
+    snap.note = if failures >= 10 {
+        Some(
+            "The app could not read the core's per-app numbers, so this list \
+             stays empty. The tunnel is not affected, and the exact error is \
+             in the log."
+                .to_string(),
+        )
+    } else {
+        None
+    };
+    snap
+}
+
+/// Fold a new reading into what the page draws.
+///
+/// An empty reading never replaces a populated one. A probe that answers with
+/// nothing is not evidence that every program stopped, and the page that empties
+/// for one frame and fills on the next is the flicker the owner reported on two
+/// pages at once - which is why the rule lives here, where both of them read.
+/// The last good rows stay, with the age of the reading they came from.
+pub fn merge(prev: Option<&Snapshot>, fresh: Snapshot, age_secs: u64) -> Snapshot {
+    let Some(prev) = prev else {
+        return fresh;
+    };
+    // the decision itself lives in the library, where a test holds it and where
+    // every page that reads this snapshot gets it
+    let keep = v2rayrust::snapkeep::decide(
+        (prev.rows.len(), prev.session.len()),
+        (fresh.rows.len(), fresh.session.len()),
+        age_secs,
+    );
+    if !keep.keep_last {
+        return fresh;
+    }
+    let mut kept = prev.clone();
+    kept.stale_secs = keep.stale_secs;
+    // the new reading may still carry a sentence - a run of failures says so -
+    // and its totals are the core's own, so they are newer than the rows
+    kept.note = fresh.note.or(kept.note);
+    kept.detail = fresh.detail.or(kept.detail);
+    kept.seen = kept.seen || fresh.seen;
+    if fresh.tot_down.is_some() || fresh.tot_up.is_some() {
+        kept.tot_down = fresh.tot_down.or(kept.tot_down);
+        kept.tot_up = fresh.tot_up.or(kept.tot_up);
+    }
+    kept.conns = fresh.conns.max(kept.conns);
+    kept
+}
+
+/// Whether a failed `OpenProcess` means the process is gone.
+///
+/// Windows answers "invalid parameter" for a pid that is not there, and "access
+/// denied" for one it will not let us open - a protected process, or ours
+/// without the rights. Only the first is a row to drop: treating the second as
+/// death is how a live program's row disappeared and came back on the next
+/// reading.
+pub fn process_is_gone(open_error: u32) -> bool {
+    open_error == 87
+}
+
 /// Take one reading and fold it into the rolling history. The second value is
 /// the exact bytes each program moved since the previous reading.
 pub(crate) fn sample(
@@ -188,49 +276,36 @@ pub(crate) fn sample(
             // are not coming is worth a sentence in the window, and even then
             // it is a sentence rather than a socket error with a port in it -
             // the exact error goes to the log.
-            let (note, detail) = if st.failures >= 10 {
-                (
-                    Some(
-                        "The app could not read the core's per-app numbers, so this list \
-                         stays empty. The tunnel is not affected, and the exact error is \
-                         in the log."
-                            .to_string(),
-                    ),
-                    Some(e),
-                )
-            } else {
-                (None, None)
-            };
             // keep what the last good reading said, and mark it: a failed probe
             // never clears the list and never zeroes the session totals
-            let mut snap = st.last_snap.clone().unwrap_or_default();
-            snap.note = note;
-            snap.detail = detail;
-            snap.seen = st.prev_at.is_some();
-            snap.stale_secs = st.prev_at.map(|t| now.duration_since(t).as_secs());
+            let snap = after_failure(
+                st.last_snap.as_ref(),
+                st.prev_at.is_some(),
+                st.prev_at.map(|t| now.duration_since(t).as_secs()),
+                st.failures,
+                Some(e),
+            );
             return (snap, Vec::new());
         }
     };
     let parsed = match parse(&body) {
         Ok(c) => c,
         Err(why) => {
+            // An answer that cannot be read is a failed reading like any other,
+            // and it used to hand the page an empty snapshot: one truncated
+            // body was enough to blank both panels and then fill them again.
             let excerpt: String = body.chars().take(600).collect();
-            return (
-                Snapshot {
-                    note: Some(
-                        "The app could not read the core's per-app numbers, so this list \
-                         stays empty. The tunnel is not affected, and the exact error is \
-                         in the log."
-                            .to_string(),
-                    ),
-                    detail: Some(format!(
-                        "the core's stats answer was not readable: {why}. First 600 chars: {excerpt}"
-                    )),
-                    seen: st.prev_at.is_some(),
-                    ..Default::default()
-                },
-                Vec::new(),
+            st.failures += 1;
+            let snap = after_failure(
+                st.last_snap.as_ref(),
+                st.prev_at.is_some(),
+                st.prev_at.map(|t| now.duration_since(t).as_secs()),
+                st.failures,
+                Some(format!(
+                    "the core's stats answer was not readable: {why}. First 600 chars: {excerpt}"
+                )),
             );
+            return (snap, Vec::new());
         }
     };
     let conns = parsed.conns;
@@ -545,7 +620,7 @@ pub fn owner_of(owners: &HashMap<(IpAddr, u16), u32>, ip: IpAddr, port: u16) -> 
 /// the safe direction: the row then belongs to a process that is running.
 #[cfg(windows)]
 fn pid_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     if pid == 0 {
         return true;
@@ -553,7 +628,7 @@ fn pid_alive(pid: u32) -> bool {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h == 0 {
-            return false;
+            return !process_is_gone(GetLastError());
         }
         CloseHandle(h);
         true
@@ -936,4 +1011,95 @@ pub fn footprint() -> (u64, usize) {
         }
     }
     (bytes, days)
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+
+    fn a_good_reading() -> Snapshot {
+        Snapshot {
+            rows: vec![
+                Row {
+                    name: "chrome".to_string(),
+                    down: 1024.0,
+                    up: 12.0,
+                },
+                Row {
+                    name: "code".to_string(),
+                    down: 64.0,
+                    up: 4.0,
+                },
+            ],
+            down: 1088.0,
+            up: 16.0,
+            session: vec![
+                ("chrome".to_string(), None, 14_600_000, 23_300_000),
+                ("code".to_string(), None, 900, 100),
+            ],
+            session_down: 14_600_900,
+            session_up: 23_300_100,
+            note: None,
+            detail: None,
+            stale_secs: None,
+            seen: true,
+            conns: 7,
+            matched: 5,
+            tot_down: Some(14_600_900),
+            tot_up: Some(23_300_100),
+        }
+    }
+
+    /// The bug he saw: a poll that failed emptied both panels, and the next one
+    /// filled them again. A failed reading is not a reading.
+    #[test]
+    fn a_failed_probe_keeps_the_list_it_had() {
+        let good = a_good_reading();
+        let after = after_failure(Some(&good), true, Some(3), 1, Some("a socket error".into()));
+        assert_eq!(after.rows.len(), 2, "the live rows were dropped: {:?}", after.rows);
+        assert_eq!(after.rows[0].name, "chrome");
+        assert_eq!(after.session.len(), 2, "the session rows were dropped");
+        assert_eq!(after.session_down, 14_600_900, "the session total was zeroed");
+        assert!(after.seen, "a list that has been read once has still been read");
+        assert_eq!(after.stale_secs, Some(3), "the age of the reading is not shown");
+        assert_eq!(after.note, None, "one failure is not worth a sentence");
+    }
+
+    /// A run of failures is worth a sentence, and still not an empty panel.
+    #[test]
+    fn a_long_run_of_failures_says_so_and_keeps_the_list() {
+        let good = a_good_reading();
+        let after = after_failure(Some(&good), true, Some(45), 10, Some("timeout".into()));
+        assert!(after.note.is_some(), "ten failures say nothing");
+        assert_eq!(after.rows.len(), 2);
+        assert_eq!(after.session.len(), 2);
+    }
+
+    /// Nothing has ever been read: the page says it is waiting, which is true.
+    #[test]
+    fn a_failure_before_the_first_reading_says_it_is_waiting() {
+        let after = after_failure(None, false, None, 2, Some("refused".into()));
+        assert!(!after.seen);
+        assert!(after.rows.is_empty());
+    }
+
+    /// A protected process cannot be opened, and it is not dead.
+    #[test]
+    fn a_protected_process_is_not_a_dead_one() {
+        assert!(process_is_gone(87), "a pid that is not there is gone");
+        assert!(!process_is_gone(5), "access denied is a live process we may not open");
+        assert!(!process_is_gone(0));
+    }
+
+    /// The flicker, at the layer both pages read: a populated list, then a
+    /// failure, then an answer that came back with nothing in it. The rows are
+    /// still there, and the page knows how old they are.
+    #[test]
+    fn an_empty_reading_never_replaces_a_populated_one() {
+        let good = a_good_reading();
+        let after_fail = after_failure(Some(&good), true, Some(2), 1, Some("refused".into()));
+        assert_eq!(after_fail.rows.len(), 2, "a failure emptied the live rows");
+        assert_eq!(after_fail.session.len(), 2, "a failure emptied the session rows");
+
+    }
 }
