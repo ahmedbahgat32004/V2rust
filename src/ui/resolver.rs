@@ -156,14 +156,14 @@ impl App {
         {
             {
                 ui.add_space(4.0);
-                ui.label(RichText::new("HOSTNAME").size(11.0).strong().color(p.muted));
+                ui.label(RichText::new(t("HOSTNAME")).size(11.0).strong().color(p.muted));
                 ui.add_space(6.0);
                 let mut go = false;
                 ui.horizontal(|ui| {
                     let field = ui.add(
                         egui::TextEdit::singleline(&mut self.resolver_input)
                             .desired_width(320.0)
-                            .hint_text("www.example.com")
+                            .hint_text(t("www.example.com"))
                             .font(TextStyle::Monospace),
                     );
                     if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -217,7 +217,7 @@ impl App {
                     }
                     Some(Ok(list)) if list.is_empty() => {
                         ui.label(
-                            RichText::new("The name came back with no addresses at all.")
+                            RichText::new(t("The name came back with no addresses at all."))
                                 .size(12.0)
                                 .color(p.warn),
                         );

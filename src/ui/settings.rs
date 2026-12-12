@@ -57,14 +57,14 @@ impl App {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.settings_query)
                             .desired_width(260.0)
-                            .hint_text("Search settings")
+                            .hint_text(t("Search settings"))
                             .font(TextStyle::Body),
                     );
                     if !self.settings_query.trim().is_empty()
                         && ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("Clear").size(10.5).color(p.muted),
+                                    RichText::new(t("Clear")).size(10.5).color(p.muted),
                                 )
                                 .fill(p.card_hi)
                                 .rounding(Rounding::same(6.0)),
@@ -189,7 +189,7 @@ impl App {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.st.ads_url)
                         .desired_width(f32::INFINITY)
-                        .hint_text("https://… the address of a rule set (.srs)")
+                        .hint_text(t("https://… the address of a rule set (.srs)"))
                         .font(TextStyle::Monospace),
                 );
                 if self.st.ads_url != ads_before {
@@ -197,7 +197,7 @@ impl App {
                 }
                 if self.st.block_ads && !v2rayrust::vpn::valid_ads_url(&self.st.ads_url) {
                     ui.label(
-                        RichText::new("Paste an https address for the rule set, or turn the switch off. A rule set is downloaded and parsed, so it never comes over plain http.")
+                        RichText::new(t("Paste an https address for the rule set, or turn the switch off. A rule set is downloaded and parsed, so it never comes over plain http."))
                             .size(10.5)
                             .color(p.err),
                     );
@@ -271,13 +271,13 @@ impl App {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.dns_custom)
                                 .desired_width(300.0)
-                                .hint_text("1.1.1.1 or https://dns.google/dns-query")
+                                .hint_text(t("1.1.1.1 or https://dns.google/dns-query"))
                                 .font(TextStyle::Monospace),
                         );
                         ui.add_space(8.0);
                         if ui
                             .add(
-                                egui::Button::new(RichText::new("Save").size(11.5).color(p.on_accent))
+                                egui::Button::new(RichText::new(t("Save")).size(11.5).color(p.on_accent))
                                     .fill(p.accent)
                                     .rounding(Rounding::same(7.0))
                                     .min_size(egui::vec2(60.0, 28.0)),
@@ -302,7 +302,7 @@ impl App {
                 }
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("Every lookup the tunnel makes goes to this resolver, in both modes.")
+                    RichText::new(t("Every lookup the tunnel makes goes to this resolver, in both modes."))
                         .size(11.0)
                         .color(p.muted),
                 );
@@ -496,14 +496,14 @@ impl App {
                 });
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("The switch is instant: the colours change in one frame.")
+                    RichText::new(t("The switch is instant: the colours change in one frame."))
                         .size(11.0)
                         .color(p.muted),
                 );
 
                 ui.add_space(18.0);
                 ui.label(
-                    RichText::new("LANGUAGE")
+                    RichText::new(t("LANGUAGE"))
                         .size(11.0)
                         .strong()
                         .color(p.muted),
@@ -533,7 +533,7 @@ impl App {
                 );
 
                 ui.add_space(18.0);
-                ui.label(RichText::new("PER-APP PANEL").size(11.0).strong().color(p.muted));
+                ui.label(RichText::new(t("PER-APP PANEL")).size(11.0).strong().color(p.muted));
                 ui.add_space(6.0);
                 let cur = match self.st.traffic_period_ms {
                     500 => 0,
@@ -555,7 +555,7 @@ impl App {
                 }
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("How often the per-app numbers are read from the core. The day file is still written every 5 s.")
+                    RichText::new(t("How often the per-app numbers are read from the core. The day file is still written every 5 s."))
                         .size(11.0)
                         .color(p.muted),
                 );
@@ -568,7 +568,7 @@ impl App {
                 ui.horizontal(|ui| {
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("Restore network").size(11.5).color(p.alert_text()))
+                            egui::Button::new(RichText::new(t("Restore network")).size(11.5).color(p.alert_text()))
                                 .fill(p.card_hi)
                                 .rounding(Rounding::same(7.0))
                                 .min_size(egui::vec2(0.0, 28.0)),
@@ -579,7 +579,7 @@ impl App {
                     }
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new("Fix-Network.bat in the app folder does the same thing.")
+                        RichText::new(t("Fix-Network.bat in the app folder does the same thing."))
                             .size(11.0)
                             .color(p.muted),
                     );
@@ -748,9 +748,9 @@ impl App {
         let q: String = ui
             .data(|d| d.get_temp(egui::Id::new("settings_query")))
             .unwrap_or_default();
-        // The row answers in both languages: the words it is drawn with, and
-        // the words the table would draw in the other one. A window in Arabic
-        // with an English-only row is a row you cannot find by typing Arabic.
+        // The row answers in both languages: the words it was written with and
+        // the words the table has for them. A window in Arabic with an
+        // English-only row is a row you cannot find by typing Arabic.
         let other = format!(
             "{} {}",
             v2rayrust::lang::ar(title),
@@ -759,6 +759,8 @@ impl App {
         if !Self::settings_hit(&q, &format!("{title} {desc} {other}")) {
             return false;
         }
+        let title = v2rayrust::lang::tr_any(title);
+        let desc = v2rayrust::lang::tr_any(desc);
         let before = *v;
         let w = ui.available_width();
         let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 58.0), egui::Sense::hover());
@@ -770,16 +772,25 @@ impl App {
         // colour here would have to be invented, and a colour that means nothing
         // is worse than a shape that does.
         Self::row_strip(ui, p, rect);
+        // The row reads from the leading edge and the control sits on the
+        // trailing one, so in Arabic the words start on the right and the pill
+        // is on the left. One answer, from `lead_right`.
+        let rtl = Self::lead_right();
+        let (words_x, anchor) = if rtl {
+            (rect.right() - 20.0, Align2::RIGHT_CENTER)
+        } else {
+            (rect.left() + 20.0, Align2::LEFT_CENTER)
+        };
         ui.painter().text(
-            egui::pos2(rect.left() + 20.0, rect.top() + 20.0),
-            Align2::LEFT_CENTER,
+            egui::pos2(words_x, rect.top() + 20.0),
+            anchor,
             title,
             FontId::proportional(12.5),
             p.text,
         );
         ui.painter().text(
-            egui::pos2(rect.left() + 20.0, rect.top() + 39.0),
-            Align2::LEFT_CENTER,
+            egui::pos2(words_x, rect.top() + 39.0),
+            anchor,
             desc,
             FontId::proportional(10.5),
             p.muted,
@@ -787,7 +798,10 @@ impl App {
         // the pill is wider than the box was, and it carries the word, so
         // the state does not rest on the colour alone
         let cr = egui::Rect::from_min_size(
-            egui::pos2(rect.right() - 56.0, rect.center().y - 10.0),
+            egui::pos2(
+                if rtl { rect.left() + 16.0 } else { rect.right() - 56.0 },
+                rect.center().y - 10.0,
+            ),
             egui::vec2(40.0, 20.0),
         );
         if Self::pill(ui, cr, p, *v, ui.id().with(("chk", title))) {

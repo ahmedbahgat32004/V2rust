@@ -79,6 +79,23 @@ pub fn reset_missing() {
     MISSING.store(0, Ordering::Relaxed);
 }
 
+/// The window's word for a string it was handed at run time: the table's Arabic
+/// when it has one, the string itself when it does not. The shared drawing
+/// functions use this, so a label reaches the screen in the window's language
+/// without every call site wrapping it.
+pub fn tr_any<'a>(s: &'a str) -> &'a str {
+    if get() == Lang::English {
+        return s;
+    }
+    let a = ar(s);
+    if a.is_empty() {
+        MISSING.fetch_add(1, Ordering::Relaxed);
+        s
+    } else {
+        a
+    }
+}
+
 /// Whether the table has this string, without asking the language the process
 /// happens to be drawing in.
 pub fn table_has(en: &str) -> bool {
@@ -91,7 +108,7 @@ pub fn table_has(en: &str) -> bool {
 /// so the release gate is this list holding all six, not "mostly done". A page
 /// is added here in the same commit that finishes it.
 pub fn wired_pages() -> &'static [&'static str] {
-    &[]
+    &["settings"]
 }
 
 /// The Arabic for an English string, or the English itself when the table has
@@ -107,6 +124,7 @@ pub fn ar(en: &str) -> &'static str {
 /// Every string the window shows, English and Arabic. Sorted by the English
 /// side: `cargo test lang` says so if it ever is not.
 static TABLE: &[(&str, &str)] = &[
+    ("1.1.1.1 or https://dns.google/dns-query", "1.1.1.1 أو https://dns.google/dns-query"),
     ("Allow Insecure (TLS)", "اسمح بـ Insecure (TLS)"),
     ("Allow Insecure Ciphers (TLS)", "اسمح بشفرات غير آمنة (TLS)"),
     ("Allow QUIC (UDP 443)", "اسمح بـ QUIC (UDP 443)"),
@@ -119,6 +137,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Bypass the local network", "عدّي الشبكة المحلية"),
     ("Check the core for updates", "شوف فيه تحديث للـ core"),
     ("Checking…", "بيشوف…"),
+    ("Clear", "امسح"),
     ("Connect even when the server's certificate cannot be verified.", "اتصل حتى لو شهادة السيرفر مش متأكد منها."),
     ("Connect on launch", "اتصل أول ما يفتح"),
     ("Connect to the selected server as soon as the app starts.", "اتصل بالسيرفر المختار أول ما البرنامج يفتح."),
@@ -132,8 +151,10 @@ static TABLE: &[(&str, &str)] = &[
     ("Fake IP for names", "IP وهمي للأسماء"),
     ("Fix-Network.bat in the app folder does the same thing.", "ملف Fix-Network.bat في فولدر البرنامج بيعمل نفس الحاجة."),
     ("How often the per-app numbers are read from the core. The day file is still written every 5 s.", "كل قد إيه أرقام البرامج بتتقرأ من الـ core. ملف اليوم لسه بيتكتب كل 5 ثواني."),
+    ("IP unknown", "الـ IP مش معروف"),
     ("IPv6 through the tunnel", "IPv6 من جوه التونل"),
     ("Kill switch (block traffic if the tunnel drops)", "الكيل سويتش (اقفل الترافيك لو التونل وقع)"),
+    ("LANGUAGE", "اللغة"),
     ("Launch V2RayRust when you sign in to Windows.", "افتح V2RayRust لما تدخل ويندوز."),
     ("Look up a name with this PC's resolver, to see what it answers before you change anything here.", "اسأل عن اسم بريسولفر الجهاز ده، تشوف بيرد بإيه قبل ما تغيّر أي حاجة هنا."),
     ("New look", "الشكل الجديد"),
@@ -151,7 +172,11 @@ static TABLE: &[(&str, &str)] = &[
     ("Reject the domains in a rule set you paste below. Nothing is shipped with the app.", "ارفض الدومينات اللي في قائمة القواعد اللي بتلزقها تحت. مفيش حاجة جاهزة مع البرنامج."),
     ("Removed {} server(s) this build could not read: {}. The copy from before this build is still at {}.", "اتشال {} سيرفر النسخة دي معرفتش تقراهم: {}. النسخة اللي قبل كده لسه موجودة في {}."),
     ("Restore network", "رجّع الشبكة"),
+    ("Run as administrator", "شغّله كأدمن"),
     ("SUBSCRIPTIONS", "الاشتراكات"),
+    ("Save", "احفظ"),
+    ("Search name, host, protocol", "دوّر بالاسم أو الهوست أو البروتوكول"),
+    ("Search settings", "دوّر في الإعدادات"),
     ("Send the local network straight out instead of through the tunnel.", "الشبكة المحلية تخرج على طول، مش من جوه التونل."),
     ("Start with Windows", "يبدأ مع ويندوز"),
     ("The IPv6 setting takes effect on the next connection.", "اختيار IPv6 بيشتغل من الاتصال الجاي."),
@@ -159,14 +184,19 @@ static TABLE: &[(&str, &str)] = &[
     ("The ad list is off from the next connection.", "قائمة الإعلانات مقفولة من الاتصال الجاي."),
     ("The ad list takes effect on the next connection.", "قائمة الإعلانات بتشتغل من الاتصال الجاي."),
     ("The log setting takes effect on the next connection.", "اختيار اللوج بيشتغل من الاتصال الجاي."),
+    ("The name came back with no addresses at all.", "الاسم رجع من غير أي عنوان خالص."),
     ("The switch is instant: the colours change in one frame.", "الاختيار فوري: الألوان بتتغيّر في إطار واحد."),
     ("Tinted log rows, chips, pills and proportion bars. Off is the classic window.", "صفوف اللوج الملوّنة، والشرائح، والبيانات، وشرايط النسبة. لو قافله تبقى النافذة الكلاسيكية."),
     ("Update subscriptions automatically", "حدّث الاشتراكات تلقائي"),
     ("Use HTTP/3 for an https resolver. Ignored for a plain address.", "استخدم HTTP/3 مع ريسولفر https. مش بيتطبّق على عنوان عادي."),
+    ("VPN mode needs administrator rights.", "وضع الـ VPN محتاج صلاحيات أدمن."),
     ("VPN mode only", "وضع الـ VPN بس"),
     ("While a VPN session is up, nothing leaves except the tunnel, the local network and DHCP.", "طول ما جلسة الـ VPN شغالة، مفيش حاجة بتخرج غير من التونل، والشبكة المحلية، والـ DHCP."),
     ("With this off, a subscription is downloaded only when you press Refresh in the Subscriptions window. Nothing is ever downloaded from an address you did not add.", "لما تقفله، الاشتراك بيتنزّل بس لما تدوس Refresh في نافذة الاشتراكات. مفيش حاجة بتتنزّل من عنوان انت مضفتهوش."),
     ("errors only", "الأخطاء بس"),
+    ("https://… the address of a rule set (.srs)", "https://… عنوان قائمة قواعد (.srs)"),
+    ("no traffic", "مفيش ترافيك"),
+    ("or use Proxy mode", "أو استخدم وضع البروكسي"),
     ("proxy mode", "وضع البروكسي"),
     ("this folder: {}", "الفولدر ده: {}"),
     ("verbose · two lines per connection", "مفصّل · سطرين لكل اتصال"),

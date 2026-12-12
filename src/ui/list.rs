@@ -94,7 +94,7 @@ impl App {
             ui.add_sized(
                 [w, 24.0],
                 egui::TextEdit::singleline(&mut self.search)
-                    .hint_text("Search name, host, protocol")
+                    .hint_text(t("Search name, host, protocol"))
                     .text_color(p.text)
                     .font(egui::TextStyle::Body),
             );

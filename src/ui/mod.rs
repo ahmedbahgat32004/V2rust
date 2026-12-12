@@ -517,7 +517,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                 // never left on screen while the new one is being read
                 if room > 110.0 {
                     ui.label(
-                        RichText::new("checking\u{2026}")
+                        RichText::new(t("checking\u{2026}"))
                             .font(FontId::monospace(11.0))
                             .color(p.muted),
                     )
@@ -529,7 +529,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             } else if let Some(e) = self.tunnel_bad.clone() {
                 if room > 110.0 {
                     ui.label(
-                        RichText::new("no traffic")
+                        RichText::new(t("no traffic"))
                             .font(FontId::monospace(11.0))
                             .color(p.warn),
                     )
@@ -542,7 +542,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             } else if let Some(e) = self.ip_note.clone() {
                 if room > 110.0 {
                     ui.label(
-                        RichText::new("IP unknown")
+                        RichText::new(t("IP unknown"))
                             .font(FontId::monospace(11.0))
                             .color(p.muted),
                     )
@@ -676,7 +676,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             .rounding(Rounding::same(4.0))
             .inner_margin(egui::Margin::symmetric(5.0, 1.5))
             .show(ui, |ui| {
-                ui.label(RichText::new(text).size(9.5).color(ink));
+                ui.label(RichText::new(v2rayrust::lang::tr_any(text)).size(9.5).color(ink));
             });
     }
 
@@ -710,7 +710,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             ui.painter().text(
                 r.center(),
                 Align2::CENTER_CENTER,
-                *lab,
+                v2rayrust::lang::tr_any(lab),
                 FontId::proportional(12.0),
                 if sel { p.on_accent } else { p.muted },
             );
@@ -739,9 +739,10 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (i, lab) in labels.iter().enumerate() {
+                let word = v2rayrust::lang::tr_any(lab);
                 let tw = ui
                     .painter()
-                    .layout_no_wrap(lab.to_string(), FontId::proportional(10.5), p.text)
+                    .layout_no_wrap(word.to_string(), FontId::proportional(10.5), p.text)
                     .size()
                     .x;
                 let (r, resp) =
@@ -758,7 +759,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                 ui.painter().text(
                     r.center(),
                     Align2::CENTER_CENTER,
-                    *lab,
+                    word,
                     FontId::proportional(10.5),
                     if sel { p.on_accent } else { p.muted },
                 );
@@ -1027,12 +1028,12 @@ impl eframe::App for App {
                 .show(ctx, |ui| {
                     ui.horizontal_centered(|ui| {
                         ui.label(
-                            RichText::new("VPN mode needs administrator rights.")
+                            RichText::new(t("VPN mode needs administrator rights."))
                                 .size(12.0)
                                 .color(self.pal.alert_text()),
                         );
                         let b = egui::Button::new(
-                            RichText::new("Run as administrator")
+                            RichText::new(t("Run as administrator"))
                                 .size(11.5)
                                 .color(self.pal.on_warn)
                                 .strong(),
@@ -1049,7 +1050,7 @@ impl eframe::App for App {
                             }
                         }
                         ui.label(
-                            RichText::new("or use Proxy mode")
+                            RichText::new(t("or use Proxy mode"))
                                 .size(11.0)
                                 .color(self.pal.muted),
                         );

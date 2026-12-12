@@ -286,7 +286,10 @@ fn a_missing_translation_is_a_number_not_a_silence() {
     for (page, file) in PAGES {
         let text = std::fs::read_to_string(root.join("src").join("ui").join(file))
             .unwrap_or_else(|e| panic!("{file}: {e}"));
-        for (line, lit) in label_literals(&text) {
+        let mut all = label_literals(&text);
+        all.extend(wired_literals(&text));
+        all.sort();
+        for (line, lit) in all {
             if !lit.chars().any(|c| c.is_alphabetic()) {
                 continue;
             }
@@ -384,6 +387,49 @@ fn label_literals(text: &str) -> Vec<(usize, String)> {
                     j += 1;
                 }
                 out.push((start_line, s));
+                i = j;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The literals that are already inside a `t(...)`/`tr(...)` call. They are
+/// wired, and rule 2 is happy with them, but they still have to be translated:
+/// a wired string with no entry draws in English and counts a miss.
+fn wired_literals(text: &str) -> Vec<(usize, String)> {
+    let b: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut line = 1;
+    while i < b.len() {
+        if b[i] == '\n' {
+            line += 1;
+            i += 1;
+            continue;
+        }
+        let opens = b[i] == 't' && i + 1 < b.len() && b[i + 1] == '(';
+        let opens_tr = b[i] == 't' && text[i..].starts_with("tr(");
+        if opens || opens_tr {
+            let mut j = i + if opens_tr { 3 } else { 2 };
+            while j < b.len() && (b[j] == ' ' || b[j] == '\t') {
+                j += 1;
+            }
+            if j < b.len() && b[j] == '"' {
+                let start = line;
+                let mut s = String::new();
+                j += 1;
+                while j < b.len() && b[j] != '"' {
+                    if b[j] == '\\' && j + 1 < b.len() {
+                        s.push(b[j]);
+                        j += 1;
+                    }
+                    s.push(b[j]);
+                    j += 1;
+                }
+                out.push((start, s));
                 i = j;
                 continue;
             }
