@@ -489,6 +489,10 @@ impl App {
                 let _ = std::fs::remove_file(store::data_dir().join(m));
             }
         }
+        // The config the core was running is the server's credentials in clear.
+        // It is not needed once the core is gone, so it does not stay in a
+        // folder any process running as this user can read.
+        let _ = std::fs::remove_file(store::running_config_path());
         if s.disarm {
             self.disarm_kill_switch();
             self.holding = false;

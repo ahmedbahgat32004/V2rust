@@ -932,6 +932,11 @@ impl App {
             let _ = std::fs::create_dir_all(parent);
         }
         std::fs::write(&path, text).map_err(|e| e.to_string())?;
+        // The bundle has the config in it, and the config is the server's
+        // credentials in clear. The bundle is what the user chose to write; the
+        // running config is not needed now that it is inside it, so it does not
+        // stay behind in the data folder.
+        let _ = std::fs::remove_file(store::running_config_path());
         Ok(path)
     }
 

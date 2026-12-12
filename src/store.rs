@@ -450,7 +450,11 @@ impl AppState {
         // write to a temp file then rename, so a crash never leaves a half file
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, txt)?;
-        fs::rename(&tmp, path)
+        fs::rename(&tmp, path)?;
+        // the pre-sealing copy is a plaintext copy of every credential: once
+        // the file it protects holds nothing in clear, it goes
+        let _ = drop_seal_backup_after_save(path);
+        Ok(())
     }
 }
 
@@ -617,11 +621,33 @@ pub fn backup_path(path: &Path) -> PathBuf {
     path.with_extension("json.bak-v1.62")
 }
 
-/// Seal the two secrets of every server in a state that is about to be written.
+/// Seal a value that may be empty: an empty field stays empty rather than
+/// becoming a sealed blob of nothing, so the file stays readable by a person
+/// looking at it and an unset field cannot be mistaken for a set one.
+fn seal_field(v: &str) -> String {
+    if v.trim().is_empty() {
+        String::new()
+    } else {
+        crate::secret::seal(v)
+    }
+}
+
+/// Seal every secret a server or a subscription carries, in a state that is
+/// about to be written.
+///
+/// The two credential fields were sealed and the original share link was not,
+/// which left the same uuid and password sitting in clear one line above them:
+/// `raw` is the whole link the server was imported from, credentials included.
+/// A subscription's address is a credential too - it is the token that fetches
+/// the server list - so it is sealed with them.
 pub fn seal_servers(st: &mut AppState) {
     for s in &mut st.servers {
-        s.uuid = crate::secret::seal(&s.uuid);
-        s.password = crate::secret::seal(&s.password);
+        s.uuid = seal_field(&s.uuid);
+        s.password = seal_field(&s.password);
+        s.raw = seal_field(&s.raw);
+    }
+    for sub in &mut st.subs {
+        sub.url = seal_field(&sub.url);
     }
 }
 
@@ -631,7 +657,58 @@ pub fn unseal_servers(st: &mut AppState) {
     for s in &mut st.servers {
         s.uuid = crate::secret::unseal(&s.uuid);
         s.password = crate::secret::unseal(&s.password);
+        s.raw = crate::secret::unseal(&s.raw);
     }
+    for sub in &mut st.subs {
+        sub.url = crate::secret::unseal(&sub.url);
+    }
+}
+
+/// Whether this written state still holds a secret in clear. Used to decide
+/// whether the pre-sealing copy is still needed: once every secret in the file
+/// is sealed, the copy beside it is the only thing left holding one.
+pub fn has_clear_secret(txt: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(txt) else {
+        // a file that cannot be read is not proof that it is clean
+        return true;
+    };
+    let clear_in = |obj: &serde_json::Value, keys: &[&str]| {
+        keys.iter().any(|k| {
+            obj.get(*k)
+                .and_then(|x| x.as_str())
+                .map(|x| !x.is_empty() && !crate::secret::is_sealed(x))
+                .unwrap_or(false)
+        })
+    };
+    if let Some(list) = v.get("servers").and_then(|s| s.as_array()) {
+        if list.iter().any(|s| clear_in(s, &["uuid", "password", "raw"])) {
+            return true;
+        }
+    }
+    if let Some(list) = v.get("subs").and_then(|s| s.as_array()) {
+        if list.iter().any(|s| clear_in(s, &["url"])) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Drop the pre-sealing copy once the file beside it holds nothing in clear.
+/// The copy exists for one reason - a sealed value that cannot be read back -
+/// and it is itself a plaintext copy of every credential, so it must not
+/// outlive that need. Returns whether it was removed.
+pub fn drop_seal_backup_after_save(path: &Path) -> bool {
+    let bak = seal_backup_path(path);
+    if !bak.exists() {
+        return false;
+    }
+    let Ok(txt) = fs::read_to_string(path) else {
+        return false;
+    };
+    if has_clear_secret(&txt) {
+        return false;
+    }
+    fs::remove_file(&bak).is_ok()
 }
 
 /// Where the pre-sealing copy goes.
@@ -649,24 +726,10 @@ pub fn backup_before_sealing(path: &Path) -> std::io::Result<Option<PathBuf>> {
     let Ok(txt) = fs::read_to_string(path) else {
         return Ok(None);
     };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else {
-        return Ok(None);
-    };
-    let clear = v
-        .get("servers")
-        .and_then(|s| s.as_array())
-        .map(|a| {
-            a.iter().any(|s| {
-                ["uuid", "password"].iter().any(|k| {
-                    s.get(*k)
-                        .and_then(|x| x.as_str())
-                        .map(|x| !x.is_empty() && !crate::secret::is_sealed(x))
-                        .unwrap_or(false)
-                })
-            })
-        })
-        .unwrap_or(false);
-    if !clear {
+    // every secret the file can hold, not just the two that were sealed first:
+    // a share link or a subscription address still in clear is exactly what
+    // this copy exists for
+    if !has_clear_secret(&txt) {
         return Ok(None);
     }
     fs::copy(path, &bak)?;
@@ -1078,5 +1141,76 @@ mod skip_tests {
         let _ = std::fs::remove_file(&bak);
         assert!(backup_before_skips(&p).expect("ok").is_none());
         let _ = std::fs::remove_file(&p);
+    }
+}
+
+#[cfg(test)]
+mod seal_tests {
+    use super::*;
+
+    fn state_with_secrets() -> AppState {
+        let mut st = AppState::default();
+        let mut s = crate::link::parse_link(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=ws&security=tls#t",
+        )
+        .expect("a server");
+        s.raw = "vless://11111111-2222-3333-4444-555555555555@example.com:443#t".to_string();
+        st.servers.push(s);
+        st.subs.push(Subscription {
+            url: "https://example.com/sub?token=secret".to_string(),
+            ..Default::default()
+        });
+        st
+    }
+
+    /// The finding this closes: the original share link and the subscription
+    /// address were written in clear while the two fields above them were
+    /// sealed. Every one of them now goes through the same sealing.
+    #[test]
+    fn the_share_link_and_the_subscription_address_are_sealed_too() {
+        let mut st = state_with_secrets();
+        let raw = st.servers[0].raw.clone();
+        let url = st.subs[0].url.clone();
+        seal_servers(&mut st);
+        assert_eq!(st.servers[0].raw, crate::secret::seal(&raw));
+        assert_eq!(st.subs[0].url, crate::secret::seal(&url));
+        // and back
+        unseal_servers(&mut st);
+        assert_eq!(st.servers[0].raw, raw);
+        assert_eq!(st.subs[0].url, url);
+    }
+
+    #[test]
+    fn an_empty_field_stays_empty() {
+        let mut st = AppState::default();
+        st.subs.push(Subscription::default());
+        seal_servers(&mut st);
+        assert!(st.subs[0].url.is_empty(), "an empty address does not become a blob");
+    }
+
+    #[test]
+    fn a_file_holding_a_clear_secret_says_so() {
+        assert!(has_clear_secret(r#"{"servers":[{"uuid":"x","raw":"vless://u@h:1"}]}"#));
+        assert!(has_clear_secret(r#"{"subs":[{"url":"https://example.com/sub"}]}"#));
+        // a file that cannot be read is not proof that it is clean
+        assert!(has_clear_secret("not json"));
+        assert!(!has_clear_secret(r#"{"servers":[{"uuid":"","raw":""}],"subs":[]}"#));
+    }
+
+    /// The pre-sealing copy is a plaintext copy of every credential, and it is
+    /// only there for a sealed value that cannot be read back. While the file
+    /// still holds something in clear, the copy stays.
+    #[test]
+    fn the_plaintext_copy_is_not_dropped_while_the_file_still_holds_a_secret() {
+        let dir = std::env::temp_dir().join(format!("v2r-seal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("servers.json");
+        fs::write(&path, r#"{"servers":[{"uuid":"clear-uuid"}]}"#).unwrap();
+        let bak = seal_backup_path(&path);
+        fs::write(&bak, r#"{"servers":[{"uuid":"clear-uuid"}]}"#).unwrap();
+        assert!(!drop_seal_backup_after_save(&path), "it must not be dropped");
+        assert!(bak.exists(), "the copy is still the only way back");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

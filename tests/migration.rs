@@ -338,15 +338,16 @@ fn a_plaintext_secret_is_sealed_once_and_still_loads() {
     assert_ne!(p, password, "the password must not be written in clear: {p}");
     assert!(v2rayrust::secret::is_sealed(u), "{u}");
     assert!(v2rayrust::secret::is_sealed(p), "{p}");
+    // The copy taken before that save held the clear value, and it is gone once
+    // the file beside it holds nothing in clear: it exists only for a sealed
+    // value that cannot be read back, and it is itself a plaintext copy of
+    // every credential.
     let bak = v2rayrust::store::seal_backup_path(&path);
-    assert!(bak.exists(), "the pre-sealing copy has to be there: {}", bak.display());
-    let kept: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&bak).unwrap()).unwrap();
-    assert_eq!(kept["servers"][0]["uuid"].as_str().unwrap(), uuid, "the copy holds the clear value");
+    assert!(!bak.exists(), "the plaintext copy must not outlive its need: {}", bak.display());
 
-    // and a second save does not replace that copy
+    // a second save is still a sealed save, and still leaves no copy behind
     st.save(&path).expect("saved again");
-    let kept2: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&bak).unwrap()).unwrap();
-    assert_eq!(kept2["servers"][0]["uuid"].as_str().unwrap(), uuid);
+    assert!(!bak.exists());
 
     // load again: the sealed file reads back to the same values
     let again = v2rayrust::store::AppState::load(&path);
