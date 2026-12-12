@@ -789,11 +789,14 @@ impl eframe::App for App {
                     None => String::new(),
                 };
                 self.log(format!(
-                    "frames: {} in {:.1} s ({:.1}/s), our frame {:.1} ms, phase {}; cpu: {}",
+                    "frames: {} in {:.1} s ({:.1}/s), our frame {:.1} ms, surface {}x{} px at {:.2}x, phase {}; cpu: {}",
                     self.frames_drawn,
                     secs,
                     per,
                     self.frame_build_ms / self.frames_drawn.max(1) as f64,
+                    (ctx.screen_rect().width() * ctx.pixels_per_point()).round() as i64,
+                    (ctx.screen_rect().height() * ctx.pixels_per_point()).round() as i64,
+                    ctx.pixels_per_point(),
                     if self.phase == Phase::Idle { "idle" } else { "up" },
                     if threads.is_empty() { "no named thread has used measurable time".to_string() } else { threads }
                 ));
