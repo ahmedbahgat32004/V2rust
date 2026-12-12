@@ -816,12 +816,13 @@ impl App {
         // pill slides out of the way instead of being covered, and neither of
         // them jumps when the answer lands.
         let connected = self.phase == Phase::Connected;
-        // it speaks while it measures, and for the seconds after the answer
-        // lands that the window keeps it on screen (three for a number, six for
-        // a failure, the same hold the answer always had)
+        // While it measures it is a tight circle with the turning arc in it. The
+        // widening belongs to the answer: it opens once, when the number lands,
+        // and closes after the hold (three seconds for a number, six for a
+        // failure, the same hold the answer always had).
         let running = self.rx_ping.is_some();
         let holding = self.ping_at.is_some() && !running;
-        let (label, label_col) = if connected && (running || holding) {
+        let (label, label_col) = if connected && holding {
             self.ping_label()
         } else {
             (String::new(), p.muted)
@@ -1008,19 +1009,18 @@ impl App {
                 .size()
                 .x
         };
-        let up_for = match self.session_start {
-            Some(t0) if self.phase == Phase::Connected => {
-                v2rayrust::usage::fmt_duration(t0.elapsed().as_secs())
-            }
-            _ => "00:00:00".to_string(),
-        };
-        let down = v2rayrust::usage::fmt_short(self.shown_in as u64);
-        let (mut pad, mut gap) = (16.0, 20.0);
-        let mut width = pad * 2.0 + w(&up_for) + gap + w(&down);
+        // What the connection carried, down then up. The clock is gone: it says
+        // nothing about the network and it is on screen elsewhere. The arrows are
+        // two characters of the same monospace face the numbers are in, so the
+        // pair reads without a word in either language.
+        let down = format!("↓{}", v2rayrust::usage::fmt_short(self.shown_in as u64));
+        let up = format!("↑{}", v2rayrust::usage::fmt_short(self.shown_out as u64));
+        let (mut pad, mut gap) = (16.0, 18.0);
+        let mut width = pad * 2.0 + w(&down) + gap + w(&up);
         if width > avail {
             pad = 12.0;
             gap = 12.0;
-            width = pad * 2.0 + w(&up_for) + gap + w(&down);
+            width = pad * 2.0 + w(&down) + gap + w(&up);
         }
         if width > avail {
             return;
@@ -1047,20 +1047,23 @@ impl App {
         ui.painter().text(
             egui::pos2(left, cy),
             if Self::lead_right() { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER },
-            &up_for,
+            &down,
             vfont.clone(),
             p.pill_fg,
         );
         ui.painter().text(
             egui::pos2(right_edge, cy),
             if Self::lead_right() { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER },
-            &down,
+            &up,
             vfont.clone(),
             p.pill_fg,
         );
         resp.on_hover_text(trf(
             "Since this connection: {} up. Down {}.",
-            &[&up_for, &v2rayrust::usage::fmt_bytes(self.usage_in)],
+            &[
+                &v2rayrust::usage::fmt_bytes(self.usage_out),
+                &v2rayrust::usage::fmt_bytes(self.usage_in),
+            ],
         ));
     }
 
@@ -1183,31 +1186,42 @@ impl App {
             // rather than a gauge: he asked for it bigger, so the arc, the
             // needle and the stroke all grow together and the mark fills the
             // disc the way the play and the square do.
-            let rr = snap(10.5, ppp);
-            let mut pts: Vec<egui::Pos2> = Vec::with_capacity(21);
-            for k in 0..=20 {
-                let a = std::f32::consts::PI + (k as f32 / 20.0) * std::f32::consts::PI;
-                pts.push(egui::pos2(mc.x + rr * a.cos(), mc.y + rr * a.sin() * 0.9 + 3.0));
+            // The gauge leaves as the shape opens: while the answer is on
+            // screen the number is the only thing inside it, so the two are a
+            // cross-fade rather than one drawn over the other. It goes a little
+            // faster than the number arrives, so the middle of the animation is
+            // never two half-drawn things on top of each other.
+            let leaving = ((1.0 - open) / 0.45).clamp(0.0, 1.0);
+            if leaving > 0.0 {
+                let ink = tone.gamma_multiply(leaving);
+                let rr = snap(10.5, ppp);
+                let mut pts: Vec<egui::Pos2> = Vec::with_capacity(21);
+                for k in 0..=20 {
+                    let a = std::f32::consts::PI + (k as f32 / 20.0) * std::f32::consts::PI;
+                    pts.push(egui::pos2(mc.x + rr * a.cos(), mc.y + rr * a.sin() * 0.9 + 3.0));
+                }
+                ui.painter()
+                    .add(egui::Shape::line(pts, Stroke::new(2.2_f32, ink)));
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(mc.x, mc.y + 3.0),
+                        egui::pos2(mc.x + rr * 0.66, mc.y + 3.0 - rr * 0.66),
+                    ],
+                    Stroke::new(2.2_f32, ink),
+                );
             }
-            ui.painter()
-                .add(egui::Shape::line(pts, Stroke::new(2.2_f32, tone)));
-            ui.painter().line_segment(
-                [
-                    egui::pos2(mc.x, mc.y + 3.0),
-                    egui::pos2(mc.x + rr * 0.66, mc.y + 3.0 - rr * 0.66),
-                ],
-                Stroke::new(2.2_f32, tone),
-            );
         }
         // The answer is written inside the shape, in the room it opened for it,
         // and it fades in with the opening so the two do not arrive separately.
         // A number in a card beside the control was the old shape; this one is
         // one control that says what it measured.
-        let fade = ((open - 0.55) / 0.45).clamp(0.0, 1.0);
+        let fade = ((open - 0.45) / 0.55).clamp(0.0, 1.0);
         if !label.is_empty() && fade > 0.0 {
+            // the whole shape, because the gauge has left it: the number is the
+            // only thing inside and it belongs in the middle of what it is in
             let room = egui::Rect::from_min_max(
-                egui::pos2(shape.left() + 4.0, shape.top()),
-                egui::pos2(right - 56.0, shape.bottom()),
+                egui::pos2(shape.left() + 6.0, shape.top()),
+                egui::pos2(shape.right() - 6.0, shape.bottom()),
             );
             ui.painter().text(
                 room.center(),

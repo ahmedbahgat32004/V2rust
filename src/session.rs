@@ -1458,11 +1458,14 @@ impl App {
                 c.request_repaint_after(Duration::from_millis(100));
             }
         }
-        if self.ping_left == 0 {
+        // A pass that just finished starts the hold. The `rx_ping.is_some()` is
+        // the whole point: without it this ran on every tick, because `ping_left`
+        // is 0 whenever nothing is running, so the timestamp was refreshed four
+        // times a second and the answer never cleared - the mark stayed open and
+        // the pill beside it stayed pushed out of place.
+        if v2rayrust::snapkeep::hold_started(self.rx_ping.is_some(), self.ping_left) {
             self.rx_ping = None;
             self.ping_since = None;
-            // the pass is over, so the answer is on screen: the mark holds it
-            // for a few seconds and then goes back to being a circle
             self.ping_at = Some(Instant::now());
         }
         if self.phase == Phase::Connected && !self.probed && self.rx_probe.is_none() {

@@ -61,6 +61,17 @@ pub fn detail_for(failures: u32, detail: Option<String>) -> Option<String> {
     }
 }
 
+/// Does a pass that just reported `left` readings still owe the window an answer?
+///
+/// The hold that keeps a number on screen has to start when a pass finishes, and
+/// only then. 1.108 started it whenever nothing was running - and nothing is
+/// running almost all the time - so the timestamp was refreshed on every tick,
+/// the answer never cleared, and the mark stayed open with the pill beside it
+/// pushed out of place.
+pub fn hold_started(running_before: bool, left: usize) -> bool {
+    running_before && left == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +131,17 @@ mod tests {
             None,
             "a run of failures with nothing to say says nothing"
         );
+    }
+
+    /// The hold starts once, when a pass finishes, and never on an idle tick.
+    #[test]
+    fn the_hold_starts_when_a_pass_finishes_and_not_before() {
+        assert!(
+            !hold_started(false, 0),
+            "nothing was running, so nothing finished: this is the tick that kept \
+             refreshing the timestamp and never let the number clear"
+        );
+        assert!(!hold_started(true, 2), "a pass with rows still out is not done");
+        assert!(hold_started(true, 0), "the last row answered, so the pass is done");
     }
 }
