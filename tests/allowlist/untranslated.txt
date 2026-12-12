@@ -237,3 +237,6 @@ warning: {why}.  |  an app log line: the log is the diagnostic record and stays 
 Timing {asked} server(s) through the running core, each on its own connection.  |  an app log line: the log is the diagnostic record and stays English
 warning: {} locked server(s) were left out of the share: the locked link is the address.  |  an app log line: the log is the diagnostic record and stays English
 warning: {failed} of the picked servers could not be locked and were left out.  |  an app log line: the log is the diagnostic record and stays English
+frames: {} in {:.1} s ({:.1}/s), phase {}  |  an app log line and its two state words: the log is the diagnostic record and stays English
+idle  |  an app log line and its two state words: the log is the diagnostic record and stays English
+up  |  an app log line and its two state words: the log is the diagnostic record and stays English
