@@ -870,3 +870,30 @@ fn a_row_with_no_executable_reports_no_state() {
         );
     }
 }
+
+/// The page can name the rules the config drops, not only count them.
+///
+/// The header says "N stored, M ignored"; a number tells the user something is
+/// wrong and nothing about what. `ignored_rules` is the same filter the config
+/// builder applies, so the name the page shows and the rule the core refuses are
+/// the same rule by construction.
+#[test]
+fn the_rules_the_config_drops_are_named() {
+    let rules = vec![
+        SplitRule { exe: "chrome.exe".to_string(), mode: SplitMode::Direct },
+        SplitRule { exe: "chrome".to_string(), mode: SplitMode::Block },
+        SplitRule { exe: r"C:\x\y.exe".to_string(), mode: SplitMode::Direct },
+        SplitRule { exe: "vlc.exe".to_string(), mode: SplitMode::Block },
+    ];
+    assert_eq!(
+        v2rayrust::vpn::ignored_rules(&rules),
+        vec!["chrome".to_string(), r"C:\x\y.exe".to_string()],
+        "a label and a path are the two shapes the core refuses"
+    );
+    assert!(v2rayrust::vpn::ignored_rules(&[]).is_empty());
+    // every name the page lists is a rule that really is missing from the config
+    for exe in v2rayrust::vpn::ignored_rules(&rules) {
+        let one = vec![SplitRule { exe: exe.clone(), mode: SplitMode::Direct }];
+        assert_eq!(process_rules(&config_with(one)).len(), 0, "{exe} reached the config");
+    }
+}

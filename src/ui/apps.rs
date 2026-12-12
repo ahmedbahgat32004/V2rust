@@ -69,6 +69,57 @@ impl App {
             });
             ui.add_space(6.0);
         }
+        // The rules the config drops, by name. The header already counts them;
+        // a count says something is wrong and a name says what to remove.
+        let ignored = v2rayrust::vpn::ignored_rules(&self.st.split);
+        if !ignored.is_empty() {
+            let mut drop: Vec<String> = Vec::new();
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(
+                    RichText::new(tr("Rules the config drops"))
+                        .size(10.5)
+                        .strong()
+                        .color(p.warn),
+                );
+                ui.label(
+                    RichText::new(tr("the core would not take these"))
+                        .size(10.0)
+                        .color(p.muted),
+                );
+            });
+            for exe in &ignored {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(exe)
+                            .size(10.5)
+                            .monospace()
+                            .color(p.text),
+                    );
+                    ui.with_layout(Self::trailing_layout(), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(tr("Remove")).size(10.0).color(p.muted),
+                                )
+                                .fill(p.card_hi)
+                                .rounding(Rounding::same(6.0))
+                                .min_size(egui::vec2(0.0, 20.0)),
+                            )
+                            .clicked()
+                        {
+                            drop.push(exe.clone());
+                        }
+                    });
+                });
+            }
+            if !drop.is_empty() {
+                self.st.split.retain(|r| !drop.iter().any(|d| d.eq_ignore_ascii_case(&r.exe)));
+                self.save();
+            }
+            ui.add_space(6.0);
+        }
         ui.add_space(10.0);
         if snap.is_empty() {
             ui.label(

@@ -206,6 +206,21 @@ pub fn rule_would_emit(rules: &[crate::store::SplitRule], exe: &str, mode: crate
         .any(|r| r.exe.eq_ignore_ascii_case(exe) && r.mode == mode)
 }
 
+/// The stored rules the config drops, by name.
+///
+/// The header counts the rules that reach the config; this says which ones do
+/// not, so the page can name them instead of only showing a smaller number.
+/// A rule whose file name the builder refuses is not a rule the core can match,
+/// so it is silently nothing - and a stored nothing is a defect the user has to
+/// be able to see and remove. Pure, so the page's list is testable off Windows.
+pub fn ignored_rules(rules: &[crate::store::SplitRule]) -> Vec<String> {
+    rules
+        .iter()
+        .filter(|r| split_route_rules(std::slice::from_ref(r)).is_empty())
+        .map(|r| r.exe.clone())
+        .collect()
+}
+
 /// What the Apps page should show for one row. `None` means the row has no
 /// executable behind it, so there is no rule to show and none can be written.
 /// `Some(Proxy)` is what an absent rule already means: the tunnel.
