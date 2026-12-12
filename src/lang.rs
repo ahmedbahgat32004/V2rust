@@ -15,7 +15,7 @@
 //! or out-of-order entry fails a test rather than quietly falling back forever.
 
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Lang {
@@ -31,6 +31,11 @@ pub enum Lang {
 /// The language the window is drawing in. Set once when the state file loads,
 /// changed when the setting changes.
 static ARABIC: AtomicBool = AtomicBool::new(false);
+
+/// How many strings the window asked for and the table could not answer, since
+/// the last reset. A missing translation is a number, not a silence: the English
+/// still draws, and the count says how many rows are still English.
+static MISSING: AtomicUsize = AtomicUsize::new(0);
 
 pub fn set(l: Lang) {
     ARABIC.store(l == Lang::Arabic, Ordering::Relaxed);
@@ -48,8 +53,35 @@ pub fn get() -> Lang {
 pub fn tr(en: &'static str) -> &'static str {
     match get() {
         Lang::English => en,
-        Lang::Arabic => ar(en),
+        Lang::Arabic => {
+            let a = ar(en);
+            if a.is_empty() {
+                // counted, and drawn in the English it was asked for: a blank
+                // row is worse than an English one
+                MISSING.fetch_add(1, Ordering::Relaxed);
+                en
+            } else {
+                a
+            }
+        }
     }
+}
+
+/// How many strings the window asked for and the table could not answer since
+/// the last reset.
+pub fn missing() -> usize {
+    MISSING.load(Ordering::Relaxed)
+}
+
+/// Start counting again. A page is checked by resetting, drawing it, and asking.
+pub fn reset_missing() {
+    MISSING.store(0, Ordering::Relaxed);
+}
+
+/// Whether the table has this string, without asking the language the process
+/// happens to be drawing in.
+pub fn table_has(en: &str) -> bool {
+    !ar(en).is_empty()
 }
 
 /// The Arabic for an English string, or the English itself when the table has

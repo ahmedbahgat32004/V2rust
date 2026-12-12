@@ -1,0 +1,2 @@
+# Labels that stay English in the Arabic window, one per line:
+#   <literal>  |  <one-line reason>
