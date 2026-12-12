@@ -117,7 +117,33 @@ impl Server {
         )
     }
 
+    /// The fields a person reads or the core is handed, with every character
+    /// that can change how a line looks removed. The original link is not
+    /// touched: it is what a re-import parses, and cleaning it would change what
+    /// the server becomes. Secrets are not touched either - they are never drawn.
+    pub fn clean_text(&mut self) {
+        for f in [
+            &mut self.name,
+            &mut self.protocol,
+            &mut self.address,
+            &mut self.host,
+            &mut self.sni,
+            &mut self.alpn,
+            &mut self.network,
+            &mut self.path,
+            &mut self.security,
+            &mut self.service_name,
+            &mut self.fingerprint,
+            &mut self.flow,
+        ] {
+            if !crate::fields::is_clean(f) {
+                *f = crate::fields::clean(f);
+            }
+        }
+    }
+
     pub fn normalize(&mut self) {
+        self.clean_text();
         // a path that carries `?ed=N` means early data, not a query string
         let (path, ed) = split_early_data(&self.path);
         self.path = path;

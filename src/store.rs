@@ -417,6 +417,9 @@ impl AppState {
     /// for a value that has none left.
     fn repair_from_links(st: &mut AppState) {
         for s in &mut st.servers {
+            // a name imported by an older build stops being able to forge a line
+            // the next time the app starts
+            s.clean_text();
             if !s.raw.trim().is_empty() {
                 if let Ok(from_link) = crate::link::parse_link(&s.raw) {
                     if from_link.port != 0 && from_link.port != s.port {

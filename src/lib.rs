@@ -24,6 +24,7 @@ pub mod diag;
 pub mod diagbundle;
 pub mod dayfile;
 pub mod delay;
+pub mod fields;
 pub mod design;
 pub mod dns;
 pub mod icons;
