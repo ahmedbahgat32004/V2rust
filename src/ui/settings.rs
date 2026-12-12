@@ -24,11 +24,41 @@ impl App {
     ) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            Self::chip(ui, p, title, ChipTone::Neutral);
+            Self::neon_chip(ui, p, title);
             for (t, tone) in chips {
                 Self::chip(ui, p, t, *tone);
             }
         });
+    }
+
+    /// A section's heading: the one place the window uses this purple.
+    ///
+    /// Lit rather than painted: a bright edge on a deep fill, and a wider dim
+    /// stroke outside it for the glow. The colour is a palette role (`neon`), so
+    /// the light theme gets the same purple at a strength that reads on white
+    /// instead of a second colour that happens to look similar.
+    pub(crate) fn neon_chip(ui: &mut egui::Ui, p: &Pal, text: &str) {
+        let neon = p.neon;
+        egui::Frame::none()
+            .fill(v2rayrust::theme::tint(neon, p.bg, 0.28))
+            .stroke(Stroke::new(1.0_f32, neon.gamma_multiply(0.60)))
+            .rounding(Rounding::same(4.0))
+            .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+            .show(ui, |ui| {
+                let r = ui.label(
+                    RichText::new(v2rayrust::lang::tr_any_shaped(text))
+                        .size(9.5)
+                        .strong()
+                        .color(neon),
+                );
+                // the glow: dim, wide, and outside the chip, so the edge stays
+                // the brightest thing in the row
+                ui.painter().rect_stroke(
+                    r.rect.expand(3.0),
+                    Rounding::same(7.0),
+                    Stroke::new(3.0_f32, neon.gamma_multiply(0.16)),
+                );
+            });
     }
 
     /// Does this text answer the search? See `v2rayrust::settings_search`.
@@ -759,15 +789,27 @@ impl App {
 
     /// The quiet rail down the leading edge of a Settings row. One place, so
     /// every row of every section carries the same mark at the same inset.
+    /// The quiet rail down a switch row's leading edge.
+    ///
+    /// It used to be the neutral grey, which said nothing and belonged to
+    /// nothing. It is the heading's purple now, at a strength that sits under the
+    /// heading instead of competing with it: the heading is the lit one, the rail
+    /// is the same light seen from further away. It follows the leading edge, so
+    /// in Arabic it is on the right with the words.
     pub(crate) fn row_strip(ui: &egui::Ui, p: &Pal, rect: egui::Rect) {
+        let x = if Self::lead_right() {
+            rect.right() - 9.0
+        } else {
+            rect.left() + 6.0
+        };
         let rail = egui::Rect::from_min_size(
-            egui::pos2(rect.left() + 6.0, rect.top() + 10.0),
+            egui::pos2(x, rect.top() + 10.0),
             egui::vec2(3.0, rect.height() - 20.0),
         );
         ui.painter().rect_filled(
             rail,
             Rounding::same(1.5),
-            v2rayrust::theme::tint(p.overlay0, p.card, 0.75),
+            v2rayrust::theme::tint(p.neon, p.card, 0.55),
         );
     }
 
@@ -793,8 +835,8 @@ impl App {
         if !Self::settings_hit(&q, &format!("{title} {desc} {other}")) {
             return false;
         }
-        let title = v2rayrust::lang::tr_any(title);
-        let desc = v2rayrust::lang::tr_any(desc);
+        let title = v2rayrust::lang::tr_any_shaped(title);
+        let desc = v2rayrust::lang::tr_any_shaped(desc);
         let before = *v;
         let w = ui.available_width();
         let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 58.0), egui::Sense::hover());
@@ -818,14 +860,14 @@ impl App {
         ui.painter().text(
             egui::pos2(words_x, rect.top() + 20.0),
             anchor,
-            title,
+            title.as_ref(),
             FontId::proportional(12.5),
             p.text,
         );
         ui.painter().text(
             egui::pos2(words_x, rect.top() + 39.0),
             anchor,
-            desc,
+            desc.as_ref(),
             FontId::proportional(10.5),
             p.muted,
         );
@@ -838,7 +880,7 @@ impl App {
             ),
             egui::vec2(40.0, 20.0),
         );
-        if Self::pill(ui, cr, p, *v, ui.id().with(("chk", title))) {
+        if Self::pill(ui, cr, p, *v, ui.id().with(("chk", title.as_ref()))) {
             *v = !*v;
         }
         *v != before

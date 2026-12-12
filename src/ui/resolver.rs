@@ -118,7 +118,7 @@ impl App {
         let host = self.resolver_input.trim().to_string();
         if host.is_empty() {
             self.resolver_answers = Some(Err(
-                "Type a hostname first, for example www.example.com.".to_string(),
+                t("Type a hostname first, for example www.example.com.").to_string(),
             ));
             return;
         }

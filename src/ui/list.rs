@@ -8,9 +8,7 @@
 //! row itself.
 
 use crate::*;
-use eframe::egui;
-use egui::{RichText, Rounding};
-use v2rayrust::design::servers::{self, Row, SortBy};
+use v2rayrust::design::servers::{self, Row};
 
 impl App {
     /// The list as the design layer sees it: one row per stored server, with
@@ -85,49 +83,4 @@ impl App {
         out
     }
 
-    /// The search box and the sort control, above the list.
-        pub(crate) fn draw_list_bar(&mut self, ui: &mut egui::Ui) {
-        let p = self.pal;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let w = (ui.available_width() - 190.0).max(120.0);
-            ui.add_sized(
-                [w, 24.0],
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text(t("Search name, host, protocol"))
-                    .text_color(p.text)
-                    .font(egui::TextStyle::Body),
-            );
-            // "Yours" is the order the rows were dragged into: it is the only
-            // order a drag can write, and the only one where the list on screen
-            // is the list in the state file.
-            for (label, by) in [
-                ("Name", SortBy::Name),
-                ("Latency", SortBy::Latency),
-                ("Recent", SortBy::LastUsed),
-                ("Yours", SortBy::Manual),
-            ] {
-                let on = self.sort_by == by;
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(label)
-                                .size(10.0)
-                                .color(if on { p.on_accent } else { p.muted }),
-                        )
-                        .fill(if on { p.accent } else { p.card_hi })
-                        .rounding(Rounding::same(6.0))
-                        .min_size(egui::vec2(0.0, 22.0)),
-                    )
-                    .clicked()
-                {
-                    self.sort_by = by;
-                    // the order is the user's, so it outlives the window
-                    self.st.list_sort = servers::sort_key(by).to_string();
-                    self.save();
-                }
-            }
-        });
-        ui.add_space(4.0);
-    }
 }

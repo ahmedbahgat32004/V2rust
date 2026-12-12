@@ -92,7 +92,7 @@ impl App {
         ui.add_space(8.0);
         if let Some(i) = Self::tabs(
             ui,
-            &["Session", "Today", "Week", "Month", "All"],
+            &[t("Session"), t("Today"), t("Week"), t("Month"), t("All")],
             period_idx,
             22.0,
         ) {
@@ -125,9 +125,9 @@ impl App {
             let running = self.check_rx.is_some();
             ui.horizontal(|ui| {
                 let label = if running {
-                    "Checking…"
+                    t("Checking…")
                 } else {
-                    "Check accounting"
+                    t("Check accounting")
                 };
                 if ui
                     .add_enabled(
@@ -379,17 +379,20 @@ impl App {
                 .unwrap_or((0, 0)),
             };
             let word = match self.period {
-                Period::Session => "session",
-                Period::Day => "today",
-                Period::Week => "this week",
-                Period::Month => "this month",
-                Period::All => "all time",
+                Period::Session => t("session"),
+                Period::Day => t("today"),
+                Period::Week => t("this week"),
+                Period::Month => t("this month"),
+                Period::All => t("all time"),
             };
             (d, u, word.to_string())
         };
         ui.add_space(10.0);
         let cols = [
-            (v2rayrust::usage::fmt_short(down.saturating_add(up)), "total".to_string()),
+            (
+                v2rayrust::usage::fmt_short(down.saturating_add(up)),
+                t("total").to_string(),
+            ),
             (v2rayrust::usage::fmt_short(up), trf("up · {}", &[&of])),
             (v2rayrust::usage::fmt_short(down), trf("down · {}", &[&of])),
         ];
@@ -762,7 +765,10 @@ impl App {
         // The row reads: the program's own icon, its name, then the value and a
         // small share bar at the trailing end. Zebra stripes carry the eye
         // across a wide card to the number, which the bars alone cannot do.
-        let bar_w = 56.0;
+        // The share bar is the same shape at a bigger size: 96 x 6.9 is the old
+        // 56 x 4 scaled, so the track still reads as a bar and not as a line.
+        let bar_w = 96.0;
+        let bar_h = 6.9;
         let value_x = card.right() - 16.0;
         let bar_r = value_x - 74.0;
         let bar_l = bar_r - bar_w;
@@ -817,15 +823,18 @@ impl App {
                 let share = total as f32 / peak as f32;
                 let w = (bar_w * share).clamp(2.0, bar_w);
                 let track = egui::Rect::from_min_size(
-                    egui::pos2(bar_l, y - 2.0),
-                    egui::vec2(bar_w, 4.0),
+                    egui::pos2(bar_l, y - bar_h / 2.0),
+                    egui::vec2(bar_w, bar_h),
                 );
                 ui.painter()
-                    .rect_filled(track, Rounding::same(2.0), tint(p.text, p.card, 0.10));
+                    .rect_filled(track, Rounding::same(bar_h / 2.0), tint(p.text, p.card, 0.10));
                 // his warm token: the share, not a second blue in a blue window
                 ui.painter().rect_filled(
-                    egui::Rect::from_min_size(egui::pos2(bar_l, y - 2.0), egui::vec2(w, 4.0)),
-                    Rounding::same(2.0),
+                    egui::Rect::from_min_size(
+                        egui::pos2(bar_l, y - bar_h / 2.0),
+                        egui::vec2(w, bar_h),
+                    ),
+                    Rounding::same(bar_h / 2.0),
                     p.yellow,
                 );
             }

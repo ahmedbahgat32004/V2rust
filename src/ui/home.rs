@@ -60,8 +60,6 @@ impl App {
                 self.card_action(a);
             }
             ui.add_space(6.0);
-            self.draw_kpi_row(ui);
-            ui.add_space(6.0);
             self.draw_home_sub_card(ui);
             ui.add_space(8.0);
             before - ui.available_height()
@@ -192,9 +190,9 @@ impl App {
                 }
                 ui.add_space(6.0);
                 let label = if self.rx_ping.is_some() {
-                    "Measuring…"
+                    t("Measuring…")
                 } else {
-                    "Ping all"
+                    t("Ping all")
                 };
                 if ui
                     .add(
@@ -391,15 +389,11 @@ impl App {
             });
             ui.add_space(4.0);
         }
-        // the design package puts the search box and the sort control above the
-        // list, and takes their height out of the list's room
-                let bar_extra = {
-            let before = ui.available_height();
-            self.draw_list_bar(ui);
-            before - ui.available_height()
-        };
-        
-                let footer_h = 56.0;
+        // The search box and the sort control are gone: the list is the list,
+        // in the order the user put it in. Nothing above it competes with the
+        // three things he keeps there.
+        let bar_extra = 0.0;
+        let footer_h = 0.0;
         
         let list_h = (area.height() - 40.0 - bar_h - strip_h - bar_extra - footer_h).max(80.0);
         self.row_rects.clear();
@@ -444,7 +438,7 @@ impl App {
         // The switch build keeps its anchored disc; the design package puts a
         // full-width footer at the bottom of the page instead, so Connect is a
         // named button that cannot scroll away and the two tests sit beside it.
-                self.draw_home_footer(ui, area);
+                self.draw_home_controls(ui, area);
     }
 
     /// The ping test button, above the connect button: the same disc, the same
@@ -680,9 +674,9 @@ impl App {
             };
             draw_glyph(ui.painter(), r, which, col);
             let tip = match which {
-                0 => "Copy as a link",
-                1 => "Edit",
-                _ => "Delete",
+                0 => t("Copy as a link"),
+                1 => t("Edit"),
+                _ => t("Delete"),
             };
             if !locked && resp.on_hover_text(tip).clicked() {
                 self.row_hit = true;
@@ -788,37 +782,142 @@ impl App {
         }
     }
 
-    /// The design package's footer: Connect or Disconnect as a named button that
-    /// cannot scroll away, with the latency test beside it.
-    /// The three actions are the ones the disc offered; only the shape changed.
-        pub(crate) fn draw_home_footer(&mut self, ui: &mut egui::Ui, area: egui::Rect) {
+    /// The bottom of the page, in the shape it had before the redesign: one disc
+    /// with the play mark, the session's own numbers beside it, and the test
+    /// above it. This is the control a thumb goes to without reading anything, so
+    /// it is a mark and not a labelled button, and it is placed from the corner
+    /// of the page rather than from the end of the list: it cannot scroll away.
+    pub(crate) fn draw_home_controls(&mut self, ui: &mut egui::Ui, area: egui::Rect) {
         let p = self.pal;
-        let h = 52.0;
-        let rect = egui::Rect::from_min_size(
-            egui::pos2(area.left(), area.bottom() - h),
-            egui::vec2(area.width(), h),
+        // the numbers only exist on a live connection: hidden on idle, on a
+        // failed connect and after a stop, and the disc never moves because it
+        // is placed from the same anchor either way
+        if self.phase == Phase::Connected {
+            self.traffic_pill(ui, area);
+        }
+        // the centre and the radius are snapped to the device pixel grid first,
+        // so the disc, the ring and the mark inside it all sit on whole physical
+        // pixels at any display scale: a fractional centre is what makes a small
+        // square look soft and off-centre
+        let ppp = ui.ctx().pixels_per_point();
+        let c = egui::pos2(
+            snap(area.right() - 52.0, ppp),
+            snap(area.bottom() - 52.0, ppp),
         );
-        ui.painter().rect_filled(rect, Rounding::same(10.0), p.card);
-        let (label, fill, ink) = match self.phase {
-            Phase::Idle => ("Connect", p.accent, p.on_accent),
-            Phase::Connecting => ("Cancel", p.warn, p.on_warn),
-            Phase::Connected => ("Disconnect", p.err, p.on_accent),
+        let rect = egui::Rect::from_center_size(c, egui::vec2(56.0, 56.0));
+        let resp = ui.interact(rect, ui.id().with("fab"), egui::Sense::click());
+        let connected = self.phase == Phase::Connected;
+        let hv = ui
+            .ctx()
+            .animate_bool_with_time(ui.id().with("fab_hover"), resp.hovered(), 0.10);
+        let pr = ui.ctx().animate_bool_with_time(
+            ui.id().with("fab_press"),
+            resp.is_pointer_button_down_on(),
+            0.06,
+        );
+        let scale = 1.0 + 0.035 * hv - 0.07 * pr;
+        // a state change lands with a small settle instead of swapping in one
+        // frame: the disc comes down from 10% larger over the normal speed
+        let phase_now: u8 = match self.phase {
+            Phase::Connecting => 1,
+            Phase::Connected => 2,
+            _ => 0,
         };
-        let bw = 180.0;
-        let btn = egui::Rect::from_min_size(
-            egui::pos2(rect.left() + 12.0, rect.top() + 10.0),
-            egui::vec2(bw, 32.0),
-        );
-        let b = ui.interact(btn, ui.id().with("footer-connect"), egui::Sense::click());
-        ui.painter().rect_filled(btn, Rounding::same(8.0), fill);
-        ui.painter().text(
-            btn.center(),
-            Align2::CENTER_CENTER,
-            label,
-            FontId::proportional(13.0),
-            ink,
-        );
-        if b.clicked() {
+        let seen = ui.id().with("fab_phase_seen");
+        let stamp_id = ui.id().with("fab_phase_at");
+        if ui.data(|d| d.get_temp::<u8>(seen)) != Some(phase_now) {
+            ui.data_mut(|d| {
+                d.insert_temp(seen, phase_now);
+                d.insert_temp(stamp_id, std::time::Instant::now());
+            });
+        }
+        let settled = ui
+            .data(|d| d.get_temp::<std::time::Instant>(stamp_id))
+            .map(|t| {
+                v2rayrust::anim::progress(t, std::time::Instant::now(), v2rayrust::anim::NORMAL)
+            })
+            .unwrap_or(1.0);
+        if settled < 1.0 {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+        }
+        let pop = 1.0 + 0.10 * (1.0 - settled);
+        let r = snap(28.0 * scale * pop, ppp);
+        if connected {
+            self.ping_button(ui, c, ppp);
+        }
+        if connected {
+            // green when traffic is moving; amber when the tunnel is up but
+            // nothing has got through it, because that is not a healthy session
+            // and a green disc would say it was
+            let tone = if self.tunnel_bad.is_some() { p.warn } else { p.ok };
+            ui.painter().circle_filled(c, r, tint(tone, p.bg, 0.12));
+            ui.painter()
+                .circle_stroke(c, r - 1.0, Stroke::new(2.0_f32, tone));
+            // 14 x 14 snapped: an even number of device pixels, centred on the
+            // snapped centre, so all four edges land on pixel boundaries
+            let side = snap(14.0, ppp);
+            ui.painter().rect_filled(
+                egui::Rect::from_center_size(c, egui::vec2(side, side)),
+                Rounding::same(snap(2.0, ppp)),
+                tone,
+            );
+        } else if self.phase == Phase::Connecting {
+            // working, and the same click cancels: the same language as the live
+            // button, a ring and a mark, in the accent colour, plus one turning
+            // arc outside the ring so the motion reads as working
+            ui.painter().circle_filled(c, r, tint(p.accent, p.bg, 0.10));
+            ui.painter()
+                .circle_stroke(c, r - 1.0, Stroke::new(1.5_f32, p.accent));
+            let t = ui.input(|i| i.time) as f32;
+            // 1.5 s per turn, drawn from the same clock as the status dot
+            let start = t * 4.19;
+            let sweep = 4.2_f32;
+            let ar = r + 7.0;
+            let mut pts: Vec<egui::Pos2> = Vec::with_capacity(29);
+            for k in 0..=28 {
+                let a = start + sweep * (k as f32 / 28.0);
+                pts.push(egui::pos2(c.x + ar * a.cos(), c.y + ar * a.sin()));
+            }
+            ui.painter()
+                .add(egui::Shape::line(pts, Stroke::new(3.0_f32, p.accent)));
+            // hollow, so "connecting" never looks like "connected" in the same
+            // colour: a filled mark means live, an open one means still working
+            let side = snap(11.0, ppp);
+            ui.painter().rect_stroke(
+                egui::Rect::from_center_size(c, egui::vec2(side, side)),
+                Rounding::same(snap(2.0, ppp)),
+                Stroke::new(2.0_f32, p.accent),
+            );
+            if !self.hidden {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+            }
+        } else {
+            // idle is overlay: nothing is happening, so nothing on screen claims
+            // a colour that means something is
+            ui.painter().circle_filled(c, r, p.overlay0);
+            // a vector triangle, every point on the device pixel grid, and
+            // nudged right by half its own offset so it looks centred inside the
+            // disc instead of measuring centred
+            let tri = vec![
+                egui::pos2(snap(c.x - 4.6, ppp), snap(c.y - 8.6, ppp)),
+                egui::pos2(snap(c.x + 10.2, ppp), snap(c.y, ppp)),
+                egui::pos2(snap(c.x - 4.6, ppp), snap(c.y + 8.6, ppp)),
+            ];
+            ui.painter()
+                .add(egui::Shape::convex_polygon(tri, p.on_warn, Stroke::NONE));
+        }
+        let hint = match self.phase {
+            Phase::Idle => tr("Connect").to_string(),
+            Phase::Connecting => tr("Cancel connecting").to_string(),
+            Phase::Connected => match &self.tunnel_bad {
+                Some(e) => trf(
+                    "The tunnel is up, but nothing is getting through it.\n{}\n\nClick to disconnect.",
+                    &[&v2rayrust::diag::plain(e)],
+                ),
+                None => tr("Disconnect").to_string(),
+            },
+        };
+        if resp.on_hover_text(hint).clicked() {
             self.row_hit = true;
             match self.phase {
                 Phase::Idle => self.connect(),
@@ -830,30 +929,181 @@ impl App {
                 }
             }
         }
-        // the latency test, to the right of the primary action
-        let mut x = btn.right() + 10.0;
-        for (text, tip) in [("Test latency", "Measures the round trip to the selected server.")] {
-            let w = 96.0;
-            let r = egui::Rect::from_min_size(
-                egui::pos2(x, rect.top() + 10.0),
-                egui::vec2(w, 32.0),
-            );
-            let resp = ui.interact(r, ui.id().with(("footer", text)), egui::Sense::click());
-            if resp.hovered() {
-                ui.painter().rect_filled(r, Rounding::same(8.0), p.card_hi);
+    }
+
+    /// What the session has done, beside the disc: how long it has been up and
+    /// what has come down it. Two numbers and no words, because the words are in
+    /// the hover text and the pill is 44 px tall.
+    pub(crate) fn traffic_pill(&self, ui: &mut egui::Ui, area: egui::Rect) {
+        let p = self.pal;
+        let h = 44.0;
+        let cy = area.bottom() - 52.0;
+        let right = area.right() - 52.0 - 28.0 - 12.0;
+        let avail = right - (area.left() + 16.0);
+        let vfont = FontId::monospace(12.5);
+        let w = |t: &str| {
+            ui.painter()
+                .layout_no_wrap(t.to_string(), vfont.clone(), Color32::WHITE)
+                .size()
+                .x
+        };
+        let up_for = match self.session_start {
+            Some(t0) if self.phase == Phase::Connected => {
+                v2rayrust::usage::fmt_duration(t0.elapsed().as_secs())
             }
+            _ => "00:00:00".to_string(),
+        };
+        let down = v2rayrust::usage::fmt_short(self.shown_in as u64);
+        let (mut pad, mut gap) = (16.0, 20.0);
+        let mut width = pad * 2.0 + w(&up_for) + gap + w(&down);
+        if width > avail {
+            pad = 12.0;
+            gap = 12.0;
+            width = pad * 2.0 + w(&up_for) + gap + w(&down);
+        }
+        if width > avail {
+            return;
+        }
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(right - width, cy - h / 2.0),
+            egui::pos2(right, cy + h / 2.0),
+        );
+        let resp = ui.interact(rect, ui.id().with("traffic"), egui::Sense::hover());
+        let hov = ui
+            .ctx()
+            .animate_bool_with_time(ui.id().with("traffic_hover"), resp.hovered(), 0.12);
+        ui.painter()
+            .rect_filled(rect, Rounding::same(h / 2.0), lerp_color(p.pill, p.pill_hi, hov));
+        ui.painter()
+            .rect_stroke(rect, Rounding::same(h / 2.0), Stroke::new(1.0_f32, p.pill_border));
+        // the clock on the leading side, the total on the trailing one, so the
+        // pair reads in the direction the window reads
+        let (left, right_edge) = if Self::lead_right() {
+            (rect.right() - pad, rect.left() + pad)
+        } else {
+            (rect.left() + pad, rect.right() - pad)
+        };
+        ui.painter().text(
+            egui::pos2(left, cy),
+            if Self::lead_right() { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER },
+            &up_for,
+            vfont.clone(),
+            p.pill_fg,
+        );
+        ui.painter().text(
+            egui::pos2(right_edge, cy),
+            if Self::lead_right() { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER },
+            &down,
+            vfont.clone(),
+            p.pill_fg,
+        );
+        resp.on_hover_text(trf(
+            "Since this connection: {} up. Down {}.",
+            &[&up_for, &v2rayrust::usage::fmt_bytes(self.usage_in)],
+        ));
+    }
+
+    /// The test, above the disc: the same circle, one press one test. The ring
+    /// carries the answer's colour so the state reads before the number does,
+    /// and the answer sits beside it rather than under it.
+    pub(crate) fn ping_button(&mut self, ui: &mut egui::Ui, c: egui::Pos2, ppp: f32) {
+        let p = self.pal;
+        let pc = egui::pos2(snap(c.x, ppp), snap(c.y - 68.0, ppp));
+        let rect = egui::Rect::from_center_size(pc, egui::vec2(56.0, 56.0));
+        let resp = ui.interact(rect, ui.id().with("pingfab"), egui::Sense::click());
+        let hv = ui
+            .ctx()
+            .animate_bool_with_time(ui.id().with("ping_hover"), resp.hovered(), 0.10);
+        let pr = ui.ctx().animate_bool_with_time(
+            ui.id().with("ping_press"),
+            resp.is_pointer_button_down_on(),
+            0.06,
+        );
+        let scale = 1.0 + 0.035 * hv - 0.07 * pr;
+        let r = snap(28.0 * scale, ppp);
+        let running = self.ping_rx.is_some();
+        let tone = match &self.ping {
+            PingState::Timeout => p.warn,
+            PingState::Failed(_) => p.err,
+            _ => p.ok,
+        };
+        ui.painter().circle_filled(pc, r, tint(p.ok, p.bg, 0.12));
+        ui.painter()
+            .circle_stroke(pc, r - 1.0, Stroke::new(2.0_f32, tone));
+        if running {
+            // the same turning arc the connect disc draws while it works
+            let a = ui.ctx().input(|i| i.time) as f32 * 6.0;
+            let pts: Vec<egui::Pos2> = (0..=24)
+                .map(|k| {
+                    let t = a + k as f32 / 24.0 * std::f32::consts::PI * 1.4;
+                    egui::pos2(pc.x + (r - 1.0) * t.cos(), pc.y + (r - 1.0) * t.sin())
+                })
+                .collect();
+            ui.painter()
+                .add(egui::Shape::line(pts, Stroke::new(2.0_f32, p.ok)));
+            if !self.hidden {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+            }
+        } else {
+            // the word, not a glyph: the icon subset that carried the gauge was
+            // dropped with the redesign, and a disc with a word in it is one
+            // nobody has to learn
             ui.painter().text(
-                r.center(),
+                pc,
                 Align2::CENTER_CENTER,
-                text,
-                FontId::proportional(11.0),
-                p.text,
+                tr("Test"),
+                FontId::proportional(11.5),
+                tone,
             );
-            if resp.on_hover_text(tip).clicked() {
-                self.row_hit = true;
-                self.ping_one(self.st.selected);
+        }
+        // the answer sits beside the disc, never under it: the two discs are
+        // 12 px apart and a number needs more room than that
+        let (label, col) = match &self.ping {
+            PingState::Idle if running => ("…".to_string(), p.muted),
+            PingState::Idle => (String::new(), p.muted),
+            PingState::Ok(ms) => (
+                if *ms < 1 {
+                    tr("under 1 ms").to_string()
+                } else {
+                    trf("{} ms", &[ms])
+                },
+                p.ok,
+            ),
+            PingState::Timeout => (tr("no answer").to_string(), p.warn),
+            PingState::Failed(_) => (tr("error").to_string(), p.err),
+        };
+        if !label.is_empty() {
+            let f = FontId::monospace(11.5);
+            let tw = ui
+                .painter()
+                .layout_no_wrap(label.clone(), f.clone(), Color32::WHITE)
+                .size()
+                .x;
+            let w = tw + 20.0;
+            let right = pc.x - r - 10.0;
+            let box_r = egui::Rect::from_min_max(
+                egui::pos2(right - w, pc.y - 13.0),
+                egui::pos2(right, pc.y + 13.0),
+            );
+            ui.painter()
+                .rect_filled(box_r, Rounding::same(13.0), p.card);
+            ui.painter()
+                .text(box_r.center(), Align2::CENTER_CENTER, label, f, col);
+        }
+        let hint = if running {
+            tr("Testing the tunnel…").to_string()
+        } else {
+            match &self.ping {
+                PingState::Timeout => {
+                    tr("No answer inside the timeout. Press to test again.").to_string()
+                }
+                PingState::Failed(e) => trf("The test failed: {}", &[e]),
+                _ => tr("Measures the round trip to the selected server.").to_string(),
             }
-            x += w + 8.0;
+        };
+        if resp.on_hover_text(hint).clicked() {
+            self.row_hit = true;
+            self.ping_one(self.st.selected);
         }
     }
 

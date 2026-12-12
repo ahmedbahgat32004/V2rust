@@ -52,3 +52,171 @@ Display: scale {ppp}x, window {:.0}x{:.0} points = {:.0}x{:.0} real pixels, moni
 error: {e}  |  an app log line: the log is the diagnostic record and stays English
 could not read the clipboard: {e}  |  an error string from the clipboard read, shown in the log
 Removed {gone} server{} from the list.  |  an app log line: the log is the diagnostic record and stays English
+
+# A literal in src/ui/** that is not a word the window says: a value, an
+# id, a protocol name or a log line. The rule that reads this file is
+# every_literal_in_a_ui_file_is_a_decision: a new literal is red until it is
+# either translated or written here with a reason.
+../../assets/icon64.rgba  |  an id, a stored value or a token the reader looks for, not a word the window says
+../../assets/logo60.rgba  |  an id, a stored value or a token the reader looks for, not a word the window says
+/s  |  a number and its unit, no words of its own
+0.5 s  |  a number and its unit, no words of its own
+1 s  |  a number and its unit, no words of its own
+2 s  |  a number and its unit, no words of its own
+:true,  |  a value from the address lookup or a hostname example, not a word the window says
+ALPN  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+CARGO_PKG_VERSION  |  an id, a stored value or a token the reader looks for, not a word the window says
+Cloudflare  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+Copied the log to the clipboard.  |  an app log line: the log is the diagnostic record and stays English
+DE  |  a value from the address lookup or a hostname example, not a word the window says
+DNS  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+English  |  a language written in its own script, which is how a language picker names languages
+Germany  |  a value from the address lookup or a hostname example, not a word the window says
+Google  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+HOSTNAME  |  a value from the address lookup or a hostname example, not a word the window says
+IPv4  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+IPv6  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+Kill switch turned off from the status card.  |  an app log line: the log is the diagnostic record and stays English
+Mode set to VPN: split rules, ads and DNS apply again.  |  an app log line: the log is the diagnostic record and stays English
+Moved the selected servers to the top of the list.  |  an app log line: the log is the diagnostic record and stays English
+PL  |  a value from the address lookup or a hostname example, not a word the window says
+QR  |  a format name, not a word
+Reading the address the world sees, through the tunnel. Until that reading lands, no address is shown at all.  |  an app log line: the log is the diagnostic record and stays English
+Repair finished: the tunnel adapter and its routes were removed.  |  an app log line: the log is the diagnostic record and stays English
+SNI  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+Server copied to the clipboard as a link.  |  an app log line: the log is the diagnostic record and stays English
+TLS  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+The core has connections open, but none of them could be matched to a program, so the per-program split is unavailable right now.  |  an app log line: the log is the diagnostic record and stays English
+The kill switch is on in the settings, but its filters are not in the \\\\\\n                     firewall, so nothing is being blocked. Retry arms them again; turning it off \\\\\\n                     stops the app from claiming a protection it does not have.  |  an app log line: the log is the diagnostic record and stays English
+The running core has no stats endpoint, so the row keeps its last number.  |  an app log line: the log is the diagnostic record and stays English
+Timing the connected server through the running core.  |  an app log line: the log is the diagnostic record and stays English
+V2RayRust.exe --selftest  |  an id, a stored value or a token the reader looks for, not a word the window says
+VPN  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+Window closed. The tunnel keeps running: open it again from the tray icon.  |  an app log line: the log is the diagnostic record and stays English
+\\\\\\\"{key}\\\\\\\"  |  a JSON key template the resolver builds, not a word
+admin  |  an id, a stored value or a token the reader looks for, not a word the window says
+administrator  |  an id, a stored value or a token the reader looks for, not a word the window says
+android  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+app  |  an id, a stored value or a token the reader looks for, not a word the window says
+attempt   |  an id, a stored value or a token the reader looks for, not a word the window says
+auto  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+card  |  an id, a stored value or a token the reader looks for, not a word the window says
+cc  |  a value from the address lookup or a hostname example, not a word the window says
+chart_grip  |  an id, a stored value or a token the reader looks for, not a word the window says
+chk  |  an id, a stored value or a token the reader looks for, not a word the window says
+chrome  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+cloudflare  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+connected  |  an id, a stored value or a token the reader looks for, not a word the window says
+connecting  |  an id, a stored value or a token the reader looks for, not a word the window says
+core  |  an id, a stored value or a token the reader looks for, not a word the window says
+core:  |  an id, a stored value or a token the reader looks for, not a word the window says
+country  |  a value from the address lookup or a hostname example, not a word the window says
+country_code  |  a value from the address lookup or a hostname example, not a word the window says
+dark  |  an id, a stored value or a token the reader looks for, not a word the window says
+diagnostics.txt  |  an id, a stored value or a token the reader looks for, not a word the window says
+dialog_opened  |  an id, a stored value or a token the reader looks for, not a word the window says
+dns  |  an id, a stored value or a token the reader looks for, not a word the window says
+dns probe  |  an id, a stored value or a token the reader looks for, not a word the window says
+edge  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+edit_alpn  |  an id, a stored value or a token the reader looks for, not a word the window says
+edit_fp  |  an id, a stored value or a token the reader looks for, not a word the window says
+edit_network  |  an id, a stored value or a token the reader looks for, not a word the window says
+edit_security  |  an id, a stored value or a token the reader looks for, not a word the window says
+explorer  |  an id, a stored value or a token the reader looks for, not a word the window says
+fab  |  an id, a stored value or a token the reader looks for, not a word the window says
+fab_hover  |  an id, a stored value or a token the reader looks for, not a word the window says
+fab_phase_at  |  an id, a stored value or a token the reader looks for, not a word the window says
+fab_phase_seen  |  an id, a stored value or a token the reader looks for, not a word the window says
+fab_press  |  an id, a stored value or a token the reader looks for, not a word the window says
+failed  |  an id, a stored value or a token the reader looks for, not a word the window says
+firefox  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+google  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+grpc  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+h2  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+h2,http/1.1  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+handshake check  |  an id, a stored value or a token the reader looks for, not a word the window says
+http/1.1  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+http://  |  an address the app asks, not a word
+https://  |  an address the app asks, not a word
+https://api.country.is/  |  an address the app asks, not a word
+https://ipinfo.io/json  |  an address the app asks, not a word
+https://ipwho.is/  |  an address the app asks, not a word
+https://ipwho.is/{ip}  |  an address the app asks, not a word
+httpupgrade  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+icons  |  an id, a stored value or a token the reader looks for, not a word the window says
+ios  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+ip  |  a value from the address lookup or a hostname example, not a word the window says
+ipv6  |  an id, a stored value or a token the reader looks for, not a word the window says
+lift  |  an id, a stored value or a token the reader looks for, not a word the window says
+light  |  an id, a stored value or a token the reader looks for, not a word the window says
+log-previous.txt  |  an id, a stored value or a token the reader looks for, not a word the window says
+log_level  |  an id, a stored value or a token the reader looks for, not a word the window says
+log_open  |  an id, a stored value or a token the reader looks for, not a word the window says
+log_search  |  an id, a stored value or a token the reader looks for, not a word the window says
+manual  |  an id, a stored value or a token the reader looks for, not a word the window says
+mode  |  an id, a stored value or a token the reader looks for, not a word the window says
+nf  |  an id, a stored value or a token the reader looks for, not a word the window says
+none  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+of 1   |  a number and its unit, no words of its own
+os  |  an id, a stored value or a token the reader looks for, not a word the window says
+pal  |  an id, a stored value or a token the reader looks for, not a word the window says
+parsed  |  a value from the address lookup or a hostname example, not a word the window says
+path:{p}  |  an id for egui's memory, not a word the window says
+per-app stats  |  an id, a stored value or a token the reader looks for, not a word the window says
+per-monitor v2 (app.manifest)  |  an id, a stored value or a token the reader looks for, not a word the window says
+ping  |  an id, a stored value or a token the reader looks for, not a word the window says
+ping_hover  |  an id, a stored value or a token the reader looks for, not a word the window says
+ping_press  |  an id, a stored value or a token the reader looks for, not a word the window says
+pingfab  |  an id, a stored value or a token the reader looks for, not a word the window says
+proxy  |  an id, a stored value or a token the reader looks for, not a word the window says
+qq  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+qr  |  an id, a stored value or a token the reader looks for, not a word the window says
+rail  |  an id, a stored value or a token the reader looks for, not a word the window says
+rail-logo  |  an id, a stored value or a token the reader looks for, not a word the window says
+random  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+randomized  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+reality  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+rejected  |  an id, a stored value or a token the reader looks for, not a word the window says
+restored  |  an id, a stored value or a token the reader looks for, not a word the window says
+retrying  |  an id, a stored value or a token the reader looks for, not a word the window says
+rolled back  |  an id, a stored value or a token the reader looks for, not a word the window says
+s  |  a unit with no number in the literal, which the caller fills in
+safari  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+scroll-apps  |  an id, a stored value or a token the reader looks for, not a word the window says
+scroll-home  |  an id, a stored value or a token the reader looks for, not a word the window says
+scroll-log  |  an id, a stored value or a token the reader looks for, not a word the window says
+scroll-log-lines  |  an id, a stored value or a token the reader looks for, not a word the window says
+scroll-servers  |  an id, a stored value or a token the reader looks for, not a word the window says
+scroll-settings  |  an id, a stored value or a token the reader looks for, not a word the window says
+scroll-traffic  |  an id, a stored value or a token the reader looks for, not a word the window says
+scrollbar  |  an id, a stored value or a token the reader looks for, not a word the window says
+scrollbar-grab  |  an id, a stored value or a token the reader looks for, not a word the window says
+seg  |  an id, a stored value or a token the reader looks for, not a word the window says
+settings_query  |  an id, a stored value or a token the reader looks for, not a word the window says
+sing-box  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+sing-box.exe is missing, so nothing can be timed  |  an app log line: the log is the diagnostic record and stays English
+subscription  |  an id, a stored value or a token the reader looks for, not a word the window says
+tcp  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+the clipboard has no picture in it  |  an app log line: the log is the diagnostic record and stays English
+the page is drawn once  |  an app log line: the log is the diagnostic record and stays English
+the server  |  an id, a stored value or a token the reader looks for, not a word the window says
+tls  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+top  |  an id, a stored value or a token the reader looks for, not a word the window says
+top-rule  |  an id, a stored value or a token the reader looks for, not a word the window says
+traffic  |  an id, a stored value or a token the reader looks for, not a word the window says
+traffic_hover  |  an id, a stored value or a token the reader looks for, not a word the window says
+tunnel confirmed  |  an id, a stored value or a token the reader looks for, not a word the window says
+tunnel-active  |  an id, a stored value or a token the reader looks for, not a word the window says
+udp  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+vpn  |  an id, a stored value or a token the reader looks for, not a word the window says
+warning  |  an id, a stored value or a token the reader looks for, not a word the window says
+warning: this run could not read every server, so the servers in the file are left exactly as they are and only the settings are written. Nothing is lost.  |  an app log line: the log is the diagnostic record and stays English
+ws  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
+www.example.com  |  a value from the address lookup or a hostname example, not a word the window says
+العربية  |  a language written in its own script, which is how a language picker names languages
+
+\"{key}\"  |  a JSON key template the resolver builds, not a word
+
+
+
+\n  |  the join between two log lines, not a word the window says

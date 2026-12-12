@@ -148,9 +148,7 @@ impl App {
             Action::Test => self.ping_one(self.st.selected),
             Action::Why => {
                 self.notice = Some(
-                    "The kill switch is on in the settings, but its filters are not in the \
-                     firewall, so nothing is being blocked. Retry arms them again; turning it off \
-                     stops the app from claiming a protection it does not have."
+                    "The kill switch is on in the settings, but its filters are not in the firewall, so nothing is being blocked. Retry arms them again; turning it off stops the app from claiming a protection it does not have."
                         .to_string(),
                 );
             }
@@ -189,47 +187,4 @@ impl App {
 }
 
 impl App {
-    /// The three numbers the design package puts under the status card: what is
-    /// moving now in each direction, and what this session has used. All three
-    /// come from the counters the app already keeps; nothing here is sampled a
-    /// second time or rounded into a prettier number.
-        pub(crate) fn draw_kpi_row(&mut self, ui: &mut egui::Ui) {
-        let p = self.pal;
-        let (down, up) = self
-            .traffic
-            .lock()
-            .map(|g| (g.down, g.up))
-            .unwrap_or((0.0, 0.0));
-        let session = self.usage_in.saturating_add(self.usage_out);
-        let cols = [
-            (format!("{}/s", v2rayrust::usage::fmt_bytes(down.max(0.0) as u64)), "download"),
-            (format!("{}/s", v2rayrust::usage::fmt_bytes(up.max(0.0) as u64)), "upload"),
-            (v2rayrust::usage::fmt_short(session), "session"),
-        ];
-        let w = ui.available_width();
-        let gap = 8.0;
-        let cw = ((w - gap * 2.0) / 3.0).max(60.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for (value, label) in &cols {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(cw, 46.0), egui::Sense::hover());
-                ui.painter()
-                    .rect_filled(rect, Rounding::same(9.0), p.card);
-                ui.painter().text(
-                    egui::pos2(rect.center().x, rect.top() + 17.0),
-                    egui::Align2::CENTER_CENTER,
-                    value,
-                    egui::FontId::monospace(13.0),
-                    p.text,
-                );
-                ui.painter().text(
-                    egui::pos2(rect.center().x, rect.top() + 33.0),
-                    egui::Align2::CENTER_CENTER,
-                    *label,
-                    egui::FontId::proportional(9.5),
-                    p.muted,
-                );
-            }
-        });
-    }
 }

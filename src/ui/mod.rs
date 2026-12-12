@@ -562,7 +562,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             // shield. A right-to-left layout puts the first thing added at the
             // trailing edge, so the order added here is the order seen from it.
             ui.with_layout(Self::trailing_layout(), |ui| {
-                let labels = ["VPN", "Proxy"];
+                let labels = [t("VPN"), t("Proxy")];
                 let active = if self.mode == Mode::Vpn { 0 } else { 1 };
                 if let Some(i) = Self::segmented(ui, &labels, active, 116.0, 28.0) {
                     self.set_mode(if i == 0 { Mode::Vpn } else { Mode::Proxy });
@@ -680,7 +680,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             .rounding(Rounding::same(4.0))
             .inner_margin(egui::Margin::symmetric(5.0, 1.5))
             .show(ui, |ui| {
-                ui.label(RichText::new(v2rayrust::lang::tr_any(text)).size(9.5).color(ink));
+                ui.label(RichText::new(v2rayrust::lang::tr_any_shaped(text)).size(9.5).color(ink));
             });
     }
 
@@ -714,7 +714,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             ui.painter().text(
                 r.center(),
                 Align2::CENTER_CENTER,
-                v2rayrust::lang::tr_any(lab),
+                v2rayrust::lang::tr_any_shaped(lab),
                 FontId::proportional(12.0),
                 if sel { p.on_accent } else { p.muted },
             );
@@ -743,7 +743,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (i, lab) in labels.iter().enumerate() {
-                let word = v2rayrust::lang::tr_any(lab);
+                let word = v2rayrust::lang::tr_any_shaped(lab);
                 let tw = ui
                     .painter()
                     .layout_no_wrap(word.to_string(), FontId::proportional(10.5), p.text)

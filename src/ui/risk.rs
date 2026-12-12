@@ -94,9 +94,7 @@ impl App {
         match a {
             Action::Why => {
                 self.notice = Some(
-                    "The kill switch is on in the settings, but its filters are not in the \
-                     firewall, so nothing is being blocked. Retry arms them again; turning it off \
-                     stops the app from claiming a protection it does not have."
+                    "The kill switch is on in the settings, but its filters are not in the firewall, so nothing is being blocked. Retry arms them again; turning it off stops the app from claiming a protection it does not have."
                         .to_string(),
                 );
             }

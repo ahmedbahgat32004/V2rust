@@ -138,20 +138,46 @@ pub fn needs_shaping(s: &str) -> bool {
 /// the string read right to left.
 pub fn is_rtl_base(s: &str) -> bool {
     for c in s.chars() {
-        if is_arabic(c) && !c.is_ascii_digit() {
-            return !matches!(c as u32, 0x0660..=0x0669);
+        // a digit is not a direction: "38.0 GB من 100 GB" is an Arabic
+        // sentence that happens to start with a number, and reading it the
+        // other way round puts the number at the end of the line
+        if c.is_ascii_digit() || matches!(c as u32, 0x0660..=0x0669 | 0x06F0..=0x06F9) {
+            continue;
         }
-        if c.is_alphanumeric() {
+        if is_arabic(c) {
+            return true;
+        }
+        if c.is_alphabetic() {
             return false;
         }
     }
     false
 }
 
+/// True when the string already carries joined forms, which means it has been
+/// through this module once. Shaping it again would turn it round a second time
+/// and hand the window the logical order back, so an already-shaped string is
+/// returned exactly as it is: the same string can be shaped at the table and
+/// again where it is measured without the second pass undoing the first.
+pub fn is_shaped(s: &str) -> bool {
+    s.chars().any(|c| matches!(c as u32, 0xFE70..=0xFEFF))
+}
+
 /// The string as a left-to-right renderer has to receive it. Anything without
 /// Arabic is returned untouched, borrowed, so the common path costs a scan.
 pub fn shape(s: &str) -> Cow<'_, str> {
-    if !needs_shaping(s) {
+    shape_in(s, is_rtl_base(s))
+}
+
+/// The same, with the direction of the line decided by the caller.
+///
+/// A sentence out of the table is an Arabic sentence, and that is a fact about
+/// it rather than something to guess from its first letter: "38.0 GB من 100 GB
+/// مستخدم" starts with a number and a unit, and a rule that read the first
+/// strong character would lay the whole line out left to right and put the
+/// numbers in the order the reader does not say them.
+pub fn shape_in(s: &str, rtl: bool) -> Cow<'_, str> {
+    if !needs_shaping(s) || is_shaped(s) {
         return Cow::Borrowed(s);
     }
     // Numbers stay Latin 0-9 everywhere in this app, including inside an Arabic
@@ -197,19 +223,65 @@ pub fn shape(s: &str) -> Cow<'_, str> {
         i += 1;
     }
     // 2. the order of the runs
-    let rtl_base = is_rtl_base(s);
+    let rtl_base = rtl;
     let mut runs: Vec<(Cls, Vec<char>)> = Vec::new();
-    for c in joined {
-        let cl = cls(c);
-        // a neutral belongs to the run it follows, so a space or a colon never
-        // separates a word from itself when the runs are turned round
+    let toks = tokens(&joined);
+    for (i, (cl, token)) in toks.iter().enumerate() {
+        let (mut cl, token) = (*cl, token.clone());
+        // An opening bracket before a Latin phrase belongs to that phrase, not
+        // to the Arabic word before it. Left on the Arabic side it was carried
+        // to the far end of the run and the pair closed nowhere near what it was
+        // written around: "(chrome.exe)" came out as ") chrome.exe (".
+        if cl == Cls::Neutral && token.len() == 1 && is_opener(token[0]) {
+            if let Some((next, _)) = toks[i + 1..].iter().find(|(c, _)| *c != Cls::Neutral) {
+                if *next == Cls::Ltr {
+                    cl = Cls::Ltr;
+                }
+            }
+        }
+        // A space between two words of the same direction is part of that
+        // phrase and stays inside it: "38.0 GB" is one run, not two. A space
+        // between two directions is a place between them, so it is a run of its
+        // own and stays there when the words change places. Every other neutral
+        // belongs to the run it follows, so a colon or a comma never separates a
+        // word from itself.
+        if cl == Cls::Neutral && token.iter().all(|c| c.is_whitespace()) {
+            let prev = runs.last().map(|(c, _)| *c);
+            let next = toks[i + 1..]
+                .iter()
+                .find(|(c, _)| *c != Cls::Neutral)
+                .map(|(c, _)| *c);
+            if prev.is_some() && prev == next && prev != Some(Cls::Neutral) {
+                if let Some((_, chars)) = runs.last_mut() {
+                    chars.extend(token);
+                }
+            } else if !matches!(runs.last(), Some((Cls::Neutral, _))) {
+                runs.push((Cls::Neutral, vec![' ']));
+            }
+            continue;
+        }
         match runs.last_mut() {
-            Some((last, chars)) if *last == cl || cl == Cls::Neutral => chars.push(c),
-            _ => runs.push((cl, vec![c])),
+            Some((last, chars)) if *last == cl || cl == Cls::Neutral => chars.extend(token),
+            _ => runs.push((cl, token)),
         }
     }
     if rtl_base {
-        runs.reverse();
+        // The words change places and the spaces between them do not: a space
+        // that travelled with a word ended up at the far end of the line, and
+        // "من 100 GB" came out with no space in it at all.
+        let words: Vec<usize> = (0..runs.len()).filter(|i| runs[*i].0 != Cls::Neutral).collect();
+        let turned: Vec<(Cls, Vec<char>)> =
+            words.iter().rev().map(|i| runs[*i].clone()).collect();
+        let mut turned = turned.into_iter();
+        let mut ordered: Vec<(Cls, Vec<char>)> = Vec::with_capacity(runs.len());
+        for (cl, chars) in runs {
+            if cl == Cls::Neutral {
+                ordered.push((cl, chars));
+            } else if let Some(next) = turned.next() {
+                ordered.push(next);
+            }
+        }
+        runs = ordered;
     }
     let mut out = String::with_capacity(s.len());
     for (cl, mut chars) in runs {
@@ -219,6 +291,35 @@ pub fn shape(s: &str) -> Cow<'_, str> {
         out.extend(chars);
     }
     Cow::Owned(out)
+}
+
+/// The brackets that open a phrase: a neutral that starts one, when a Latin run
+/// follows it, is drawn on the Latin side.
+fn is_opener(c: char) -> bool {
+    matches!(c, '(' | '[' | '{' | '\u{00ab}' | '\u{201c}')
+}
+
+/// The string cut into the pieces the run order works on: one character each,
+/// except a hole, which is one piece.
+///
+/// A hole is the `{}` of `trf` or the `{name}` of a `format!` template. It has
+/// to survive the reversal as it was written, or the sentence it belongs to
+/// cannot be filled: `{}` turned round is `}{`, which nothing looks for.
+fn tokens(chars: &[char]) -> Vec<(Cls, Vec<char>)> {
+    let mut out: Vec<(Cls, Vec<char>)> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '{' {
+            if let Some(end) = chars[i..].iter().position(|c| *c == '}') {
+                out.push((Cls::Ltr, chars[i..=i + end].to_vec()));
+                i += end + 1;
+                continue;
+            }
+        }
+        out.push((cls(chars[i]), vec![chars[i]]));
+        i += 1;
+    }
+    out
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -247,6 +348,47 @@ mod tests {
 
     fn sh(s: &str) -> String {
         shape(s).into_owned()
+    }
+
+    /// The whole sentence, in the order a reader says it.
+    ///
+    /// The rules above check that letters are joined and that a word comes out
+    /// the right way round. None of them would have caught a window drawing a
+    /// line whose words were in the wrong order, which is exactly what a page
+    /// looks like when the shaping never happens: every word is correct on its
+    /// own and the sentence reads backwards. So this writes down what a reader
+    /// sees, word by word, from the right.
+    #[test]
+    fn a_whole_sentence_is_in_the_order_a_reader_says_it() {
+        let rtl = |s: &str| shape_in(s, true).into_owned();
+        // "the file (chrome.exe) is not here": the last word is the leftmost,
+        // and the brackets close around the Latin phrase they were written
+        // around instead of landing at the end of the Arabic run
+        let logical = "الملف (chrome.exe) مش موجود";
+        assert_eq!(
+            rtl(logical),
+            format!("{} {} (chrome.exe) {}", sh("موجود"), sh("مش"), sh("الملف")),
+        );
+
+        // a sentence that starts with a number: the number is still the first
+        // thing said, so it is the rightmost thing drawn, and the unit stays
+        // glued to it
+        let logical = "38.0 GB من 100 GB مستخدم";
+        assert_eq!(
+            rtl(logical),
+            format!("{} 100 GB {} 38.0 GB", sh("مستخدم"), sh("من")),
+        );
+
+        // the same sentence laid out by guessing the direction from its first
+        // strong character comes out the other way round - "GB" is Latin - which
+        // is why a sentence out of the table says which direction it is
+        assert_ne!(sh(logical), rtl(logical), "the guess and the table disagree");
+
+        // and a shaped line is not shaped twice: the second pass would turn it
+        // round again and hand the window the logical order back
+        let once = rtl(logical);
+        assert_eq!(shape_in(&once, true), once);
+        assert!(is_shaped(&once));
     }
 
     #[test]

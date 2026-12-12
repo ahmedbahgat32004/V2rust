@@ -69,9 +69,14 @@ impl App {
             vec!["nf".to_owned(), "icons".to_owned()],
         );
         // every monospace number and address in the app is JetBrains Mono
+        // The Arabic font is in the monospace chain too, because a monospace
+        // box can hold a sentence: the rule-set address field's hint is Arabic,
+        // and a family without an Arabic font draws it as a row of empty boxes.
+        // Latin still comes from JetBrains Mono, so nothing about a path, a host
+        // or a number changes.
         fonts.families.insert(
             FontFamily::Monospace,
-            vec!["mono".to_owned(), "Hack".to_owned()],
+            vec!["mono".to_owned(), "Hack".to_owned(), "arabic".to_owned()],
         );
         cc.egui_ctx.set_fonts(fonts);
         // Keep ticking with the window hidden, so the tray stays responsive and

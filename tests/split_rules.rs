@@ -366,6 +366,96 @@ fn a_missing_translation_is_a_number_not_a_silence() {
     lang::set(Lang::English);
 }
 
+/// A character a text field can show is in a font the field carries.
+///
+/// A field draws in the monospace family, and one of them has an Arabic hint
+/// ("https://… the address of a rule set (.srs)"). A family without an Arabic
+/// font draws that hint as a row of empty boxes, which is exactly what the owner
+/// saw on his screen. The font-coverage rule above only asks about the Arabic
+/// block in the Arabic font; this asks the question a field asks, of the whole
+/// chain the window installs.
+#[test]
+fn a_character_a_text_field_can_show_is_in_a_font_the_field_carries() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mono = Cmap::parse(&std::fs::read(root.join("assets/mono.ttf")).expect("mono.ttf"));
+    let arabic = Cmap::parse(&std::fs::read(root.join("assets/arabic.ttf")).expect("arabic.ttf"));
+    let session = std::fs::read_to_string(root.join("src/session.rs")).expect("session.rs");
+    assert!(
+        session.contains(r#"vec!["mono".to_owned(), "Hack".to_owned(), "arabic".to_owned()]"#),
+        "the monospace family has no Arabic font in it, so an Arabic hint in a field is a row of boxes"
+    );
+    let text = std::fs::read_to_string(root.join("src/lang.rs")).expect("lang.rs");
+    let shipped = match text.find("#[cfg(test)]") {
+        Some(i) => &text[..i],
+        None => &text[..],
+    };
+    let mut missing: Vec<String> = Vec::new();
+    for lit in string_literals(shipped) {
+        for c in lit.chars() {
+            if c.is_whitespace() {
+                continue;
+            }
+            if mono.covers(c) || arabic.covers(c) {
+                continue;
+            }
+            missing.push(format!("U+{:04X}", c as u32));
+        }
+    }
+    missing.sort_unstable();
+    missing.dedup();
+    assert!(
+        missing.is_empty(),
+        "{} character(s) a text field can show are in no font the window carries: {missing:?}",
+        missing.len()
+    );
+}
+
+/// Every literal in a ui file is a decision.
+///
+/// The rules above count the strings a call draws, and that was not enough: a
+/// page drew a list of English words that reached the screen through a variable
+/// and an `if`, and the scan never saw one of them. This turns the rule round.
+/// Any string literal in `src/ui/**` with a letter in it is red unless it is a
+/// key in `lang::TABLE` or it is in the allowlist with a reason. A new literal
+/// is red until somebody deals with it, whatever path it takes to the screen -
+/// which is the property the old scan could not have.
+#[test]
+fn every_literal_in_a_ui_file_is_a_decision() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let allow = allowlist(&root.join("tests").join("allowlist").join("untranslated.txt"));
+    let mut red: Vec<String> = Vec::new();
+    let mut counts: Vec<String> = Vec::new();
+    for f in ui_files(root) {
+        let text = std::fs::read_to_string(&f).expect("a ui source file");
+        let name = f.file_name().and_then(|x| x.to_str()).unwrap_or("?");
+        let mut n = 0;
+        for lit in string_literals(&text) {
+            if !lit.chars().any(|c| c.is_alphabetic()) || is_glyph(&lit) {
+                continue;
+            }
+            if v2rayrust::lang::table_has(&lit) || v2rayrust::lang::table_has(&unescaped(&lit)) {
+                continue;
+            }
+            if allow.iter().any(|a| a == &lit) {
+                continue;
+            }
+            n += 1;
+            red.push(format!("{name} {lit:?}"));
+        }
+        counts.push(format!("{name} {n}"));
+    }
+    println!(
+        "literals with no table entry and no reason, per file: {}",
+        counts.join(", ")
+    );
+    assert!(
+        red.is_empty(),
+        "{} literal(s) in a ui file are neither a key in lang::TABLE nor in \
+         tests/allowlist/untranslated.txt with a reason: {red:#?}",
+        red.len()
+    );
+}
+
 /// The six pages this release ships, and the file each one draws in. The
 /// release gate is `wired_pages().len() == 6`, not "mostly done".
 pub const PAGES: &[(&str, &str)] = &[
@@ -395,7 +485,7 @@ fn allowlist(p: &std::path::Path) -> Vec<String> {
     };
     text.lines()
         .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
-        .filter_map(|l| l.split("  |  ").next().map(|s| s.trim().to_string()))
+        .filter_map(|l| l.split("  |  ").next().map(|s| s.trim_start().to_string()))
         .collect()
 }
 
@@ -660,6 +750,30 @@ fn string_literals(text: &str) -> Vec<String> {
             }
             continue;
         }
+        if b[i] == '/' && i + 1 < b.len() && b[i + 1] == '*' {
+            i += 2;
+            while i + 1 < b.len() && !(b[i] == '*' && b[i + 1] == '/') {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        // a character literal is one character, and that character can be a
+        // quote: without this the scan read `'"'` as the start of a string and
+        // ran on to the next quote in the file, inventing a literal that is not
+        // there and hiding the ones between
+        if b[i] == '\'' {
+            let mut j = i + 1;
+            if j < b.len() && b[j] == '\\' {
+                j += 2;
+            } else {
+                j += 1;
+            }
+            if j < b.len() && b[j] == '\'' {
+                i = j + 1;
+                continue;
+            }
+        }
         if b[i] == '"' {
             let mut s = String::new();
             i += 1;
@@ -673,6 +787,58 @@ fn string_literals(text: &str) -> Vec<String> {
             }
             out.push(s);
         }
+        i += 1;
+    }
+    out
+}
+
+/// The literal as the window holds it: by the time a string is drawn, the
+/// escapes the source file needed for a character are the character itself, so
+/// the table is asked for the character and not for the escape.
+fn unescaped(s: &str) -> String {
+    let b: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == '\\' && i + 1 < b.len() {
+            match b[i + 1] {
+                'n' => {
+                    out.push('\n');
+                    i += 2;
+                    continue;
+                }
+                't' => {
+                    out.push('\t');
+                    i += 2;
+                    continue;
+                }
+                '\\' => {
+                    out.push('\\');
+                    i += 2;
+                    continue;
+                }
+                '"' => {
+                    out.push('"');
+                    i += 2;
+                    continue;
+                }
+                'u' if i + 2 < b.len() && b[i + 2] == '{' => {
+                    if let Some(j) = b[i + 3..].iter().position(|c| *c == '}') {
+                        let hex: String = b[i + 3..i + 3 + j].iter().collect();
+                        if let Some(c) = u32::from_str_radix(&hex, 16)
+                            .ok()
+                            .and_then(char::from_u32)
+                        {
+                            out.push(c);
+                            i += j + 4;
+                            continue;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push(b[i]);
         i += 1;
     }
     out

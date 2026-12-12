@@ -93,15 +93,17 @@ impl App {
         };
                 {
             let mut level = log_level;
-            let mut search = log_search.clone();
+            // The search box is gone: he does not want one. The three level
+            // chips stay, because a log with only the errors in it is the thing
+            // he asked for the page for, and they read in his order.
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                for (i, text) in ["Errors", "Warnings", "All"].iter().enumerate() {
-                    let on = level as usize == i;
+                for (text, lv) in [(t("All"), 2u8), (t("Warnings"), 1), (t("Errors"), 0)] {
+                    let on = level == lv;
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new(*text)
+                                RichText::new(text)
                                     .size(10.0)
                                     .color(if on { p.on_accent } else { p.muted }),
                             )
@@ -111,19 +113,12 @@ impl App {
                         )
                         .clicked()
                     {
-                        level = i as u8;
+                        level = lv;
                     }
                 }
-                let w = (ui.available_width() - 8.0).max(100.0);
-                ui.add_sized(
-                    [w, 22.0],
-                    egui::TextEdit::singleline(&mut search).hint_text(t("Search the log")),
-                );
             });
             ui.ctx()
                 .memory_mut(|mem| mem.data.insert_temp(egui::Id::new("log_level"), level));
-            ui.ctx()
-                .memory_mut(|mem| mem.data.insert_temp(egui::Id::new("log_search"), search.clone()));
         }
         ui.add_space(4.0);
         let lines: Vec<String> = self

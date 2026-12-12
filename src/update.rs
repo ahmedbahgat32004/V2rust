@@ -268,14 +268,32 @@ mod tests {
         // does not depend on which test ran first
         crate::lang::set(crate::lang::Lang::Arabic);
         let now = 1_797_000_000i64;
+        // the sentences come back shaped, so they are compared with the shaped
+        // form of the words they are made of rather than with the logical text
+        let shaped = |s: &str| crate::arabic::shape_in(s, true).into_owned();
         let first = ruleset_sentence(None, Some("v1"), now);
-        assert!(first.contains("أول مرة"), "{first}");
+        assert_eq!(
+            first,
+            shaped("أول مرة نشوف قائمة القواعد: ده اللي هتتقارن بيه من دلوقتي."),
+            "{first}"
+        );
         let same = ruleset_sentence(Some(("v1", now - 86_400)), Some("v1"), now);
-        assert!(same.contains("زي ما هي من"), "{same}");
+        // the date sits at the far end of the line, which is the left: it is
+        // the last thing the reader comes to
+        assert!(same.starts_with("10 Dec."), "{same}");
+        assert!(same.ends_with(&shaped("قائمة القواعد زي ما هي من")), "{same}");
         let changed = ruleset_sentence(Some(("v1", now - 86_400)), Some("v2"), now);
-        assert!(changed.contains("اتغيّرت في") && changed.contains("هينزّل"), "{changed}");
+        assert!(
+            changed.contains(&shaped("قائمة القواعد اتغيّرت في"))
+                && changed.contains(&shaped("هينزّل")),
+            "{changed}"
+        );
         let none = ruleset_sentence(None, None, now);
-        assert!(none.contains("مفيش حاجة تتقارن"), "{none}");
+        assert_eq!(
+            none,
+            shaped("السيرفر مش بيدّي إصدار لقائمة القواعد، فمفيش حاجة تتقارن."),
+            "{none}"
+        );
         for s in [first, same, changed, none] {
             assert!(!s.contains("{}"), "a hole was left unfilled: {s}");
         }

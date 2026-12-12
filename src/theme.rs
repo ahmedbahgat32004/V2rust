@@ -86,6 +86,11 @@ pub struct Pal {
     pub lavender: Color32,
     pub red: Color32,
     pub maroon: Color32,
+    /// The colour a section heading is drawn in: a purple bright enough to look
+    /// lit rather than painted, on both surfaces. It is a role, not one of the
+    /// twelve accents, because it is used for one thing and has to stay the same
+    /// purple when the theme changes.
+    pub neon: Color32,
     // roles
     pub accent: Color32,
     pub on_accent: Color32,
@@ -128,6 +133,7 @@ impl Pal {
             border: m(a.border, b.border),
             overlay0: m(a.overlay0, b.overlay0),
             text: m(a.text, b.text),
+            neon: m(a.neon, b.neon),
             muted: m(a.muted, b.muted),
             mauve: m(a.mauve, b.mauve),
             pink: m(a.pink, b.pink),
@@ -175,6 +181,7 @@ impl Pal {
             overlay0: c(0x6c7086),
             text: c(0xcdd6f4),
             muted: c(0xa6adc8),
+            neon: c(0xc77dff),
             mauve: c(0xcba6f7),
             pink: c(0xf5c2e7),
             peach: c(0xfab387),
@@ -231,6 +238,7 @@ impl Pal {
             // text: the body colour, and the quieter one for a second line
             text: c(0x1b2030),
             muted: c(0x586074),
+            neon: c(0x7b2ff7),
             // accents, darkened from Catppuccin's Latte so each one is legible
             // as text on white rather than only as a fill
             mauve: c(0x6d3fd4),

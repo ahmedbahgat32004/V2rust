@@ -384,7 +384,10 @@ impl App {
                                                         {
                                 ui.add_space(6.0);
                                 ui.label(
-                                    RichText::new(text).size(9.5).strong().color(self.pal.muted),
+                                    RichText::new(v2rayrust::lang::tr_any_shaped(text))
+                                        .size(9.5)
+                                        .strong()
+                                        .color(self.pal.muted),
                                 );
                                 ui.add_space(2.0);
                             }
@@ -392,11 +395,15 @@ impl App {
                         };
                         let field = |ui: &mut egui::Ui, label: &str, buf: &mut String, hint: &str| {
                                                         {
-                                ui.label(RichText::new(label).size(10.0).color(self.pal.muted));
+                                ui.label(
+                                    RichText::new(v2rayrust::lang::tr_any_shaped(label))
+                                        .size(10.0)
+                                        .color(self.pal.muted),
+                                );
                                 ui.add(
                                     egui::TextEdit::singleline(buf)
                                         .desired_width(460.0)
-                                        .hint_text(hint)
+                                        .hint_text(v2rayrust::lang::tr_any_shaped(hint))
                                         .font(TextStyle::Monospace),
                                 );
                                 ui.add_space(6.0);
@@ -422,7 +429,11 @@ impl App {
                                     egui::vec2(label_w, 22.0),
                                     egui::Layout::left_to_right(Align::Center),
                                     |ui| {
-                                        ui.label(RichText::new(label).size(12.0).color(self.pal.muted));
+                                        ui.label(
+                                            RichText::new(v2rayrust::lang::tr_any_shaped(label))
+                                                .size(12.0)
+                                                .color(self.pal.muted),
+                                        );
                                     },
                                 );
                                 let shown = if buf.trim().is_empty() {

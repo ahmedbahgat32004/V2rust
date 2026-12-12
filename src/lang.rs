@@ -51,6 +51,13 @@ pub fn get() -> Lang {
 }
 
 /// The string the window should draw, given the English it was written with.
+///
+/// In Arabic this is the shaped string: joined forms and the run order a
+/// left-to-right renderer has to receive. Shaping here rather than at the draw
+/// site is the whole point - a page that forgot to shape was a page that drew
+/// the right words in the wrong order, and there is no way for a hundred call
+/// sites to each remember. The table is static, so each entry is shaped once
+/// and kept.
 pub fn tr(en: &'static str) -> &'static str {
     match get() {
         Lang::English => en,
@@ -62,10 +69,31 @@ pub fn tr(en: &'static str) -> &'static str {
                 MISSING.fetch_add(1, Ordering::Relaxed);
                 en
             } else {
-                a
+                shaped(en, a)
             }
         }
     }
+}
+
+/// The shaped Arabic for one table entry, kept so a frame costs a lookup.
+fn shaped(en: &'static str, arabic: &'static str) -> &'static str {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<&'static str, &'static str>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let Ok(mut map) = cache.lock() else {
+        // a poisoned cache must not take the window's words with it
+        return arabic;
+    };
+    if let Some(hit) = map.get(en) {
+        return hit;
+    }
+    let ready: &'static str = match crate::arabic::shape_in(arabic, true) {
+        std::borrow::Cow::Borrowed(b) => b,
+        std::borrow::Cow::Owned(o) => Box::leak(o.into_boxed_str()),
+    };
+    map.insert(en, ready);
+    ready
 }
 
 /// A translated sentence with holes in it: `trf("{} of {} used", &[&a, &b])`.
@@ -77,8 +105,25 @@ pub fn tr(en: &'static str) -> &'static str {
 /// arguments keeps the hole, so a mistake shows on the screen instead of
 /// eating the rest of the line.
 pub fn trf(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
+    // The holes are filled in the order the sentence was written, and the whole
+    // finished sentence is shaped once at the end. Filling a template that was
+    // already shaped would hand the first argument to the leftmost hole, which
+    // in an Arabic sentence is the last one the reader comes to: "{} of {}
+    // used" would draw its two numbers the wrong way round.
+    let arabic = get() == Lang::Arabic;
+    let template: &'static str = if arabic {
+        let a = ar(en);
+        if a.is_empty() {
+            MISSING.fetch_add(1, Ordering::Relaxed);
+            en
+        } else {
+            a
+        }
+    } else {
+        en
+    };
     let mut out = String::new();
-    let mut rest = tr(en);
+    let mut rest = template;
     let mut it = args.iter();
     while let Some(i) = rest.find("{}") {
         out.push_str(&rest[..i]);
@@ -89,7 +134,13 @@ pub fn trf(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
         rest = &rest[i + 2..];
     }
     out.push_str(rest);
-    out
+    if arabic {
+        // a table sentence is an Arabic sentence, so the line reads right to
+        // left whatever its first character happens to be
+        crate::arabic::shape_in(&out, true).into_owned()
+    } else {
+        out
+    }
 }
 
 /// How many strings the window asked for and the table could not answer since
@@ -118,6 +169,12 @@ pub fn tr_any<'a>(s: &'a str) -> &'a str {
     } else {
         a
     }
+}
+
+/// The window's word for a string it was handed at run time, shaped and ready
+/// to draw: what a chip, a section title or a row built from a variable needs.
+pub fn tr_any_shaped(s: &str) -> std::borrow::Cow<'_, str> {
+    crate::arabic::shape(tr_any(s))
 }
 
 /// Whether the table has this string, without asking the language the process
@@ -149,75 +206,135 @@ pub fn ar(en: &str) -> &'static str {
 /// side: `cargo test lang` says so if it ever is not.
 static TABLE: &[(&str, &str)] = &[
     ("  ·  last reading {}s ago", "  ·  آخر قراية قبل {} ثانية"),
+    ("(no core next to the exe)", "(مفيش core جنب البرنامج)"),
     ("+  Add", "+  ضيف"),
+    ("/the path the server uses", "/المسار اللي السيرفر بيستخدمه"),
     ("1 address: {} IPv4, {} IPv6", "عنوان واحد: {} IPv4، {} IPv6"),
     ("1 rule in the config", "قاعدة واحدة في الإعدادات"),
     ("1 server", "سيرفر واحد"),
     ("1.1.1.1 or https://dns.google/dns-query", "1.1.1.1 أو https://dns.google/dns-query"),
+    ("A config file carries the servers it names; its routing rules are not imported.", "ملف الإعدادات بيحمل السيرفرات اللي فيه، لكن قواعد التوجيه مش بتتستورد."),
+    ("A share link carries one server: its address, its transport and its key.", "لينك المشاركة بيحمل سيرفر واحد: عنوانه، ونقله، ومفتاحه."),
+    ("A subscription body carries many servers, and the app keeps the address it came from.", "الاشتراك بيحمل سيرفرات كتير، والبرنامج بيحفظ العنوان اللي جم منه."),
     ("A subscription is a list your provider keeps up to date. Nothing is downloaded until you add an address here, and it is only ever downloaded from that address.", "الاشتراك قائمة المزوّد بيحدّثها. مفيش حاجة بتتنزّل لحد ما تضيف عنوان هنا، وبيتنزّل من العنوان ده بس."),
+    ("ABOUT", "عن البرنامج"),
+    ("ADDRESS", "العنوان"),
+    ("ALL TIME", "كل الوقت"),
+    ("APPEARANCE", "الشكل"),
+    ("Adapter", "الأداة"),
     ("Add", "ضيف"),
     ("Add a subscription", "ضيف اشتراك"),
+    ("Add server", "ضيف سيرفر"),
+    ("Address", "العنوان"),
+    ("Address cannot be empty.", "العنوان مش ممكن يبقى فاضي."),
+    ("All", "الكل"),
     ("Allow Insecure (TLS)", "اسمح بـ Insecure (TLS)"),
     ("Allow Insecure Ciphers (TLS)", "اسمح بشفرات غير آمنة (TLS)"),
     ("Allow QUIC (UDP 443)", "اسمح بـ QUIC (UDP 443)"),
     ("Also offer the static-RSA key exchange that Go turns off by default.", "اعرض كمان تبادل مفتاح static-RSA اللي Go بيقفله افتراضي."),
     ("Also write the core's per-connection lines. Only needed when something has to be diagnosed.", "اكتب كمان سطور الـ core لكل اتصال. محتاجها بس لما يبقى فيه حاجة عايزة تشخيص."),
     ("Answer names with a placeholder address so the tunnel carries the name itself.", "الأسماء تتجاوب بعنوان مؤقت، والتونل هو اللي بيجيب الاسم نفسه."),
+    ("Answered by this PC's own resolver, with no tunnel up.", "الرد من ريسولفر الجهاز نفسه، ومفيش تونل شغّال."),
+    ("Answered by this PC's resolver, which is the tunnel's resolver right now.", "الرد من ريسولفر الجهاز، وهو ريسولفر التونل دلوقتي."),
+    ("App", "البرنامج"),
+    ("Apps", "البرامج"),
+    ("Apps: which programs use the tunnel", "البرامج: مين بيعدّي في التونل"),
     ("Arabic is the default. English changes the words, not the design: the same rows, the same order, the same colours.", "العربي هو الافتراضي. الإنجليزي بيغيّر الكلام، مش الشكل: نفس الصفوف، ونفس الترتيب، ونفس الألوان."),
     ("Ask plain resolvers over UDP instead of TCP inside the tunnel.", "اسأل ريسولفرز عادية على UDP بدل TCP جوه التونل."),
     ("Asks Windows for administrator rights once, then removes the leftover V2RayRust tunnel adapter, its routes and its DNS settings.", "بيطلب صلاحيات أدمن من ويندوز مرة واحدة، وبعدين بيشيل أداة التونل V2RayRust اللي فاضلة، ومساراتها، وإعدادات الـ DNS بتاعتها."),
     ("Asks the address the rule set comes from whether it changed, and compares the answer with the last one it saw. Nothing is downloaded or replaced.", "بيسأل العنوان اللي قائمة القواعد جاية منه إذا كانت اتغيّرت، ويقارن الرد بآخر رد شافه. مفيش حاجة بتتنزّل أو بتتبدّل."),
     ("Asks the sing-box project for its latest release and compares it with the core in this folder. Nothing is downloaded or replaced.", "بيسأل مشروع sing-box عن آخر إصدار، ويقارنه بالـ core اللي في الفولدر ده. مفيش حاجة بتتنزّل أو بتتبدّل."),
+    ("Automatic", "تلقائي"),
+    ("Block", "بلوك"),
     ("Block known ad domains", "امنع دومينات الإعلانات المعروفة"),
     ("Bypass the local network", "عدّي الشبكة المحلية"),
     ("Cancel", "إلغاء"),
+    ("Cancel connecting", "إلغاء الاتصال"),
     ("Change anything here and save. The connection is built from these fields.", "غيّر أي حاجة هنا واحفظ. الاتصال بيتبني من الحقول دي."),
+    ("Check accounting", "اتأكد من الحسابات"),
     ("Check the core for updates", "شوف فيه تحديث للـ core"),
     ("Check the rule set for updates", "شوف فيه تحديث لقائمة القواعد"),
     ("Checking…", "بيشوف…"),
     ("Clear", "امسح"),
     ("Close", "اقفل"),
+    ("Connect", "اتصل"),
     ("Connect even when the server's certificate cannot be verified.", "اتصل حتى لو شهادة السيرفر مش متأكد منها."),
     ("Connect on launch", "اتصل أول ما يفتح"),
     ("Connect to the selected server as soon as the app starts.", "اتصل بالسيرفر المختار أول ما البرنامج يفتح."),
+    ("Connected", "متصل"),
+    ("Connected. Nothing is moving at this moment.", "متصل. مفيش حاجة بتتحرك دلوقتي."),
+    ("Connected. Traffic is moving, but below 1 B/s on every program.", "متصل. فيه ترافيك بيمشي، بس أقل من 1 بايت/ثانية في كل برنامج."),
+    ("Connecting…", "بيتصل…"),
+    ("Copy as a link", "انسخه كلينك"),
     ("Copy log", "انسخ اللوج"),
+    ("Core", "الـ core"),
     ("Could not look up {}: {}. Check the spelling of the name, and check that this PC is online.", "معرفتش أدوّر على {}: {}. شوف الاسم مكتوب صح، وشوف الجهاز ده متصل بالنت."),
     ("Could not read the public address through the tunnel: {}", "معرفتش أقرا العنوان العام من جوه التونل: {}"),
+    ("Custom", "مخصص"),
     ("DNS over HTTP/3", "DNS على HTTP/3"),
+    ("DOWN", "نازل"),
+    ("Dark", "غامق"),
     ("Data folder", "فولدر البيانات"),
     ("Delete", "امسح"),
     ("Delete selected", "امسح المحدد"),
+    ("Delete server", "شيل السيرفر"),
+    ("Delete servers", "شيل السيرفرات"),
     ("Detailed log (troubleshooting)", "لوج مفصّل (للمشاكل)"),
+    ("Direct", "ديركت"),
+    ("Disconnect", "افصل"),
     ("Disconnect first to switch servers.", "اقفل الاتصال الأول علشان تغيّر السيرفر."),
     ("Dismiss", "اقفل"),
+    ("Downloading the subscription", "بينزّل الاشتراك"),
     ("Downloads 8 MB through the tunnel, then compares what arrived with what the app and the core counted.", "بينزّل 8 ميجا من خلال التونل، وبعدين يقارن اللي وصل باللي البرنامج والـ core عدّوه."),
     ("Drag to make the chart taller or shorter", "اسحب علشان تطوّل أو تقصّر الرسم"),
     ("Drop the servers this build could not read. The file from before this build is kept as a backup.", "شيل السيرفرات اللي النسخة دي معرفتش تقراها. الملف اللي قبل النسخة دي محفوظ كنسخة احتياطية."),
+    ("Edit", "عدّل"),
+    ("Edit server", "عدّل السيرفر"),
+    ("Error", "خطأ"),
+    ("Errors", "أخطاء"),
     ("Every lookup the tunnel makes goes to this resolver, in both modes.", "كل سؤال بيعمله التونل بيروح للريسولفر ده، في الوضعين."),
     ("Every program goes through the tunnel unless you say otherwise here. A rule takes effect on the next connection, and a name this app cannot read as a program file is ignored, so the traffic stays in the tunnel.", "كل برنامج بيعدّي من التونل إلا لو قلت غير كده هنا. القاعدة بتشتغل من الاتصال الجاي، والاسم اللي البرنامج مش قادر يقراه كملف برنامج بيتجاهل، فالترافيك بيفضل في التونل."),
+    ("FAIL", "فشل"),
     ("Fail closed (keep blocking if the core dies)", "قفل تام (الفلاتر تفضل شغالة لو الـ core وقع)"),
     ("Fail closed is off: the filters come off with the tunnel, as before.", "القفل التام مقفول: الفلاتر بتتشال مع التونل، زي الأول."),
     ("Fail closed is on: a tunnel that dies keeps the kill switch blocking.", "القفل التام شغّال: لو التونل وقع، الكيل سويتش بيفضل قافل."),
     ("Fake IP for names", "IP وهمي للأسماء"),
+    ("Fingerprint", "البصمة"),
     ("First look at the rule set: this is what it will be compared with from now on.", "أول مرة نشوف قائمة القواعد: ده اللي هتتقارن بيه من دلوقتي."),
     ("Fix-Network.bat in the app folder does the same thing.", "ملف Fix-Network.bat في فولدر البرنامج بيعمل نفس الحاجة."),
+    ("Home", "الرئيسية"),
+    ("Host header", "هيدر الهوست"),
     ("How often the per-app numbers are read from the core. The day file is still written every 5 s.", "كل قد إيه أرقام البرامج بتتقرأ من الـ core. ملف اليوم لسه بيتكتب كل 5 ثواني."),
     ("IP unknown", "الـ IP مش معروف"),
     ("IPv6 through the tunnel", "IPv6 من جوه التونل"),
     ("Kill switch (block traffic if the tunnel drops)", "الكيل سويتش (اقفل الترافيك لو التونل وقع)"),
     ("LANGUAGE", "اللغة"),
     ("LAST 7 DAYS", "آخر 7 أيام"),
+    ("LOG", "اللوج"),
     ("Launch V2RayRust when you sign in to Windows.", "افتح V2RayRust لما تدخل ويندوز."),
+    ("Light", "فاتح"),
     ("Log", "اللوج"),
     ("Look up a name with this PC's resolver, to see what it answers before you change anything here.", "اسأل عن اسم بريسولفر الجهاز ده، تشوف بيرد بإيه قبل ما تغيّر أي حاجة هنا."),
+    ("Measures the round trip to the selected server.", "بيقيس الرحلة للسيرفر المختار."),
+    ("Measuring…", "بيبنج…"),
+    ("Month", "الشهر"),
     ("Move to top", "طلّعه فوق"),
+    ("NETWORK", "الشبكة"),
+    ("Name", "الاسم"),
     ("New look", "الشكل الجديد"),
+    ("No answer inside the timeout. Press to test again.", "مفيش رد في الوقت المحدد. دوس تجرّب تاني."),
     ("No number for this server. {}. The core tried a real request through it and did not get an answer back.", "مفيش رقم للسيرفر ده. {}. الـ core جرّب طلب حقيقي من خلاله ومعاهوش رد."),
     ("No programs seen yet. Connect once and this list fills with the executables that used the tunnel.", "لسه مفيش برامج ظهرت. اتصل مرة والقائمة دي هتتملى بالبرامج اللي استخدمت التونل."),
     ("No rule set address is set, so there is nothing to check.", "مفيش عنوان لقائمة القواعد، فمفيش حاجة تتفحص."),
     ("No servers yet. Press + Add and paste a link.", "مفيش سيرفرات لسه. دوس + ضيف والزق لينك."),
     ("No subscriptions yet.", "لسه مفيش اشتراكات."),
+    ("No traffic was recorded that day.", "مفيش ترافيك اتسجل اليوم ده."),
+    ("Not connected", "مش متصل"),
+    ("Not connected.", "مش متصل."),
     ("Nothing logged yet.", "لسه مفيش حاجة في اللوج."),
+    ("Nothing recorded in this period.", "مفيش حاجة متسجلة في الفترة دي."),
+    ("Nothing recorded.", "مفيش حاجة متسجلة."),
+    ("Nothing usable was found in that text.", "مفيش حاجة تنفع في النص ده."),
     ("Nothing was deleted: the servers this subscription brought are still in the list.", "مفيش حاجة اتشالت: السيرفرات اللي الاشتراك ده جابها لسه في القائمة."),
     ("Off blocks IPv6 outright. On carries it through the server.", "لما تقفله، IPv6 بيتقفل خالص. ولما تشغّله، بيعدّي من السيرفر."),
     ("Off is the normal setting, and it is what keeps the app light: with it on, the core writes two lines for every connection a program opens, which is hundreds a second while a browser is busy. Errors and warnings are written either way, so a failure is never hidden. Turn it on only when you are asked for a log.", "مقفول هو الوضع الطبيعي، وهو اللي بيخلّي البرنامج خفيف: لما تشغّله، الـ core بيكتب سطرين لكل اتصال بيفتحه أي برنامج، وده مئات في الثانية والمتصفح شغّال. الأخطاء والتحذيرات بتتكتب في الحالتين، فمفيش فشل بيتخبّى. شغّله بس لما حد يطلب منك لوج."),
@@ -231,16 +348,24 @@ static TABLE: &[(&str, &str)] = &[
     ("One text file with the versions, this log, how the last run ended and the config that was built. Every password, uuid and key in it is replaced with ***, so the file can be sent as it is.", "ملف نصي واحد فيه الإصدارات، واللوج ده، وآخر تشغيل خلص إزاي، والإعدادات اللي اتبنت. كل باسورد وuuid ومفتاح فيه بيتبدّل بـ ***، فالملف ينفع يتبعت زي ما هو."),
     ("Open folder", "افتح الفولدر"),
     ("Open the subscriptions", "افتح الاشتراكات"),
+    ("PASS", "نجح"),
     ("PER APP", "لكل برنامج"),
     ("PER-APP PANEL", "لوحة البرامج"),
     ("Paste a QR from the clipboard", "الزق QR من الكليبورد"),
     ("Paste an https address for the rule set, or turn the switch off. A rule set is downloaded and parsed, so it never comes over plain http.", "الزق عنوان https لقائمة القواعد، أو اقفل الاختيار. القائمة بتتنزّل وتتقرأ، فمش بتيجي على http عادي."),
     ("Paste one or more share links, a subscription body, or a whole v2ray/xray config file.", "الزق لينك مشاركة أو أكتر، أو جسم اشتراك، أو ملف إعدادات v2ray/xray كامل."),
+    ("Paste the subscription address first.", "الزق عنوان الاشتراك الأول."),
+    ("Path", "المسار"),
     ("Per-app refresh changed. It takes effect on the next connection.", "مدة تحديث البرامج اتغيّرت. بتشتغل من الاتصال الجاي."),
+    ("Ping all", "بنج الكل"),
     ("Plain DNS over UDP", "DNS عادي على UDP"),
+    ("Port", "المنفذ"),
+    ("Port must be a number between 1 and 65535.", "المنفذ لازم يكون رقم بين 1 و65535."),
     ("Presentation only. The same state, the same actions and the same words either way: nothing about connecting, the kill switch or the files changes with it.", "شكل بس. نفس الحالة ونفس الأزرار ونفس الكلام في الحالتين: مفيش حاجة في الاتصال أو الكيل سويتش أو الملفات بتتغيّر."),
+    ("Proxy", "بروكسي"),
     ("Put everything in this log on the clipboard.", "حط كل اللي في اللوج ده على الكليبورد."),
     ("Put the selected servers at the top of the list, in the order they are in now.", "طلّع السيرفرات المحددة فوق القائمة، بالترتيب اللي هي عليه دلوقتي."),
+    ("RECOVERY", "الاسترجاع"),
     ("RIGHT NOW  ·  {}/s total{}", "دلوقتي  ·  {} في الثانية إجمالي{}"),
     ("RIGHT NOW{}", "دلوقتي{}"),
     ("Refresh", "حدّث"),
@@ -259,6 +384,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Retry", "جرّب تاني"),
     ("Rules the config drops", "قواعد الإعدادات بترميها"),
     ("Run as administrator", "شغّله كأدمن"),
+    ("STARTUP", "البداية"),
     ("SUBSCRIPTIONS", "الاشتراكات"),
     ("Save", "احفظ"),
     ("Save diagnostics", "احفظ التشخيص"),
@@ -266,24 +392,40 @@ static TABLE: &[(&str, &str)] = &[
     ("Search name, host, protocol", "دوّر بالاسم أو الهوست أو البروتوكول"),
     ("Search settings", "دوّر في الإعدادات"),
     ("Search the log", "دوّر في اللوج"),
+    ("Self-test", "الفحص الذاتي"),
     ("Send the local network straight out instead of through the tunnel.", "الشبكة المحلية تخرج على طول، مش من جوه التونل."),
+    ("Server updated.", "السيرفر اتحدّث."),
+    ("Servers", "السيرفرات"),
+    ("Service name", "اسم الخدمة"),
+    ("Session", "الجلسة"),
+    ("Settings", "الإعدادات"),
     ("Show QR", "اعرض الـ QR"),
     ("Show this server's share link as a QR code, for another device.", "اعرض لينك السيرفر ده كـ QR، لجهاز تاني."),
+    ("Since this connection: {} up. Down {}.", "من أول الاتصال ده: {} شغّال. نازل {}."),
     ("Start with Windows", "يبدأ مع ويندوز"),
     ("Still measuring. The core has been waiting {} s for this server to carry a request. The pass gives up at {} s and marks the row failed.", "لسه بيقيس. الـ core مستني {} ثانية علشان السيرفر ده يعدّي طلب. المحاولة بتستسلم عند {} ثانية وبتعلّم الصف فشل."),
     ("Stored in the app data folder, traffic subfolder: {} over {} day(s). Delete that folder to clear it.", "متخزّن في فولدر بيانات البرنامج، فولدر traffic: {} على مدى {} يوم. امسح الفولدر ده عشان يتشال."),
     ("Subscription", "الاشتراك"),
+    ("Subscriptions", "الاشتراكات"),
     ("Switch to dark", "حوّل للغامق"),
     ("Switch to light", "حوّل للفاتح"),
+    ("THIS MONTH", "الشهر ده"),
     ("THIS SESSION  ·  {} down / {} up{}", "الجلسة دي  ·  {} نازل / {} طالع{}"),
+    ("THIS WEEK", "الأسبوع ده"),
+    ("TODAY", "النهاردة"),
+    ("TRANSPORT", "النقل"),
     ("Take a screenshot of a QR code the other device shows, copy it, and press this. Nothing leaves this machine.", "خد سكرين شوت لـ QR بيعرضه الجهاز التاني، وانسخها، ودوس هنا. مفيش حاجة بتخرج من الجهاز ده."),
+    ("Test", "جرّب"),
+    ("Testing the tunnel…", "بيجرّب التونل…"),
     ("The IPv6 setting takes effect on the next connection.", "اختيار IPv6 بيشتغل من الاتصال الجاي."),
     ("The QUIC setting takes effect on the next connection.", "اختيار QUIC بيشتغل من الاتصال الجاي."),
     ("The ad list is off from the next connection.", "قائمة الإعلانات مقفولة من الاتصال الجاي."),
     ("The ad list takes effect on the next connection.", "قائمة الإعلانات بتشتغل من الاتصال الجاي."),
     ("The address the world sees while you are connected: {}{}. This is your server's address, not this PC's: the request leaves through the tunnel over IPv4 and your server makes the last hop with its own address. The IPv6 switch covers traffic from this PC, not the server's own outbound. Read through the tunnel just now, not from your config.", "العنوان اللي الدنيا شايفاه وانت متصل: {}{}. ده عنوان السيرفر بتاعك، مش الجهاز ده: الطلب بيخرج من التونل على IPv4 والسيرفر بيعمل آخر خطوة بعنوانه هو. اختيار IPv6 بيغطي ترافيك الجهاز ده، مش اللي السيرفر بيبعته لوحده. اتقرا من جوه التونل دلوقتي، مش من إعداداتك."),
+    ("The core has connections open, but none of them could be matched to a program, so the per-program split is unavailable.", "الـ core فاتح اتصالات، بس مفيش واحد منهم اتعرف على برنامج، فالتقسيم لكل برنامج مش متاح."),
     ("The core makes a real request through each server and times it. A server that cannot carry the request says failed instead of showing a number.", "الـ core بيعمل طلب حقيقي من خلال كل سيرفر وبيوقّته. السيرفر اللي مش قادر يعدّي الطلب بيقول failed بدل ما يعرض رقم."),
     ("The core refused this config. Retrying it unchanged cannot work.", "الـ core رفض الإعدادات دي. إعادة المحاولة من غير تغيير مش هتنجح."),
+    ("The kill switch is on in the settings, but its filters are not in the firewall, so nothing is being blocked. Retry arms them again; turning it off stops the app from claiming a protection it does not have.", "الكيل سويتش شغّال في الإعدادات، بس فلاتره مش في الفايروول، فمفيش حاجة متقفلة. جرّب تاني وهيرجّعها، أو اقفله وما تخليش البرنامج يدّعي حماية مش موجودة."),
     ("The log setting takes effect on the next connection.", "اختيار اللوج بيشتغل من الاتصال الجاي."),
     ("The name came back with no addresses at all.", "الاسم رجع من غير أي عنوان خالص."),
     ("The rule set changed on {}; the core downloads the new copy next time it starts.", "قائمة القواعد اتغيّرت في {}؛ الـ core هينزّل النسخة الجديدة أول ما يفتح."),
@@ -293,39 +435,80 @@ static TABLE: &[(&str, &str)] = &[
     ("The server the tunnel is using cannot be deleted while it is connected. Disconnect first to remove it.", "السيرفر اللي التونل شغّال عليه مش بيتشال وهو متصل. افصل الأول علشان تشيله."),
     ("The server the tunnel is using stays: disconnect first to remove it.", "السيرفر اللي التونل شغّال عليه بيفضل: افصل الأول علشان تشيله."),
     ("The switch is instant: the colours change in one frame.", "الاختيار فوري: الألوان بتتغيّر في إطار واحد."),
+    ("The test failed: {}", "الاختبار فشل: {}"),
     ("The tunnel is up, but nothing is getting through it. {}", "التونل شغّال، بس مفيش حاجة بتعدّي منه. {}"),
+    ("The tunnel is up, but nothing is getting through it.\\n{}\\n\\nClick to disconnect.", "التونل شغّال، بس مفيش حاجة بتعدّي منه.\\n{}\\n\\nدوس تفصل."),
     ("Tinted log rows, chips, pills and proportion bars. Off is the classic window.", "صفوف اللوج الملوّنة، والشرائح، والبيانات، وشرايط النسبة. لو قافله تبقى النافذة الكلاسيكية."),
+    ("Today", "النهاردة"),
+    ("Traffic", "الترافيك"),
+    ("Traffic per app", "الترافيك لكل برنامج"),
+    ("Transport", "النقل"),
+    ("Type a hostname first, for example www.example.com.", "اكتب اسم الأول، زي www.example.com."),
     ("Type a name and press Resolve. Every address it answers with is listed, IPv4 and IPv6 apart.", "اكتب اسم ودوس Resolve. كل عنوان بيرد بيه بيتعرض، الـ IPv4 والـ IPv6 كل واحد لوحده."),
+    ("UP", "طالع"),
+    ("UUID / password", "UUID / الباسورد"),
     ("Update subscriptions automatically", "حدّث الاشتراكات تلقائي"),
     ("Use HTTP/3 for an https resolver. Ignored for a plain address.", "استخدم HTTP/3 مع ريسولفر https. مش بيتطبّق على عنوان عادي."),
     ("VPN mode needs administrator rights.", "وضع الـ VPN محتاج صلاحيات أدمن."),
     ("VPN mode only", "وضع الـ VPN بس"),
+    ("Waiting for the first reading.", "مستني أول قراية."),
+    ("Warnings", "تحذيرات"),
+    ("Week", "الأسبوع"),
     ("While a VPN session is up, nothing leaves except the tunnel, the local network and DHCP.", "طول ما جلسة الـ VPN شغالة، مفيش حاجة بتخرج غير من التونل، والشبكة المحلية، والـ DHCP."),
     ("With a fingerprint set, the WebSocket request carries the browser headers Xray sends, so the server sees the same request v2rayN sends.", "لما تحدد بصمة، طلب الـ WebSocket بيشيل هيدرز المتصفح اللي Xray بيبعتها، فالسيرفر بيشوف نفس الطلب اللي v2rayN بيبعته."),
     ("With this off, a subscription is downloaded only when you press Refresh in the Subscriptions window. Nothing is ever downloaded from an address you did not add.", "لما تقفله، الاشتراك بيتنزّل بس لما تدوس Refresh في نافذة الاشتراكات. مفيش حاجة بتتنزّل من عنوان انت مضفتهوش."),
+    ("a label for the list", "اسم يبان في القائمة"),
     ("a minute", "دقيقة"),
     ("all", "الكل"),
+    ("all time", "كل الوقت"),
+    ("allow quic", "اسمح بـ quic"),
+    ("armed · VPN mode only", "مسلّح · وضع VPN بس"),
+    ("armed · kill switch", "مسلّح · كيل سويتش"),
     ("auto · Fake-IP {}", "تلقائي · Fake-IP {}"),
+    ("checking…", "بيشوف…"),
+    ("detailed log", "لوج مفصّل"),
+    ("display scale", "مقياس الشاشة"),
     ("down · {}", "نازل · {}"),
+    ("dpi awareness", "الوعي بالـ DPI"),
+    ("error", "خطأ"),
     ("errors only", "الأخطاء بس"),
+    ("example.com or 1.2.3.4", "example.com أو 1.2.3.4"),
+    ("http port", "منفذ http"),
     ("https://… the address of a rule set (.srs)", "https://… عنوان قائمة قواعد (.srs)"),
+    ("imported the server from that config; its routing and other settings are not carried over.", "اتسحب السيرفر من الإعدادات دي، وقواعد التوجيه وباقي الإعدادات مش بتتعدّي."),
+    ("kill switch off", "الكيل سويتش مقفول"),
     ("never updated, every {} h", "عمره ما اتحدّث، كل {} ساعة"),
+    ("no answer", "مفيش رد"),
     ("no program file", "مفيش ملف برنامج"),
+    ("no reason given", "مفيش سبب مذكور"),
     ("no stored traffic yet", "مفيش ترافيك متخزّن لحد دلوقتي"),
     ("no traffic", "مفيش ترافيك"),
     ("none = no list of our own. A fingerprint sends its own list, and WebSocket always speaks HTTP/1.1.", "none = مفيش قائمة من عندنا. البصمة بتبعت قائمتها، والـ WebSocket دايمًا بيتكلم HTTP/1.1."),
+    ("not connected", "مش متصل"),
     ("off", "مقفول"),
     ("on", "شغّال"),
     ("or use Proxy mode", "أو استخدم وضع البروكسي"),
     ("proxy mode", "وضع البروكسي"),
     ("rules only", "القواعد بس"),
     ("rules {}", "{} قاعدة"),
+    ("session", "الجلسة"),
     ("sing-box.exe belongs next to V2RayRust.exe, in {}. Unzip the whole folder there.", "sing-box.exe لازم يبقى جنب V2RayRust.exe، في {}. فك ضغط الفولدر كله هناك."),
+    ("socks port", "منفذ socks"),
     ("support: {}", "الدعم: {}"),
+    ("that QR code holds a subscription address. Open Subscription and press Add there.", "الـ QR ده فيه عنوان اشتراك. افتح الاشتراكات ودوس ضيف هناك."),
+    ("the Host the server expects", "الهوست اللي السيرفر مستنيه"),
     ("the core would not take these", "الـ core مش هيقبل دول"),
+    ("the gRPC service name, if the server sets one", "اسم خدمة gRPC لو السيرفر بيحدده"),
+    ("the id from your config", "الـ id اللي في الإعدادات بتاعتك"),
     ("the last try failed: {}", "آخر محاولة فشلت: {}"),
     ("the live row stays", "الصف الشغّال بيفضل"),
+    ("the name the server presents", "الاسم اللي السيرفر بيقدّمه"),
     ("this folder: {}", "الفولدر ده: {}"),
+    ("this month", "الشهر ده"),
+    ("this week", "الأسبوع ده"),
+    ("today", "النهاردة"),
+    ("total", "الإجمالي"),
+    ("under 1 ms", "أقل من 1 مللي ثانية"),
     ("unexpected answer from {}", "رد غير متوقع من {}"),
     ("up · {}", "طالع · {}"),
     ("updated {} ago, every {} h", "اتحدّث قبل {}، كل {} ساعة"),
@@ -341,6 +524,7 @@ static TABLE: &[(&str, &str)] = &[
     ("{} h", "{} ساعة"),
     ("{} has no program file behind it, so it cannot be a rule.", "{} مفيش وراه ملف برنامج، فمش ممكن يبقى قاعدة."),
     ("{} min", "{} دقيقة"),
+    ("{} ms", "{} مللي ثانية"),
     ("{} ms, from the core's own delay test. The core fetched {} through {} and timed it, so the number is what this server did with a real request, not how fast something answered its address.", "{} مللي ثانية، من اختبار التأخير بتاع الـ core نفسه. الـ core جاب {} من خلال {} ووقّته، فالرقم ده اللي السيرفر عمله بطلب حقيقي، مش سرعة حد رد على عنوانه."),
     ("{} of {} used", "{} من {} مستخدم"),
     ("{} rule in the config", "قاعدة واحدة في الإعدادات"),
@@ -358,10 +542,24 @@ mod tests {
     #[test]
     fn a_template_fills_its_holes_in_order() {
         set(Lang::Arabic);
-        assert_eq!(trf("{} of {} used", &[&"38.0 GB", &"100 GB"]), "38.0 GB من 100 GB مستخدم");
-        assert_eq!(trf("{} of {} used", &[&1]), "1 من {} مستخدم");
+        // the holes are filled in the order the sentence was written, and the
+        // finished sentence is shaped: the first argument is the one the reader
+        // meets first, which on the screen is the one furthest to the right
+        let filled = trf("{} of {} used", &[&"38.0 GB", &"100 GB"]);
+        assert_eq!(
+            filled,
+            crate::arabic::shape_in("38.0 GB من 100 GB مستخدم", true)
+        );
+        let first = filled.find("38.0").expect("the first argument is drawn");
+        let second = filled.find("100 GB").expect("the second argument is drawn");
+        assert!(
+            first > second,
+            "the first argument has to sit to the right of the second: {filled}"
+        );
+        assert!(!filled.contains("{}"), "a hole was left in the sentence: {filled}");
         set(Lang::English);
         assert_eq!(trf("{} of {} used", &[&1, &2]), "1 of 2 used");
+        assert_eq!(trf("{} of {} used", &[&1]), "1 of {} used");
     }
 
     #[test]
@@ -432,7 +630,11 @@ mod tests {
     fn the_language_setting_moves_the_whole_window() {
         set(Lang::Arabic);
         assert_eq!(get(), Lang::Arabic);
-        assert_eq!(tr("New look"), "الشكل الجديد");
+        assert_eq!(
+            tr("New look"),
+            crate::arabic::shape_in("الشكل الجديد", true),
+            "tr hands the window the shaped sentence, not the logical one"
+        );
         set(Lang::English);
         assert_eq!(get(), Lang::English);
         assert_eq!(tr("New look"), "New look");
