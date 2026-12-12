@@ -40,6 +40,27 @@ pub fn decide(prev: (usize, usize), fresh: (usize, usize), age_secs: u64) -> Kee
     }
 }
 
+/// How many passes in a row a failure has to last before its reason is worth
+/// putting on screen.
+///
+/// One pass that could not reach the core's endpoint is a race with a listener
+/// that is still starting, not news: the owner's 1.108 log has the retrying
+/// startup probe answering on its second attempt in the same second the sampler
+/// gave up on its single one, and the sampler's failure became a warning line in
+/// the window. Three passes in a row is a real failure and the reason is then
+/// worth reading.
+pub const FAILURES_BEFORE_A_REASON: u32 = 3;
+
+/// The reason to carry with a failed reading, or nothing while it is still just
+/// one lost race.
+pub fn detail_for(failures: u32, detail: Option<String>) -> Option<String> {
+    if failures >= FAILURES_BEFORE_A_REASON {
+        detail
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,5 +99,26 @@ mod tests {
         let k = decide((5, 5), (3, 3), 0);
         assert!(!k.keep_last);
         assert_eq!(k.stale_secs, None);
+    }
+
+    /// A single lost race is not a warning, and a run of failures is.
+    #[test]
+    fn one_lost_race_is_not_a_warning() {
+        assert_eq!(
+            detail_for(1, Some("timed out".into())),
+            None,
+            "one pass that could not reach the endpoint is a race, not news"
+        );
+        assert_eq!(detail_for(2, Some("timed out".into())), None);
+        assert_eq!(
+            detail_for(3, Some("timed out".into())).as_deref(),
+            Some("timed out"),
+            "three passes in a row is a failure, and the log gets the reason"
+        );
+        assert_eq!(
+            detail_for(9, None),
+            None,
+            "a run of failures with nothing to say says nothing"
+        );
     }
 }

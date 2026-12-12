@@ -315,7 +315,7 @@ impl App {
             self.save();
             // say it took effect only if a rule will really be in the config:
             // the line that lied for nine releases is the one that said this
-            if v2rayrust::vpn::rule_would_emit(&self.st.split, &exe, mode) {
+            if v2rayrust::vpn::press_took(&self.st.split, &exe, mode) {
                 self.log(format!(
                     "{exe}: {}. Takes effect on the next connection.",
                     mode.label()

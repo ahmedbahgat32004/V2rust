@@ -194,7 +194,10 @@ pub fn after_failure(
     // session list stay exactly as the last good one left them
     snap.stale_secs = stale_secs;
     snap.seen = seen_before || last.map(|s| s.seen).unwrap_or(false);
-    snap.detail = detail.clone();
+    // The exact error is only carried once the failure has lasted. The rule
+    // lives in the library, where its test runs on every platform: this module is
+    // part of the window, and a test in it only runs in a Windows build.
+    snap.detail = v2rayrust::snapkeep::detail_for(failures, detail);
     snap.note = if failures >= 10 {
         Some(
             "The app could not read the core's per-app numbers, so this list \
@@ -263,7 +266,13 @@ pub(crate) fn sample(
     st: &mut State,
 ) -> (Snapshot, Vec<(u32, String, u64, u64)>) {
     let now = Instant::now();
-    let body = match fetch(port, secret) {
+    // One lost race is not a failure. The core prints "restful api listening"
+    // and this probe can land in the same second, which is exactly what the
+    // owner's 1.108 log shows: the retrying startup probe answered on its second
+    // attempt at 21:06:24 while this single attempt timed out, and the sampler
+    // turned that into a warning line on screen in the same second. It asks
+    // twice before it counts anything.
+    let body = match fetch(port, secret).or_else(|_| fetch(port, secret)) {
         Ok(b) => {
             st.failures = 0;
             b

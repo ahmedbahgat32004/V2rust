@@ -264,6 +264,28 @@ pub fn set_split_rule(
     }
 }
 
+/// Did a press actually take effect?
+///
+/// Proxy is the case that made this necessary. Setting a row back to Proxy
+/// removes its record, because Proxy is what an absent rule already means - so
+/// asking `rule_would_emit` after a Proxy press asks whether a Proxy rule is in
+/// the list, which it never is, and the page told the owner his press "was not
+/// written as a rule" and that "nothing changed" when the rule had just been
+/// removed. The question a Proxy press has to answer is the one the row shows:
+/// is this program back to Proxy, with no record left behind.
+pub fn press_took(
+    rules: &[crate::store::SplitRule],
+    exe: &str,
+    mode: crate::store::SplitMode,
+) -> bool {
+    match mode {
+        crate::store::SplitMode::Proxy => {
+            split_row_state(rules, Some(exe)) == Some(crate::store::SplitMode::Proxy)
+        }
+        _ => rule_would_emit(rules, exe, mode),
+    }
+}
+
 /// What a press on the Proxy/Direct/Block column means, written to the program
 /// the press was on.
 ///

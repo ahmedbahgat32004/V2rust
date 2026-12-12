@@ -1128,3 +1128,56 @@ fn a_press_on_one_rows_direct_writes_that_row_and_no_other() {
         "a rule pressed into the page reaches the config: {routes:?}"
     );
 }
+
+/// Pressing Proxy on a row that has a rule removes it, and the page must say it
+/// took - not that it "was not written as a rule" and "nothing changed".
+///
+/// This is the owner's 1.108 log: `warning: zapfast.exe: Proxy was not written
+/// as a rule, because this app cannot read it as a program file. Nothing
+/// changed.` Nothing was wrong with the program file. Proxy removes the record
+/// because Proxy is what an absent rule means, and the page then asked whether a
+/// Proxy rule was in the list - which it never is - so a press that worked
+/// perfectly reported itself as a failure.
+#[test]
+fn a_press_on_proxy_took_effect_and_the_page_says_so() {
+    let exe = v2rayrust::vpn::split_exe_for("zapfast", Some(r"C:\x\zapfast.exe")).expect("offerable");
+    let mut rules = vec![SplitRule {
+        exe: exe.clone(),
+        mode: SplitMode::Block,
+    }];
+    assert_eq!(
+        v2rayrust::vpn::split_row_state(&rules, Some(&exe)),
+        Some(SplitMode::Block)
+    );
+
+    // the press: segment 0 is Proxy
+    let mode = v2rayrust::vpn::apply_rule_segment(&mut rules, &exe, 0);
+    assert_eq!(mode, SplitMode::Proxy);
+    assert!(
+        v2rayrust::vpn::press_took(&rules, &exe, mode),
+        "the record was removed, so the press took effect"
+    );
+    assert!(rules.is_empty(), "no record is left behind: {rules:?}");
+    assert_eq!(
+        v2rayrust::vpn::split_row_state(&rules, Some(&exe)),
+        Some(SplitMode::Proxy),
+        "and the row reads back as Proxy, which is what the page shows"
+    );
+    assert_eq!(
+        process_rules(&config_with(rules)).len(),
+        0,
+        "nothing of it reaches the config"
+    );
+
+    // the other two still answer the old question, and a name the core cannot
+    // build is still refused
+    let mut rules = Vec::new();
+    let mode = v2rayrust::vpn::apply_rule_segment(&mut rules, &exe, 1);
+    assert!(v2rayrust::vpn::press_took(&rules, &exe, mode), "Direct took");
+    let mode = v2rayrust::vpn::apply_rule_segment(&mut rules, &exe, 2);
+    assert!(v2rayrust::vpn::press_took(&rules, &exe, mode), "Block took");
+    assert!(
+        !v2rayrust::vpn::press_took(&rules, "not a program file", SplitMode::Direct),
+        "a name the core cannot build is still refused"
+    );
+}
