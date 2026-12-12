@@ -80,6 +80,11 @@ enum Dialog {
 }
 
 struct App {
+    /// Frames drawn since the last report, and when that report started. The
+    /// only honest way to answer "is this window drawing while nothing moves":
+    /// count them and write the number where the user can read it.
+    frames_drawn: u32,
+    frames_since: Instant,
     st: AppState,
     mode: Mode,
     elevated: bool,

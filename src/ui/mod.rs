@@ -391,26 +391,13 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
         );
         let col = self.status_color();
         let dy = r.top() + 20.0;
-        // a slow breath while the tunnel is up: 8 frames a second only while
-        // the window is on screen, and none of it when we are hidden in the tray
-        let breath = if self.phase == Phase::Connected || self.phase == Phase::Connecting {
-            let t = ui.input(|i| i.time) as f32;
-            // 2 s per breath when connected, 0.9 s while connecting, so the dot
-            // and the arc on the button move at the same pace
-            let w = if self.phase == Phase::Connected { 3.14 } else { 6.98 };
-            let s = 0.5 + 0.5 * (t * w).sin();
-            if !self.hidden {
-                ui.ctx()
-                    .request_repaint_after(Duration::from_millis(125));
-            }
-            Some(s)
-        } else {
-            None
-        };
-        let (hr, ha) = match breath {
-            Some(s) => (5.0 + 1.5 * s, 0.12 + 0.18 * s),
-            None => (5.0, 0.28),
-        };
+        // The dot no longer breathes. It did: a 2 s sine while connected, which
+        // is 8 frames a second asked for on a timer, forever, to move a dot
+        // nothing is looking at. That was the largest single reason a connected
+        // idle window was never quiet. The colour already says the state, and the
+        // connecting arc on the button still moves while something is actually
+        // happening, which is the only time motion carries meaning.
+        let (hr, ha) = (5.0, 0.28);
         ui.painter()
             .circle_filled(egui::pos2(cx, dy), hr, col.gamma_multiply(ha));
         ui.painter().circle_filled(egui::pos2(cx, dy), 3.4, col);
@@ -767,6 +754,25 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // One line every ten seconds: how many frames this window drew. A
+        // connected window with nothing happening should be one or two a second,
+        // not sixty, and this is the number that says which it is.
+        self.frames_drawn += 1;
+        if self.frames_since.elapsed() >= Duration::from_secs(10) {
+            let secs = self.frames_since.elapsed().as_secs_f32().max(0.1);
+            let per = self.frames_drawn as f32 / secs;
+            if self.st.detailed_log {
+                self.log(format!(
+                    "frames: {} in {:.1} s ({:.1}/s), phase {}",
+                    self.frames_drawn,
+                    secs,
+                    per,
+                    if self.phase == Phase::Idle { "idle" } else { "up" }
+                ));
+            }
+            self.frames_drawn = 0;
+            self.frames_since = Instant::now();
+        }
         self.ctx = Some(ctx.clone());
         self.row_hit = false;
         self.traffic_visible
@@ -1110,10 +1116,15 @@ impl eframe::App for App {
         // and the tick thread's own period: a quarter of a second while there
         // is something to watch, a full second when the app is idle, which is
         // where most of the app's life is spent
-        let busy = self.phase != Phase::Idle
-            || self.dialog != Dialog::None
+        // Only something that is actually moving earns the fast tick. Being
+        // connected is not motion: a tunnel that is up and carrying nothing used
+        // to tick four times a second, which is four whole frames a second drawn
+        // to show the same numbers.
+        let busy = self.dialog != Dialog::None
             || self.page_anim.is_some()
-            || self.ip_due.is_some();
+            || self.ip_due.is_some()
+            || self.rx_ping.is_some()
+            || self.phase == Phase::Connecting;
         self.tick_ms
             .store(if busy { 250 } else { 1000 }, Ordering::Relaxed);
     }

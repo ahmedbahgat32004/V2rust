@@ -276,6 +276,8 @@ impl App {
             ping_left: 0,
             ping_since: None,
             ping_disc: false,
+            frames_drawn: 0,
+            frames_since: Instant::now(),
             session_start: None,
             connect_started: None,
                         search: String::new(),
