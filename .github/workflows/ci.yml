@@ -10,9 +10,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned to the file the release is built with, so the thing this job tests
+      # is the thing that ships. 1.100.1 and the clippy component both come from
+      # rust-toolchain.toml now; `@stable` was one toolchain behind on the day it
+      # mattered.
+      - uses: dtolnay/rust-toolchain@master
         with:
-          components: clippy
+          toolchain-file: rust-toolchain.toml
       - run: cargo test --lib
       - run: cargo test --tests
       - run: cargo clippy --all-targets -- -D warnings
@@ -24,7 +28,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain-file: rust-toolchain.toml
       - run: cargo test --lib
       - run: cargo test --tests
 

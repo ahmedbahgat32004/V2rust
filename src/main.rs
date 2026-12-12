@@ -35,15 +35,10 @@ use crate::ui::{app_icon, window_from_state, Page, Period, PingState, SubFetch};
 // Every icon is a glyph from a 5 KB subset of the Lucide font embedded in the
 // binary. Nothing comes from a system font, so no icon can render as a box.
 const I_SHARE: &str = "\u{e156}";
-
 const I_PENCIL: &str = "\u{e1f9}";
-
 const I_TRASH: &str = "\u{e18d}";
-
 const I_SUN: &str = "\u{e178}";
-
 const I_MOON: &str = "\u{e11e}";
-
 const I_SHIELD: &str = "\u{e1ff}";
 
 
@@ -52,13 +47,9 @@ const I_SHIELD: &str = "\u{e1ff}";
 // terminal-flavoured, which is the look he asked for. The small card actions
 // stay on Lucide on purpose: a trash can and a shield have to be unmistakable.
 const NF_SERVER: &str = "\u{f233}";
-
 const NF_TERMINAL: &str = "\u{f120}";
-
 const NF_GEAR: &str = "\u{f013}";
-
 const NF_CHART: &str = "\u{f080}";
-
 const NF_GLOBE: &str = "\u{f0ac}";
 
 /// a gauge: the ping test button's mark
