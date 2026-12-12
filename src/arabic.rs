@@ -312,6 +312,42 @@ mod tests {
         assert!(out.starts_with('1'));
     }
 
+    /// §6.1: a number at the start of an Arabic sentence must not migrate to the
+    /// other end when the sentence is reordered, and it must not turn round.
+    #[test]
+    fn a_number_at_the_start_of_an_arabic_sentence_keeps_its_own_direction() {
+        // the digits are one run and keep their order: 16 is not 61
+        let first = sh("16 \u{0641}\u{0644}\u{062A}\u{0631}");
+        assert!(first.contains("16"), "{first}");
+        assert!(!first.contains("61"), "{first}");
+        // and the same at the other end of the sentence
+        let last = sh("\u{0641}\u{0644}\u{062A}\u{0631} 16");
+        assert!(last.contains("16"), "{last}");
+        assert!(!last.contains("61"), "{last}");
+        // a measurement with its unit stays glued to it
+        let ms = sh("42 ms \u{0632}\u{0645}\u{0646}");
+        assert!(ms.contains("42 ms"), "{ms}");
+    }
+
+    /// §6.2: the core writes English, a server name can be Arabic, and a log row
+    /// must shape only the Arabic run and leave the timestamp where it is.
+    #[test]
+    fn a_mixed_log_line_shapes_only_its_arabic_run() {
+        let line = "20:14:07 connected to \u{0633}\u{064A}\u{0631}\u{0641}\u{0631} \u{0628}\u{0631}\u{0644}\u{064A}\u{0646}";
+        let shaped = sh(line);
+        assert!(
+            shaped.starts_with("20:14:07"),
+            "the timestamp column moved: {shaped}"
+        );
+        assert!(shaped.contains("connected to"), "the English was reordered: {shaped}");
+        assert!(
+            shaped
+                .chars()
+                .any(|c| ('\u{FE70}'..='\u{FEFF}').contains(&c)),
+            "the Arabic name was not shaped: {shaped}"
+        );
+    }
+
     #[test]
     fn an_ascii_first_string_keeps_the_ascii_first() {
         // base direction is the first strong character: the Latin stays on the
