@@ -331,6 +331,8 @@ static TABLE: &[(&str, &str)] = &[
     ("No traffic was recorded that day.", "مفيش ترافيك اتسجل اليوم ده."),
     ("Not connected", "مش متصل"),
     ("Not connected.", "مش متصل."),
+    ("Not running", "مش شغال"),
+    ("Not running. The rule is still in the config; set it back to Proxy to remove it.", "مش شغال دلوقتي. القاعدة لسه في الإعدادات؛ رجّعها Proxy عشان تتشال."),
     ("Nothing logged yet.", "لسه مفيش حاجة في اللوج."),
     ("Nothing recorded in this period.", "مفيش حاجة متسجلة في الفترة دي."),
     ("Nothing recorded.", "مفيش حاجة متسجلة."),

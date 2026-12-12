@@ -124,7 +124,7 @@ impl App {
             ui.add_space(6.0);
         }
         ui.add_space(10.0);
-        if snap.is_empty() {
+        if snap.is_empty() && self.st.split.is_empty() {
             ui.label(
                 RichText::new(
                     tr("No programs seen yet. Connect once and this list fills with the executables that used the tunnel."),
@@ -133,14 +133,24 @@ impl App {
                 .color(p.muted),
             );
         }
+        // The rows are the rules that exist plus the programs that are running
+        // without one. A list built from traffic alone loses the row the moment
+        // a rule starts working, because a blocked program has no traffic - and
+        // that is the row the rule has to be undone from.
+        let running: Vec<(String, Option<String>, u64, u64)> = snap.iter().cloned().collect();
+        let rows = v2rayrust::design::apps::rows(&self.st.split, &running);
         let mut change: Option<(String, usize)> = None;
-        for (name, path, down, up) in &snap {
+        for row in &rows {
+            let name = &row.name;
+            let path = &row.path;
+            let down = row.down;
+            let up = row.up;
             // the program's own icon: read from the executable the first time
             // this row is drawn, then it is just a picture. A row with no
             // executable behind it (the residual row, a service Windows will
             // not open) gets a drawn square with a window in it, so the gap is
             // a mark rather than a hole.
-            let key = path.clone().unwrap_or_else(|| format!("name:{name}"));
+            let key = row.key();
             if !self.icons.contains_key(&key) {
                 let tex = path.as_deref().and_then(|p| {
                     v2rayrust::programicon::file_icon_rgba(p, 32).map(|(w, h, px)| {
@@ -154,15 +164,11 @@ impl App {
                 });
                 self.icons.insert(key.clone(), tex);
             }
-            // What a rule can hold is the program's file name, and a row with
-            // no image behind it is a label, not a program. This is the value
-            // that goes into the config, so it is the value the rule stores.
-            let offerable = v2rayrust::vpn::split_exe_for(name, path.as_deref());
-            // The row reads the rule the way the config does, by the value the
-            // rule holds. Comparing the stored rule with the display name is
-            // what hid a written rule from this page.
-            let current = v2rayrust::vpn::split_row_state(&self.st.split, offerable.as_deref());
-            let active = match current {
+            // What a rule can hold is the program's file name. For a row that
+            // comes from a stored rule that is the rule's own value, whether or
+            // not the program is running now.
+            let offerable = row.exe.clone();
+            let active = match row.rule {
                 Some(store::SplitMode::Direct) => 1,
                 Some(store::SplitMode::Block) => 2,
                 _ => 0,
@@ -170,13 +176,15 @@ impl App {
             // The rule is keyed by the file name, so two chrome.exe from two
             // folders are one rule. The full path is the only way to see which
             // program a row is, and a row with no executable says so.
-                        if self.apps_rules_only && active == 0 {
+            if self.apps_rules_only && row.rule.is_none() {
                 // the filter the header offers: a row with no rule of its own
                 continue;
             }
-            let hover = match path.as_deref() {
-                Some(p) => p.to_string(),
-                None => trf("{} has no program file behind it, so it cannot be a rule.", &[&name]),
+            let hover = match (path.as_deref(), row.rule.is_some()) {
+                (Some(p), _) => p.to_string(),
+                // a rule outlives its program: the row is here to be undone
+                (None, true) => tr("Not running. The rule is still in the config; set it back to Proxy to remove it.").to_string(),
+                (None, false) => trf("{} has no program file behind it, so it cannot be a rule.", &[&name]),
             };
             ui.horizontal(|ui| {
                 // The rule column and the counter are the row's trailing width,
@@ -187,11 +195,17 @@ impl App {
                 // the counter is measured rather than guessed: a row of two
                 // big numbers is wider than a row of two small ones, and the
                 // name column is what is left after both
-                let counter_text = format!(
-                    "{} / {}",
-                    v2rayrust::usage::fmt_bytes(*down),
-                    v2rayrust::usage::fmt_bytes(*up)
-                );
+                // a row that is not running has no traffic to show, and
+                // "0B / 0B" on it would read as a measurement
+                let counter_text = if row.running {
+                    format!(
+                        "{} / {}",
+                        v2rayrust::usage::fmt_bytes(down),
+                        v2rayrust::usage::fmt_bytes(up)
+                    )
+                } else {
+                    String::new()
+                };
                 let counter_w = ui
                     .painter()
                     .layout_no_wrap(
@@ -245,8 +259,12 @@ impl App {
                         // installations of the same program apart, and the file
                         // name both stay readable
                         let room = (ui.available_width() - 6.0).max(60.0);
-                        let shown = match path.as_deref() {
-                            Some(full) => v2rayrust::design::text::elide_middle(full, room, |s| {
+                        let shown = match (path.as_deref(), row.rule.is_some()) {
+                            // a rule outlives its program, and the row says so
+                            // instead of claiming there is no program file
+                            (None, true) => tr("Not running").to_string(),
+                            (None, false) => tr("no program file").to_string(),
+                            (Some(full), _) => v2rayrust::design::text::elide_middle(full, room, |s| {
                                 ui.painter()
                                     .layout_no_wrap(
                                         s.to_string(),
@@ -256,7 +274,6 @@ impl App {
                                     .size()
                                     .x
                             }),
-                            None => "no program file".to_string(),
                         };
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
@@ -272,11 +289,13 @@ impl App {
                         });
                     },
                 );
-                ui.label(
-                    RichText::new(counter_text)
-                        .size(10.5)
-                        .color(p.muted),
-                );
+                if !counter_text.is_empty() {
+                    ui.label(
+                        RichText::new(counter_text)
+                            .size(10.5)
+                            .color(p.muted),
+                    );
+                }
                 // The rule column is the row's trailing column: pinned to the
                 // right edge in English and the left edge in Arabic, with the
                 // space between it and the name growing with the window. It used

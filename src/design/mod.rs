@@ -10,6 +10,7 @@
 //! The window keeps its drawing in `src/ui/*`; these are the decisions behind
 //! the drawing.
 
+pub mod apps;
 pub mod mark;
 pub mod risk;
 pub mod row;
