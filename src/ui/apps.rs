@@ -29,12 +29,12 @@ impl App {
             let in_config = v2rayrust::vpn::split_rules_in_config(&self.st.split);
             let stored = self.st.split.len();
             ui.add_space(6.0);
-            // The buttons are laid out first, in the direction this row trails
-            // in, so they take the edge they are pinned to and the counts flow
-            // away from them. With the counts first, a long one pushed the two
-            // buttons past the right edge of the window and the "rules only"
-            // chip was drawn cut in half.
-            ui.with_layout(Self::trailing_layout(), |ui| {
+            // One line, filled from the trailing edge: the buttons take that
+            // edge first and the counts flow away from them, so a long count can
+            // never push the buttons past the window. The row says how tall it is
+            // - a bare `with_layout` here reserves the rest of the page and draws
+            // its content in the middle of it, which is what 1.106 shipped.
+            let _ = v2rayrust::design::row::trailing_row(ui, 22.0, |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 for (text, only) in [(tr("rules only"), true), (tr("all"), false)] {
                     let on = self.apps_rules_only == only;
@@ -179,52 +179,74 @@ impl App {
                 None => trf("{} has no program file behind it, so it cannot be a rule.", &[&name]),
             };
             ui.horizontal(|ui| {
-                match self.icons.get(&key).and_then(|t| t.as_ref()) {
-                    Some(tex) => {
-                        ui.image(egui::load::SizedTexture::new(
-                            tex.id(),
-                            egui::vec2(20.0, 20.0),
-                        ))
-                        .on_hover_text(&hover);
-                    }
-                    None => {
-                        let (r, tile) = ui.allocate_exact_size(
-                            egui::vec2(20.0, 20.0),
-                            egui::Sense::hover(),
-                        );
-                        tile.on_hover_text(&hover);
-                        // A letter tile for the rows with no executable behind
-                        // them: the same rounded square, in a colour picked from
-                        // the app's own palette by the name itself, with the
-                        // first letter on top. Same name, same colour, every
-                        // session, so a service is recognisable at a glance.
-                        let tiles = [p.accent, p.mauve, p.sky, p.green, p.peach, p.teal];
-                        let i = v2rayrust::programicon::tile_index(name, tiles.len());
-                        ui.painter().rect_filled(r, Rounding::same(5.0), tiles[i]);
-                        ui.painter().text(
-                            r.center(),
-                            Align2::CENTER_CENTER,
-                            v2rayrust::programicon::tile_letter(name),
-                            FontId::new(11.5, FontFamily::Proportional),
-                            p.on_accent,
-                        );
-                    }
-                }
-                ui.add_space(6.0);
-                                {
-                    // the name on top, the full path in monospace under it,
-                    // truncated from the left so the file name stays readable;
-                    // two chrome.exe from two folders are one rule, and the path
-                    // is the only way to notice
-                    let shown = match path.as_deref() {
-                        Some(full) => {
-                            // The name column is what is left after the rule
-                            // column and the counter, so the path is cut to the
-                            // width the row really has, and both ends stay: the
-                            // drive, which tells two installations apart, and
-                            // the file name, which is the program.
-                            let room = (ui.available_width() - 190.0 - 104.0 - 18.0).max(60.0);
-                            v2rayrust::design::text::elide_middle(full, room, |s| {
+                // The rule column and the counter are the row's trailing width,
+                // and they come out of the line first: what is left is the name
+                // column. Taking them out afterwards is what let a long path on
+                // a narrow window push the control past the edge of the page, so
+                // the name column is measured and bounded here instead.
+                // the counter is measured rather than guessed: a row of two
+                // big numbers is wider than a row of two small ones, and the
+                // name column is what is left after both
+                let counter_text = format!(
+                    "{} / {}",
+                    v2rayrust::usage::fmt_bytes(*down),
+                    v2rayrust::usage::fmt_bytes(*up)
+                );
+                let counter_w = ui
+                    .painter()
+                    .layout_no_wrap(
+                        counter_text.clone(),
+                        FontId::proportional(10.5),
+                        Color32::WHITE,
+                    )
+                    .size()
+                    .x
+                    + 8.0;
+                let name_w = (ui.available_width() - 190.0 - counter_w - 18.0).max(140.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(name_w, 34.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        match self.icons.get(&key).and_then(|t| t.as_ref()) {
+                            Some(tex) => {
+                                ui.image(egui::load::SizedTexture::new(
+                                    tex.id(),
+                                    egui::vec2(20.0, 20.0),
+                                ))
+                                .on_hover_text(&hover);
+                            }
+                            None => {
+                                let (r, tile) = ui.allocate_exact_size(
+                                    egui::vec2(20.0, 20.0),
+                                    egui::Sense::hover(),
+                                );
+                                tile.on_hover_text(&hover);
+                                // A letter tile for the rows with no executable
+                                // behind them: the same rounded square, in a
+                                // colour picked from the app's own palette by the
+                                // name itself, with the first letter on top. Same
+                                // name, same colour, every session, so a service
+                                // is recognisable at a glance.
+                                let tiles = [p.accent, p.mauve, p.sky, p.green, p.peach, p.teal];
+                                let i = v2rayrust::programicon::tile_index(name, tiles.len());
+                                ui.painter().rect_filled(r, Rounding::same(5.0), tiles[i]);
+                                ui.painter().text(
+                                    r.center(),
+                                    Align2::CENTER_CENTER,
+                                    v2rayrust::programicon::tile_letter(name),
+                                    FontId::new(11.5, FontFamily::Proportional),
+                                    p.on_accent,
+                                );
+                            }
+                        }
+                        ui.add_space(6.0);
+                        // the name on top, the full path in monospace under it,
+                        // cut in the middle so the drive, which tells two
+                        // installations of the same program apart, and the file
+                        // name both stay readable
+                        let room = (ui.available_width() - 6.0).max(60.0);
+                        let shown = match path.as_deref() {
+                            Some(full) => v2rayrust::design::text::elide_middle(full, room, |s| {
                                 ui.painter()
                                     .layout_no_wrap(
                                         s.to_string(),
@@ -233,33 +255,27 @@ impl App {
                                     )
                                     .size()
                                     .x
-                            })
-                        }
-                        None => "no program file".to_string(),
-                    };
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.label(RichText::new(name).size(12.0).color(p.text).monospace())
+                            }),
+                            None => "no program file".to_string(),
+                        };
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.label(RichText::new(name).size(12.0).color(p.text).monospace())
+                                .on_hover_text(&hover);
+                            ui.label(
+                                RichText::new(shown)
+                                    .size(9.5)
+                                    .monospace()
+                                    .color(p.overlay0),
+                            )
                             .on_hover_text(&hover);
-                        ui.label(
-                            RichText::new(shown)
-                                .size(9.5)
-                                .monospace()
-                                .color(p.overlay0),
-                        )
-                        .on_hover_text(&hover);
-                    });
-                    ui.add_space(4.0);
-                }
-                
+                        });
+                    },
+                );
                 ui.label(
-                    RichText::new(format!(
-                        "{} / {}",
-                        v2rayrust::usage::fmt_bytes(*down),
-                        v2rayrust::usage::fmt_bytes(*up)
-                    ))
-                    .size(10.5)
-                    .color(p.muted),
+                    RichText::new(counter_text)
+                        .size(10.5)
+                        .color(p.muted),
                 );
                 // The rule column is the row's trailing column: pinned to the
                 // right edge in English and the left edge in Arabic, with the

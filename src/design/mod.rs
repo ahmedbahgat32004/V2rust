@@ -11,6 +11,7 @@
 //! the drawing.
 
 pub mod risk;
+pub mod row;
 pub mod seg;
 pub mod servers;
 pub mod state;
