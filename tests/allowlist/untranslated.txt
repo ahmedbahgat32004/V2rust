@@ -242,3 +242,5 @@ idle  |  an app log line and its two state words: the log is the diagnostic reco
 up  |  an app log line and its two state words: the log is the diagnostic record and stays English
 frames: {} in {:.1} s ({:.1}/s), phase {}; cpu: {}  |  an app log line and its wording: the log is the diagnostic record and stays English
 no named thread has used measurable time  |  an app log line and its wording: the log is the diagnostic record and stays English
+cpu: {split}  |  an app log line: the log is the diagnostic record and stays English
+process: kernel {:.2}s, user {:.2}s since the last line  |  an app log line: the log is the diagnostic record and stays English

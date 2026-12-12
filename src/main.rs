@@ -86,6 +86,8 @@ struct App {
     frames_drawn: u32,
     /// Each named thread's CPU seconds as of the last report, for the delta.
     cpu_prev: Vec<(&'static str, f64)>,
+    /// This process's (kernel, user) seconds as of the last report.
+    proc_prev: Option<(f64, f64)>,
     frames_since: Instant,
     st: AppState,
     mode: Mode,

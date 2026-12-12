@@ -125,6 +125,42 @@ pub fn usage() -> Vec<(&'static str, f64)> {
     Vec::new()
 }
 
+/// This process's own processor time, split into the part spent in kernel mode
+/// and the part spent in our own code. The split is the difference between two
+/// very different answers: kernel time means driver, firewall or TUN work that no
+/// thread of ours is doing, and user time means our own loops.
+#[cfg(windows)]
+pub fn process_times() -> Option<(f64, f64)> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    unsafe {
+        let mut created = std::mem::zeroed::<FILETIME>();
+        let mut exited = std::mem::zeroed::<FILETIME>();
+        let mut kernel = std::mem::zeroed::<FILETIME>();
+        let mut user = std::mem::zeroed::<FILETIME>();
+        if GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        ) == 0
+        {
+            return None;
+        }
+        let secs = |f: FILETIME| -> f64 {
+            let v = ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
+            v as f64 / 10_000_000.0
+        };
+        Some((secs(kernel), secs(user)))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn process_times() -> Option<(f64, f64)> {
+    None
+}
+
 /// The report line: each thread's share of the last period, biggest first, and
 /// nothing at all when the platform cannot answer.
 pub fn report(prev: &mut Vec<(&'static str, f64)>) -> String {

@@ -768,6 +768,20 @@ impl eframe::App for App {
                 // frames first, then whose processor time it was: the second
                 // half is what names the cost when the first half is innocent
                 let threads = v2rayrust::cpuprof::report(&mut self.cpu_prev);
+                // kernel against user, so a cost that no thread of ours is
+                // paying shows up as kernel time rather than as a mystery
+                let split = match v2rayrust::cpuprof::process_times() {
+                    Some((k, u)) => {
+                        let prev = self.proc_prev.unwrap_or((k, u));
+                        self.proc_prev = Some((k, u));
+                        format!(
+                            "process: kernel {:.2}s, user {:.2}s since the last line",
+                            (k - prev.0).max(0.0),
+                            (u - prev.1).max(0.0)
+                        )
+                    }
+                    None => String::new(),
+                };
                 self.log(format!(
                     "frames: {} in {:.1} s ({:.1}/s), phase {}; cpu: {}",
                     self.frames_drawn,
@@ -776,6 +790,9 @@ impl eframe::App for App {
                     if self.phase == Phase::Idle { "idle" } else { "up" },
                     if threads.is_empty() { "no named thread has used measurable time".to_string() } else { threads }
                 ));
+                if !split.is_empty() {
+                    self.log(format!("cpu: {split}"));
+                }
             }
             self.frames_drawn = 0;
             self.frames_since = Instant::now();

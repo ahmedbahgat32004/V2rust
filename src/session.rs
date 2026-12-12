@@ -278,6 +278,7 @@ impl App {
             ping_disc: false,
             frames_drawn: 0,
             cpu_prev: Vec::new(),
+            proc_prev: None,
             frames_since: Instant::now(),
             session_start: None,
             connect_started: None,
