@@ -57,6 +57,24 @@ pub fn is_secret_key(key: &str) -> bool {
 /// One text file, in the order a person reads it: what this run is, what it
 /// logged, how the last one ended, and the config it built.
 pub fn build(head: &[(&str, String)], log: &[String], crash: &str, previous: &str, config: &Value) -> String {
+    build_redacted(head, log, crash, previous, config, &[])
+}
+
+/// The same bundle, with these strings taken out of it wherever they appear.
+///
+/// A locked server's address must not reach a file the user sends to somebody
+/// else, and it can arrive here from three places the app does not control: the
+/// config it writes, the log lines the core prints, and whatever a screen had
+/// on it. So the redaction runs over the finished text, after everything else,
+/// rather than at each of those places where one new call site could forget it.
+pub fn build_redacted(
+    head: &[(&str, String)],
+    log: &[String],
+    crash: &str,
+    previous: &str,
+    config: &Value,
+    hidden: &[String],
+) -> String {
     let mut out = String::new();
     out.push_str("V2RayRust diagnostics\n");
     out.push_str("=====================\n\n");
@@ -89,6 +107,19 @@ pub fn build(head: &[(&str, String)], log: &[String], crash: &str, previous: &st
     let clean = redact(config);
     out.push_str(&serde_json::to_string_pretty(&clean).unwrap_or_else(|_| "{}".to_string()));
     out.push('\n');
+    // Last, over the finished text: a locked server's address must not reach a
+    // file the user sends to somebody else, and it can arrive from the config,
+    // from a core line the app did not write, or from a screen that had it.
+    let mut out = out;
+    for needle in hidden {
+        if needle.trim().len() < 4 {
+            // a one- or two-character "address" would match everything
+            continue;
+        }
+        if out.contains(needle.as_str()) {
+            out = out.replace(needle.as_str(), "address hidden");
+        }
+    }
     out
 }
 
@@ -96,6 +127,29 @@ pub fn build(head: &[(&str, String)], log: &[String], crash: &str, previous: &st
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A locked server's address must not reach the bundle, wherever it came
+    /// from: the log, the previous log, a core line, the config itself.
+    #[test]
+    fn a_hidden_address_never_reaches_the_bundle() {
+        let cfg = json!({ "outbounds": [{ "server": "203.0.113.9" }] });
+        let log = vec!["connecting to 203.0.113.9:443".to_string()];
+        let prev = "dial 203.0.113.9: no route\n".to_string();
+        let crash = "core died talking to 203.0.113.9\n".to_string();
+        let out = build_redacted(
+            &[("app", "x".to_string())],
+            &log,
+            &crash,
+            &prev,
+            &cfg,
+            &["203.0.113.9".to_string()],
+        );
+        assert!(!out.contains("203.0.113.9"), "the address is still in the bundle");
+        assert!(out.contains("address hidden"));
+        // and an ordinary bundle is untouched
+        let plain = build(&[("app", "x".to_string())], &log, "", "", &cfg);
+        assert!(plain.contains("203.0.113.9"));
+    }
 
     #[test]
     fn every_kind_of_secret_is_replaced_and_nothing_else_is() {

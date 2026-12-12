@@ -494,7 +494,7 @@ impl App {
                         let s = &self.st.servers[i];
                         (
                             s.name.clone(),
-                            format!("{}:{}", s.address, s.port),
+                            format!("{}:{}", s.shown_address(), s.port),
                             s.protocol_line(),
                         )
                     };
@@ -1471,7 +1471,7 @@ impl App {
                 let Some(srv) = self.st.servers.get(i) else {
                     continue;
                 };
-                let target = format!("{}:{}", srv.address, srv.port);
+                let target = format!("{}:{}", srv.shown_address(), srv.port);
                 let tag = v2rayrust::delay::tag_while_connected(i, sel);
                 let tx = tx.clone();
                 let secret = secret.clone();

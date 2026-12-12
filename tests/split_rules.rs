@@ -1215,3 +1215,42 @@ fn a_rule_that_is_removed_is_gone_from_the_next_config() {
         "the next connection is built without it, so nothing is left to block the program: {after:?}"
     );
 }
+
+/// A locked server was shared with its address hidden, so no screen may read
+/// the address directly: every one of them goes through `shown_address`. The
+/// rule is a test rather than a habit because a screen added in six months will
+/// not remember it, and the whole promise of a locked entry is that the address
+/// never appears anywhere in the program.
+#[test]
+fn no_screen_reads_an_address_that_a_locked_server_hides() {
+    let allow = std::fs::read_to_string("tests/allowlist/address-reads.txt").unwrap_or_default();
+    let allowed: Vec<&str> = allow
+        .lines()
+        .map(|l| l.split("  |  ").next().unwrap_or("").trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let mut bad: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir("src/ui").expect("the ui folder") {
+        let path = entry.expect("an entry").path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let text = std::fs::read_to_string(&path).expect("a ui file");
+        for line in text.lines() {
+            let t = line.trim();
+            if !t.contains(".address") || t.contains("shown_") || t.starts_with("//") {
+                continue;
+            }
+            if allowed.iter().any(|a| t.starts_with(a)) {
+                continue;
+            }
+            bad.push(format!("{name}: {t}"));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "these lines read an address a locked server must not show; go through shown_address, or add a line to tests/allowlist/address-reads.txt with the reason:\n{}",
+        bad.join("\n")
+    );
+}

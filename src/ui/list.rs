@@ -35,11 +35,11 @@ impl App {
                     i,
                     Row {
                         name: if s.name.trim().is_empty() {
-                            format!("{}:{}", s.address, s.port)
+                            format!("{}:{}", s.shown_address(), s.port)
                         } else {
                             s.name.clone()
                         },
-                        host: s.address.clone(),
+                        host: s.shown_host(),
                         protocol: s.protocol_line(),
                         group,
                         latency_ms,

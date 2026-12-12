@@ -1,0 +1,5 @@
+cand.address = addr;  |  the edit dialog save: it never opens for a locked entry, so this only writes an address the user is already looking at
+self.edit_addr = srv.address.clone();  |  the edit dialog open: refused for a locked entry before it gets here
+.map(|s| s.address.clone())  |  an emptiness check before autoconnect, never rendered: it asks whether the server has an address, not what it is
+.filter(|s| s.locked && !s.address.trim().is_empty())  |  building the diagnostics redaction list: the address is needed here in order to remove it from the bundle
+.map(|s| s.address.trim().to_string())  |  the same list, never rendered: it is only ever used to strip the value out of the bundle

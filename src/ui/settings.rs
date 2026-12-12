@@ -926,7 +926,15 @@ impl App {
             ("detailed log", self.st.detailed_log.to_string()),
             ("dns", self.st.dns.clone()),
         ];
-        let text = v2rayrust::diagbundle::build(&head, &log, &crash, &previous, &config);
+        // a locked server's address must not go into a file he sends on
+        let hidden: Vec<String> = self
+            .st
+            .servers
+            .iter()
+            .filter(|s| s.locked && !s.address.trim().is_empty())
+            .map(|s| s.address.trim().to_string())
+            .collect();
+        let text = v2rayrust::diagbundle::build_redacted(&head, &log, &crash, &previous, &config, &hidden);
         let path = dir.join("diagnostics.txt");
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);

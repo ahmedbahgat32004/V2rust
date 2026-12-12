@@ -70,6 +70,10 @@ pub struct Server {
     /// himself, which is also what tells a refresh that this record is his.
     #[serde(default)]
     pub sub_id: Option<String>,
+    /// Imported from a locked link: the address is in the record because the
+    /// dial needs it, and it is never shown. See `shown_address`.
+    #[serde(default)]
+    pub locked: bool,
     /// the link this record was imported from, hashed. A refresh replaces the
     /// record with the same hash instead of adding a second copy, and the hash
     /// is stable across refreshes of the same subscription.
@@ -148,7 +152,37 @@ impl Server {
         } else {
             format!(" · {}", self.security)
         };
-        format!("{} · {}:{} · {}{}", self.protocol, self.address, self.port, net, sec)
+        format!(
+            "{} · {}:{} · {}{}",
+            self.protocol,
+            self.shown_address(),
+            self.port,
+            net,
+            sec
+        )
+    }
+
+    /// The address as a person may see it. A locked server was shared with the
+    /// address hidden, so every screen, log line and copied string goes through
+    /// this: the record keeps the address because the dial needs it, and nothing
+    /// that a person reads gets it.
+    pub fn shown_address(&self) -> &str {
+        if self.locked {
+            "address hidden"
+        } else {
+            self.address.as_str()
+        }
+    }
+
+    /// The same for a place that wants it owned, such as a row's subtitle.
+    pub fn shown_host(&self) -> String {
+        self.shown_address().to_string()
+    }
+
+    /// Whether this record may be edited, copied, re-shared or exported. A
+    /// locked one may only be connected to and deleted.
+    pub fn may_show_address(&self) -> bool {
+        !self.locked
     }
 
     /// "(VMESS + WS + TLS)" for the server card.
