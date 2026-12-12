@@ -81,6 +81,14 @@ pub fn unseal(stored: &str) -> String {
 }
 
 /// Whether a stored value is already sealed, so a save does not seal twice.
+/// Bytes from the system's cryptographic generator. `false` when the system
+/// will not provide them, and the caller must not quietly paper over that with
+/// the clock: a value that guards something has to be unguessable, and time is
+/// the first thing anyone guessing knows.
+pub fn random_bytes(out: &mut [u8]) -> bool {
+    imp::random(out)
+}
+
 pub fn is_sealed(stored: &str) -> bool {
     stored.starts_with(SEALED) || stored.starts_with(PLAIN)
 }
@@ -93,8 +101,25 @@ fn decode(s: &str) -> Option<Vec<u8>> {
 mod imp {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
-        CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+        BCryptGenRandom, CryptProtectData, CryptUnprotectData, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
+
+    /// Fill the buffer from the system's cryptographic generator, which is the
+    /// one source that cannot be predicted from the clock or the process id.
+    pub fn random(out: &mut [u8]) -> bool {
+        if out.is_empty() {
+            return true;
+        }
+        unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                out.as_mut_ptr(),
+                out.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            ) == 0
+        }
+    }
 
     pub const MARKER: &str = super::SEALED;
 
@@ -163,6 +188,12 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     pub const MARKER: &str = super::PLAIN;
+
+    /// No system generator on this side of the build, and nothing here needs
+    /// one: the answer is false and the caller decides what to do about it.
+    pub fn random(_out: &mut [u8]) -> bool {
+        false
+    }
 
     pub fn seal(plain: &[u8]) -> Result<Vec<u8>, String> {
         Ok(plain.to_vec())

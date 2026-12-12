@@ -73,21 +73,16 @@ pub fn strip_ansi(s: &str) -> String {
     out
 }
 
-/// Look for a bundled core exe next to our own exe, in a `core` subfolder,
-/// then in the app data folder.
+/// Look for a bundled core next to our own exe, or in its `core` subfolder.
+///
+/// The app data folder used to be in this list and it is gone: this app runs
+/// elevated, it starts what it finds here, and it starts it once just to ask
+/// the core what version it is - so a `sing-box.exe` dropped in a folder any
+/// process running as the user can write would have run with the admin token.
+/// The search and the check that the answer really is inside the app's own
+/// folder live in `crate::corepath`, where they can be tested.
 pub fn find_exe(exe_dir: &Path, name: &str) -> Option<PathBuf> {
-    let mut tries: Vec<PathBuf> = vec![
-        exe_dir.join(name),
-        exe_dir.join("core").join(name),
-        crate::store::data_dir().join(name),
-    ];
-    if let Ok(p) = std::env::current_exe() {
-        if let Some(d) = p.parent() {
-            tries.push(d.join(name));
-            tries.push(d.join("core").join(name));
-        }
-    }
-    tries.into_iter().find(|p| p.is_file())
+    crate::corepath::find(exe_dir, std::env::current_exe().ok().as_deref(), name)
 }
 
 pub fn find_core(exe_dir: &Path) -> Option<PathBuf> {

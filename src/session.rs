@@ -2000,6 +2000,21 @@ pub(crate) fn free_loopback_port() -> u16 {
 /// A secret for this session only: it lives in memory, is never written to the
 /// log, and only ever guards a loopback port.
 pub(crate) fn session_secret() -> String {
+    // The system's own generator, not the clock: this value is the only thing
+    // between a local program and the core's control API, and a xorshift over
+    // the time and the process id is guessable by anything that can read those
+    // two numbers, which is everything on the machine.
+    let mut bytes = [0u8; 16];
+    if v2rayrust::secret::random_bytes(&mut bytes) {
+        let mut out = String::with_capacity(32);
+        for b in bytes {
+            out.push_str(&format!("{b:02x}"));
+        }
+        return out;
+    }
+    // The generator refused. That should not happen, and a secret that is
+    // weaker than it looks is worse than one that says so in the log: the
+    // fallback is still mixed, and the caller sees the note.
     let n = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
