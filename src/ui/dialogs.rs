@@ -82,7 +82,7 @@ impl App {
                             egui::TextEdit::multiline(&mut self.add_text)
                                 .desired_width(f32::INFINITY)
                                 .desired_rows(9)
-                                .hint_text("vless://…   vmess://…   trojan://…   ss://…   { \"outbounds\": … }")
+                                .hint_text(crate::t("vless://…   vmess://…   trojan://…   ss://…   { \"outbounds\": … }"))
                                 .font(TextStyle::Monospace),
                         );
                         // The design build says what each of the three things
@@ -107,7 +107,7 @@ impl App {
                         }
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
-                            let b = egui::Button::new(RichText::new("Add").size(13.0).color(self.pal.on_accent).strong())
+                            let b = egui::Button::new(RichText::new(crate::t("Add")).size(13.0).color(self.pal.on_accent).strong())
                                 .fill(self.pal.accent)
                                 .rounding(Rounding::same(7.0))
                                 .min_size(egui::vec2(90.0, 30.0));
@@ -118,7 +118,7 @@ impl App {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new("Paste a QR from the clipboard").size(11.5).color(self.pal.text),
+                                        RichText::new(crate::t("Paste a QR from the clipboard")).size(11.5).color(self.pal.text),
                                     )
                                     .fill(self.pal.card_hi)
                                     .rounding(Rounding::same(7.0)),
@@ -149,7 +149,7 @@ impl App {
                             }
                             if ui
                                 .add(
-                                    egui::Button::new(RichText::new("Cancel").size(12.5).color(self.pal.muted))
+                                    egui::Button::new(RichText::new(crate::t("Cancel")).size(12.5).color(self.pal.muted))
                                         .fill(self.pal.card_hi)
                                         .rounding(Rounding::same(7.0)),
                                 )
@@ -182,7 +182,7 @@ impl App {
                         );
                         ui.add_space(10.0);
                         if self.st.subs.is_empty() {
-                            ui.label(RichText::new("No subscriptions yet.").size(11.5).color(self.pal.muted));
+                            ui.label(RichText::new(crate::t("No subscriptions yet.")).size(11.5).color(self.pal.muted));
                         }
                         // what the user pressed, applied after the list is read
                         let mut act: Option<(u8, String)> = None;
@@ -201,7 +201,7 @@ impl App {
                                 ui.with_layout(Self::trailing_layout(), |ui| {
                                     if ui
                                         .add(
-                                            egui::Button::new(RichText::new("Remove").size(10.5).color(self.pal.muted))
+                                            egui::Button::new(RichText::new(crate::t("Remove")).size(10.5).color(self.pal.muted))
                                                 .fill(self.pal.card_hi)
                                                 .rounding(Rounding::same(6.0)),
                                         )
@@ -211,7 +211,7 @@ impl App {
                                     }
                                     if ui
                                         .add(
-                                            egui::Button::new(RichText::new("Refresh").size(10.5).color(self.pal.text))
+                                            egui::Button::new(RichText::new(crate::t("Refresh")).size(10.5).color(self.pal.text))
                                                 .fill(self.pal.card_hi)
                                                 .rounding(Rounding::same(6.0)),
                                         )
@@ -229,7 +229,7 @@ impl App {
                                 // refresh that failed changes nothing, and the
                                 // servers that came from it are still there
                                                                 ui.label(
-                                    RichText::new("Nothing was deleted: the servers this subscription brought are still in the list.")
+                                    RichText::new(crate::t("Nothing was deleted: the servers this subscription brought are still in the list."))
                                         .size(10.5)
                                         .color(self.pal.muted),
                                 );
@@ -307,12 +307,12 @@ impl App {
                             }
                         }
                         ui.add_space(8.0);
-                        ui.label(RichText::new("Add a subscription").size(11.0).strong().color(self.pal.text));
+                        ui.label(RichText::new(crate::t("Add a subscription")).size(11.0).strong().color(self.pal.text));
                         ui.add_space(6.0);
                         ui.add(
                             egui::TextEdit::singleline(&mut self.sub_url)
                                 .desired_width(f32::INFINITY)
-                                .hint_text("https://…")
+                                .hint_text(crate::t("https://…"))
                                 .font(TextStyle::Monospace),
                         );
                         if let Some(e) = &self.dialog_error {
@@ -326,7 +326,7 @@ impl App {
                                 ui.label(RichText::new(self.busy.unwrap_or("")).size(12.0).color(self.pal.muted));
                             } else {
                                 let b = egui::Button::new(
-                                    RichText::new("Add").size(13.0).color(self.pal.on_accent).strong(),
+                                    RichText::new(crate::t("Add")).size(13.0).color(self.pal.on_accent).strong(),
                                 )
                                 .fill(self.pal.accent)
                                 .rounding(Rounding::same(7.0))
@@ -336,7 +336,7 @@ impl App {
                                 }
                                 if ui
                                     .add(
-                                        egui::Button::new(RichText::new("Close").size(12.5).color(self.pal.muted))
+                                        egui::Button::new(RichText::new(crate::t("Close")).size(12.5).color(self.pal.muted))
                                             .fill(self.pal.card_hi)
                                             .rounding(Rounding::same(7.0)),
                                     )
@@ -524,11 +524,11 @@ impl App {
                             ui.add_space(2.0);
                             if ui
                                 .add(
-                                    egui::Button::new(RichText::new("Show QR").size(11.5).color(self.pal.text))
+                                    egui::Button::new(RichText::new(crate::t("Show QR")).size(11.5).color(self.pal.text))
                                         .fill(self.pal.card_hi)
                                         .rounding(Rounding::same(6.0)),
                                 )
-                                .on_hover_text("Show this server's share link as a QR code, for another device.")
+                                .on_hover_text(crate::t("Show this server's share link as a QR code, for another device."))
                                 .clicked()
                             {
                                 self.open_qr(ui.ctx());
@@ -541,7 +541,7 @@ impl App {
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
                             let save = egui::Button::new(
-                                RichText::new("Save").size(13.0).color(self.pal.on_accent).strong(),
+                                RichText::new(crate::t("Save")).size(13.0).color(self.pal.on_accent).strong(),
                             )
                             .fill(self.pal.accent)
                             .rounding(Rounding::same(7.0))
@@ -607,7 +607,7 @@ impl App {
                             }
                             if ui
                                 .add(
-                                    egui::Button::new(RichText::new("Cancel").size(12.5).color(self.pal.muted))
+                                    egui::Button::new(RichText::new(crate::t("Cancel")).size(12.5).color(self.pal.muted))
                                         .fill(self.pal.card_hi)
                                         .rounding(Rounding::same(7.0)),
                                 )
@@ -634,7 +634,7 @@ impl App {
                                     egui::vec2(240.0, 240.0),
                                 ));
                                 ui.label(
-                                    RichText::new("Scan this with the other device to add the same server.")
+                                    RichText::new(crate::t("Scan this with the other device to add the same server."))
                                         .size(10.5)
                                         .color(self.pal.muted),
                                 );
@@ -659,7 +659,7 @@ impl App {
                         ui.horizontal(|ui| {
                             if ui
                                 .add(
-                                    egui::Button::new(RichText::new("Delete").size(12.5).color(self.pal.on_accent))
+                                    egui::Button::new(RichText::new(crate::t("Delete")).size(12.5).color(self.pal.on_accent))
                                         .fill(self.pal.err)
                                         .rounding(Rounding::same(7.0)),
                                 )
@@ -677,7 +677,7 @@ impl App {
                             }
                             if ui
                                 .add(
-                                    egui::Button::new(RichText::new("Cancel").size(12.5).color(self.pal.muted))
+                                    egui::Button::new(RichText::new(crate::t("Cancel")).size(12.5).color(self.pal.muted))
                                         .fill(self.pal.card_hi)
                                         .rounding(Rounding::same(7.0)),
                                 )
@@ -725,7 +725,7 @@ impl App {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new("Delete").size(12.5).color(self.pal.on_accent),
+                                        RichText::new(crate::t("Delete")).size(12.5).color(self.pal.on_accent),
                                     )
                                     .fill(self.pal.err)
                                     .rounding(Rounding::same(7.0)),
@@ -756,7 +756,7 @@ impl App {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new("Cancel").size(12.5).color(self.pal.muted),
+                                        RichText::new(crate::t("Cancel")).size(12.5).color(self.pal.muted),
                                     )
                                     .fill(self.pal.card_hi)
                                     .rounding(Rounding::same(7.0)),

@@ -108,7 +108,7 @@ pub fn table_has(en: &str) -> bool {
 /// so the release gate is this list holding all six, not "mostly done". A page
 /// is added here in the same commit that finishes it.
 pub fn wired_pages() -> &'static [&'static str] {
-    &["settings", "home", "apps", "traffic", "log"]
+    &["settings", "home", "apps", "traffic", "log", "dialogs"]
 }
 
 /// The Arabic for an English string, or the English itself when the table has
@@ -126,6 +126,8 @@ pub fn ar(en: &str) -> &'static str {
 static TABLE: &[(&str, &str)] = &[
     ("+  Add", "+  ضيف"),
     ("1.1.1.1 or https://dns.google/dns-query", "1.1.1.1 أو https://dns.google/dns-query"),
+    ("Add", "ضيف"),
+    ("Add a subscription", "ضيف اشتراك"),
     ("Allow Insecure (TLS)", "اسمح بـ Insecure (TLS)"),
     ("Allow Insecure Ciphers (TLS)", "اسمح بشفرات غير آمنة (TLS)"),
     ("Allow QUIC (UDP 443)", "اسمح بـ QUIC (UDP 443)"),
@@ -136,15 +138,18 @@ static TABLE: &[(&str, &str)] = &[
     ("Asks the sing-box project for its latest release and compares it with the core in this folder. Nothing is downloaded or replaced.", "بيسأل مشروع sing-box عن آخر إصدار، ويقارنه بالـ core اللي في الفولدر ده. مفيش حاجة بتتنزّل أو بتتبدّل."),
     ("Block known ad domains", "امنع دومينات الإعلانات المعروفة"),
     ("Bypass the local network", "عدّي الشبكة المحلية"),
+    ("Cancel", "إلغاء"),
     ("Check the core for updates", "شوف فيه تحديث للـ core"),
     ("Checking…", "بيشوف…"),
     ("Clear", "امسح"),
+    ("Close", "اقفل"),
     ("Connect even when the server's certificate cannot be verified.", "اتصل حتى لو شهادة السيرفر مش متأكد منها."),
     ("Connect on launch", "اتصل أول ما يفتح"),
     ("Connect to the selected server as soon as the app starts.", "اتصل بالسيرفر المختار أول ما البرنامج يفتح."),
     ("Copy log", "انسخ اللوج"),
     ("DNS over HTTP/3", "DNS على HTTP/3"),
     ("Data folder", "فولدر البيانات"),
+    ("Delete", "امسح"),
     ("Delete selected", "امسح المحدد"),
     ("Detailed log (troubleshooting)", "لوج مفصّل (للمشاكل)"),
     ("Disconnect first to switch servers.", "اقفل الاتصال الأول علشان تغيّر السيرفر."),
@@ -167,7 +172,9 @@ static TABLE: &[(&str, &str)] = &[
     ("Move to top", "طلّعه فوق"),
     ("New look", "الشكل الجديد"),
     ("No servers yet. Press + Add and paste a link.", "مفيش سيرفرات لسه. دوس + ضيف والزق لينك."),
+    ("No subscriptions yet.", "لسه مفيش اشتراكات."),
     ("Nothing logged yet.", "لسه مفيش حاجة في اللوج."),
+    ("Nothing was deleted: the servers this subscription brought are still in the list.", "مفيش حاجة اتشالت: السيرفرات اللي الاشتراك ده جابها لسه في القائمة."),
     ("Off blocks IPv6 outright. On carries it through the server.", "لما تقفله، IPv6 بيتقفل خالص. ولما تشغّله، بيعدّي من السيرفر."),
     ("Off is the normal setting. With it on, a tunnel that drops takes the machine offline instead of letting traffic out unguarded, and a failed reconnect leaves you offline until you press Disconnect. The block belongs to this program: close the app and it is gone.", "مقفول هو الوضع الطبيعي. لما تشغّله، التونل لو وقع بياخد الجهاز أوفلاين بدل ما الترافيك يخرج من غير حماية، ولو إعادة الاتصال فشلت تفضل أوفلاين لحد ما تدوس Disconnect. القفل ده بتاع البرنامج ده: تقفله والقفل يروح."),
     ("Off refuses QUIC, so browsers use TCP. On lets them use it.", "لما تقفله، QUIC بيترفض فالمتصفحات تستخدم TCP. ولما تشغّله، بتقدر تستخدمه."),
@@ -177,13 +184,16 @@ static TABLE: &[(&str, &str)] = &[
     ("Open the subscriptions", "افتح الاشتراكات"),
     ("PER APP", "لكل برنامج"),
     ("PER-APP PANEL", "لوحة البرامج"),
+    ("Paste a QR from the clipboard", "الزق QR من الكليبورد"),
     ("Paste an https address for the rule set, or turn the switch off. A rule set is downloaded and parsed, so it never comes over plain http.", "الزق عنوان https لقائمة القواعد، أو اقفل الاختيار. القائمة بتتنزّل وتتقرأ، فمش بتيجي على http عادي."),
     ("Per-app refresh changed. It takes effect on the next connection.", "مدة تحديث البرامج اتغيّرت. بتشتغل من الاتصال الجاي."),
     ("Plain DNS over UDP", "DNS عادي على UDP"),
     ("Presentation only. The same state, the same actions and the same words either way: nothing about connecting, the kill switch or the files changes with it.", "شكل بس. نفس الحالة ونفس الأزرار ونفس الكلام في الحالتين: مفيش حاجة في الاتصال أو الكيل سويتش أو الملفات بتتغيّر."),
     ("Put everything in this log on the clipboard.", "حط كل اللي في اللوج ده على الكليبورد."),
+    ("Refresh", "حدّث"),
     ("Refresh each subscription on the interval its server asks for, and once after start.", "حدّث كل اشتراك بالمدة اللي سيرفرها بيطلبها، ومرة كمان بعد ما البرنامج يفتح."),
     ("Reject the domains in a rule set you paste below. Nothing is shipped with the app.", "ارفض الدومينات اللي في قائمة القواعد اللي بتلزقها تحت. مفيش حاجة جاهزة مع البرنامج."),
+    ("Remove", "شيل"),
     ("Remove it", "شيله"),
     ("Removed {} server(s) this build could not read: {}. The copy from before this build is still at {}.", "اتشال {} سيرفر النسخة دي معرفتش تقراهم: {}. النسخة اللي قبل كده لسه موجودة في {}."),
     ("Repair network", "صلّح الشبكة"),
@@ -193,10 +203,13 @@ static TABLE: &[(&str, &str)] = &[
     ("SUBSCRIPTIONS", "الاشتراكات"),
     ("Save", "احفظ"),
     ("Save diagnostics", "احفظ التشخيص"),
+    ("Scan this with the other device to add the same server.", "امسح ده بالجهاز التاني علشان تضيف نفس السيرفر."),
     ("Search name, host, protocol", "دوّر بالاسم أو الهوست أو البروتوكول"),
     ("Search settings", "دوّر في الإعدادات"),
     ("Search the log", "دوّر في اللوج"),
     ("Send the local network straight out instead of through the tunnel.", "الشبكة المحلية تخرج على طول، مش من جوه التونل."),
+    ("Show QR", "اعرض الـ QR"),
+    ("Show this server's share link as a QR code, for another device.", "اعرض لينك السيرفر ده كـ QR، لجهاز تاني."),
     ("Start with Windows", "يبدأ مع ويندوز"),
     ("Subscription", "الاشتراك"),
     ("The IPv6 setting takes effect on the next connection.", "اختيار IPv6 بيشتغل من الاتصال الجاي."),

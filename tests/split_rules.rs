@@ -282,6 +282,7 @@ fn a_missing_translation_is_a_number_not_a_silence() {
     assert_eq!(lang::missing(), 0, "the reset does not reset");
 
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ALLOWED = allowlist(&root.join("tests").join("allowlist").join("untranslated.txt"));
     let mut gone: Vec<String> = Vec::new();
     for (page, file) in PAGES {
         let text = std::fs::read_to_string(root.join("src").join("ui").join(file))
@@ -290,6 +291,11 @@ fn a_missing_translation_is_a_number_not_a_silence() {
         all.extend(wired_literals(&text));
         all.sort();
         for (line, lit) in all {
+            // an allowlisted label stays English by decision, and the allowlist
+            // carries the reason
+            if ALLOWED.iter().any(|a| a == &lit) {
+                continue;
+            }
             // a glyph constant is not a word: `"\u{26a0}"` is a warning sign
             if !lit.chars().any(|c| c.is_alphabetic()) || is_glyph(&lit) {
                 continue;

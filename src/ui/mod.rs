@@ -222,19 +222,6 @@ impl App {
         );
     }
 
-    /// Which way a row reads.
-    ///
-    /// English rows read left to right and Arabic rows right to left, and
-    /// everything about a row - where the strip sits, where the label goes, the
-    /// order of its widgets - follows from this one answer. Two hand-built
-    /// versions of every row would drift apart; one property cannot.
-    pub(crate) fn row_layout() -> egui::Layout {
-        match v2rayrust::lang::get() {
-            v2rayrust::lang::Lang::Arabic => egui::Layout::right_to_left(egui::Align::Center),
-            v2rayrust::lang::Lang::English => egui::Layout::left_to_right(egui::Align::Center),
-        }
-    }
-
     /// The trailing end of a row: the right edge in English, the left edge in
     /// Arabic. The leading end and the trailing end are the two halves of the
     /// same property, so a control that belongs at the end of a row stays at the
