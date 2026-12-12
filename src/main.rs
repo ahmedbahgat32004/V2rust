@@ -174,6 +174,9 @@ struct App {
     ping_left: usize,
     /// when the running pass started, so a waiting row can show its own clock
     ping_since: Option<Instant>,
+    /// how long this pass may take, from the size of the list it is timing: a
+    /// window of sixteen probes needs one timeout per sixteen servers
+    ping_cap: Option<Duration>,
     /// Whether the running pass is the disc's own test. A pass from a button
     /// leaves it false, so the disc does not spin for work it did not start.
     ping_disc: bool,

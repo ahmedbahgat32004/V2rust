@@ -30,6 +30,22 @@ pub const TEST_TIMEOUT_MS: u32 = 5000;
 /// resolve first, an API that stops answering — and nothing waits past it.
 pub const ROW_WAIT_MS: u64 = 8_000;
 
+/// How many servers a pass times at once. Every probe is a handshake from his
+/// own address: a list of forty started at the same moment is forty handshakes
+/// in the same second, which is what a provider reads as an attack and answers
+/// by resetting the subscription.
+pub const PING_IN_FLIGHT: usize = 16;
+
+/// How long a pass over `n` servers may take before the rows still waiting are
+/// marked failed. The window means a pass takes one timeout per sixteen
+/// servers, so the deadline has to move with the list: a fixed twelve seconds
+/// would fail the tail of a long list that is working perfectly well.
+pub fn pass_deadline(n: usize) -> std::time::Duration {
+    let batches = n.div_ceil(PING_IN_FLIGHT.max(1)) as u64;
+    let worst = batches * TEST_TIMEOUT_MS as u64 + 2_000;
+    std::time::Duration::from_millis(worst.max(12_000))
+}
+
 /// One measurement, ready for the row.
 #[derive(Clone, Debug)]
 pub struct Delay {
@@ -179,6 +195,43 @@ pub fn api_ready(port: u16, secret: &str) -> bool {
     match http_get(port, secret, "/version") {
         Ok((status, _)) => status == 200,
         Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    /// A list that fits in one window keeps the old twelve seconds.
+    #[test]
+    fn a_short_list_keeps_the_old_deadline() {
+        assert_eq!(pass_deadline(1), std::time::Duration::from_secs(12));
+        assert_eq!(pass_deadline(16), std::time::Duration::from_secs(12));
+    }
+
+    /// A longer one gets the time the window needs: one timeout per sixteen
+    /// servers, plus the margin. Sixteen fit in a window; seventeen need two.
+    #[test]
+    fn a_long_list_gets_the_time_its_window_needs() {
+        // two windows: 2 x 5 s + 2 s = 12 s, still the old floor
+        assert_eq!(pass_deadline(17), std::time::Duration::from_secs(12));
+        // three windows: 15 + 2 = 17 s
+        assert_eq!(pass_deadline(40), std::time::Duration::from_secs(17));
+        // seven windows: 35 + 2 = 37 s
+        assert_eq!(pass_deadline(100), std::time::Duration::from_secs(37));
+    }
+
+    /// The deadline never shrinks as the list grows, so a list that is working
+    /// cannot be cut off earlier than a shorter one.
+    #[test]
+    fn the_deadline_never_shrinks() {
+        let mut last = std::time::Duration::ZERO;
+        for n in 0..200 {
+            let d = pass_deadline(n);
+            assert!(d >= last, "{n}: {d:?} < {last:?}");
+            assert!(d >= std::time::Duration::from_secs(12), "{n}: {d:?}");
+            last = d;
+        }
     }
 }
 

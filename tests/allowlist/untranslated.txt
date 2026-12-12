@@ -275,3 +275,4 @@ working set unknown  |  an app log line: the log is the diagnostic record and st
 \u{25b8} \u{00d7}1  {l}  |  the collapsed log row before it repeats: same symbols, no words of its own
 frames: {} in {:.1} s ({:.1}/s), our frame {:.1} ms, phase {}; cpu: {}  |  an app log line and its wording: the log is the diagnostic record and stays English
 frames: {} in {:.1} s ({:.1}/s), our frame {:.1} ms, surface {}x{} px at {:.2}x, phase {}; cpu: {}  |  an app log line and its wording: the log is the diagnostic record and stays English
+Timing {asked} server(s) through the running core, {} at a time.  |  an app log line: the log is the diagnostic record and stays English

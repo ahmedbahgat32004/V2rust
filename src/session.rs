@@ -316,6 +316,7 @@ impl App {
             rx_ping: None,
             ping_left: 0,
             ping_since: None,
+            ping_cap: None,
             ping_disc: false,
             frames_drawn: 0,
             cpu_prev: Vec::new(),
@@ -1548,17 +1549,18 @@ impl App {
         // resolve, or an API that stops answering, must not leave the list
         // waiting with no end: at the limit the rows still pending say so.
         if self.rx_ping.is_some() {
+            let cap = self.ping_cap.unwrap_or(PING_CAP);
             let waited = self.ping_since.map(|t| t.elapsed()).unwrap_or_default();
-            if waited >= PING_CAP {
+            if waited >= cap {
                 let keys = self.ping_keys.clone();
                 for k in keys {
                     self.lat.entry(k).or_insert_with(|| {
-                        Err(format!("no answer inside {} s", PING_CAP.as_secs()))
+                        Err(format!("no answer inside {} s", cap.as_secs()))
                     });
                 }
                 self.log(format!(
                     "The delay test ran past {} s, so the rows still waiting were marked failed.",
-                    PING_CAP.as_secs()
+                    cap.as_secs()
                 ));
                 self.ping_left = 0;
             }
@@ -2044,33 +2046,40 @@ pub(crate) fn run_delay_core(
         let _ = std::fs::remove_file(&path);
         return;
     }
-    // Each server is asked on its own connection and they run together: a dead
-    // server costs the core's full dial timeout, and one after another that
-    // would be fifteen seconds per dead server.
-    let mut threads = Vec::new();
-    for i in rows {
-        let i = *i;
-        let tx = tx.clone();
-        let secret = secret.clone();
-        let built = included.contains(&i);
-        let target = format!("{}:{}", servers[i].address, servers[i].port);
-        threads.push(std::thread::spawn(move || {
-            let r = if !built {
-                Err("these settings cannot be built into a connection".to_string())
-            } else {
-                v2rayrust::delay::query(
-                    port,
-                    &secret,
-                    &v2rayrust::delay::tag(i),
-                    v2rayrust::delay::TEST_TIMEOUT_MS,
-                )
-                .map(|ms| v2rayrust::delay::Delay { ms, target })
-            };
-            let _ = tx.send((i, r));
-        }));
-    }
-    for t in threads {
-        let _ = t.join();
+    // Each server is asked on its own connection, sixteen at a time and the next
+    // one as soon as a slot frees: a dead server costs the core's full dial
+    // timeout, and one after another that would be five seconds per dead server,
+    // while forty started at once is forty handshakes from his own address in
+    // the same second - which is how a subscription starts resetting him.
+    let mut threads: Vec<std::thread::JoinHandle<()>> = Vec::new();
+    let mut next = 0usize;
+    while next < rows.len() || !threads.is_empty() {
+        while threads.len() < v2rayrust::delay::PING_IN_FLIGHT && next < rows.len() {
+            let i = rows[next];
+            next += 1;
+            let tx = tx.clone();
+            let secret = secret.clone();
+            let built = included.contains(&i);
+            let target = format!("{}:{}", servers[i].address, servers[i].port);
+            threads.push(std::thread::spawn(move || {
+                let r = if !built {
+                    Err("these settings cannot be built into a connection".to_string())
+                } else {
+                    v2rayrust::delay::query(
+                        port,
+                        &secret,
+                        &v2rayrust::delay::tag(i),
+                        v2rayrust::delay::TEST_TIMEOUT_MS,
+                    )
+                    .map(|ms| v2rayrust::delay::Delay { ms, target })
+                };
+                let _ = tx.send((i, r));
+            }));
+        }
+        if !threads.is_empty() {
+            let t = threads.remove(0);
+            let _ = t.join();
+        }
     }
     let _ = child.kill();
     let _ = child.wait();

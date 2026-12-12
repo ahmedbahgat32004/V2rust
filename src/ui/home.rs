@@ -744,6 +744,7 @@ impl App {
                 None => {
                     // a row that is still being measured shows its own clock,
                     // so a slow one reads as working rather than frozen
+                    let cap = self.ping_cap.unwrap_or(PING_CAP);
                     let waited = self.ping_since.map(|t| t.elapsed()).unwrap_or_default();
                     if self.rx_ping.is_some() && measuring_this_row {
                         (
@@ -753,7 +754,7 @@ impl App {
                                 "Still measuring. The core has been waiting {} s for this server to carry a request. The pass gives up at {} s and marks the row failed.",
                                 &[
                                     &format!("{:.1}", waited.as_secs_f32()),
-                                    &PING_CAP.as_secs().to_string(),
+                                    &cap.as_secs().to_string(),
                                 ],
                             ),
                         )
@@ -1527,6 +1528,8 @@ impl App {
         self.rx_ping = Some(rx);
         self.ping_left = measured.len();
         self.ping_since = Some(Instant::now());
+        // the deadline for this pass, from the size of the list it is timing
+        self.ping_cap = Some(v2rayrust::delay::pass_deadline(measured.len()));
         // a pass that started from a button is not the disc's own test, so the
         // disc does not turn into a spinner because of it
         self.ping_disc = false;
@@ -1553,37 +1556,61 @@ impl App {
             let port = self.stat_port;
             let secret = self.stat_secret.clone();
             let sel = self.st.selected;
-            // each row on its own thread, so a dead server costs its own
-            // timeout and the rest land as they answer
-            let mut asked = 0usize;
+            // Sixteen at a time, and the next one starts as soon as a slot
+            // frees. Every probe is a handshake from his own address, so a list
+            // of forty started at once is forty handshakes in the same second -
+            // which is how a subscription starts answering by resetting him.
+            let mut targets: Vec<(usize, String, String)> = Vec::new();
             for i in measured.iter().copied() {
                 let Some(srv) = self.st.servers.get(i) else {
                     continue;
                 };
-                let target = format!("{}:{}", srv.shown_address(), srv.port);
-                let tag = v2rayrust::delay::tag_while_connected(i, sel);
-                let tx = tx.clone();
-                let secret = secret.clone();
-                asked += 1;
-                std::thread::spawn(move || {
-                    let r = v2rayrust::delay::query(
-                        port,
-                        &secret,
-                        &tag,
-                        v2rayrust::delay::TEST_TIMEOUT_MS,
-                    )
-                    .map(|ms| v2rayrust::delay::Delay { ms, target });
-                    let _ = tx.send((i, r));
-                });
+                targets.push((
+                    i,
+                    format!("{}:{}", srv.shown_address(), srv.port),
+                    v2rayrust::delay::tag_while_connected(i, sel),
+                ));
             }
+            let asked = targets.len();
             self.ping_left = asked;
             if asked == 0 {
                 self.rx_ping = None;
                 self.ping_since = None;
                 return;
             }
+            std::thread::spawn(move || {
+                let mut next = 0usize;
+                let mut running: Vec<std::thread::JoinHandle<()>> = Vec::new();
+                while next < targets.len() || !running.is_empty() {
+                    while running.len() < v2rayrust::delay::PING_IN_FLIGHT
+                        && next < targets.len()
+                    {
+                        let (i, target, tag) = targets[next].clone();
+                        next += 1;
+                        let tx = tx.clone();
+                        let secret = secret.clone();
+                        running.push(std::thread::spawn(move || {
+                            let r = v2rayrust::delay::query(
+                                port,
+                                &secret,
+                                &tag,
+                                v2rayrust::delay::TEST_TIMEOUT_MS,
+                            )
+                            .map(|ms| v2rayrust::delay::Delay { ms, target });
+                            let _ = tx.send((i, r));
+                        }));
+                    }
+                    // the oldest probe is the one nearest its timeout, so it is
+                    // the one whose slot frees next
+                    if !running.is_empty() {
+                        let h = running.remove(0);
+                        let _ = h.join();
+                    }
+                }
+            });
             self.log(format!(
-                "Timing {asked} server(s) through the running core, each on its own connection."
+                "Timing {asked} server(s) through the running core, {} at a time.",
+                v2rayrust::delay::PING_IN_FLIGHT
             ));
             return;
         }
