@@ -239,6 +239,13 @@ impl App {
     /// Arabic. The leading end and the trailing end are the two halves of the
     /// same property, so a control that belongs at the end of a row stays at the
     /// end of the row whichever way the words run.
+    /// Which edge the leading rail sits on: the right in Arabic, the left in
+    /// English. One answer for every quiet rail down the leading edge, so no
+    /// call site has to ask about the language.
+    pub(crate) fn lead_right() -> bool {
+        matches!(v2rayrust::lang::get(), v2rayrust::lang::Lang::Arabic)
+    }
+
     pub(crate) fn trailing_layout() -> egui::Layout {
         match v2rayrust::lang::get() {
             v2rayrust::lang::Lang::Arabic => egui::Layout::left_to_right(egui::Align::Center),
@@ -246,7 +253,36 @@ impl App {
         }
     }
 
-    pub(crate) fn rail_button(&self, ui: &mut egui::Ui, which: u8, active: bool) -> bool {
+        /// The rail's five pages, top to bottom, in one place: the drawing, the
+    /// order and the glyph test all read this list, so the rail cannot drift
+    /// away from the pages it leads to.
+    ///
+    /// The fifth slot is gone. The DNS lookup is a row inside Settings, which
+    /// is where it has been since the redesign, so the rail is five buttons and
+    /// the order is the owner's: Home, Log, Apps, Traffic, Settings.
+    pub(crate) const RAIL: [Page; 5] = [
+        Page::Home,
+        Page::Log,
+        Page::Apps,
+        Page::Traffic,
+        Page::Settings,
+    ];
+
+    /// The glyph a page wears in the rail. The shapes are fixed by the numbers
+    /// the font subset was cut with, and the rail's order does not renumber
+    /// them: deleting the globe took a slot out, not a glyph. A page that moves
+    /// in the rail keeps its own mark.
+    pub(crate) fn glyph_for(page: Page) -> &'static str {
+        match page {
+            Page::Home => NF_SERVER,
+            Page::Log => NF_TERMINAL,
+            Page::Apps => NF_APPS,
+            Page::Traffic => NF_CHART,
+            Page::Settings => NF_GEAR,
+        }
+    }
+
+pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) -> bool {
         let p = self.pal;
         let (r, resp) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::click());
         let c = r.center();
@@ -268,23 +304,15 @@ impl App {
             );
         }
         let col = if active { p.accent } else { p.muted };
-        let glyph = match which {
-            0 => NF_SERVER,
-            1 => NF_TERMINAL,
-            2 => NF_GEAR,
-            4 => NF_GLOBE,
-            5 => NF_APPS,
-            _ => NF_CHART,
-        };
+        let glyph = Self::glyph_for(page);
         ui.painter()
             .text(c, Align2::CENTER_CENTER, glyph, nf_font(18.0), col);
-        let tip = match which {
-            0 => "Servers",
-            1 => "Log",
-            2 => "Settings",
-            4 => "Resolver",
-            5 => "Apps: which programs use the tunnel",
-            _ => "Traffic per app",
+        let tip = match page {
+            Page::Home => t("Servers"),
+            Page::Log => t("Log"),
+            Page::Apps => t("Apps: which programs use the tunnel"),
+            Page::Traffic => t("Traffic per app"),
+            Page::Settings => t("Settings"),
         };
         resp.on_hover_text(tip).clicked()
     }
@@ -324,24 +352,13 @@ impl App {
                 }
             }
             ui.add_space(22.0);
-            if self.rail_button(ui, 0, self.page == Page::Home) {
-                self.page = Page::Home;
-            }
-            ui.add_space(4.0);
-            if self.rail_button(ui, 1, self.page == Page::Log) {
-                self.page = Page::Log;
-            }
-            ui.add_space(4.0);
-            if self.rail_button(ui, 5, self.page == Page::Apps) {
-                self.page = Page::Apps;
-            }
-            ui.add_space(4.0);
-            if self.rail_button(ui, 3, self.page == Page::Traffic) {
-                self.page = Page::Traffic;
-            }
-            ui.add_space(4.0);
-            if self.rail_button(ui, 2, self.page == Page::Settings) {
-                self.page = Page::Settings;
+            for (i, page) in Self::RAIL.iter().enumerate() {
+                if i > 0 {
+                    ui.add_space(4.0);
+                }
+                if self.rail_button(ui, *page, self.page == *page) {
+                    self.page = *page;
+                }
             }
         });
         if self.page != page_before {
@@ -956,7 +973,12 @@ impl eframe::App for App {
             ctx.copy_text(t);
         }
 
-        egui::SidePanel::left("rail")
+        let rail_panel = if App::lead_right() {
+            egui::SidePanel::right("rail")
+        } else {
+            egui::SidePanel::left("rail")
+        };
+        rail_panel
             .resizable(false)
             .exact_width(60.0)
             .frame(egui::Frame {
@@ -968,10 +990,15 @@ impl eframe::App for App {
 
         // a 1 px gradient rule under the top bar, instead of a flat border
         {
-            let r = egui::Rect::from_min_max(
-                egui::pos2(60.0, 55.0),
-                egui::pos2(ctx.screen_rect().right(), 56.0),
-            );
+            // the rule runs under the top bar between the rail and the far edge,
+            // so it starts where the rail ends whichever side the rail is on
+            let screen = ctx.screen_rect();
+            let (x0, x1) = if App::lead_right() {
+                (screen.left(), screen.right() - 60.0)
+            } else {
+                (screen.left() + 60.0, screen.right())
+            };
+            let r = egui::Rect::from_min_max(egui::pos2(x0, 55.0), egui::pos2(x1, 56.0));
             let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("top-rule"));
             gradient_rule(
                 &ctx.layer_painter(layer),

@@ -7,6 +7,9 @@ mod tray;
 mod ui;
 
 pub(crate) use ui::ChipTone;
+
+/// The window's word for an English string, in the language the window is in.
+pub(crate) use v2rayrust::lang::tr as t;
 mod win;
 
 use eframe::egui;
