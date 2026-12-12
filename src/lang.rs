@@ -68,6 +68,30 @@ pub fn tr(en: &'static str) -> &'static str {
     }
 }
 
+/// A translated sentence with holes in it: `trf("{} of {} used", &[&a, &b])`.
+///
+/// `format!` needs its template at compile time, so a sentence the table holds
+/// cannot be handed to it. This is the way a translated sentence with numbers
+/// or names in it is built: the table carries the Arabic with the same `{}`
+/// holes, and each hole is filled in order. A sentence with more holes than
+/// arguments keeps the hole, so a mistake shows on the screen instead of
+/// eating the rest of the line.
+pub fn trf(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
+    let mut out = String::new();
+    let mut rest = tr(en);
+    let mut it = args.iter();
+    while let Some(i) = rest.find("{}") {
+        out.push_str(&rest[..i]);
+        match it.next() {
+            Some(a) => out.push_str(&format!("{a}")),
+            None => out.push_str("{}"),
+        }
+        rest = &rest[i + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// How many strings the window asked for and the table could not answer since
 /// the last reset.
 pub fn missing() -> usize {
@@ -124,6 +148,7 @@ pub fn ar(en: &str) -> &'static str {
 /// Every string the window shows, English and Arabic. Sorted by the English
 /// side: `cargo test lang` says so if it ever is not.
 static TABLE: &[(&str, &str)] = &[
+    ("  ·  last reading {}s ago", "  ·  آخر قراية قبل {} ثانية"),
     ("+  Add", "+  ضيف"),
     ("1.1.1.1 or https://dns.google/dns-query", "1.1.1.1 أو https://dns.google/dns-query"),
     ("Add", "ضيف"),
@@ -154,6 +179,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Detailed log (troubleshooting)", "لوج مفصّل (للمشاكل)"),
     ("Disconnect first to switch servers.", "اقفل الاتصال الأول علشان تغيّر السيرفر."),
     ("Dismiss", "اقفل"),
+    ("Downloads 8 MB through the tunnel, then compares what arrived with what the app and the core counted.", "بينزّل 8 ميجا من خلال التونل، وبعدين يقارن اللي وصل باللي البرنامج والـ core عدّوه."),
     ("Drag to make the chart taller or shorter", "اسحب علشان تطوّل أو تقصّر الرسم"),
     ("Every lookup the tunnel makes goes to this resolver, in both modes.", "كل سؤال بيعمله التونل بيروح للريسولفر ده، في الوضعين."),
     ("Fail closed (keep blocking if the core dies)", "قفل تام (الفلاتر تفضل شغالة لو الـ core وقع)"),
@@ -166,6 +192,7 @@ static TABLE: &[(&str, &str)] = &[
     ("IPv6 through the tunnel", "IPv6 من جوه التونل"),
     ("Kill switch (block traffic if the tunnel drops)", "الكيل سويتش (اقفل الترافيك لو التونل وقع)"),
     ("LANGUAGE", "اللغة"),
+    ("LAST 7 DAYS", "آخر 7 أيام"),
     ("Launch V2RayRust when you sign in to Windows.", "افتح V2RayRust لما تدخل ويندوز."),
     ("Log", "اللوج"),
     ("Look up a name with this PC's resolver, to see what it answers before you change anything here.", "اسأل عن اسم بريسولفر الجهاز ده، تشوف بيرد بإيه قبل ما تغيّر أي حاجة هنا."),
@@ -190,6 +217,8 @@ static TABLE: &[(&str, &str)] = &[
     ("Plain DNS over UDP", "DNS عادي على UDP"),
     ("Presentation only. The same state, the same actions and the same words either way: nothing about connecting, the kill switch or the files changes with it.", "شكل بس. نفس الحالة ونفس الأزرار ونفس الكلام في الحالتين: مفيش حاجة في الاتصال أو الكيل سويتش أو الملفات بتتغيّر."),
     ("Put everything in this log on the clipboard.", "حط كل اللي في اللوج ده على الكليبورد."),
+    ("RIGHT NOW  ·  {}/s total{}", "دلوقتي  ·  {} في الثانية إجمالي{}"),
+    ("RIGHT NOW{}", "دلوقتي{}"),
     ("Refresh", "حدّث"),
     ("Refresh each subscription on the interval its server asks for, and once after start.", "حدّث كل اشتراك بالمدة اللي سيرفرها بيطلبها، ومرة كمان بعد ما البرنامج يفتح."),
     ("Reject the domains in a rule set you paste below. Nothing is shipped with the app.", "ارفض الدومينات اللي في قائمة القواعد اللي بتلزقها تحت. مفيش حاجة جاهزة مع البرنامج."),
@@ -211,7 +240,9 @@ static TABLE: &[(&str, &str)] = &[
     ("Show QR", "اعرض الـ QR"),
     ("Show this server's share link as a QR code, for another device.", "اعرض لينك السيرفر ده كـ QR، لجهاز تاني."),
     ("Start with Windows", "يبدأ مع ويندوز"),
+    ("Stored in the app data folder, traffic subfolder: {} over {} day(s). Delete that folder to clear it.", "متخزّن في فولدر بيانات البرنامج، فولدر traffic: {} على مدى {} يوم. امسح الفولدر ده عشان يتشال."),
     ("Subscription", "الاشتراك"),
+    ("THIS SESSION  ·  {} down / {} up{}", "الجلسة دي  ·  {} نازل / {} طالع{}"),
     ("The IPv6 setting takes effect on the next connection.", "اختيار IPv6 بيشتغل من الاتصال الجاي."),
     ("The QUIC setting takes effect on the next connection.", "اختيار QUIC بيشتغل من الاتصال الجاي."),
     ("The ad list is off from the next connection.", "قائمة الإعلانات مقفولة من الاتصال الجاي."),
@@ -226,22 +257,36 @@ static TABLE: &[(&str, &str)] = &[
     ("VPN mode only", "وضع الـ VPN بس"),
     ("While a VPN session is up, nothing leaves except the tunnel, the local network and DHCP.", "طول ما جلسة الـ VPN شغالة، مفيش حاجة بتخرج غير من التونل، والشبكة المحلية، والـ DHCP."),
     ("With this off, a subscription is downloaded only when you press Refresh in the Subscriptions window. Nothing is ever downloaded from an address you did not add.", "لما تقفله، الاشتراك بيتنزّل بس لما تدوس Refresh في نافذة الاشتراكات. مفيش حاجة بتتنزّل من عنوان انت مضفتهوش."),
+    ("down · {}", "نازل · {}"),
     ("errors only", "الأخطاء بس"),
     ("https://… the address of a rule set (.srs)", "https://… عنوان قائمة قواعد (.srs)"),
     ("no program file", "مفيش ملف برنامج"),
+    ("no stored traffic yet", "مفيش ترافيك متخزّن لحد دلوقتي"),
     ("no traffic", "مفيش ترافيك"),
     ("or use Proxy mode", "أو استخدم وضع البروكسي"),
     ("proxy mode", "وضع البروكسي"),
     ("the live row stays", "الصف الشغّال بيفضل"),
     ("this folder: {}", "الفولدر ده: {}"),
+    ("up · {}", "طالع · {}"),
     ("verbose · two lines per connection", "مفصّل · سطرين لكل اتصال"),
     ("warning: start with Windows: {e}", "تحذير: يبدأ مع ويندوز: {e}"),
+    ("{}  ·  THE APPS THAT USED IT", "{}  ·  البرامج اللي استخدمته"),
     ("{} (VPN mode only)", "{} (وضع الـ VPN بس)"),
+    ("{} of {} used", "{} من {} مستخدم"),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_template_fills_its_holes_in_order() {
+        set(Lang::Arabic);
+        assert_eq!(trf("{} of {} used", &[&"38.0 GB", &"100 GB"]), "38.0 GB من 100 GB مستخدم");
+        assert_eq!(trf("{} of {} used", &[&1]), "1 من {} مستخدم");
+        set(Lang::English);
+        assert_eq!(trf("{} of {} used", &[&1, &2]), "1 of 2 used");
+    }
 
     #[test]
     fn the_table_is_sorted_by_its_english_side() {

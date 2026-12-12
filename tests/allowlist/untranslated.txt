@@ -4,3 +4,7 @@
 # The literal is the text as it is written in the source, escapes and all.
 vless://…   vmess://…   trojan://…   ss://…   { \"outbounds\": … }  |  protocol schemes and a JSON fragment: the words are the protocols' own names, which stay Latin
 https://…  |  a URL scheme, not a word: the same in both languages
+per-app stats: the core answered on 127.0.0.1:{port}.  |  an app log line: the log is the diagnostic record and stays English
+per-app stats: the core answered on 127.0.0.1:{port} but the answer could not be read: {e}  |  an app log line: the log is the diagnostic record and stays English
+per-app stats: {e}. The per-app list stays empty until this is fixed.  |  an app log line: the log is the diagnostic record and stays English
+{}{unit}  |  a number and its unit, no words: the digits and the unit stay as they are

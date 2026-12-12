@@ -137,9 +137,9 @@ impl App {
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
                     )
-                    .on_hover_text(
+                    .on_hover_text(tr(
                         "Downloads 8 MB through the tunnel, then compares what arrived with what the app and the core counted.",
-                    )
+                    ))
                     .clicked()
                 {
                     self.start_accounting_check();
@@ -173,9 +173,9 @@ impl App {
             // the picked day answers with its own numbers: the apps that used
             // that day's traffic, biggest first, each with its share
             ui.add_space(14.0);
-            let title = format!(
+            let title = trf(
                 "{}  ·  THE APPS THAT USED IT",
-                v2rayrust::chart::day_short(&day).to_uppercase()
+                &[&v2rayrust::chart::day_short(&day).to_uppercase()],
             );
             let rows = self.picked_rows.clone();
             self.traffic_card_note(
@@ -196,16 +196,16 @@ impl App {
             // a probe that failed does not blank the list: the last reading is
             // still drawn, with a quiet marker when it is getting old
             let age = match snap.stale_secs {
-                Some(s) if s >= 5 && snap.seen => format!("  ·  last reading {s}s ago"),
+                Some(s) if s >= 5 && snap.seen => trf("  ·  last reading {}s ago", &[&s]),
                 _ => String::new(),
             };
             let now_title = if snap.down + snap.up > 0.0 {
-                format!(
-                    "RIGHT NOW  ·  {}/s total{age}",
-                    v2rayrust::usage::fmt_bytes((snap.down + snap.up) as u64)
+                trf(
+                    "RIGHT NOW  ·  {}/s total{}",
+                    &[&v2rayrust::usage::fmt_bytes((snap.down + snap.up) as u64), &age],
                 )
             } else {
-                format!("RIGHT NOW{age}")
+                trf("RIGHT NOW{}", &[&age])
             };
             self.traffic_card_note(
                 ui,
@@ -267,10 +267,13 @@ impl App {
             } else {
                 snap.session_up
             };
-            let sess_title = format!(
-                "THIS SESSION  ·  {} down / {} up{age}",
-                v2rayrust::usage::fmt_bytes(sess_down),
-                v2rayrust::usage::fmt_bytes(sess_up)
+            let sess_title = trf(
+                "THIS SESSION  ·  {} down / {} up{}",
+                &[
+                    &v2rayrust::usage::fmt_bytes(sess_down),
+                    &v2rayrust::usage::fmt_bytes(sess_up),
+                    &age,
+                ],
             );
             self.traffic_card_note(
                 ui,
@@ -387,8 +390,8 @@ impl App {
         ui.add_space(10.0);
         let cols = [
             (v2rayrust::usage::fmt_short(down.saturating_add(up)), "total".to_string()),
-            (v2rayrust::usage::fmt_short(up), format!("up · {of}")),
-            (v2rayrust::usage::fmt_short(down), format!("down · {of}")),
+            (v2rayrust::usage::fmt_short(up), trf("up · {}", &[&of])),
+            (v2rayrust::usage::fmt_short(down), trf("down · {}", &[&of])),
         ];
         let gap = 8.0;
         let cw = ((width - gap * 2.0) / 3.0).max(60.0);
@@ -457,7 +460,7 @@ impl App {
         ui.painter().text(
             egui::pos2(title_x, chart.top() + 14.0),
             title_anchor,
-            "LAST 7 DAYS",
+            tr("LAST 7 DAYS"),
             FontId::new(9.5, FontFamily::Proportional),
             p.muted,
         );
@@ -694,7 +697,7 @@ impl App {
             ui.painter().text(
                 egui::pos2(chart.center().x, chart.top() + 36.0),
                 Align2::CENTER_CENTER,
-                "no stored traffic yet",
+                tr("no stored traffic yet"),
                 FontId::new(11.0, FontFamily::Proportional),
                 p.muted,
             );
@@ -702,10 +705,9 @@ impl App {
         ui.add_space(10.0);
         let (bytes, days_n) = apps::footprint();
         ui.label(
-            RichText::new(format!(
+            RichText::new(trf(
                 "Stored in the app data folder, traffic subfolder: {} over {} day(s). Delete that folder to clear it.",
-                v2rayrust::usage::fmt_bytes(bytes),
-                days_n
+                &[&v2rayrust::usage::fmt_bytes(bytes), &days_n],
             ))
             .size(10.5)
             .color(p.muted),

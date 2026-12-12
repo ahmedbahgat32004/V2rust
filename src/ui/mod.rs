@@ -1,5 +1,9 @@
 //! The window itself: the frame, the top bar, the rail, and the small pieces every panel draws with.
 
+/// The two ways a page asks for its words: `tr` for a sentence and `trf` for a
+/// sentence with holes in it. Every page module gets them through `use super::*`.
+pub(crate) use v2rayrust::lang::{tr, trf};
+
 pub(crate) mod apps;
 pub(crate) mod dialogs;
 /// The design package's status card.
