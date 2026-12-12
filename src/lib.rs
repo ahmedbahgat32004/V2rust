@@ -13,6 +13,7 @@ pub mod accounting;
 pub mod anim;
 pub mod arabic;
 pub mod autostart;
+pub mod cfgfile;
 pub mod chart;
 pub mod corepath;
 pub mod crash;

@@ -687,7 +687,7 @@ impl App {
         }
         let write_cfg = |cfg: &serde_json::Value| -> Result<(), String> {
             let txt = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
-            std::fs::write(&path, txt).map_err(|e| format!("could not write the config file: {e}"))
+            v2rayrust::cfgfile::write(&path, &txt).map(|_| ())
         };
         if let Err(e) = write_cfg(&cfg) {
             return self.fail_core(e);
@@ -789,6 +789,19 @@ impl App {
             // the filters go on before the core dials, so there is no moment
             // where the tunnel is up and nothing is blocked
             self.arm_kill_switch(&srv);
+        }
+        // The file was written, checked by a second core, and is about to be run
+        // by the one that keeps the tunnel. In between it sat in a folder any
+        // process running as this user can write, and this process is elevated,
+        // so the bytes are read back and compared with what was written. A file
+        // that changed stops here instead of running.
+        let want = match serde_json::to_string_pretty(&cfg) {
+            Ok(t) => v2rayrust::cfgfile::Digest::of(t.as_bytes()),
+            Err(e) => return self.fail_core(e.to_string()),
+        };
+        if let Err(e) = v2rayrust::cfgfile::verify(&path, want) {
+            self.log(format!("warning: {e}"));
+            return self.fail_core(e);
         }
         match core_proc::start(&core, &path, self.logs.clone(), self.st.allow_insecure_ciphers) {
             Ok(child) => {
