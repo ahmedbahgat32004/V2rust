@@ -28,6 +28,7 @@ pub mod instance;
 pub mod killswitch;
 pub mod lang;
 pub mod link;
+pub mod locked;
 pub mod probe;
 pub mod programicon;
 pub mod qr;
