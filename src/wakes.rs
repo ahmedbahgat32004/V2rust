@@ -11,9 +11,28 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 static COUNTS: Mutex<BTreeMap<&'static str, u64>> = Mutex::new(BTreeMap::new());
+/// Whether this frame has been asked for by a site we know about.
+static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static UNSOURCED: Mutex<u64> = Mutex::new(0);
 
 /// One frame was asked for by this site.
+pub fn frame_start() {
+    ASKED.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Called once at the end of a frame. A frame nobody asked for came from egui
+/// itself - an animation still in flight, a scroll still settling - and that is a
+/// source no list of ours can name, so it is counted as its own thing.
+pub fn frame_end() {
+    if !ASKED.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Ok(mut g) = UNSOURCED.lock() {
+            *g += 1;
+        }
+    }
+}
+
 pub fn note(site: &'static str, after_ms: u64) {
+    ASKED.store(true, std::sync::atomic::Ordering::Relaxed);
     if let Ok(mut g) = COUNTS.lock() {
         let key: &'static str = match (site, after_ms) {
             ("dialogs:59", 16) => "dialogs:59@16ms",
@@ -42,6 +61,12 @@ pub fn take() -> String {
     }
     let mut rows: Vec<(&'static str, u64)> = g.iter().map(|(k, v)| (*k, *v)).collect();
     g.clear();
+    if let Ok(mut u) = UNSOURCED.lock() {
+        if *u > 0 {
+            rows.push(("no-site(egui)", *u));
+            *u = 0;
+        }
+    }
     rows.sort_by(|a, b| b.1.cmp(&a.1));
     rows.iter()
         .map(|(k, v)| format!("{k} {v}"))

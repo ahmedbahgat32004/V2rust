@@ -267,3 +267,4 @@ mod:1143@1000ms  |  an internal label for the frame-wake report, never drawn
 traffic@250ms  |  an internal label for the frame-wake report, never drawn
 other  |  an internal label for the frame-wake report, never drawn
 ui  |  the UI thread's name in the cpu report, never drawn
+no-site(egui)  |  an internal label for the frame-wake report, never drawn

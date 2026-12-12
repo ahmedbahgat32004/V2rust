@@ -761,6 +761,7 @@ impl eframe::App for App {
         // report can see it. It is the one thread missing from the list, and the
         // one where the kernel time is.
         v2rayrust::cpuprof::register_here("ui");
+        v2rayrust::wakes::frame_start();
         // One line every ten seconds: how many frames this window drew. A
         // connected window with nothing happening should be one or two a second,
         // not sixty, and this is the number that says which it is.
@@ -1173,6 +1174,9 @@ impl eframe::App for App {
             || self.phase == Phase::Connecting;
         self.tick_ms
             .store(if busy { 250 } else { 1000 }, Ordering::Relaxed);
+        // and close the frame's accounting: a frame no site of ours asked for
+        // was asked for by egui itself, which is a source worth counting
+        v2rayrust::wakes::frame_end();
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
