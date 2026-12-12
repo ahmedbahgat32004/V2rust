@@ -35,6 +35,7 @@ pub mod locked;
 pub mod logrows;
 pub mod mem;
 pub mod probe;
+pub mod psscript;
 pub mod programicon;
 pub mod qr;
 pub mod refcache;

@@ -40,9 +40,10 @@ fn run_ps(script: &str) -> Result<String, String> {
 }
 
 fn cleanup_script(tun: &str, reset_proxy: bool) -> String {
+    let tun = crate::psscript::quote(tun);
     let mut s = format!(
         "$ErrorActionPreference='SilentlyContinue'\n\
-         $n='{tun}'\n\
+         $n={tun}\n\
          Get-NetRoute -InterfaceAlias $n -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue\n\
          Set-DnsClientServerAddress -InterfaceAlias $n -ResetServerAddresses -ErrorAction SilentlyContinue\n\
          Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object {{ $_.Name -like \"$n*\" }} | ForEach-Object {{ Disable-NetAdapter -Name $_.Name -Confirm:$false -ErrorAction SilentlyContinue; Remove-NetAdapter -Name $_.Name -Confirm:$false -IncludeHidden -ErrorAction SilentlyContinue }}\n"
@@ -162,9 +163,10 @@ pub fn restore_network(tun: &str) -> Result<String, String> {
 /// already exists". This clears the adapter and the state it left, and says
 /// whether anything was actually found.
 pub fn clear_tunnel_adapter(tun: &str) -> Result<bool, String> {
+    let tun = crate::psscript::quote(tun);
     let script = format!(
         "$ErrorActionPreference='SilentlyContinue'\n\
-         $n='{tun}'\n\
+         $n={tun}\n\
          $found=0\n\
          Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object {{ $_.Name -like \"$n*\" }} | ForEach-Object {{ $found=1; Disable-NetAdapter -Name $_.Name -Confirm:$false -ErrorAction SilentlyContinue; Remove-NetAdapter -Name $_.Name -Confirm:$false -IncludeHidden -ErrorAction SilentlyContinue }}\n\
          Get-NetRoute -InterfaceAlias $n -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue\n\
@@ -202,9 +204,10 @@ pub fn repair_elevated(tun: &str) -> Result<(), String> {
 
 /// Is a tunnel adapter still on this machine? Used to explain a failure.
 pub fn tunnel_adapter_present(tun: &str) -> bool {
+    let tun = crate::psscript::quote(tun);
     let script = format!(
         "$ErrorActionPreference='SilentlyContinue'\n\
-         $n='{tun}'\n\
+         $n={tun}\n\
          if (Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object {{ $_.Name -like \"$n*\" }}) {{ 'yes' }} else {{ 'no' }}\n"
     );
     match run_ps(&script) {
@@ -234,11 +237,14 @@ pub fn has_default_route() -> bool {
 /// stopped. Returns how many were stopped, and what was left alone.
 pub fn kill_stray_cores(our_dir: &str, our_pid: u32) -> Result<(usize, Vec<String>), String> {
     let dir = our_dir.trim_end_matches('\\');
+    // the folder is a path the user chose, and it may hold an apostrophe:
+    // this script runs elevated, so it goes in as a quoted literal
+    let dir_q = crate::psscript::quote(dir);
     // `$me` is this process. It matches the same image name and the same
     // folder, so without this line the app would stop itself.
     let script = format!(
         "$ErrorActionPreference='SilentlyContinue'\n\
-         $dir='{dir}'\n\
+         $dir={dir_q}\n\
          $me={our_pid}\n\
          $left=@()\n\
          $killed=0\n\
