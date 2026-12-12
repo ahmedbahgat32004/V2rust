@@ -108,7 +108,7 @@ pub fn table_has(en: &str) -> bool {
 /// so the release gate is this list holding all six, not "mostly done". A page
 /// is added here in the same commit that finishes it.
 pub fn wired_pages() -> &'static [&'static str] {
-    &["settings", "home"]
+    &["settings", "home", "apps"]
 }
 
 /// The Arabic for an English string, or the English itself when the table has
@@ -206,6 +206,7 @@ static TABLE: &[(&str, &str)] = &[
     ("With this off, a subscription is downloaded only when you press Refresh in the Subscriptions window. Nothing is ever downloaded from an address you did not add.", "لما تقفله، الاشتراك بيتنزّل بس لما تدوس Refresh في نافذة الاشتراكات. مفيش حاجة بتتنزّل من عنوان انت مضفتهوش."),
     ("errors only", "الأخطاء بس"),
     ("https://… the address of a rule set (.srs)", "https://… عنوان قائمة قواعد (.srs)"),
+    ("no program file", "مفيش ملف برنامج"),
     ("no traffic", "مفيش ترافيك"),
     ("or use Proxy mode", "أو استخدم وضع البروكسي"),
     ("proxy mode", "وضع البروكسي"),

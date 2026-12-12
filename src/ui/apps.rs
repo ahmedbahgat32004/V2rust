@@ -220,7 +220,7 @@ impl App {
                         // no rule is offered for a row the core could not match,
                         // and the reason is on the row rather than in a log
                         None => {
-                            ui.label(RichText::new("no program file").size(10.5).color(p.muted));
+                            ui.label(RichText::new(t("no program file")).size(10.5).color(p.muted));
                         }
                     }
                 });
