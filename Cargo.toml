@@ -1,6 +1,6 @@
 [package]
 name = "v2rayrust"
-version = "1.120.0"
+version = "1.121.0"
 rust-version = "1.88"
 edition = "2021"
 
