@@ -85,6 +85,15 @@ pub fn table_has(en: &str) -> bool {
     !ar(en).is_empty()
 }
 
+/// The pages whose Arabic pass is done, in the order the brief names them.
+///
+/// A half-wired window is the one outcome the owner called worse than English,
+/// so the release gate is this list holding all six, not "mostly done". A page
+/// is added here in the same commit that finishes it.
+pub fn wired_pages() -> &'static [&'static str] {
+    &[]
+}
+
 /// The Arabic for an English string, or the English itself when the table has
 /// no entry for it. Kept separate from `tr` so the table can be tested without
 /// touching the language the process is drawing in.
@@ -210,6 +219,27 @@ mod tests {
         assert_eq!(ar("a sentence nobody translated"), "");
         assert_eq!(ar("New look"), "الشكل الجديد");
         assert_eq!(ar("New Look"), "");
+    }
+
+    /// Every number the release report quotes comes from here rather than from
+    /// somebody counting by hand. Run with `--nocapture` to read them.
+    #[test]
+    fn the_numbers_the_report_quotes_are_printed_by_a_test() {
+        println!("lang::TABLE.len() = {}", TABLE.len());
+        println!("lang::wired_pages().len() = {}", wired_pages().len());
+        println!("lang::missing() = {}", missing());
+        assert!(!TABLE.is_empty(), "the table is empty");
+        assert!(TABLE.len() >= 65, "the table lost entries: {}", TABLE.len());
+    }
+
+    /// The release gate: six pages or none.
+    #[test]
+    fn the_release_ships_all_six_pages() {
+        assert_eq!(
+            wired_pages(),
+            ["settings", "home", "apps", "traffic", "log", "dialogs"],
+            "the Arabic pass ships all six pages or none of them"
+        );
     }
 
     #[test]
