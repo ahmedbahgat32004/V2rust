@@ -88,7 +88,7 @@ impl App {
         };
         // the whole panel follows the window, like the server card on Home
         let width = ui.available_width();
-        ui.label(RichText::new("PER APP").size(11.0).strong().color(p.muted));
+        ui.label(RichText::new(t("PER APP")).size(11.0).strong().color(p.muted));
         ui.add_space(8.0);
         if let Some(i) = Self::tabs(
             ui,
@@ -465,7 +465,7 @@ impl App {
         let strip = egui::Rect::from_min_max(at(6.0, g.grip.1), at(cw - 6.0, g.grip.3 - 1.0));
         let gresp = ui
             .interact(strip, ui.id().with("chart_grip"), egui::Sense::drag())
-            .on_hover_text("Drag to make the chart taller or shorter");
+            .on_hover_text(t("Drag to make the chart taller or shorter"));
         if gresp.dragged() {
             self.st.chart_height = (stored + gresp.drag_delta().y).clamp(140.0, 640.0);
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);

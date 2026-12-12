@@ -108,7 +108,7 @@ pub fn table_has(en: &str) -> bool {
 /// so the release gate is this list holding all six, not "mostly done". A page
 /// is added here in the same commit that finishes it.
 pub fn wired_pages() -> &'static [&'static str] {
-    &["settings", "home", "apps"]
+    &["settings", "home", "apps", "traffic"]
 }
 
 /// The Arabic for an English string, or the English itself when the table has
@@ -148,6 +148,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Detailed log (troubleshooting)", "لوج مفصّل (للمشاكل)"),
     ("Disconnect first to switch servers.", "اقفل الاتصال الأول علشان تغيّر السيرفر."),
     ("Dismiss", "اقفل"),
+    ("Drag to make the chart taller or shorter", "اسحب علشان تطوّل أو تقصّر الرسم"),
     ("Every lookup the tunnel makes goes to this resolver, in both modes.", "كل سؤال بيعمله التونل بيروح للريسولفر ده، في الوضعين."),
     ("Fail closed (keep blocking if the core dies)", "قفل تام (الفلاتر تفضل شغالة لو الـ core وقع)"),
     ("Fail closed is off: the filters come off with the tunnel, as before.", "القفل التام مقفول: الفلاتر بتتشال مع التونل، زي الأول."),
@@ -170,6 +171,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Off. Nothing is added to Windows, and nothing starts on its own.", "مقفول. مفيش حاجة بتتضاف لويندوز، ومفيش حاجة بتفتح لوحدها."),
     ("On: a tunnel that dies leaves the kill switch blocking until you retry or disconnect. Off: the filters come off with the tunnel.", "لما تشغّله: لو التونل وقع، الكيل سويتش يفضل قافل لحد ما تعمل Retry أو Disconnect. ولما تقفله: الفلاتر بتتشال مع التونل."),
     ("Open the subscriptions", "افتح الاشتراكات"),
+    ("PER APP", "لكل برنامج"),
     ("PER-APP PANEL", "لوحة البرامج"),
     ("Paste an https address for the rule set, or turn the switch off. A rule set is downloaded and parsed, so it never comes over plain http.", "الزق عنوان https لقائمة القواعد، أو اقفل الاختيار. القائمة بتتنزّل وتتقرأ، فمش بتيجي على http عادي."),
     ("Per-app refresh changed. It takes effect on the next connection.", "مدة تحديث البرامج اتغيّرت. بتشتغل من الاتصال الجاي."),
