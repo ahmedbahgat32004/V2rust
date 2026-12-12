@@ -342,7 +342,7 @@ impl App {
             ctx: None,
             period: Period::Week,
             rollup: None,
-            chart: None,
+            day_cache: apps::DayCache::new(),
             picked_day: None,
             picked_rows: Vec::new(),
             sel: v2rayrust::select::Selection::new(),

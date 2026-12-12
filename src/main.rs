@@ -211,7 +211,9 @@ struct App {
     /// every frame
     rollup: Option<(Instant, Period, Vec<(String, u64, u64)>)>,
     /// cached seven-day totals for the little chart
-    chart: Option<(Instant, Vec<(String, u64, u64)>)>,
+    /// the days behind the chart: finished days parsed once and kept, today's
+    /// file read again on the chart's interval
+    day_cache: apps::DayCache,
     /// The day picked on the Traffic chart, as its file name, while the panel
     /// answers with that day instead of the session. A view decision, not a
     /// setting: a click anywhere else puts the session figures back.

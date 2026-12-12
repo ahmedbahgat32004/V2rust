@@ -988,21 +988,73 @@ pub fn all_time() -> HashMap<String, (u64, u64)> {
     out
 }
 
-/// Download and upload per day for the last `n` days, oldest first.
-pub fn last_days_split(n: i64) -> Vec<(String, u64, u64)> {
-    let (_, _, _, today_n) = today();
-    let mut v = Vec::new();
-    for d in (today_n - n + 1)..=today_n {
-        let (mut dn, mut up) = (0u64, 0u64);
-        if let Some(m) = read_day(&day_name(d)) {
-            for (a, b) in m.values() {
-                dn = dn.saturating_add(*a);
-                up = up.saturating_add(*b);
+
+/// The days behind the chart. A day that is over cannot change - its file is
+/// only appended to while the day is running - so it is parsed once and kept,
+/// and only today's file is read again, on the chart's own interval.
+pub struct DayCache {
+    days: Vec<(String, u64, u64)>,
+    read_at: Option<std::time::Instant>,
+}
+
+/// How often the chart reads today's file again. One number for the cache and
+/// the chart, so they cannot disagree about how fresh the last bar is.
+pub const CHART_TTL: std::time::Duration = std::time::Duration::from_secs(20);
+
+impl DayCache {
+    pub fn new() -> Self {
+        Self {
+            days: Vec::new(),
+            read_at: None,
+        }
+    }
+
+    /// The window of `n` days, oldest first, with only today's file read again.
+    pub fn days(&mut self, n: i64) -> &[(String, u64, u64)] {
+        let (_, _, _, today_n) = today();
+        let want: Vec<String> = ((today_n - n + 1)..=today_n).map(day_name).collect();
+        let have: Vec<String> = self.days.iter().map(|(d, _, _)| d.clone()).collect();
+        let now = std::time::Instant::now();
+        match v2rayrust::dayfile::refresh(&have, &want) {
+            v2rayrust::dayfile::Refresh::All => {
+                self.days = want
+                    .iter()
+                    .map(|d| {
+                        let (dn, up) = day_total(d);
+                        (d.clone(), dn, up)
+                    })
+                    .collect();
+                self.read_at = Some(now);
+            }
+            v2rayrust::dayfile::Refresh::Today => {
+                let due = self
+                    .read_at
+                    .map(|t| now.duration_since(t) >= CHART_TTL)
+                    .unwrap_or(true);
+                if due {
+                    if let Some(last) = self.days.last_mut() {
+                        let (dn, up) = day_total(&last.0);
+                        last.1 = dn;
+                        last.2 = up;
+                    }
+                    self.read_at = Some(now);
+                }
             }
         }
-        v.push((day_name(d), dn, up));
+        &self.days
     }
-    v
+}
+
+/// One day's download and upload, summed over its programs.
+fn day_total(day: &str) -> (u64, u64) {
+    let (mut dn, mut up) = (0u64, 0u64);
+    if let Some(m) = read_day(day) {
+        for (a, b) in m.values() {
+            dn = dn.saturating_add(*a);
+            up = up.saturating_add(*b);
+        }
+    }
+    (dn, up)
 }
 
 /// How much disk the history takes, and how many days it covers.

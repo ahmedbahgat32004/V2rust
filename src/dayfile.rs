@@ -43,6 +43,31 @@ pub fn apps(dir: &Path, day: &str) -> Vec<(String, u64, u64)> {
     v
 }
 
+/// What a refresh of the chart's days has to read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refresh {
+    /// every day in the window
+    All,
+    /// only the last one: the days before it are over and cannot change
+    Today,
+}
+
+/// Which of the two a refresh needs, given what is already parsed and what the
+/// window should hold. A completed day's file is only ever appended to while the
+/// day is running, so a day that has ended parses to the same numbers for ever -
+/// and re-reading seven files every twenty seconds to learn that is work with a
+/// known answer.
+pub fn refresh(cached: &[String], want: &[String]) -> Refresh {
+    if cached.len() != want.len() || want.is_empty() {
+        return Refresh::All;
+    }
+    if cached[..cached.len() - 1] == want[..want.len() - 1] {
+        Refresh::Today
+    } else {
+        Refresh::All
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,5 +118,45 @@ mod tests {
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].0, "chrome");
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+
+    fn days(v: &[&str]) -> Vec<String> {
+        v.iter().map(|d| d.to_string()).collect()
+    }
+
+    /// The normal case: the same window, so only today's file is read again.
+    #[test]
+    fn the_same_window_reads_only_today() {
+        let want = days(&["2026-12-07", "2026-12-08", "2026-12-09"]);
+        assert_eq!(refresh(&want, &want), Refresh::Today);
+    }
+
+    /// A new day moves the window: every day in it is read.
+    #[test]
+    fn a_new_day_reads_the_window_again() {
+        let cached = days(&["2026-12-07", "2026-12-08", "2026-12-09"]);
+        let want = days(&["2026-12-08", "2026-12-09", "2026-12-10"]);
+        assert_eq!(refresh(&cached, &want), Refresh::All);
+    }
+
+    /// Nothing cached yet is everything to read.
+    #[test]
+    fn nothing_cached_reads_everything() {
+        let want = days(&["2026-12-08", "2026-12-09"]);
+        assert_eq!(refresh(&[], &want), Refresh::All);
+        assert_eq!(refresh(&want, &[]), Refresh::All);
+    }
+
+    /// A different count is a different window, whatever the names.
+    #[test]
+    fn a_different_count_reads_everything() {
+        let cached = days(&["2026-12-08", "2026-12-09"]);
+        let want = days(&["2026-12-07", "2026-12-08", "2026-12-09"]);
+        assert_eq!(refresh(&cached, &want), Refresh::All);
     }
 }

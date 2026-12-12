@@ -430,15 +430,9 @@ impl App {
         let p = self.pal;
         // the stored days, as bars
         ui.add_space(16.0);
-        let fresh = self
-            .chart
-            .as_ref()
-            .map(|(t, _)| t.elapsed() < Duration::from_secs(20))
-            .unwrap_or(false);
-        if !fresh {
-            self.chart = Some((Instant::now(), apps::last_days_split(7)));
-        }
-        let days = self.chart.as_ref().map(|(_, d)| d.clone()).unwrap_or_default();
+        // A finished day cannot change, so the cache keeps it: only today's file
+        // is read again, and only when the chart's own interval has passed.
+        let days: Vec<(String, u64, u64)> = self.day_cache.days(7).to_vec();
         // The height is the user's: a chart that cannot be read is worse than a
         // big one, and the only honest way to pick a height is to drag it.
         let stored = self.st.chart_height.clamp(140.0, 640.0);
