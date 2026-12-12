@@ -1,6 +1,7 @@
 //! The Home page: the server list, its cards, the latency buttons and the multi-select actions.
 
 use crate::*;
+use crate::ui::page_scroll;
 use super::*;
 use crate::session::run_delay_core;
 use eframe::egui;
@@ -401,10 +402,7 @@ impl App {
                 let footer_h = 56.0;
         
         let list_h = (area.height() - 40.0 - bar_h - strip_h - bar_extra - footer_h).max(80.0);
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .max_height(list_h)
-            .show(ui, |ui| {
+        page_scroll(ui, "scroll-servers", false, Some(list_h), |ui| {
                 if self.st.servers.is_empty() {
                     ui.add_space(30.0);
                     ui.label(

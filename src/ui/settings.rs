@@ -46,9 +46,10 @@ impl App {
         let mut dirty = false;
         let q = self.settings_query.clone();
         ui.data_mut(|d| d.insert_temp(egui::Id::new("settings_query"), q.clone()));
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+        // The page above this one already scrolls it: Settings is a column of
+        // cards like every other page, so it must not open a second scroll area
+        // inside the page's - that is two bars on one edge and one thumb each.
+        let _ = ui.scope(|ui| {
                 ui.add_space(4.0);
                 // The box searches the whole page: every row's own words, and a
                 // section only stays if one of its rows answers. A search that

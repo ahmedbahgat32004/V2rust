@@ -240,6 +240,15 @@ impl App {
         }
     }
 
+    /// Which edge the window's scrollbar sits on: the mirror of the rail. In
+    /// English the rail is on the left and the bar on the right, which is where
+    /// egui puts it anyway; in Arabic the rail is on the right, so the bar is on
+    /// the left. One answer for every page, so no page asks about the language
+    /// and no page can disagree with another.
+    pub(crate) fn scroll_bar_left() -> bool {
+        Self::lead_right()
+    }
+
         /// The rail's five pages, top to bottom, in one place: the drawing, the
     /// order and the glyph test all read this list, so the rail cannot drift
     /// away from the pages it leads to.
@@ -1076,24 +1085,20 @@ impl eframe::App for App {
                         // on one page carried over to the next - and a page
                         // opened part-way down, which cut the first row it
                         // draws (the Traffic period tabs) against the top edge.
-                        egui::ScrollArea::vertical()
-                            .id_salt(match self.page {
-                                Page::Home => "scroll-home",
-                                Page::Log => "scroll-log",
-                                Page::Traffic => "scroll-traffic",
-                                Page::Apps => "scroll-apps",
-                                
-                                Page::Settings => "scroll-settings",
-                            })
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| match self.page {
-                                Page::Log => self.draw_log_panel(ui),
-                                Page::Traffic => self.draw_traffic(ui),
-                                Page::Apps => self.draw_apps(ui),
-                                
-                                Page::Settings => self.draw_settings(ui),
-                                Page::Home => {}
-                            });
+                        let scroll_id = match self.page {
+                            Page::Home => "scroll-home",
+                            Page::Log => "scroll-log",
+                            Page::Traffic => "scroll-traffic",
+                            Page::Apps => "scroll-apps",
+                            Page::Settings => "scroll-settings",
+                        };
+                        page_scroll(ui, scroll_id, false, None, |ui| match self.page {
+                            Page::Log => self.draw_log_panel(ui),
+                            Page::Traffic => self.draw_traffic(ui),
+                            Page::Apps => self.draw_apps(ui),
+                            Page::Settings => self.draw_settings(ui),
+                            Page::Home => {}
+                        });
                     }
                 }
             });
@@ -1465,4 +1470,124 @@ pub(crate) enum Period {
     Week,
     Month,
     All,
+}
+
+/// The strip the window's scrollbar is drawn in, in pixels. It is taken out of
+/// the page's own width, so the bar never sits on top of a row and a row never
+/// sits under the bar.
+pub(crate) const BAR_STRIP: f32 = 10.0;
+
+/// A vertical scroll area with the window's scrollbar on the window's side.
+///
+/// egui 0.29's `ScrollArea` has no option for the bar's side, so its own bar is
+/// hidden and the thumb is drawn here, in a strip reserved beside the content.
+/// The wheel stays the scroll area's, the drag is ours: a bar you can see but
+/// not drag is worse than no bar at all. Both languages get the same strip and
+/// the same behaviour; only the side changes, and it comes from
+/// `App::scroll_bar_left`, which is the rail's rule mirrored.
+pub(crate) fn page_scroll<R>(
+    ui: &mut egui::Ui,
+    id: &str,
+    stick_bottom: bool,
+    max_height: Option<f32>,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let p: Pal = ui
+        .ctx()
+        .memory(|m| m.data.get_temp::<Pal>(egui::Id::new("pal")))
+        .unwrap_or_else(|| Pal::from_name("dark"));
+    let full = ui.available_rect_before_wrap();
+    let want = max_height.unwrap_or(full.height());
+    let h = if want.is_finite() { want.min(full.height()) } else { full.height() };
+    // A size that cannot be drawn in is drawn the plain way: the page above
+    // decides how tall a nested area is, and a page that has not been laid out
+    // yet answers with nothing. That case has no bar to place.
+    if !h.is_finite() || h < 8.0 || !full.width().is_finite() || full.width() < BAR_STRIP + 8.0 {
+        return egui::ScrollArea::vertical()
+            .id_salt(id)
+            .auto_shrink([false, false])
+            .stick_to_bottom(stick_bottom)
+            .show(ui, add)
+            .inner;
+    }
+    let bar_left = App::scroll_bar_left();
+    let strip = if bar_left {
+        egui::Rect::from_min_size(full.min, egui::vec2(BAR_STRIP, h))
+    } else {
+        egui::Rect::from_min_size(
+            egui::pos2(full.right() - BAR_STRIP, full.top()),
+            egui::vec2(BAR_STRIP, h),
+        )
+    };
+    let content = if bar_left {
+        egui::Rect::from_min_max(
+            egui::pos2(full.left() + BAR_STRIP, full.top()),
+            egui::pos2(full.right(), full.top() + h),
+        )
+    } else {
+        egui::Rect::from_min_max(
+            full.min,
+            egui::pos2(full.right() - BAR_STRIP, full.top() + h),
+        )
+    };
+    let mut out: Option<egui::scroll_area::ScrollAreaOutput<R>> = None;
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content), |ui| {
+        let mut area = egui::ScrollArea::vertical()
+            .id_salt(id)
+            .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .max_height(h);
+        if stick_bottom {
+            area = area.stick_to_bottom(true);
+        }
+        out = Some(area.show(ui, add));
+    });
+    // the page still owns the whole height it asked for, strip included
+    ui.advance_cursor_after_rect(egui::Rect::from_min_size(
+        full.min,
+        egui::vec2(full.width(), h),
+    ));
+    let Some(mut out) = out else { unreachable!("the page is drawn once") };
+    let view = out.inner_rect.height();
+    let content_h = out.content_size.y;
+    let mut offset = out.state.offset.y;
+    let Some(mut thumb) = v2rayrust::scrollbar::thumb(strip.height(), view, content_h, offset) else {
+        return out.inner;
+    };
+    let resp = ui.interact(strip, ui.id().with((id, "scrollbar")), egui::Sense::click_and_drag());
+    let grab = ui.id().with((id, "scrollbar-grab"));
+    if resp.drag_started() || resp.clicked() {
+        // where inside the thumb the pointer landed, so grabbing the middle of
+        // the thumb does not make it jump under the pointer
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let g = (pos.y - (strip.top() + thumb.top)).clamp(0.0, thumb.height);
+            ui.ctx().memory_mut(|m| m.data.insert_temp(grab, g));
+        }
+    }
+    if resp.dragged() || resp.clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let g = ui
+                .ctx()
+                .memory(|m| m.data.get_temp::<f32>(grab))
+                .unwrap_or(thumb.height * 0.5);
+            let top = pos.y - g - strip.top();
+            offset = v2rayrust::scrollbar::offset_for_thumb_top(strip.height(), view, content_h, top);
+            out.state.offset.y = offset;
+            out.state.clone().store(ui.ctx(), out.id);
+            ui.ctx().request_repaint();
+            if let Some(t) = v2rayrust::scrollbar::thumb(strip.height(), view, content_h, offset) {
+                thumb = t;
+            }
+        }
+    }
+    let ink = if resp.hovered() || resp.dragged() { p.muted } else { p.overlay0 };
+    ui.painter().rect_filled(
+        egui::Rect::from_min_max(
+            egui::pos2(strip.left() + 3.0, strip.top() + thumb.top),
+            egui::pos2(strip.right() - 3.0, strip.top() + thumb.top + thumb.height),
+        ),
+        Rounding::same(3.0),
+        ink,
+    );
+    out.inner
 }

@@ -48,6 +48,7 @@ pub mod netfix;
 pub mod netwait;
 #[cfg(windows)]
 pub mod sysproxy;
+pub mod scrollbar;
 pub mod secret;
 pub mod select;
 pub mod startup;

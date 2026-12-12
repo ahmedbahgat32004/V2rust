@@ -1,6 +1,7 @@
 //! The Log panel.
 
 use crate::*;
+use crate::ui::page_scroll;
 use eframe::egui;
 use egui::{Align2, FontFamily, FontId, RichText, Rounding, Stroke};
 use v2rayrust::store::{self};
@@ -131,10 +132,7 @@ impl App {
             .lock()
             .map(|g| g.iter().cloned().collect())
             .unwrap_or_default();
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
+        page_scroll(ui, "scroll-log-lines", true, None, |ui| {
                 if lines.is_empty() {
                     ui.label(RichText::new(t("Nothing logged yet.")).size(11.0).color(p.muted));
                 }
