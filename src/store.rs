@@ -283,12 +283,6 @@ pub struct AppState {
     /// open, and everything that explains a failure is written anyway.
     #[serde(default)]
     pub detailed_log: bool,
-    /// the new presentation: tinted log rows, label-above-value fields, section
-    /// chips, coloured pills, proportion bars. Off by default, so an existing
-    /// file keeps the classic look until it is turned on, and a file written by
-    /// an older build has no key at all and therefore loads as off.
-    #[serde(default)]
-    pub new_ui: bool,
     /// Fail closed: when the core dies while a session was live, keep the kill
     /// switch's filters armed instead of releasing them, so traffic stays
     /// blocked until the user retries or disconnects. Off by default, because it
@@ -324,7 +318,6 @@ impl Default for AppState {
             window: None,
             traffic_period_ms: def_traffic_period(),
             detailed_log: false,
-            new_ui: false,
             fail_closed: false,
             lang: crate::lang::Lang::Arabic,
             subs: Vec::new(),

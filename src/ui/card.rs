@@ -70,8 +70,7 @@ impl App {
     }
 
     /// The status card. Returns the action the user pressed, if any.
-    #[cfg(feature = "design")]
-    pub(crate) fn draw_status_card(&mut self, ui: &mut egui::Ui) -> Option<Action> {
+        pub(crate) fn draw_status_card(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let p = self.pal;
         let s = state::status(&self.status_flags());
         let (edge, ink, fill) = match s.level {
@@ -127,8 +126,7 @@ impl App {
     /// Do what the card asked for. Each arm is an action the app already had;
     /// the card only puts it where the state is. An action that cannot be done
     /// from this state is not offered by the matrix in the first place.
-    #[cfg(feature = "design")]
-    pub(crate) fn card_action(&mut self, a: Action) {
+        pub(crate) fn card_action(&mut self, a: Action) {
         match a {
             Action::Connect | Action::RetryNow | Action::Retry => {
                 if self.phase == Phase::Idle {
@@ -195,8 +193,7 @@ impl App {
     /// moving now in each direction, and what this session has used. All three
     /// come from the counters the app already keeps; nothing here is sampled a
     /// second time or rounded into a prettier number.
-    #[cfg(feature = "design")]
-    pub(crate) fn draw_kpi_row(&mut self, ui: &mut egui::Ui) {
+        pub(crate) fn draw_kpi_row(&mut self, ui: &mut egui::Ui) {
         let p = self.pal;
         let (down, up) = self
             .traffic

@@ -2,7 +2,7 @@
 
 use crate::*;
 use eframe::egui;
-use egui::{Align, Align2, FontFamily, FontId, RichText, Rounding};
+use egui::{Align2, FontFamily, FontId, RichText, Rounding};
 use v2rayrust::store::{self};
 
 impl App {
@@ -24,8 +24,7 @@ impl App {
         // length of the stored list. Where the two differ, the difference is
         // shown: a stored rule the core would refuse is a defect the user should
         // see, not one this page should hide.
-        #[cfg(feature = "design")]
-        {
+                {
             let in_config = v2rayrust::vpn::split_rules_in_config(&self.st.split);
             let stored = self.st.split.len();
             ui.add_space(6.0);
@@ -116,8 +115,7 @@ impl App {
             // The rule is keyed by the file name, so two chrome.exe from two
             // folders are one rule. The full path is the only way to see which
             // program a row is, and a row with no executable says so.
-            #[cfg(feature = "design")]
-            if self.apps_rules_only && active == 0 {
+                        if self.apps_rules_only && active == 0 {
                 // the filter the header offers: a row with no rule of its own
                 continue;
             }
@@ -158,8 +156,7 @@ impl App {
                     }
                 }
                 ui.add_space(6.0);
-                #[cfg(feature = "design")]
-                {
+                                {
                     // the name on top, the full path in monospace under it,
                     // truncated from the left so the file name stays readable;
                     // two chrome.exe from two folders are one rule, and the path
@@ -189,15 +186,7 @@ impl App {
                     });
                     ui.add_space(4.0);
                 }
-                #[cfg(not(feature = "design"))]
-                ui.allocate_ui_with_layout(
-                    egui::vec2(210.0, 26.0),
-                    egui::Layout::left_to_right(Align::Center),
-                    |ui| {
-                        ui.label(RichText::new(name).size(12.0).color(p.text).monospace())
-                            .on_hover_text(&hover);
-                    },
-                );
+                
                 ui.label(
                     RichText::new(format!(
                         "{} / {}",

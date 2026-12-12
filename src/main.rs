@@ -43,9 +43,7 @@ const I_MOON: &str = "\u{e11e}";
 
 const I_SHIELD: &str = "\u{e1ff}";
 
-const I_DOWN: &str = "\u{e042}";
 
-const I_UP: &str = "\u{e04a}";
 
 // Rail glyphs from a 1.8 KB subset of the Nerd Fonts symbol font. Filled and
 // terminal-flavoured, which is the look he asked for. The small card actions
@@ -61,7 +59,6 @@ const NF_CHART: &str = "\u{f080}";
 const NF_GLOBE: &str = "\u{f0ac}";
 
 /// a gauge: the ping test button's mark
-const NF_GAUGE: &str = "\u{f04c5}";
 
 /// nf-fa-app_store: 348 bytes copied from the Nerd Fonts symbol set into
 /// assets/nf.ttf. Bundling the whole symbol font would have cost 2.5 MB.
@@ -179,14 +176,10 @@ struct App {
     session_start: Option<Instant>,
     /// when this attempt started, so the card can say how long it has tried
     connect_started: Option<Instant>,
-    #[cfg(feature = "design")]
-    search: String,   // design package: search box, row order, rail mark
-    #[cfg(feature = "design")]
-    sort_by: v2rayrust::design::servers::SortBy,
-    #[cfg(feature = "design")]
-    logo: Option<egui::TextureHandle>,
-    #[cfg(feature = "design")]
-    apps_rules_only: bool,   // design package: all rows, or only those with a rule
+        search: String,   // design package: search box, row order, rail mark
+        sort_by: v2rayrust::design::servers::SortBy,
+        logo: Option<egui::TextureHandle>,
+        apps_rules_only: bool,   // design package: all rows, or only those with a rule
     usage_in: u64,
     usage_out: u64,
     last_counters: Option<(u64, u64)>,

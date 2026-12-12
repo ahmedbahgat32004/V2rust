@@ -3,17 +3,14 @@
 pub(crate) mod apps;
 pub(crate) mod dialogs;
 /// The design package's status card.
-#[cfg(feature = "design")]
 pub(crate) mod card;
 pub(crate) mod home;
 /// The design package's list order and search bar.
-#[cfg(feature = "design")]
 pub(crate) mod list;
 pub(crate) mod log;
 pub(crate) mod resolver;
 /// The design package's risk strip. Wired into Home in the next slice; the
 /// module is gated on the feature so the switch build never carries it.
-#[cfg(feature = "design")]
 pub(crate) mod risk;
 pub(crate) mod settings;
 pub(crate) mod subs;
@@ -285,7 +282,6 @@ impl App {
             0 => "Servers",
             1 => "Log",
             2 => "Settings",
-            #[cfg(not(feature = "design"))]
             4 => "Resolver",
             5 => "Apps: which programs use the tunnel",
             _ => "Traffic per app",
@@ -296,8 +292,7 @@ impl App {
     pub(crate) fn draw_rail(&mut self, ui: &mut egui::Ui) {
         // the design package draws the mark instead of the accent disc, and the
         // palette is only needed by the classic one
-        #[cfg(not(feature = "design"))]
-        let p = self.pal;
+        
         let page_before = self.page;
         ui.vertical_centered(|ui| {
             ui.add_space(14.0);
@@ -307,8 +302,7 @@ impl App {
             // picture already masked to that circle so nothing here draws a
             // second shape over it. The pixels are raw RGBA rather than a PNG,
             // because decoding a PNG would mean a new dependency.
-            #[cfg(feature = "design")]
-            {
+                        {
                 if self.logo.is_none() {
                     let img = egui::ColorImage::from_rgba_unmultiplied(
                         [60, 60],
@@ -329,17 +323,6 @@ impl App {
                     );
                 }
             }
-            #[cfg(not(feature = "design"))]
-            {
-                ui.painter().circle_filled(r.center(), 15.0, p.accent);
-                ui.painter().text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    "V",
-                    FontId::monospace(15.0),
-                    p.on_accent,
-                );
-            }
             ui.add_space(22.0);
             if self.rail_button(ui, 0, self.page == Page::Home) {
                 self.page = Page::Home;
@@ -352,15 +335,10 @@ impl App {
             if self.rail_button(ui, 5, self.page == Page::Apps) {
                 self.page = Page::Apps;
             }
+            ui.add_space(4.0);
             if self.rail_button(ui, 3, self.page == Page::Traffic) {
                 self.page = Page::Traffic;
             }
-            ui.add_space(4.0);
-            #[cfg(not(feature = "design"))]
-            if self.rail_button(ui, 4, self.page == Page::Resolver) {
-                self.page = Page::Resolver;
-            }
-            #[cfg(not(feature = "design"))]
             ui.add_space(4.0);
             if self.rail_button(ui, 2, self.page == Page::Settings) {
                 self.page = Page::Settings;
@@ -464,91 +442,6 @@ impl App {
     /// The running totals, in one rounded shape beside the connect button.
     /// Sized to fit the space left of the button, and it shortens rather than
     /// ever colliding with it.
-    #[cfg(not(feature = "design"))]
-    pub(crate) fn traffic_pill(&self, ui: &mut egui::Ui, area: egui::Rect) {
-        let p = self.pal;
-        let h = 44.0;
-        let cy = area.bottom() - 52.0;
-        let right = area.right() - 52.0 - 28.0 - 12.0;
-        let avail = right - (area.left() + 16.0);
-
-        let vfont = FontId::monospace(12.5);
-        let w = |t: &str| {
-            ui.painter()
-                .layout_no_wrap(t.to_string(), vfont.clone(), Color32::WHITE)
-                .size()
-                .x
-        };
-        let down = v2rayrust::usage::fmt_short(self.shown_in as u64);
-        let up = v2rayrust::usage::fmt_short(self.shown_out as u64);
-        let vals = w(&down) + w(&up);
-
-        // roomy by default; give up padding, then the gap, then the arrows,
-        // and if none of that fits, draw nothing instead of crowding the button
-        let arrow_w = 16.0;
-        // the width is derived from exactly what the drawing below consumes,
-        // so the right padding cannot be eaten by the last digit
-        let span = |pad: f32, gap: f32, arrows: bool| {
-            pad * 2.0 + vals + gap + if arrows { arrow_w * 2.0 } else { 0.0 }
-        };
-        let (mut pad, mut gap, mut arrows) = (16.0, 20.0, true);
-        let mut width = span(pad, gap, arrows);
-        if width > avail {
-            pad = 12.0;
-            gap = 12.0;
-            width = span(pad, gap, arrows);
-        }
-        if width > avail {
-            arrows = false;
-            width = span(pad, gap, arrows);
-        }
-        if width > avail {
-            return;
-        }
-
-        let rect = egui::Rect::from_min_max(
-            egui::pos2(right - width, cy - h / 2.0),
-            egui::pos2(right, cy + h / 2.0),
-        );
-        let resp = ui.interact(rect, ui.id().with("traffic"), egui::Sense::hover());
-        let hov = ui.ctx().animate_bool_with_time(
-            ui.id().with("traffic_hover"),
-            resp.hovered(),
-            0.12,
-        );
-        ui.painter()
-            .rect_filled(rect, Rounding::same(h / 2.0), lerp_color(p.pill, p.pill_hi, hov));
-        ui.painter()
-            .rect_stroke(rect, Rounding::same(h / 2.0), Stroke::new(1.0_f32, p.pill_border));
-
-        let mut x = rect.left() + pad;
-        for (ic, val, wv) in [(I_DOWN, &down, w(&down)), (I_UP, &up, w(&up))] {
-            if arrows {
-                ui.painter().text(
-                    egui::pos2(x + 5.0, cy),
-                    Align2::CENTER_CENTER,
-                    ic,
-                    icon_font(10.0),
-                    p.pill_fg,
-                );
-                x += arrow_w;
-            }
-            ui.painter().text(
-                egui::pos2(x, cy),
-                Align2::LEFT_CENTER,
-                val,
-                vfont.clone(),
-                p.pill_fg,
-            );
-            x += wv + gap;
-        }
-        resp.on_hover_text(format!(
-            "Since this connection.\nDown: {}\nUp: {}",
-            v2rayrust::usage::fmt_bytes(self.usage_in),
-            v2rayrust::usage::fmt_bytes(self.usage_out)
-        ));
-    }
-
     pub(crate) fn draw_top(&mut self, ui: &mut egui::Ui) {
         let p = self.pal;
         ui.horizontal_centered(|ui| {
@@ -558,8 +451,7 @@ impl App {
                 Page::Traffic => "Traffic",
                 Page::Apps => "Apps",
                 Page::Settings => "Settings",
-                #[cfg(not(feature = "design"))]
-                Page::Resolver => "Resolver",
+                
             };
             ui.label(RichText::new(title).size(20.0).strong().color(p.text));
             ui.add_space(14.0);
@@ -721,11 +613,6 @@ impl App {
     /// Whether the new presentation is on, for the pieces of a page that draw
     /// themselves: the switch lives in the state file, and the pages read it
     /// from the frame's memory rather than taking it as another argument.
-    pub(crate) fn ui_new(ui: &egui::Ui) -> bool {
-        ui.ctx()
-            .memory(|m| m.data.get_temp::<bool>(egui::Id::new("newui")))
-            .unwrap_or(false)
-    }
 
     /// An on/off pill in the palette's own terms: `ok` when it is on, the card
     /// surface when it is off, and the word inside it either way, so the state
@@ -1058,7 +945,6 @@ impl eframe::App for App {
         self.pal = Pal::from_name(&self.st.theme);
         // segmented controls are free functions; hand them the live palette
         ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("pal"), self.pal));
-        ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("newui"), self.st.new_ui));
         // rebuild egui's own visuals only when the palette actually moved: a
         // still frame must not pay for a style rebuild, and the animation only
         // pays for one per frame while it runs
@@ -1181,8 +1067,7 @@ impl eframe::App for App {
                                 Page::Log => "scroll-log",
                                 Page::Traffic => "scroll-traffic",
                                 Page::Apps => "scroll-apps",
-                                #[cfg(not(feature = "design"))]
-                                Page::Resolver => "scroll-resolver",
+                                
                                 Page::Settings => "scroll-settings",
                             })
                             .auto_shrink([false, false])
@@ -1190,8 +1075,7 @@ impl eframe::App for App {
                                 Page::Log => self.draw_log_panel(ui),
                                 Page::Traffic => self.draw_traffic(ui),
                                 Page::Apps => self.draw_apps(ui),
-                                #[cfg(not(feature = "design"))]
-                                Page::Resolver => self.draw_resolver(ui),
+                                
                                 Page::Settings => self.draw_settings(ui),
                                 Page::Home => {}
                             });
@@ -1528,12 +1412,11 @@ pub(crate) fn clock() -> String {
     format!("{:02}:{:02}:{:02}", tod / 3600, (tod % 3600) / 60, tod % 60)
 }
 
-/// What the ping button shows. One press sets Running, the answer replaces it,
-/// and nothing ever starts on a timer.
+/// What a server's latency reading shows. The reading is taken when the list is
+/// drawn and when a row asks for it again; nothing starts on a timer.
 #[derive(Clone, PartialEq)]
 pub(crate) enum PingState {
     Idle,
-    Running,
     Ok(u32),
     Timeout,
     Failed(String),
@@ -1555,8 +1438,7 @@ pub(crate) enum Page {
     Traffic,
     Apps,
     /// the design build folds the lookup into Settings, so the tab goes with it
-    #[cfg(not(feature = "design"))]
-    Resolver,
+    
     Settings,
 }
 

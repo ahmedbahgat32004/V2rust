@@ -86,8 +86,7 @@ impl App {
     }
 
     /// The search box and the sort control, above the list.
-    #[cfg(feature = "design")]
-    pub(crate) fn draw_list_bar(&mut self, ui: &mut egui::Ui) {
+        pub(crate) fn draw_list_bar(&mut self, ui: &mut egui::Ui) {
         let p = self.pal;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;

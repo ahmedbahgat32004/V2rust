@@ -75,8 +75,7 @@ impl App {
         // that opens to the individual entries. The filter and the search live
         // in the frame's memory rather than on the app: they are view state and
         // the app has no business carrying them.
-        #[cfg(feature = "design")]
-        let (log_level, log_search, mut open) = {
+                let (log_level, log_search, open) = {
             let m = |id: &str| egui::Id::new(id);
             let level = ui
                 .ctx()
@@ -92,8 +91,7 @@ impl App {
                 .unwrap_or_default();
             (level, search, open)
         };
-        #[cfg(feature = "design")]
-        {
+                {
             let mut level = log_level;
             let mut search = log_search.clone();
             ui.horizontal(|ui| {
@@ -140,9 +138,7 @@ impl App {
                 if lines.is_empty() {
                     ui.label(RichText::new("Nothing logged yet.").size(11.0).color(p.muted));
                 }
-                let new_ui = Self::ui_new(ui);
-                #[cfg(feature = "design")]
-                let shown: Vec<(String, usize)> = {
+                                let shown: Vec<(String, usize)> = {
                     let keep = |l: &String| {
                         let low = l.to_lowercase();
                         let is_err =
@@ -165,17 +161,12 @@ impl App {
                     }
                     out
                 };
-                #[cfg(feature = "design")]
-                let mut new_open: std::collections::HashSet<String> = std::collections::HashSet::new();
-                #[cfg(not(feature = "design"))]
-                let shown: Vec<(String, usize)> = lines.iter().map(|l| (l.clone(), 1)).collect();
+                                let mut new_open: std::collections::HashSet<String> = std::collections::HashSet::new();
+                
                 for (l, n) in &shown {
-                    #[cfg(feature = "design")]
-                    let l = l;
-                    #[cfg(feature = "design")]
-                    let n = *n;
-                    #[cfg(not(feature = "design"))]
-                    let _ = (l, n);
+                                        let l = l;
+                                        let n = *n;
+                    
                     let low = l.to_lowercase();
                     #[allow(unused_variables)]
                     let c = if low.contains("error") || low.contains("failed") || low.contains("rejected") {
@@ -192,12 +183,9 @@ impl App {
                     // being found by reading the words. The tint is the same
                     // token at low alpha: no new colour, and the text keeps its
                     // own contrast against it.
-                    #[cfg(feature = "design")]
-                    let collapsed = n > 1 && !open.contains(l);
-                    #[cfg(not(feature = "design"))]
-                    let _collapsed = false;
-                    #[cfg(feature = "design")]
-                    if collapsed {
+                                        let collapsed = n > 1 && !open.contains(l);
+                    
+                                        if collapsed {
                         // one row for a run of the same line, with its count,
                         // and a click opens the individual entries
                         let row = ui.add(
@@ -214,23 +202,8 @@ impl App {
                         }
                         continue;
                     }
-                    #[cfg(feature = "design")]
-                    if n > 1 {
+                                        if n > 1 {
                         new_open.insert(l.clone());
-                    }
-                    if !new_ui {
-                        // classic: the line is coloured, the row is not
-                        let c = if low.contains("error") || low.contains("failed") || low.contains("rejected") {
-                            p.red
-                        } else if low.contains("warning") || low.contains("retrying") {
-                            p.yellow
-                        } else if low.contains("connected") || low.contains("rolled back") || low.contains("restored") {
-                            p.green
-                        } else {
-                            p.sky
-                        };
-                        ui.label(RichText::new(l).monospace().size(10.5).color(c));
-                        continue;
                     }
                     // the timestamp is its own column: split off first, so the
                     // sentence never carries it
@@ -351,8 +324,7 @@ impl App {
                         );
                     }
                 }
-                #[cfg(feature = "design")]
-                ui.ctx().memory_mut(|mem| {
+                                ui.ctx().memory_mut(|mem| {
                     mem.data.insert_temp(egui::Id::new("log_open"), new_open);
                 });
             });

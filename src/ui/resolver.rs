@@ -147,13 +147,6 @@ impl App {
     /// point: what this PC answers is what the tunnel will dial, and a wrong
     /// answer is a wrong address no client can fix.
     /// The Resolver page, unchanged, for the build that still has one.
-    #[cfg(not(feature = "design"))]
-    pub(crate) fn draw_resolver(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| self.draw_lookup(ui));
-    }
-
     /// The hostname lookup. It used to be a page of its own; the design build
     /// puts it inside Settings, because a lookup is a thing you do to a setting
     /// you are unsure about, not a place you visit. The body is here so both

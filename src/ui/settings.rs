@@ -21,17 +21,13 @@ impl App {
         title: &str,
         chips: &[(&str, ChipTone)],
     ) {
-        if Self::ui_new(ui) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                Self::chip(ui, p, title, ChipTone::Neutral);
-                for (t, tone) in chips {
-                    Self::chip(ui, p, t, *tone);
-                }
-            });
-        } else {
-            ui.label(RichText::new(title).size(11.0).strong().color(p.muted));
-        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            Self::chip(ui, p, title, ChipTone::Neutral);
+            for (t, tone) in chips {
+                Self::chip(ui, p, t, *tone);
+            }
+        });
     }
 
     /// Does this text answer the search? See `v2rayrust::settings_search`.
@@ -87,30 +83,6 @@ impl App {
                     "proxy mode"
                 };
                 // The design build has no look switch: there is nothing to switch to.
-                #[cfg(not(feature = "design"))]
-                {
-                if Self::section_on(&q, "LOOK") {
-                    Self::section(ui, &p, "LOOK", &[]);
-                    ui.add_space(6.0);
-                    dirty |= Self::check_row(
-                        ui,
-                        &p,
-                        "New look",
-                        "Tinted log rows, chips, pills and proportion bars. Off is the classic window.",
-                        &mut self.st.new_ui,
-                    );
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(
-                            "Presentation only. The same state, the same actions and the same words either way: nothing about connecting, the kill switch or the files changes with it.",
-                        )
-                        .size(11.0)
-                        .color(p.muted),
-                    );
-
-                }
-
-                }
                 if Self::section_on(&q, "NETWORK") {
                 Self::section(ui, &p, "NETWORK", &[]);
                 ui.add_space(6.0);
@@ -247,8 +219,7 @@ impl App {
                 // on a page of its own: it is a thing you do when a DNS setting
                 // is not behaving, so it belongs next to the setting. The
                 // address lookups stay where they were.
-                #[cfg(feature = "design")]
-                {
+                                {
                     ui.label(
                         RichText::new(
                             "Look up a name with this PC's resolver, to see what it answers before you change anything here.",
@@ -805,51 +776,16 @@ impl App {
             FontId::proportional(10.5),
             p.muted,
         );
-        let new_ui = Self::ui_new(ui);
-        let cr = if new_ui {
-            // the pill is wider than the box was, and it carries the word, so
-            // the state does not rest on the colour alone
-            egui::Rect::from_min_size(
-                egui::pos2(rect.right() - 56.0, rect.center().y - 10.0),
-                egui::vec2(40.0, 20.0),
-            )
-        } else {
-            egui::Rect::from_min_size(
-                egui::pos2(rect.right() - 40.0, rect.center().y - 11.0),
-                egui::vec2(26.0, 22.0),
-            )
-        };
-        if new_ui {
-            if Self::pill(ui, cr, p, *v, ui.id().with(("chk", title))) {
-                *v = !*v;
-            }
-            *v != before
-        } else {
-        let resp = ui.interact(cr, ui.id().with(("chk", title)), egui::Sense::click());
-        ui.painter()
-            .rect(cr.shrink(3.0), Rounding::same(4.0), if *v { p.accent } else { p.card_hi },
-                Stroke::new(1.0_f32, if *v { p.accent } else { p.border }));
-        if *v {
-            ui.painter().line_segment(
-                [
-                    egui::pos2(cr.left() + 8.0, cr.center().y),
-                    egui::pos2(cr.left() + 11.5, cr.center().y + 3.5),
-                ],
-                Stroke::new(1.6_f32, p.on_accent),
-            );
-            ui.painter().line_segment(
-                [
-                    egui::pos2(cr.left() + 11.5, cr.center().y + 3.5),
-                    egui::pos2(cr.left() + 18.0, cr.center().y - 4.0),
-                ],
-                Stroke::new(1.6_f32, p.on_accent),
-            );
-        }
-        if resp.clicked() {
+        // the pill is wider than the box was, and it carries the word, so
+        // the state does not rest on the colour alone
+        let cr = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 56.0, rect.center().y - 10.0),
+            egui::vec2(40.0, 20.0),
+        );
+        if Self::pill(ui, cr, p, *v, ui.id().with(("chk", title))) {
             *v = !*v;
         }
         *v != before
-        }
     }
 
     /// Per-app traffic: what is moving right now, what this session used, and

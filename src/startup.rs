@@ -41,9 +41,10 @@ impl Gate {
         *g = true;
     }
 
-    /// Read under the same lock as the removal. Only the Windows sweep and the
-    /// tests use these two, so the lib build on any other platform has no caller.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    /// Read under the same lock as the removal. The Windows sweep and the tests
+    /// use these two; a lib built without them has no caller, which is why the
+    /// attribute is here rather than a warning in every build.
+    #[allow(dead_code)]
     fn claimed(&self) -> bool {
         *self.0.lock().unwrap_or_else(|e| e.into_inner())
     }

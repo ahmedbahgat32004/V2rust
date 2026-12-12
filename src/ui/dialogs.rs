@@ -8,7 +8,6 @@ use v2rayrust::vpn::{self};
 
 /// An address with its key hidden: the query string can carry a token, and a
 /// dialog is not the place to print one in full.
-#[cfg(feature = "design")]
 fn mask_url(url: &str) -> String {
     match url.split_once('?') {
         Some((base, _)) => format!("{base}?…"),
@@ -18,7 +17,6 @@ fn mask_url(url: &str) -> String {
 
 /// A rough age in words, for "updated 3 h ago". Coarse on purpose: the exact
 /// minute of a refresh is not a thing anybody acts on.
-#[cfg(feature = "design")]
 fn ago(secs: i64) -> String {
     let s = secs.max(0);
     if s < 90 {
@@ -91,8 +89,7 @@ impl App {
                         // this box takes actually carries, because they differ:
                         // one server, many servers, or a whole config whose
                         // rules are not imported.
-                        #[cfg(feature = "design")]
-                        {
+                                                {
                             ui.add_space(6.0);
                             for line in [
                                 "A share link carries one server: its address, its transport and its key.",
@@ -231,8 +228,7 @@ impl App {
                                 // the sentence that matters after a failure: a
                                 // refresh that failed changes nothing, and the
                                 // servers that came from it are still there
-                                #[cfg(feature = "design")]
-                                ui.label(
+                                                                ui.label(
                                     RichText::new("Nothing was deleted: the servers this subscription brought are still in the list.")
                                         .size(10.5)
                                         .color(self.pal.muted),
@@ -242,8 +238,7 @@ impl App {
                             // for: a usage bar, the address with its key masked,
                             // when it last updated and how often it will, and
                             // the servers a refresh had to skip.
-                            #[cfg(feature = "design")]
-                            {
+                                                        {
                                 let prof = sub.profile();
                                 if prof.userinfo && prof.total > 0 {
                                     let used = prof.upload.saturating_add(prof.download);
@@ -382,20 +377,17 @@ impl App {
                         // in the same order: nothing moves between protocols,
                         // because the protocol is not a page here.
                         let heading = |ui: &mut egui::Ui, text: &str| {
-                            #[cfg(feature = "design")]
-                            {
+                                                        {
                                 ui.add_space(6.0);
                                 ui.label(
                                     RichText::new(text).size(9.5).strong().color(self.pal.muted),
                                 );
                                 ui.add_space(2.0);
                             }
-                            #[cfg(not(feature = "design"))]
-                            let _ = (ui, text);
+                            
                         };
                         let field = |ui: &mut egui::Ui, label: &str, buf: &mut String, hint: &str| {
-                            #[cfg(feature = "design")]
-                            {
+                                                        {
                                 ui.label(RichText::new(label).size(10.0).color(self.pal.muted));
                                 ui.add(
                                     egui::TextEdit::singleline(buf)
@@ -405,24 +397,8 @@ impl App {
                                 );
                                 ui.add_space(6.0);
                             }
-                            #[cfg(not(feature = "design"))]
-                            ui.horizontal(|ui| {
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(label_w, 22.0),
-                                    egui::Layout::left_to_right(Align::Center),
-                                    |ui| {
-                                        ui.label(RichText::new(label).size(12.0).color(self.pal.muted));
-                                    },
-                                );
-                                ui.add(
-                                    egui::TextEdit::singleline(buf)
-                                        .desired_width(348.0)
-                                        .hint_text(hint)
-                                        .font(TextStyle::Monospace),
-                                );
-                            });
-                            #[cfg(not(feature = "design"))]
-                            ui.add_space(6.0);
+                            
+                            
                         };
                         heading(ui, "ADDRESS");
                         field(ui, "Name", &mut self.edit_name, "a label for the list");

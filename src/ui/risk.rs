@@ -24,8 +24,7 @@ impl App {
     }
 
     /// Draw the strip. Returns the action the user pressed, if any.
-    #[cfg(feature = "design")]
-    pub(crate) fn draw_risk_strip(&mut self, ui: &mut egui::Ui) -> Option<Action> {
+        pub(crate) fn draw_risk_strip(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let p = self.pal;
         let chips = risk::chips(&self.st, self.ks_filters, self.ks_in_force());
         let mut pressed = None;
@@ -91,8 +90,7 @@ impl App {
     /// Do what a strip chip asked for. Every one of these is a thing the app
     /// could already do; the strip only makes it reachable from the state that
     /// needs it.
-    #[cfg(feature = "design")]
-    pub(crate) fn strip_action(&mut self, a: Action) {
+        pub(crate) fn strip_action(&mut self, a: Action) {
         match a {
             Action::Why => {
                 self.notice = Some(

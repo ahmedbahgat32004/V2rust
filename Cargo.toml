@@ -15,9 +15,6 @@ required-features = ["gui"]
 
 [features]
 gui = []
-# the standalone design package: the redesign brief, with no classic path and no
-# runtime switch. Built as its own artefact from the same tree.
-design = []
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

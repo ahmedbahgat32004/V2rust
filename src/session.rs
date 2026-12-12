@@ -271,14 +271,10 @@ impl App {
             ping_since: None,
             session_start: None,
             connect_started: None,
-            #[cfg(feature = "design")]
-            search: String::new(),
-            #[cfg(feature = "design")]
-            sort_by: v2rayrust::design::servers::SortBy::Name,
-            #[cfg(feature = "design")]
-            logo: None,
-            #[cfg(feature = "design")]
-            apps_rules_only: false,
+                        search: String::new(),
+                        sort_by: v2rayrust::design::servers::SortBy::Name,
+                        logo: None,
+                        apps_rules_only: false,
             usage_in: 0,
             usage_out: 0,
             last_counters: None,

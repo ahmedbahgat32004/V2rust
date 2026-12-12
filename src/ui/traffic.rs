@@ -109,18 +109,15 @@ impl App {
         // down, up and their total, from the same rows the table below draws.
         // Nothing is sampled twice: Session reads the app's own counters, the
         // other periods read the stored rollup.
-        let mut picked_now = false;
-        if Self::ui_new(ui) || cfg!(feature = "design") {
-            // new look and the design package: the chart leads the page
+        let picked_now = {
+            // the chart leads the page, and the three numbers sit under it
             ui.add_space(12.0);
-            picked_now = self.traffic_chart(ui, width);
-            #[cfg(feature = "design")]
-            {
-                ui.add_space(10.0);
-                self.traffic_stats(ui, width);
-            }
+            let picked = self.traffic_chart(ui, width);
+            ui.add_space(10.0);
+            self.traffic_stats(ui, width);
             ui.add_space(4.0);
-        }
+            picked
+        };
         ui.add_space(10.0);
         // the number is checkable instead of trusted: one click pulls a file of
         // known size through the tunnel and prints what each layer counted
@@ -334,9 +331,6 @@ impl App {
             );
         }
 
-        if !Self::ui_new(ui) {
-            picked_now = self.traffic_chart(ui, width);
-        }
         // A click that did not land on a column puts the session figures back:
         // the picked day is a look at one day, not a mode the page stays in.
         if self.picked_day.is_some() && !picked_now && ui.input(|i| i.pointer.any_click()) {
@@ -358,8 +352,7 @@ impl App {
     /// The three numbers for whatever the page is showing, under the chart:
     /// the total, then up, then down, each in its own colour with a quiet
     /// caption. He asked for them below the chart rather than above it.
-    #[cfg(feature = "design")]
-    fn traffic_stats(&mut self, ui: &mut egui::Ui, width: f32) {
+        fn traffic_stats(&mut self, ui: &mut egui::Ui, width: f32) {
         let p = self.pal;
         // The three numbers answer for whatever the page is showing: the
         // picked day while one is picked, otherwise the period. His order:
