@@ -145,6 +145,29 @@ pub fn ruleset_sentence(previous: Option<(&str, i64)>, key: Option<&str>, now: i
     }
 }
 
+/// The value to store after a check: the version the server gave, with the time
+/// it was first seen under that name.
+///
+/// `None` means the stored value stays as it is, and there are two reasons for
+/// it. A server that named nothing is not a change of version, and the same name
+/// seen again is not a change either - keeping the old time is what makes
+/// "unchanged since" name the day the file changed instead of the day it was
+/// last checked.
+pub fn ruleset_seen_after(
+    previous: Option<(&str, i64)>,
+    key: Option<&str>,
+    now: i64,
+) -> Option<(String, i64)> {
+    let key = key?.trim();
+    if key.is_empty() {
+        return None;
+    }
+    if previous.map(|(was, _)| was == key).unwrap_or(false) {
+        return None;
+    }
+    Some((key.to_string(), now))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,6 +236,32 @@ mod tests {
 
     /// Offer only: the sentence never claims the app downloaded, replaced or
     /// re-addressed anything.
+    /// The date a rule set is dated from is the day its version changed, not
+    /// the day it was last looked at: a check that stores the time of every look
+    /// makes "unchanged since" walk forward with the calendar and say nothing.
+    #[test]
+    fn the_stored_version_keeps_the_day_it_changed() {
+        let now = 1_797_000_000i64;
+        let seen = 1_796_000_000i64;
+        assert_eq!(
+            ruleset_seen_after(None, Some("v1"), now),
+            Some(("v1".to_string(), now)),
+            "a first look stores the name and the time"
+        );
+        assert_eq!(
+            ruleset_seen_after(Some(("v1", seen)), Some("v1"), now),
+            None,
+            "the same name seen again must not move the date"
+        );
+        assert_eq!(
+            ruleset_seen_after(Some(("v1", seen)), Some("v2"), now),
+            Some(("v2".to_string(), now)),
+            "a new name is a new date"
+        );
+        assert_eq!(ruleset_seen_after(Some(("v1", seen)), None, now), None, "no name is not a change");
+        assert_eq!(ruleset_seen_after(None, Some("   "), now), None, "an empty name is not a version");
+    }
+
     #[test]
     fn the_rule_set_sentence_says_what_changed() {
         // the window starts in Arabic; this test asks for it explicitly so it

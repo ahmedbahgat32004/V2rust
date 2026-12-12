@@ -1623,8 +1623,15 @@ impl App {
                         key.as_deref(),
                         now,
                     );
-                    if let Some(k) = key {
-                        self.st.ruleset_seen = Some((k, now));
+                    // only a version that really moved is stored: storing the
+                    // time of every look would walk "unchanged since" forward
+                    // with the calendar until it named today every time
+                    if let Some((k, at)) = v2rayrust::update::ruleset_seen_after(
+                        prev.as_ref().map(|(k, at)| (k.as_str(), *at)),
+                        key.as_deref(),
+                        now,
+                    ) {
+                        self.st.ruleset_seen = Some((k, at));
                         self.save();
                     }
                     line
