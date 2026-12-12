@@ -99,7 +99,7 @@ impl App {
         let (tx, rx) = channel();
         self.rx_sub = Some(rx);
         self.sub_pending = Some(url.clone());
-        self.busy = Some(t("Downloading the subscription").to_string());
+        self.busy = Some(t("Downloading the subscription"));
         self.dialog_error = None;
         std::thread::spawn(move || {
             let res = net::fetch_subscription(&url).and_then(|f| {
