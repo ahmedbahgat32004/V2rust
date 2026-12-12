@@ -827,9 +827,18 @@ impl eframe::App for App {
                     traffic: traffic_now,
                     config: config_now,
                 };
+                // the one thing we ask the framework to hold that can be
+                // megabytes: the glyph atlas it grows as glyphs are used, and
+                // how many textures we have allocated in total
+                let (aw, ah) = ctx.fonts(|f| {
+                    let s = f.texture_atlas().lock().size();
+                    (s[0] as u32, s[1] as u32)
+                });
+                let ntex = ctx.tex_manager().read().num_allocated();
                 self.log(v2rayrust::mem::line(
                     &buffers,
                     v2rayrust::mem::process(),
+                    Some((aw, ah, ntex)),
                 ));
                 // and who asked for the frames: if the count is high and this
                 // names one site, that site is the armer

@@ -482,27 +482,81 @@ impl App {
                 if self.st.servers.is_empty() {
                     // already said above; the order is empty either way
                 }
+                // Only the rows in the scroll window are built. A card is a
+                // whole row of widgets and text, and the page used to build one
+                // for every server however far down the list it was: with the
+                // pointer moving, that was sixteen milliseconds of the ui thread
+                // per frame and thirteen of kernel time for eight rows on
+                // screen. What a skipped row costs instead is its height, which
+                // was measured when it was last drawn - so the scroll range is
+                // the same as before, not an estimate.
+                let view = ui.clip_rect();
+                let mut heights = std::mem::take(&mut *self.row_h.borrow_mut());
+                let mut pos = 0usize;
+                let mut skipped = 0.0f32;
+                let mut y = ui.cursor().top();
                 for (head, idxs) in order.iter() {
-                                        if let Some(h) = head {
+                    if let Some(h) = head {
                         if !idxs.is_empty() {
-                            ui.label(RichText::new(h).size(9.5).color(p.muted));
-                            ui.add_space(2.0);
+                            let known = heights.get(pos).copied().filter(|v| *v > 0.0);
+                            let on_screen = known
+                                .map(|v| y + v > view.top() && y < view.bottom())
+                                .unwrap_or(true);
+                            if on_screen {
+                                ui.add_space(skipped);
+                                skipped = 0.0;
+                                let before = ui.cursor().top();
+                                ui.label(RichText::new(h).size(9.5).color(p.muted));
+                                ui.add_space(2.0);
+                                let used = ui.cursor().top() - before;
+                                if heights.len() <= pos {
+                                    heights.resize(pos + 1, 0.0);
+                                }
+                                heights[pos] = used;
+                                y += used;
+                            } else {
+                                skipped += known.unwrap_or(0.0);
+                                y += known.unwrap_or(0.0);
+                            }
+                            pos += 1;
                         }
                     }
-                    
                     for i in idxs.iter().copied() {
-                    let (name, addr, proto) = {
-                        let s = &self.st.servers[i];
-                        (
-                            s.name.clone(),
-                            format!("{}:{}", s.shown_address(), s.port),
-                            s.protocol_line(),
-                        )
-                    };
-                    self.server_card(ui, i, &name, &addr, &proto);
-                    ui.add_space(8.0);
+                        let known = heights.get(pos).copied().filter(|v| *v > 0.0);
+                        let on_screen = known
+                            .map(|v| y + v > view.top() && y < view.bottom())
+                            .unwrap_or(true);
+                        if !on_screen {
+                            skipped += known.unwrap_or(0.0);
+                            y += known.unwrap_or(0.0);
+                            pos += 1;
+                            continue;
+                        }
+                        ui.add_space(skipped);
+                        skipped = 0.0;
+                        let (name, addr, proto) = {
+                            let s = &self.st.servers[i];
+                            (
+                                s.name.clone(),
+                                format!("{}:{}", s.shown_address(), s.port),
+                                s.protocol_line(),
+                            )
+                        };
+                        let before = ui.cursor().top();
+                        self.server_card(ui, i, &name, &addr, &proto);
+                        ui.add_space(8.0);
+                        let used = ui.cursor().top() - before;
+                        if heights.len() <= pos {
+                            heights.resize(pos + 1, 0.0);
+                        }
+                        heights[pos] = used;
+                        y += used;
+                        pos += 1;
                     }
                 }
+                ui.add_space(skipped);
+                heights.truncate(pos);
+                *self.row_h.borrow_mut() = heights;
                 ui.add_space(60.0);
             });
         self.finish_server_drag(ui);

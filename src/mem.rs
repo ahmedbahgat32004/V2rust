@@ -52,7 +52,14 @@ pub fn servers_bytes(servers: &[crate::link::Server]) -> usize {
 
 /// The line for the ten-second report. Megabytes with one decimal, because that
 /// is the unit Task Manager shows and the two should be comparable at a glance.
-pub fn line(buffers: &Buffers, process: Option<(u64, u64)>) -> String {
+/// The line, with the glyph atlas when the caller could read it: the atlas is
+/// the one thing this app asks the framework to hold that can be megabytes, so
+/// it is what says whether a private working set is ours or the driver's.
+pub fn line(
+    buffers: &Buffers,
+    process: Option<(u64, u64)>,
+    atlas: Option<(u32, u32, usize)>,
+) -> String {
     let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
     let kb = |b: usize| b as f64 / 1024.0;
     let head = match process {
@@ -63,8 +70,17 @@ pub fn line(buffers: &Buffers, process: Option<(u64, u64)>) -> String {
         ),
         None => "working set unknown".to_string(),
     };
+    let tex = match atlas {
+        Some((w, h, n)) => format!(
+            "; glyph atlas {w}x{h} ({:.1} MB), {} texture{}",
+            (w as f64 * h as f64 * 4.0) / (1024.0 * 1024.0),
+            n,
+            if n == 1 { "" } else { "s" }
+        ),
+        None => String::new(),
+    };
     format!(
-        "mem: {head}; buffers: log {:.0} KB, servers {:.0} KB, traffic {:.0} KB, config {:.0} KB ({} KB together)",
+        "mem: {head}; buffers: log {:.0} KB, servers {:.0} KB, traffic {:.0} KB, config {:.0} KB ({} KB together){tex}",
         kb(buffers.log),
         kb(buffers.servers),
         kb(buffers.traffic),
@@ -108,7 +124,7 @@ mod tests {
             config: 9 * 1024,
         };
         assert_eq!(b.total(), 424 * 1024);
-        let l = line(&b, Some((80 * 1024 * 1024, 70 * 1024 * 1024)));
+        let l = line(&b, Some((80 * 1024 * 1024, 70 * 1024 * 1024)), None);
         assert!(l.contains("working set 80.0 MB"), "{l}");
         assert!(l.contains("private 70.0 MB"), "{l}");
         assert!(l.contains("log 400 KB"), "{l}");
@@ -123,7 +139,24 @@ mod tests {
 
     #[test]
     fn a_process_that_cannot_be_asked_says_unknown_rather_than_zero() {
-        let l = line(&Buffers::default(), None);
+        let l = line(&Buffers::default(), None, None);
         assert!(l.contains("unknown"), "{l}");
+    }
+
+    /// The atlas is the only thing we ask the framework to hold that can be
+    /// megabytes, so the line has to carry it: without it, a private working set
+    /// of 44.8 MB against a 30 KB payload has no answer in it.
+    #[test]
+    fn the_glyph_atlas_is_on_the_line_and_only_when_it_was_read() {
+        let b = Buffers::default();
+        let l = line(&b, None, Some((2048, 1024, 7)));
+        assert!(l.contains("glyph atlas 2048x1024"), "{l}");
+        assert!(l.contains("8.0 MB"), "{l}");
+        assert!(l.contains("7 textures"), "{l}");
+        let one = line(&b, None, Some((1024, 1024, 1)));
+        assert!(one.contains("1 texture"), "{one}");
+        assert!(!one.contains("1 textures"), "{one}");
+        let none = line(&b, None, None);
+        assert!(!none.contains("glyph atlas"), "{none}");
     }
 }

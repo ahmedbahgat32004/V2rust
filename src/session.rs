@@ -350,6 +350,7 @@ impl App {
             checked_cfg: None,
             check_ok_key: None,
             order_cache: std::cell::RefCell::new(None),
+            row_h: std::cell::RefCell::new(Vec::new()),
             tick_ms,
             tunnel_bad: None,
             ip_note: None,

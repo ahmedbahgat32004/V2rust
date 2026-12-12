@@ -73,6 +73,9 @@ impl App {
         let flat: Vec<Row> = rows.into_iter().map(|(_, r)| r).collect();
         let mut kept = servers::filter_index(&flat, &self.search);
         servers::sort_index(&flat, self.sort_by, &mut kept);
+        // the drawn rows changed, so what each of them cost to draw is no longer
+        // the same list of rows
+        self.row_h.borrow_mut().clear();
         let out: std::sync::Arc<Vec<(Option<String>, Vec<usize>)>> = std::sync::Arc::new(
             servers::group_index(&flat, &kept)
                 .into_iter()

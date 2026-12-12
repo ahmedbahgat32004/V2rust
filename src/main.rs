@@ -279,6 +279,10 @@ struct App {
     /// the inputs of the last config that passed the core's own check, so the
     /// same config is not validated twice by a second core process
     checked_cfg: Option<String>,
+    /// how tall each row of the drawn list was the last time it was drawn, in
+    /// drawing order: a row that is off screen is skipped and its height is
+    /// added back as space, so the scroll range does not change
+    row_h: std::cell::RefCell<Vec<f32>>,
     /// the drawn order of the list, and the fingerprint of the inputs it was
     /// built from: one build per frame at most, however many places ask
     order_cache: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<(Option<String>, Vec<usize>)>>)>>,
