@@ -264,6 +264,28 @@ pub fn set_split_rule(
     }
 }
 
+/// What a press on the Proxy/Direct/Block column means, written to the program
+/// the press was on.
+///
+/// The column is one control per program, so a press carries two facts: which
+/// segment (this) and which program (the caller's row). The page used to work
+/// the mode out at the call site and write it to whichever row the loop was on,
+/// which is only correct while the press is landing on the row it was aimed at.
+/// This takes both facts together, so the write cannot drift from the press.
+pub fn apply_rule_segment(
+    rules: &mut Vec<crate::store::SplitRule>,
+    exe: &str,
+    segment: usize,
+) -> crate::store::SplitMode {
+    let mode = match segment {
+        1 => crate::store::SplitMode::Direct,
+        2 => crate::store::SplitMode::Block,
+        _ => crate::store::SplitMode::Proxy,
+    };
+    set_split_rule(rules, exe, mode);
+    mode
+}
+
 /// Only an https address is accepted: a rule set is downloaded and parsed by the
 /// core, so it never comes over plain http.
 pub fn valid_ads_url(url: &str) -> bool {

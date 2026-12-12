@@ -11,8 +11,10 @@
 //! the drawing.
 
 pub mod risk;
+pub mod seg;
 pub mod servers;
 pub mod state;
+pub mod text;
 
 pub use risk::Chip;
 pub use state::{Action, Flags, Level, Phase, Status};

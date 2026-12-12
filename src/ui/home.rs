@@ -56,10 +56,20 @@ impl App {
             // switch count, split, DNS and ads. He asked for it twice, and none
             // of it is a thing he acts on from this page.
             ui.add_space(6.0);
-            if let Some(a) = self.draw_status_card(ui) {
-                self.card_action(a);
+            // The bar he asked for twice is gone: no "Connected ... Disconnect
+            // Test 00:00:05" line, no "Not connected" line, and nothing at all
+            // while it connects - the disc, the clock pill and the test mark
+            // already say every one of those. What stays is the reason the card
+            // was written: a protection switched on and not in place, a config
+            // the core refused, a core that is not there. Those two levels are
+            // the only ones Home speaks about now, and they are the ones where
+            // silence would be a lie.
+            if self.status_speaks() {
+                if let Some(a) = self.draw_status_card(ui) {
+                    self.card_action(a);
+                }
+                ui.add_space(6.0);
             }
-            ui.add_space(6.0);
             self.draw_home_sub_card(ui);
             ui.add_space(8.0);
             before - ui.available_height()
@@ -582,6 +592,17 @@ impl App {
             .servers
             .get(idx)
             .and_then(|s| self.lat.get(&s.key()).cloned());
+        // Whether this row is in the pass that is running. The clock below used
+        // to appear on every row without a number whenever any pass was running,
+        // so pressing the disc for the connected server made the whole list look
+        // like it was being timed - which is what "it tests all the servers"
+        // looked like from the outside, with only one row really measured.
+        let measuring_this_row = self
+            .st
+            .servers
+            .get(idx)
+            .map(|s| self.ping_keys.iter().any(|k| *k == s.key()))
+            .unwrap_or(false);
         {
             let best = self.best_ping();
             let (text, col, tip) = match reading {
@@ -609,7 +630,7 @@ impl App {
                     // a row that is still being measured shows its own clock,
                     // so a slow one reads as working rather than frozen
                     let waited = self.ping_since.map(|t| t.elapsed()).unwrap_or_default();
-                    if self.rx_ping.is_some() {
+                    if self.rx_ping.is_some() && measuring_this_row {
                         (
                             format!("{:.0}s", waited.as_secs_f32()),
                             p.muted,
@@ -846,10 +867,12 @@ impl App {
             self.ping_button(ui, c, ppp);
         }
         if connected {
-            // green when traffic is moving; amber when the tunnel is up but
-            // nothing has got through it, because that is not a healthy session
-            // and a green disc would say it was
-            let tone = if self.tunnel_bad.is_some() { p.warn } else { p.ok };
+            // The square is the stop: red when the tunnel is up, because that
+            // is the control that ends it and he asked for the colour to say so.
+            // Amber when the tunnel is up but nothing has got through it, because
+            // that is not a healthy session and a plain red would not say which
+            // problem it is.
+            let tone = if self.tunnel_bad.is_some() { p.warn } else { p.err };
             ui.painter().circle_filled(c, r, tint(tone, p.bg, 0.12));
             ui.painter()
                 .circle_stroke(c, r - 1.0, Stroke::new(2.0_f32, tone));
@@ -892,9 +915,14 @@ impl App {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
             }
         } else {
-            // idle is overlay: nothing is happening, so nothing on screen claims
-            // a colour that means something is
+            // Idle is the play, and the whole control says what it does: a green
+            // ring and a green triangle. The ring used to be green in both
+            // states, which made the red square look like a mistake on a control
+            // that had not changed. One colour decision, from the state that
+            // decides the mark.
             ui.painter().circle_filled(c, r, p.overlay0);
+            ui.painter()
+                .circle_stroke(c, r - 1.0, Stroke::new(2.0_f32, p.ok));
             // a vector triangle, every point on the device pixel grid, and
             // nudged right by half its own offset so it looks centred inside the
             // disc instead of measuring centred
@@ -903,8 +931,11 @@ impl App {
                 egui::pos2(snap(c.x + 10.2, ppp), snap(c.y, ppp)),
                 egui::pos2(snap(c.x - 4.6, ppp), snap(c.y + 8.6, ppp)),
             ];
+            // the play is green: the same green the disc uses for a live
+            // session, so the mark carries the state in its colour as well as
+            // its shape - a green play to start, a red square to stop
             ui.painter()
-                .add(egui::Shape::convex_polygon(tri, p.on_warn, Stroke::NONE));
+                .add(egui::Shape::convex_polygon(tri, p.ok, Stroke::NONE));
         }
         let hint = match self.phase {
             Phase::Idle => tr("Connect").to_string(),
@@ -1049,20 +1080,24 @@ impl App {
             // mark was dropped with the redesign, and a disc with the word
             // "Test" in it is not what this button was. The needle and the ring
             // are the same two strokes in every state, only their colour moves.
-            let rr = snap(7.0, ppp);
-            let mut pts: Vec<egui::Pos2> = Vec::with_capacity(15);
-            for k in 0..=14 {
-                let a = std::f32::consts::PI + (k as f32 / 14.0) * std::f32::consts::PI;
-                pts.push(egui::pos2(pc.x + rr * a.cos(), pc.y + rr * a.sin() * 0.9 + 2.0));
+            // It was 7 px across inside a 56 px disc, which read as a smudge
+            // rather than a gauge: he asked for it bigger, so the arc, the
+            // needle and the stroke all grow together and the mark fills the
+            // disc the way the play and the square do.
+            let rr = snap(10.5, ppp);
+            let mut pts: Vec<egui::Pos2> = Vec::with_capacity(21);
+            for k in 0..=20 {
+                let a = std::f32::consts::PI + (k as f32 / 20.0) * std::f32::consts::PI;
+                pts.push(egui::pos2(pc.x + rr * a.cos(), pc.y + rr * a.sin() * 0.9 + 3.0));
             }
             ui.painter()
-                .add(egui::Shape::line(pts, Stroke::new(1.6_f32, tone)));
+                .add(egui::Shape::line(pts, Stroke::new(2.2_f32, tone)));
             ui.painter().line_segment(
                 [
-                    egui::pos2(pc.x, pc.y + 2.0),
-                    egui::pos2(pc.x + rr * 0.62, pc.y + 2.0 - rr * 0.62),
+                    egui::pos2(pc.x, pc.y + 3.0),
+                    egui::pos2(pc.x + rr * 0.66, pc.y + 3.0 - rr * 0.66),
                 ],
-                Stroke::new(1.6_f32, tone),
+                Stroke::new(2.2_f32, tone),
             );
         }
         // the answer sits beside the disc, never under it: the two discs are

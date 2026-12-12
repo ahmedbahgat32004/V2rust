@@ -3,7 +3,7 @@
 use crate::*;
 use crate::ui::{tr, trf};
 use eframe::egui;
-use egui::{Align2, FontFamily, FontId, RichText, Rounding};
+use egui::{Align2, Color32, FontFamily, FontId, RichText, Rounding};
 use v2rayrust::store::{self};
 
 impl App {
@@ -29,8 +29,31 @@ impl App {
             let in_config = v2rayrust::vpn::split_rules_in_config(&self.st.split);
             let stored = self.st.split.len();
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
+            // The buttons are laid out first, in the direction this row trails
+            // in, so they take the edge they are pinned to and the counts flow
+            // away from them. With the counts first, a long one pushed the two
+            // buttons past the right edge of the window and the "rules only"
+            // chip was drawn cut in half.
+            ui.with_layout(Self::trailing_layout(), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
+                for (text, only) in [(tr("rules only"), true), (tr("all"), false)] {
+                    let on = self.apps_rules_only == only;
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(text)
+                                    .size(10.0)
+                                    .color(if on { p.on_accent } else { p.muted }),
+                            )
+                            .fill(if on { p.accent } else { p.card_hi })
+                            .rounding(Rounding::same(6.0))
+                            .min_size(egui::vec2(0.0, 20.0)),
+                        )
+                        .clicked()
+                    {
+                        self.apps_rules_only = only;
+                    }
+                }
                 let label = if in_config == 1 {
                     tr("1 rule in the config").to_string()
                 } else {
@@ -46,26 +69,6 @@ impl App {
                         ChipTone::Warn,
                     );
                 }
-                ui.with_layout(Self::trailing_layout(), |ui| {
-                    for (text, only) in [(tr("rules only"), true), (tr("all"), false)] {
-                        let on = self.apps_rules_only == only;
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(text)
-                                        .size(10.0)
-                                        .color(if on { p.on_accent } else { p.muted }),
-                                )
-                                .fill(if on { p.accent } else { p.card_hi })
-                                .rounding(Rounding::same(6.0))
-                                .min_size(egui::vec2(0.0, 20.0)),
-                            )
-                            .clicked()
-                        {
-                            self.apps_rules_only = only;
-                        }
-                    }
-                });
             });
             ui.add_space(6.0);
         }
@@ -130,7 +133,7 @@ impl App {
                 .color(p.muted),
             );
         }
-        let mut change: Option<(String, store::SplitMode)> = None;
+        let mut change: Option<(String, usize)> = None;
         for (name, path, down, up) in &snap {
             // the program's own icon: read from the executable the first time
             // this row is drawn, then it is just a picture. A row with no
@@ -215,12 +218,22 @@ impl App {
                     // is the only way to notice
                     let shown = match path.as_deref() {
                         Some(full) => {
-                            let chars: Vec<char> = full.chars().collect();
-                            if chars.len() > 34 {
-                                format!("…{}", chars[chars.len() - 33..].iter().collect::<String>())
-                            } else {
-                                full.to_string()
-                            }
+                            // The name column is what is left after the rule
+                            // column and the counter, so the path is cut to the
+                            // width the row really has, and both ends stay: the
+                            // drive, which tells two installations apart, and
+                            // the file name, which is the program.
+                            let room = (ui.available_width() - 190.0 - 104.0 - 18.0).max(60.0);
+                            v2rayrust::design::text::elide_middle(full, room, |s| {
+                                ui.painter()
+                                    .layout_no_wrap(
+                                        s.to_string(),
+                                        FontId::monospace(9.5),
+                                        Color32::WHITE,
+                                    )
+                                    .size()
+                                    .x
+                            })
                         }
                         None => "no program file".to_string(),
                     };
@@ -256,16 +269,18 @@ impl App {
                 ui.with_layout(Self::trailing_layout(), |ui| {
                     match &offerable {
                         Some(exe) => {
-                            if let Some(i) =
-                                Self::segmented(ui, &["Proxy", "Direct", "Block"], active, 190.0, 24.0)
-                            {
-                                let mode = match i {
-                                    1 => store::SplitMode::Direct,
-                                    2 => store::SplitMode::Block,
-                                    _ => store::SplitMode::Proxy,
-                                };
-                                if Some(mode) != current {
-                                    change = Some((exe.clone(), mode));
+                            // The row's own key is the salt: one control per
+                            // program, so the press says which program it was on
+                            if let Some(i) = Self::segmented(
+                                ui,
+                                &key,
+                                &["Proxy", "Direct", "Block"],
+                                active,
+                                190.0,
+                                24.0,
+                            ) {
+                                if i != active {
+                                    change = Some((exe.clone(), i));
                                 }
                             }
                         }
@@ -279,8 +294,8 @@ impl App {
             });
             ui.add_space(4.0);
         }
-        if let Some((exe, mode)) = change {
-            v2rayrust::vpn::set_split_rule(&mut self.st.split, &exe, mode);
+        if let Some((exe, segment)) = change {
+            let mode = v2rayrust::vpn::apply_rule_segment(&mut self.st.split, &exe, segment);
             self.save();
             // say it took effect only if a rule will really be in the config:
             // the line that lied for nine releases is the one that said this

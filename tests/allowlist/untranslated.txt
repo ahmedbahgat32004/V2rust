@@ -220,3 +220,8 @@ www.example.com  |  a value from the address lookup or a hostname example, not a
 
 
 \n  |  the join between two log lines, not a word the window says
+seg:mode  |  a widget id, not a label: it scopes the mode control's segments so no other control shares their ids
+seg:dns  |  a widget id, not a label: the same, for the resolver control
+seg:theme  |  a widget id, not a label: the same, for the theme control
+seg:lang  |  a widget id, not a label: the same, for the language control
+seg:period  |  a widget id, not a label: the same, for the per-app panel period control

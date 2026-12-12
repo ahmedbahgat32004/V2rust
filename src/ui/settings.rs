@@ -273,6 +273,7 @@ impl App {
                 let mut pick = None;
                 if let Some(i) = Self::segmented(
                     ui,
+                    "seg:dns",
                     &["Automatic", "Google", "Cloudflare", "Custom"],
                     active,
                     380.0,
@@ -522,7 +523,7 @@ impl App {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let cur = if self.st.theme == "light" { 1 } else { 0 };
-                    if let Some(i) = Self::segmented(ui, &["Dark", "Light"], cur, 200.0, 30.0) {
+                    if let Some(i) = Self::segmented(ui, "seg:theme", &["Dark", "Light"], cur, 200.0, 30.0) {
                         self.set_theme(if i == 0 { "dark" } else { "light" });
                     }
                 });
@@ -546,7 +547,7 @@ impl App {
                         v2rayrust::lang::Lang::Arabic => 0,
                         v2rayrust::lang::Lang::English => 1,
                     };
-                    if let Some(i) = Self::segmented(ui, &["العربية", "English"], cur, 200.0, 30.0) {
+                    if let Some(i) = Self::segmented(ui, "seg:lang", &["العربية", "English"], cur, 200.0, 30.0) {
                         self.set_lang(if i == 0 {
                             v2rayrust::lang::Lang::Arabic
                         } else {
@@ -571,7 +572,7 @@ impl App {
                     2000 => 2,
                     _ => 1,
                 };
-                if let Some(i) = Self::segmented(ui, &["0.5 s", "1 s", "2 s"], cur, 210.0, 28.0) {
+                if let Some(i) = Self::segmented(ui, "seg:period", &["0.5 s", "1 s", "2 s"], cur, 210.0, 28.0) {
                     self.st.traffic_period_ms = match i {
                         0 => 500,
                         2 => 2000,

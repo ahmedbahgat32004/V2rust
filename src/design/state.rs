@@ -206,6 +206,19 @@ pub fn status(f: &Flags) -> Status {
     }
 }
 
+/// Whether a state is one the Home page still has to say out loud.
+///
+/// Home is the disc, the clock, the test mark and the three buttons, and the
+/// bar that used to sit above the list is gone: it repeated the disc ("Connected"),
+/// carried a second Test button, and was there every single frame whether or not
+/// it had anything to say. What it is still for is the case it was written for:
+/// the app about to claim a protection it does not have, or a connection that
+/// cannot be made at all. Those are `Warn` and `Err`. Idle, connecting and
+/// connected are already on the page in a shape he asked for.
+pub fn speaks(s: &Status) -> bool {
+    matches!(s.level, Level::Warn | Level::Err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,8 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn idle_offers_connect() {
-        let s = status(&Flags::default());
+    fn idle_offers_connect() {        let s = status(&Flags::default());
         assert_eq!(s.level, Level::Neutral);
         assert_eq!(s.text, "Not connected");
         assert_eq!(s.actions, vec![Action::Connect]);
@@ -440,5 +452,41 @@ mod tests {
             assert!(!s.actions.is_empty(), "{:?} has no action", s.text);
             assert!(!s.text.is_empty(), "a state with no sentence is a bug");
         }
+    }
+
+    #[test]
+    fn the_page_is_silent_until_there_is_something_wrong() {
+        // the three states Home draws itself: the disc, the clock, the test mark
+        assert!(!speaks(&status(&Flags::default())), "idle");
+        assert!(
+            !speaks(&status(&Flags {
+                phase: Some(Phase::Connecting),
+                server_name: "Berlin-02".into(),
+                ..Flags::default()
+            })),
+            "connecting: the disc already turns and cancels"
+        );
+        assert!(!speaks(&status(&connected())), "connected");
+    }
+
+    #[test]
+    fn a_protection_that_is_not_in_place_is_still_said() {
+        // armed in the settings but not in the firewall: the defect the card
+        // exists for, and the one thing Home must not go quiet about
+        let armed = Flags {
+            phase: Some(Phase::Connected),
+            kill_switch_on: true,
+            kill_switch_in_force: false,
+            ..connected()
+        };
+        assert!(speaks(&status(&armed)));
+        assert!(speaks(&status(&Flags {
+            config_refused: true,
+            ..Flags::default()
+        })));
+        assert!(speaks(&status(&Flags {
+            core_missing: true,
+            ..Flags::default()
+        })));
     }
 }

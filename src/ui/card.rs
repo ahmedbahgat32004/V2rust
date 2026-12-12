@@ -70,6 +70,14 @@ impl App {
         }
     }
 
+    /// Whether the card has something Home must not be silent about: a
+    /// protection that is switched on and not in place, a config the core
+    /// refused, a core that is not there. The connected, idle and connecting
+    /// states are drawn by the disc itself and are not spoken here.
+    pub(crate) fn status_speaks(&self) -> bool {
+        state::speaks(&state::status(&self.status_flags()))
+    }
+
     /// The status card. Returns the action the user pressed, if any.
         pub(crate) fn draw_status_card(&mut self, ui: &mut egui::Ui) -> Option<Action> {
         let p = self.pal;

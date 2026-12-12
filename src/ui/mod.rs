@@ -564,7 +564,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             ui.with_layout(Self::trailing_layout(), |ui| {
                 let labels = [t("VPN"), t("Proxy")];
                 let active = if self.mode == Mode::Vpn { 0 } else { 1 };
-                if let Some(i) = Self::segmented(ui, &labels, active, 116.0, 28.0) {
+                if let Some(i) = Self::segmented(ui, "seg:mode", &labels, active, 116.0, 28.0) {
                     self.set_mode(if i == 0 { Mode::Vpn } else { Mode::Proxy });
                 }
                 ui.add_space(8.0);
@@ -684,8 +684,13 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             });
     }
 
+    /// A segmented control, drawn by the library so that its widget ids are
+    /// scoped to `salt`. The salt is the row: a control drawn inside a repeated
+    /// block that does not say which row it belongs to is a control egui keeps
+    /// one rect for, and the press then lands on the wrong row or on none.
     pub(crate) fn segmented(
         ui: &mut egui::Ui,
+        salt: &str,
         labels: &[&str],
         active: usize,
         w: f32,
@@ -693,36 +698,15 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
     ) -> Option<usize> {
         let p = ui
             .ctx()
-            .memory(|m| m.data.get_temp::<Pal>(egui::Id::new("pal")));
-        let p = p.unwrap_or(Pal::dark());
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
-        ui.painter().rect_filled(rect, Rounding::same(8.0), p.card_hi);
-        let n = labels.len() as f32;
-        let sw = w / n;
-        let mut clicked = None;
-        for (i, lab) in labels.iter().enumerate() {
-            let sx = rect.left() + i as f32 * sw;
-            let r = egui::Rect::from_min_max(
-                egui::pos2(sx + 2.0, rect.top() + 2.0),
-                egui::pos2(sx + sw - 2.0, rect.bottom() - 2.0),
-            );
-            let resp = ui.interact(r, ui.id().with(("seg", lab, w as i32)), egui::Sense::click());
-            let sel = i == active;
-            if sel {
-                ui.painter().rect_filled(r, Rounding::same(7.0), p.accent);
-            }
-            ui.painter().text(
-                r.center(),
-                Align2::CENTER_CENTER,
-                v2rayrust::lang::tr_any_shaped(lab),
-                FontId::proportional(12.0),
-                if sel { p.on_accent } else { p.muted },
-            );
-            if resp.clicked() {
-                clicked = Some(i);
-            }
-        }
-        clicked
+            .memory(|m| m.data.get_temp::<Pal>(egui::Id::new("pal")))
+            .unwrap_or_else(Pal::dark);
+        let pal = v2rayrust::design::seg::SegPal {
+            track: p.card_hi,
+            fill: p.accent,
+            on: p.on_accent,
+            ink: p.muted,
+        };
+        v2rayrust::design::seg::segmented(ui, salt, labels, active, w, h, &pal)
     }
 
     /// A row of small tabs, each as wide as its own word, left aligned: it

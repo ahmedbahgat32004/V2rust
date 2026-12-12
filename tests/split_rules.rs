@@ -1063,3 +1063,68 @@ fn the_rules_the_config_drops_are_named() {
         assert_eq!(process_rules(&config_with(one)).len(), 0, "{exe} reached the config");
     }
 }
+
+/// A press on one row's Direct writes that row's rule and nothing else.
+///
+/// This is the test for the defect he found: the Proxy/Direct/Block column on
+/// the Apps page was dead for every program. The press is two facts - the
+/// program and the segment - and the page keeps them together, so the rule that
+/// is written is the rule for the row the finger was on. Read back through
+/// `split_row_state`, which is what the row shows: the level the page reads, not
+/// a copy of the drawing.
+#[test]
+fn a_press_on_one_rows_direct_writes_that_row_and_no_other() {
+    let direct = SplitRule {
+        exe: "alpha.exe".to_string(),
+        mode: SplitMode::Direct,
+    };
+    let block = SplitRule {
+        exe: "beta.exe".to_string(),
+        mode: SplitMode::Block,
+    };
+    let mut rules = vec![direct, block];
+
+    // segment 1 is Direct, and the row it was pressed on is gamma.exe
+    let mode = v2rayrust::vpn::apply_rule_segment(&mut rules, "gamma.exe", 1);
+    assert_eq!(mode, SplitMode::Direct, "segment 1 is Direct");
+    assert_eq!(
+        v2rayrust::vpn::split_row_state(&rules, Some("gamma.exe")),
+        Some(SplitMode::Direct),
+        "the pressed row holds the rule"
+    );
+    assert_eq!(
+        v2rayrust::vpn::split_row_state(&rules, Some("alpha.exe")),
+        Some(SplitMode::Direct),
+        "the row above is untouched"
+    );
+    assert_eq!(
+        v2rayrust::vpn::split_row_state(&rules, Some("beta.exe")),
+        Some(SplitMode::Block),
+        "the row below is untouched"
+    );
+
+    // and Block on the same row moves it, rather than adding a second record
+    v2rayrust::vpn::apply_rule_segment(&mut rules, "gamma.exe", 2);
+    assert_eq!(
+        v2rayrust::vpn::split_row_state(&rules, Some("gamma.exe")),
+        Some(SplitMode::Block)
+    );
+    assert_eq!(rules.len(), 3, "one record per program: {rules:?}");
+
+    // Proxy is what an absent rule means, so pressing it drops the record
+    let mode = v2rayrust::vpn::apply_rule_segment(&mut rules, "gamma.exe", 0);
+    assert_eq!(mode, SplitMode::Proxy);
+    assert_eq!(
+        v2rayrust::vpn::split_row_state(&rules, Some("gamma.exe")),
+        Some(SplitMode::Proxy)
+    );
+    assert_eq!(rules.len(), 2, "nothing left behind: {rules:?}");
+
+    // the rule that was written is the rule the config carries
+    v2rayrust::vpn::apply_rule_segment(&mut rules, "gamma.exe", 2);
+    let routes = process_rules(&config_with(rules));
+    assert!(
+        routes.iter().any(|r| r.to_string().contains("gamma.exe")),
+        "a rule pressed into the page reaches the config: {routes:?}"
+    );
+}
