@@ -142,12 +142,23 @@ pub fn fetch_text_via(url: &str, proxy: &str) -> Result<String, String> {
     fetch_with(url, Some(proxy), false).map(|f| f.text)
 }
 
+/// The response headers of a HEAD request: how a check asks a server whether
+/// something changed without downloading the file. Nothing but the headers
+/// comes back, so nothing is downloaded, replaced or re-addressed.
+pub fn head_headers(url: &str) -> Result<Vec<(String, String)>, String> {
+    fetch_verb(url, None, true, "HEAD").map(|f| f.headers)
+}
+
 fn fetch_with(url: &str, proxy: Option<&str>, auto: bool) -> Result<Fetched, String> {
+    fetch_verb(url, proxy, auto, "GET")
+}
+
+fn fetch_verb(url: &str, proxy: Option<&str>, auto: bool, verb: &str) -> Result<Fetched, String> {
     let (secure, host, port, path) = split_url(url.trim())?;
     let agent = wide("V2RayRust/1.0");
     let hostw = wide(&host);
     let pathw = wide(&path);
-    let verb = wide("GET");
+    let verb = wide(verb);
 
     let proxyw = proxy.map(wide);
     let access = if proxy.is_some() {

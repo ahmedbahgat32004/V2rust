@@ -627,6 +627,39 @@ impl App {
                         );
                     }
                 });
+                // The rule set is fetched by the core, so this app never holds
+                // the file. It can ask the address whether it changed, and that
+                // is all: nothing is downloaded, replaced or re-addressed.
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let busy = self.rx_ruleset.is_some();
+                    if ui
+                        .add_enabled(
+                            !busy,
+                            egui::Button::new(
+                                RichText::new(if busy {
+                                    tr("Checking…")
+                                } else {
+                                    tr("Check the rule set for updates")
+                                })
+                                .size(11.5)
+                                .color(p.text),
+                            )
+                            .fill(p.card_hi)
+                            .rounding(Rounding::same(7.0))
+                            .min_size(egui::vec2(0.0, 26.0)),
+                        )
+                        .on_hover_text(tr(
+                            "Asks the address the rule set comes from whether it changed, and compares the answer with the last one it saw. Nothing is downloaded or replaced.",
+                        ))
+                        .clicked()
+                    {
+                        self.check_ruleset_update();
+                    }
+                    if let Some(m) = &self.ruleset_msg {
+                        ui.label(RichText::new(m).size(10.5).color(p.muted));
+                    }
+                });
                 ui.add_space(8.0);
                 ui.add_space(6.0);
                 let core = match &self.core_version {

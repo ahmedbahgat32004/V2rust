@@ -99,6 +99,52 @@ pub fn sentence(local: Option<&str>, latest: &Latest) -> String {
     }
 }
 
+/// What the rule-set check compares: the version the server gives for the file.
+///
+/// A HEAD request carries no body, so the only things to compare are the two
+/// validators a server may send. A server that sends neither has no version to
+/// compare, and saying so is better than hashing a file nobody downloaded.
+pub fn ruleset_key(headers: &[(String, String)]) -> Option<String> {
+    let get = |want: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(want))
+            .map(|(_, v)| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    };
+    get("ETag").or_else(|| get("Last-Modified"))
+}
+
+/// The sentence the window shows about the rule set. Offer only: nothing here
+/// downloads it, replaces it, or changes the address it comes from. The core
+/// fetches the file itself, on its own schedule, and that is not this.
+pub fn ruleset_sentence(previous: Option<(&str, i64)>, key: Option<&str>, now: i64) -> String {
+    use crate::lang::trf;
+    let Some(key) = key else {
+        return crate::lang::tr(
+            "The server gives no version for the rule set, so it cannot be compared.",
+        )
+        .to_string();
+    };
+    match previous {
+        None => crate::lang::tr(
+            "First look at the rule set: this is what it will be compared with from now on.",
+        )
+        .to_string(),
+        Some((was, at)) if was == key => {
+            let day = crate::subprofile::day_month(at).unwrap_or_else(|| at.to_string());
+            trf("The rule set is unchanged since {}.", &[&day])
+        }
+        Some(_) => {
+            let day = crate::subprofile::day_month(now).unwrap_or_else(|| now.to_string());
+            trf(
+                "The rule set changed on {}; the core downloads the new copy next time it starts.",
+                &[&day],
+            )
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,6 +195,42 @@ mod tests {
         assert!(!is_newer("1.15.0", "1.15.0"));
         assert!(!is_newer("1.16.0", "1.15.0"), "an older release is not an update");
         assert!(!is_newer("1.14", "1.14.0"), "a missing part is a zero");
+    }
+
+    #[test]
+    fn the_rule_set_compares_on_the_validator_the_server_sends() {
+        let h = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(ruleset_key(&[h("ETag", "\"abc\"")]).as_deref(), Some("\"abc\""));
+        assert_eq!(ruleset_key(&[h("etag", " x ")]).as_deref(), Some("x"), "the name is case-blind and the value is trimmed");
+        assert_eq!(
+            ruleset_key(&[h("Last-Modified", "Tue, 01 Dec 2026 10:00:00 GMT")]).as_deref(),
+            Some("Tue, 01 Dec 2026 10:00:00 GMT"),
+            "a server that sends no ETag still has a version"
+        );
+        assert_eq!(ruleset_key(&[h("ETag", "  ")]), None, "an empty validator is not a version");
+        assert_eq!(ruleset_key(&[h("Content-Type", "application/octet-stream")]), None);
+    }
+
+    /// Offer only: the sentence never claims the app downloaded, replaced or
+    /// re-addressed anything.
+    #[test]
+    fn the_rule_set_sentence_says_what_changed() {
+        // the window starts in Arabic; this test asks for it explicitly so it
+        // does not depend on which test ran first
+        crate::lang::set(crate::lang::Lang::Arabic);
+        let now = 1_797_000_000i64;
+        let first = ruleset_sentence(None, Some("v1"), now);
+        assert!(first.contains("أول مرة"), "{first}");
+        let same = ruleset_sentence(Some(("v1", now - 86_400)), Some("v1"), now);
+        assert!(same.contains("زي ما هي من"), "{same}");
+        let changed = ruleset_sentence(Some(("v1", now - 86_400)), Some("v2"), now);
+        assert!(changed.contains("اتغيّرت في") && changed.contains("هينزّل"), "{changed}");
+        let none = ruleset_sentence(None, None, now);
+        assert!(none.contains("مفيش حاجة تتقارن"), "{none}");
+        for s in [first, same, changed, none] {
+            assert!(!s.contains("{}"), "a hole was left unfilled: {s}");
+        }
+        crate::lang::set(crate::lang::Lang::English);
     }
 
     #[test]

@@ -264,6 +264,8 @@ struct App {
     /// the core's version, read on a thread so the window does not wait for it
     rx_core_version: Option<Receiver<Option<String>>>,
     rx_update: Option<Receiver<Result<String, String>>>,   // the core's update check
+    rx_ruleset: Option<Receiver<Result<Vec<(String, String)>, String>>>,   // the rule set's
+    ruleset_msg: Option<String>,   // what the rule-set check last said
     holding: bool,   // fail-closed: tunnel down, filters still on
     /// the inputs of the last config that passed the core's own check, so the
     /// same config is not validated twice by a second core process

@@ -326,6 +326,8 @@ impl App {
             session_logged: false,
             rx_core_version: Some(rx_cv),
             rx_update: None,
+            rx_ruleset: None,
+            ruleset_msg: None,
             holding: false,
             checked_cfg: None,
             tick_ms,
@@ -938,6 +940,29 @@ impl App {
                 "https://api.github.com/repos/SagerNet/sing-box/releases/latest",
             );
             let _ = tx.send(res);
+        });
+    }
+
+    /// Ask the rule set's address whether it changed, on a thread: a HEAD
+    /// request, so nothing is downloaded and nothing is replaced. The answer is
+    /// compared with the last one this app saw, and only that comparison is
+    /// shown.
+    pub(crate) fn check_ruleset_update(&mut self) {
+        if self.rx_ruleset.is_some() {
+            return;
+        }
+        let url = self.st.ads_url.trim().to_string();
+        if url.is_empty() {
+            self.ruleset_msg = Some(
+                v2rayrust::lang::tr("No rule set address is set, so there is nothing to check.")
+                    .to_string(),
+            );
+            return;
+        }
+        let (tx, rx) = channel();
+        self.rx_ruleset = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(v2rayrust::net::head_headers(&url));
         });
     }
 
@@ -1576,6 +1601,36 @@ impl App {
                     Err(e) => format!("The update check could not run: {e}"),
                 });
             }
+        }
+        let mut ruleset: Option<Result<Vec<(String, String)>, String>> = None;
+        if let Some(rx) = &self.rx_ruleset {
+            if let Ok(res) = rx.try_recv() {
+                ruleset = Some(res);
+            }
+        }
+        if let Some(res) = ruleset {
+            self.rx_ruleset = None;
+            self.ruleset_msg = Some(match res {
+                Ok(headers) => {
+                    let key = v2rayrust::update::ruleset_key(&headers);
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0);
+                    let prev = self.st.ruleset_seen.clone();
+                    let line = v2rayrust::update::ruleset_sentence(
+                        prev.as_ref().map(|(k, at)| (k.as_str(), *at)),
+                        key.as_deref(),
+                        now,
+                    );
+                    if let Some(k) = key {
+                        self.st.ruleset_seen = Some((k, now));
+                        self.save();
+                    }
+                    line
+                }
+                Err(e) => v2rayrust::lang::trf("The rule set check could not run: {}", &[&e]),
+            });
         }
         if let Some(rx) = &self.rx_core_version {
             if let Ok(v) = rx.try_recv() {

@@ -272,6 +272,11 @@ pub struct AppState {
     /// the rule set address the user typed. Shown and editable, never guessed.
     #[serde(default)]
     pub ads_url: String,
+    /// The rule set's last seen version: the ETag or Last-Modified its address
+    /// answered with, and when that was read. Only ever compared, never used to
+    /// download anything.
+    #[serde(default)]
+    pub ruleset_seen: Option<(String, i64)>,
     /// plain DNS inside the tunnel: "tcp" (what this app has always done) or
     /// "udp"
     #[serde(default = "def_dns_proto")]
@@ -353,6 +358,7 @@ impl Default for AppState {
             bypass_lan: true,
             block_ads: false,
             ads_url: String::new(),
+            ruleset_seen: None,
             dns_proto: def_dns_proto(),
             dns_h3: false,
             dns_fakeip: false,
