@@ -46,7 +46,7 @@ pub fn request_show() {
 /// channels is what makes a click or a menu item act immediately instead of
 /// waiting for a repaint that may never come while the window is hidden.
 pub fn spawn_event_thread(ctx: egui::Context) {
-    std::thread::spawn(move || loop {
+    v2rayrust::cpuprof::spawn_named("tray", move || loop {
         let mut woke = false;
         if let Ok(ev) =
             tray_icon::TrayIconEvent::receiver().recv_timeout(Duration::from_millis(250))

@@ -88,7 +88,7 @@ impl App {
         let tick_ms = Arc::new(std::sync::atomic::AtomicU64::new(1000));
         let ctx_tick = cc.egui_ctx.clone();
         let tick_read = tick_ms.clone();
-        std::thread::spawn(move || loop {
+        v2rayrust::cpuprof::spawn_named("tick", move || loop {
             let ms = tick_read.load(Ordering::Relaxed).max(100);
             std::thread::sleep(Duration::from_millis(ms));
             ctx_tick.request_repaint();

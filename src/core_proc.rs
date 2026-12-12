@@ -128,7 +128,7 @@ pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> 
 }
 
 fn pump<R: std::io::Read + Send + 'static>(r: R, logs: Logs) {
-    std::thread::spawn(move || {
+    crate::cpuprof::spawn_named("core-log", move || {
         let br = BufReader::new(r);
         for line in br.lines().map_while(Result::ok) {
             let l = line.trim().to_string();
