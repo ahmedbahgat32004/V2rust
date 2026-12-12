@@ -177,6 +177,11 @@ pub struct AppState {
     pub servers: Vec<Server>,
     #[serde(default)]
     pub selected: usize,
+    /// The server list's order: name | latency | last_used | manual. `manual` is
+    /// the order the rows were dragged into, and it is the order they are
+    /// stored in, so a drag survives a restart.
+    #[serde(default = "def_sort")]
+    pub list_sort: String,
     #[serde(default = "def_socks")]
     pub socks_port: u16,
     #[serde(default = "def_http")]
@@ -303,6 +308,12 @@ fn def_traffic_period() -> u16 {
 /// What a file with no `lang` key loads as. Named rather than left to
 /// `Lang::default`, so the promise in the field's own doc is a function a test
 /// can call by name.
+/// The server list's order when the file does not say: the name order, which is
+/// what the list did before the order was stored at all.
+fn def_sort() -> String {
+    "name".to_string()
+}
+
 fn def_lang() -> crate::lang::Lang {
     crate::lang::Lang::Arabic
 }
@@ -312,6 +323,7 @@ impl Default for AppState {
         Self {
             servers: Vec::new(),
             selected: 0,
+            list_sort: def_sort(),
             socks_port: def_socks(),
             http_port: def_http(),
             set_system_proxy: true,

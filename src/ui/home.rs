@@ -402,6 +402,7 @@ impl App {
                 let footer_h = 56.0;
         
         let list_h = (area.height() - 40.0 - bar_h - strip_h - bar_extra - footer_h).max(80.0);
+        self.row_rects.clear();
         page_scroll(ui, "scroll-servers", false, Some(list_h), |ui| {
                 if self.st.servers.is_empty() {
                     ui.add_space(30.0);
@@ -439,6 +440,7 @@ impl App {
                 }
                 ui.add_space(60.0);
             });
+        self.finish_server_drag(ui);
         // The switch build keeps its anchored disc; the design package puts a
         // full-width footer at the bottom of the page instead, so Connect is a
         // named button that cannot scroll away and the two tests sit beside it.
@@ -457,7 +459,8 @@ impl App {
     pub(crate) fn server_card(&mut self, ui: &mut egui::Ui, idx: usize, name: &str, addr: &str, proto: &str) {
         let p = self.pal;
         let w = ui.available_width();
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 68.0), egui::Sense::click());
+        let (rect, resp) =
+            ui.allocate_exact_size(egui::vec2(w, 68.0), egui::Sense::click_and_drag());
         let sel = self.ms_picked(idx);
         // the row the tunnel is using, marked apart from the selection: an
         // accent edge bar and border, never the mauve of a picked row
@@ -467,6 +470,16 @@ impl App {
         // keyboard, and visibly dimmed. The live row keeps its full weight so
         // the one that matters stays the easiest thing to read.
         let locked = matches!(self.phase, Phase::Connected | Phase::Connecting) && !live;
+        // Where the row was drawn, so a drag can be dropped on the row under the
+        // pointer instead of on a row height that could drift from the drawing.
+        self.row_rects.push((idx, rect));
+        // A row can be dragged to a new place in the list. A locked row cannot:
+        // while the tunnel is up the other rows are inert, and moving the row
+        // the tunnel is using is not something a drag should be able to do.
+        if !locked && resp.drag_started() {
+            self.drag_srv = Some(idx);
+            self.drag_target = None;
+        }
         let lift = ui.ctx().animate_bool_with_time(
             ui.id().with(("lift", idx)),
             (resp.hovered() && !locked) || sel,
@@ -973,4 +986,114 @@ impl App {
         self.ping_many(vec![idx]);
     }
 
+    /// The drop of a server-row drag: where the row would land while it is in
+    /// the air, and what the list becomes when it is let go.
+    ///
+    /// The rows come from `row_rects`, which the list filled as it drew, so the
+    /// answer is where the rows really are rather than a row height that could
+    /// drift away from the drawing. The insertion point is the row's own middle:
+    /// the top half of a row means "before this one", the bottom half "after".
+    pub(crate) fn finish_server_drag(&mut self, ui: &egui::Ui) {
+        self.drag_target = None;
+        let Some(from) = self.drag_srv else {
+            return;
+        };
+        let pointer = ui.ctx().input(|i| i.pointer.interact_pos());
+        let released = ui.ctx().input(|i| i.pointer.any_released());
+        let mut rows = self.row_rects.clone();
+        rows.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+        let mut target: Option<usize> = None;
+        if let Some(pos) = pointer {
+            // past either end of the list is the first gap or the last one
+            if let Some((_, first)) = rows.first() {
+                if pos.y < first.top() {
+                    target = Some(0);
+                }
+            }
+            if let Some((_, last)) = rows.last() {
+                if pos.y > last.bottom() {
+                    target = Some(rows.len());
+                }
+            }
+            if target.is_none() {
+                for (n, (_, r)) in rows.iter().enumerate() {
+                    if pos.y >= r.top() && pos.y <= r.bottom() {
+                        target = Some(if pos.y > r.center().y { n + 1 } else { n });
+                        break;
+                    }
+                }
+            }
+        }
+        self.drag_target = target;
+        // the line the row would land on, so the drop is visible before it
+        // happens
+        if let Some(t) = target {
+            let y = match rows.get(t) {
+                Some((_, r)) => r.top(),
+                None => rows.last().map(|(_, r)| r.bottom()).unwrap_or(0.0),
+            };
+            if let Some((_, first)) = rows.first() {
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(first.left() + 6.0, y),
+                        egui::pos2(first.right() - 6.0, y),
+                    ],
+                    egui::Stroke::new(2.0_f32, self.pal.accent),
+                );
+            }
+        }
+        if released {
+            if let Some(t) = target {
+                self.move_server_row(from, t);
+            }
+            self.drag_srv = None;
+            self.drag_target = None;
+        } else {
+            // the line has to follow the pointer, so the drag owns the frames
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Put the dragged row where it was dropped, and keep it there.
+    ///
+    /// The list on screen is the list that gets reordered: the drawn order is
+    /// read, the row is moved in it, and the servers are stored in that order.
+    /// The order becomes "Yours" in the same breath, because that is the only
+    /// order in which the stored order is the drawn one - otherwise the next
+    /// frame would sort the row straight back.
+    pub(crate) fn move_server_row(&mut self, from: usize, to: usize) {
+        // a search is a filter over the list, not the list itself: a drop into
+        // a filtered view has no place in the stored order, so the drag is only
+        // live while every row is on screen
+        if !self.search.trim().is_empty() || self.st.servers.len() < 2 {
+            return;
+        }
+        let flat: Vec<usize> = self
+            .list_order()
+            .iter()
+            .flat_map(|(_, v)| v.iter().copied())
+            .collect();
+        if flat.len() != self.st.servers.len() {
+            return;
+        }
+        let Some(from_pos) = flat.iter().position(|i| *i == from) else {
+            return;
+        };
+        let moved = v2rayrust::design::servers::moved(&flat, from_pos, to);
+        if moved == flat {
+            return;
+        }
+        let old = std::mem::take(&mut self.st.servers);
+        let selected = old.get(self.st.selected).map(|s| s.key());
+        self.st.servers = moved.iter().filter_map(|i| old.get(*i).cloned()).collect();
+        // the tunnel's row is the same server at a different index now
+        if let Some(k) = selected {
+            if let Some(p) = self.st.servers.iter().position(|s| s.key() == k) {
+                self.st.selected = p;
+            }
+        }
+        self.sort_by = v2rayrust::design::servers::SortBy::Manual;
+        self.st.list_sort = "manual".to_string();
+        self.save();
+    }
 }

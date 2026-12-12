@@ -39,12 +39,55 @@ impl Row {
     }
 }
 
-/// The three orders the brief asks for.
+/// The orders the list can be read in. `Manual` is the order the rows were
+/// dragged into, which is the order they are stored in: it is the only one the
+/// drag can write, and the only one where the drawn list is the stored list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortBy {
     Name,
     Latency,
     LastUsed,
+    Manual,
+}
+
+/// The order's name as the state file keeps it: one word, no spaces, and the
+/// same word `sort_from` reads back.
+pub fn sort_key(by: SortBy) -> &'static str {
+    match by {
+        SortBy::Name => "name",
+        SortBy::Latency => "latency",
+        SortBy::LastUsed => "last_used",
+        SortBy::Manual => "manual",
+    }
+}
+
+/// The order a stored word names. An unknown word is the name order, which is
+/// what the list did before this was stored at all.
+pub fn sort_from(word: &str) -> SortBy {
+    match word.trim() {
+        "latency" => SortBy::Latency,
+        "last_used" => SortBy::LastUsed,
+        "manual" => SortBy::Manual,
+        _ => SortBy::Name,
+    }
+}
+
+/// The drawn order with one row moved. `from` and `to` are positions in the
+/// drawn list, and `to` is an insertion point: moving row 1 to 3 means "the
+/// third gap from the top", which is what the pointer says when it is released
+/// over the bottom half of the third row.
+///
+/// The result is always a permutation of the input: a drag can reorder the
+/// list, never lose a row out of it.
+pub fn moved(order: &[usize], from: usize, to: usize) -> Vec<usize> {
+    let mut out = order.to_vec();
+    if from >= out.len() {
+        return out;
+    }
+    let row = out.remove(from);
+    let at = if to > from { to - 1 } else { to }.min(out.len());
+    out.insert(at, row);
+    out
 }
 
 /// What the search box keeps, in the order it was given.
@@ -77,6 +120,9 @@ pub fn sort(rows: &mut [Row], by: SortBy) {
                 .cmp(&a.last_used)
                 .then_with(|| a.name.cmp(&b.name))
         }),
+        // the order it was given in, which is the order the rows were dragged
+        // into and the order the state file holds
+        SortBy::Manual => {}
     }
 }
 
@@ -183,6 +229,53 @@ mod tests {
         assert_eq!(groups[1].0, MANUAL);
         assert_eq!(groups[1].1.len(), 1);
         assert_eq!(groups[1].1[0].name, "My home");
+    }
+
+    /// The manual order is the stored order: nothing is sorted, so the list the
+    /// user dragged is the list they see.
+    #[test]
+    fn the_manual_order_is_the_order_it_was_given() {
+        let mut rows = fixed();
+        sort(&mut rows, SortBy::Manual);
+        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["Berlin-02", "Amsterdam-01", "Paris-03", "My home"]);
+    }
+
+    /// A drag moves one row and keeps every other row: a permutation, never a
+    /// shorter list.
+    #[test]
+    fn a_drag_moves_one_row_and_loses_none() {
+        let order = vec![0usize, 1, 2, 3];
+        // down: row 0 released over the bottom half of row 2 (insertion point 3)
+        assert_eq!(moved(&order, 0, 3), vec![1, 2, 0, 3]);
+        // up: row 3 released over the top half of row 1 (insertion point 1)
+        assert_eq!(moved(&order, 3, 1), vec![0, 3, 1, 2]);
+        // and a drag that goes nowhere changes nothing
+        assert_eq!(moved(&order, 2, 2), order);
+        assert_eq!(moved(&order, 2, 3), order);
+        // the ends
+        assert_eq!(moved(&order, 1, 0), vec![1, 0, 2, 3]);
+        assert_eq!(moved(&order, 1, 4), vec![0, 2, 3, 1]);
+        for (from, to) in [(0usize, 0usize), (0, 4), (3, 0), (3, 4), (2, 1)] {
+            let mut got = moved(&order, from, to);
+            got.sort();
+            assert_eq!(got, order, "a drag from {from} to {to} lost a row");
+        }
+        // a position past the end is not a panic
+        assert_eq!(moved(&order, 9, 2), order);
+        assert_eq!(moved(&order, 0, 99), vec![1, 2, 3, 0]);
+    }
+
+    /// The stored word and the order it names are one pair: what the state file
+    /// writes is what it reads back, and an unknown word is the name order.
+    #[test]
+    fn the_order_survives_a_trip_through_the_state_file() {
+        for by in [SortBy::Name, SortBy::Latency, SortBy::LastUsed, SortBy::Manual] {
+            assert_eq!(sort_from(sort_key(by)), by);
+        }
+        assert_eq!(sort_from(""), SortBy::Name);
+        assert_eq!(sort_from("nonsense"), SortBy::Name);
+        assert_eq!(sort_from(" manual "), SortBy::Manual);
     }
 
     /// The list the brief describes: search, then sort, then group, and the

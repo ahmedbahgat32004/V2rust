@@ -174,6 +174,14 @@ struct App {
         sort_by: v2rayrust::design::servers::SortBy,
         logo: Option<egui::TextureHandle>,
         apps_rules_only: bool,   // design package: all rows, or only those with a rule
+    /// The row being dragged in the server list, and where it would land. The
+    /// drop is resolved after the list is drawn, because only then are all the
+    /// row rectangles known.
+    drag_srv: Option<usize>,
+    drag_target: Option<usize>,
+    /// Where each row was drawn this frame: (server index, rectangle), in the
+    /// order the list drew them.
+    row_rects: Vec<(usize, egui::Rect)>,
     usage_in: u64,
     usage_out: u64,
     last_counters: Option<(u64, u64)>,

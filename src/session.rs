@@ -207,6 +207,7 @@ impl App {
         }
         // read before the state moves into the app
         let autoconnect = st.connect_on_launch;
+        let sort_by = v2rayrust::design::servers::sort_from(&st.list_sort);
         let win_last = window_from_state(&st.window);
         let mut app = Self {
             st,
@@ -272,7 +273,10 @@ impl App {
             session_start: None,
             connect_started: None,
                         search: String::new(),
-                        sort_by: v2rayrust::design::servers::SortBy::Name,
+            drag_srv: None,
+            drag_target: None,
+            row_rects: Vec::new(),
+                        sort_by,
                         logo: None,
                         apps_rules_only: false,
             usage_in: 0,

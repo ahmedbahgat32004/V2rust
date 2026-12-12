@@ -98,10 +98,14 @@ impl App {
                     .text_color(p.text)
                     .font(egui::TextStyle::Body),
             );
+            // "Yours" is the order the rows were dragged into: it is the only
+            // order a drag can write, and the only one where the list on screen
+            // is the list in the state file.
             for (label, by) in [
                 ("Name", SortBy::Name),
                 ("Latency", SortBy::Latency),
                 ("Recent", SortBy::LastUsed),
+                ("Yours", SortBy::Manual),
             ] {
                 let on = self.sort_by == by;
                 if ui
@@ -118,6 +122,9 @@ impl App {
                     .clicked()
                 {
                     self.sort_by = by;
+                    // the order is the user's, so it outlives the window
+                    self.st.list_sort = servers::sort_key(by).to_string();
+                    self.save();
                 }
             }
         });
