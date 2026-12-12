@@ -1,6 +1,6 @@
 [package]
 name = "v2rayrust"
-version = "1.125.0"
+version = "1.126.0"
 rust-version = "1.88"
 edition = "2021"
 
@@ -47,6 +47,7 @@ windows-sys = { version = "0.52", features = [
     "Win32_System_IO",
     "Win32_Storage_FileSystem",
     "Win32_System_SystemInformation",
+    "Win32_System_ProcessStatus",
     "Win32_NetworkManagement_WindowsFilteringPlatform",
     "Win32_Security",
     # DPAPI, for sealing the two secrets in the state file

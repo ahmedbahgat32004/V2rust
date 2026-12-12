@@ -798,6 +798,39 @@ impl eframe::App for App {
                 if !split.is_empty() {
                     self.log(format!("cpu: {split}"));
                 }
+                // what the process is holding: the CPU half says what we spend,
+                // this says what we keep
+                let log_now: Vec<String> = self
+                    .logs
+                    .lock()
+                    .map(|g| g.iter().cloned().collect())
+                    .unwrap_or_default();
+                let traffic_now = self
+                    .traffic
+                    .lock()
+                    .map(|g| {
+                        let rows = g.rows.len() + g.session.len();
+                        let names: usize = g
+                            .session
+                            .iter()
+                            .map(|(n, p, _, _)| n.len() + p.as_ref().map(|x| x.len()).unwrap_or(0))
+                            .sum();
+                        rows * 96 + names
+                    })
+                    .unwrap_or(0);
+                let config_now = std::fs::metadata(v2rayrust::store::running_config_path())
+                    .map(|m| m.len() as usize)
+                    .unwrap_or(0);
+                let buffers = v2rayrust::mem::Buffers {
+                    log: v2rayrust::mem::log_bytes(&log_now),
+                    servers: v2rayrust::mem::servers_bytes(&self.st.servers),
+                    traffic: traffic_now,
+                    config: config_now,
+                };
+                self.log(v2rayrust::mem::line(
+                    &buffers,
+                    v2rayrust::mem::process(),
+                ));
                 // and who asked for the frames: if the count is high and this
                 // names one site, that site is the armer
                 let who = v2rayrust::wakes::take();

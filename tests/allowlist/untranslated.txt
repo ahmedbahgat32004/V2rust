@@ -268,3 +268,6 @@ traffic@250ms  |  an internal label for the frame-wake report, never drawn
 other  |  an internal label for the frame-wake report, never drawn
 ui  |  the UI thread's name in the cpu report, never drawn
 no-site(egui)  |  an internal label for the frame-wake report, never drawn
+mem: {head}; buffers: log {:.0} KB, servers {:.0} KB, traffic {:.0} KB, config {:.0} KB ({} KB together)  |  an app log line: the log is the diagnostic record and stays English
+working set {:.1} MB, private {:.1} MB  |  an app log line: the log is the diagnostic record and stays English
+working set unknown  |  an app log line: the log is the diagnostic record and stays English
