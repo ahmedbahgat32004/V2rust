@@ -810,11 +810,32 @@ impl App {
     /// of the page rather than from the end of the list: it cannot scroll away.
     pub(crate) fn draw_home_controls(&mut self, ui: &mut egui::Ui, area: egui::Rect) {
         let p = self.pal;
+        // The test mark's own width, before anything is placed: a circle when it
+        // has nothing to say, wider when it is measuring or holding an answer.
+        // One animated number drives the mark and the pill beside it, so the
+        // pill slides out of the way instead of being covered, and neither of
+        // them jumps when the answer lands.
+        let connected = self.phase == Phase::Connected;
+        // it speaks while it measures, and for the seconds after the answer
+        // lands that the window keeps it on screen (three for a number, six for
+        // a failure, the same hold the answer always had)
+        let running = self.rx_ping.is_some();
+        let holding = self.ping_at.is_some() && !running;
+        let (label, label_col) = if connected && (running || holding) {
+            self.ping_label()
+        } else {
+            (String::new(), p.muted)
+        };
+        let extra = self.ping_extra(ui, &label);
+        let open = ui
+            .ctx()
+            .animate_bool_with_time(ui.id().with("ping_open"), extra > 0.0, 0.22);
+        let grown = snap(open * extra, ui.ctx().pixels_per_point());
         // the numbers only exist on a live connection: hidden on idle, on a
         // failed connect and after a stop, and the disc never moves because it
         // is placed from the same anchor either way
-        if self.phase == Phase::Connected {
-            self.traffic_pill(ui, area);
+        if connected {
+            self.traffic_pill(ui, area, grown);
         }
         // the centre and the radius are snapped to the device pixel grid first,
         // so the disc, the ring and the mark inside it all sit on whole physical
@@ -827,7 +848,6 @@ impl App {
         );
         let rect = egui::Rect::from_center_size(c, egui::vec2(56.0, 56.0));
         let resp = ui.interact(rect, ui.id().with("fab"), egui::Sense::click());
-        let connected = self.phase == Phase::Connected;
         let hv = ui
             .ctx()
             .animate_bool_with_time(ui.id().with("fab_hover"), resp.hovered(), 0.10);
@@ -864,7 +884,13 @@ impl App {
         let pop = 1.0 + 0.10 * (1.0 - settled);
         let r = snap(28.0 * scale * pop, ppp);
         if connected {
-            self.ping_button(ui, c, ppp);
+            let disc_running = running
+                && self
+                    .st
+                    .current()
+                    .map(|s| self.ping_keys.iter().any(|k| *k == s.key()))
+                    .unwrap_or(false);
+            self.ping_button(ui, c, ppp, grown, open, &label, label_col, disc_running);
         }
         if connected {
             // The square is the stop: red when the tunnel is up, because that
@@ -965,11 +991,15 @@ impl App {
     /// What the session has done, beside the disc: how long it has been up and
     /// what has come down it. Two numbers and no words, because the words are in
     /// the hover text and the pill is 44 px tall.
-    pub(crate) fn traffic_pill(&self, ui: &mut egui::Ui, area: egui::Rect) {
+    pub(crate) fn traffic_pill(&self, ui: &mut egui::Ui, area: egui::Rect, grown: f32) {
         let p = self.pal;
         let h = 44.0;
         let cy = area.bottom() - 52.0;
-        let right = area.right() - 52.0 - 28.0 - 12.0;
+        // the mark beside it is anchored at the window's corner and grows to the
+        // left, so the pill moves by exactly what the mark gained: one animated
+        // number for both, so the two never jump apart
+        let right =
+            v2rayrust::design::mark::pill_right(area.right() - 52.0 + 28.0, grown);
         let avail = right - (area.left() + 16.0);
         let vfont = FontId::monospace(12.5);
         let w = |t: &str| {
@@ -1034,14 +1064,76 @@ impl App {
         ));
     }
 
-    /// The test, above the disc: the same circle, one press one test. The ring
-    /// carries the answer's colour so the state reads before the number does,
-    /// and the answer sits beside it rather than under it.
-    pub(crate) fn ping_button(&mut self, ui: &mut egui::Ui, c: egui::Pos2, ppp: f32) {
+    /// The words inside the test mark: nothing when it has no answer, the
+    /// number while it measures, and the answer for the seconds it is held.
+    pub(crate) fn ping_label(&self) -> (String, Color32) {
+        let p = self.pal;
+        let Some(srv) = self.st.current() else {
+            return (String::new(), p.muted);
+        };
+        let key = srv.key();
+        // the row this pass is measuring, if it is this one: the number it had
+        // is gone from the map while it is being measured again
+        let running = self.rx_ping.is_some() && self.ping_keys.iter().any(|k| *k == key);
+        match (self.lat.get(&key), running) {
+            (Some(Ok(d)), false) => (
+                if d.ms < 1 {
+                    tr("under 1 ms").to_string()
+                } else {
+                    trf("{} ms", &[&d.ms])
+                },
+                p.ok,
+            ),
+            (Some(Err(_)), false) => (tr("no answer").to_string(), p.warn),
+            (_, true) => ("…".to_string(), p.muted),
+            _ => (String::new(), p.muted),
+        }
+    }
+
+    /// How much wider than its circle the mark has to be to hold `label`: the
+    /// answer is written inside the control now, not in a card beside it, and a
+    /// fixed width would either clip "no answer" or leave "…" in a barn.
+    pub(crate) fn ping_extra(&self, ui: &egui::Ui, label: &str) -> f32 {
+        if label.is_empty() {
+            return 0.0;
+        }
+        let tw = ui
+            .painter()
+            .layout_no_wrap(
+                label.to_string(),
+                FontId::monospace(11.5),
+                Color32::WHITE,
+            )
+            .size()
+            .x;
+        tw + 26.0
+    }
+
+    /// The test, above the disc: one press one test, and the answer written in
+    /// the mark itself. It is a circle with a gauge when it has nothing to say,
+    /// and it stretches to the left into a rounded rectangle while it measures
+    /// and while the answer is held - the right edge never moves, because that
+    /// edge is the anchor it is placed from.
+    pub(crate) fn ping_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        c: egui::Pos2,
+        ppp: f32,
+        grown: f32,
+        open: f32,
+        label: &str,
+        col: Color32,
+        running: bool,
+    ) {
         let p = self.pal;
         let pc = egui::pos2(snap(c.x, ppp), snap(c.y - 68.0, ppp));
-        let rect = egui::Rect::from_center_size(pc, egui::vec2(56.0, 56.0));
-        let resp = ui.interact(rect, ui.id().with("pingfab"), egui::Sense::click());
+        let right = pc.x + 28.0;
+        let w = 56.0 + grown;
+        let resp = ui.interact(
+            v2rayrust::design::mark::mark_rect(right, pc.y, grown),
+            ui.id().with("pingfab"),
+            egui::Sense::click(),
+        );
         let hv = ui
             .ctx()
             .animate_bool_with_time(ui.id().with("ping_hover"), resp.hovered(), 0.10);
@@ -1051,23 +1143,30 @@ impl App {
             0.06,
         );
         let scale = 1.0 + 0.035 * hv - 0.07 * pr;
+        // the hover and press squeeze is taken around the mark, so the anchored
+        // edge of the pill does not move when the pointer arrives
+        let pad = snap(28.0 * (scale - 1.0), ppp);
+        let round = Rounding::same(snap(28.0 + pad, ppp));
+        let shape = egui::Rect::from_min_max(
+            egui::pos2(right - w - pad, pc.y - 28.0 - pad),
+            egui::pos2(right + pad, pc.y + 28.0 + pad),
+        );
         let r = snap(28.0 * scale, ppp);
-        let running = self.ping_rx.is_some();
-        let tone = match &self.ping {
-            PingState::Timeout => p.warn,
-            PingState::Failed(_) => p.err,
-            _ => p.ok,
-        };
-        ui.painter().circle_filled(pc, r, tint(p.ok, p.bg, 0.12));
+        // the shape's colour is the answer's own colour, so the mark and the
+        // number inside it can never disagree
+        let tone = if label.is_empty() { p.ok } else { col };
+        ui.painter().rect_filled(shape, round, tint(p.ok, p.bg, 0.12));
         ui.painter()
-            .circle_stroke(pc, r - 1.0, Stroke::new(2.0_f32, tone));
+            .rect_stroke(shape, round, Stroke::new(2.0_f32, tone));
+        // the mark stays where the circle was: the pill grows away from it
+        let mc = egui::pos2(right - 28.0, pc.y);
         if running {
             // the same turning arc the connect disc draws while it works
             let a = ui.ctx().input(|i| i.time) as f32 * 6.0;
             let pts: Vec<egui::Pos2> = (0..=24)
                 .map(|k| {
                     let t = a + k as f32 / 24.0 * std::f32::consts::PI * 1.4;
-                    egui::pos2(pc.x + (r - 1.0) * t.cos(), pc.y + (r - 1.0) * t.sin())
+                    egui::pos2(mc.x + (r - 1.0) * t.cos(), mc.y + (r - 1.0) * t.sin())
                 })
                 .collect();
             ui.painter()
@@ -1088,61 +1187,49 @@ impl App {
             let mut pts: Vec<egui::Pos2> = Vec::with_capacity(21);
             for k in 0..=20 {
                 let a = std::f32::consts::PI + (k as f32 / 20.0) * std::f32::consts::PI;
-                pts.push(egui::pos2(pc.x + rr * a.cos(), pc.y + rr * a.sin() * 0.9 + 3.0));
+                pts.push(egui::pos2(mc.x + rr * a.cos(), mc.y + rr * a.sin() * 0.9 + 3.0));
             }
             ui.painter()
                 .add(egui::Shape::line(pts, Stroke::new(2.2_f32, tone)));
             ui.painter().line_segment(
                 [
-                    egui::pos2(pc.x, pc.y + 3.0),
-                    egui::pos2(pc.x + rr * 0.66, pc.y + 3.0 - rr * 0.66),
+                    egui::pos2(mc.x, mc.y + 3.0),
+                    egui::pos2(mc.x + rr * 0.66, mc.y + 3.0 - rr * 0.66),
                 ],
                 Stroke::new(2.2_f32, tone),
             );
         }
-        // the answer sits beside the disc, never under it: the two discs are
-        // 12 px apart and a number needs more room than that
-        let (label, col) = match &self.ping {
-            PingState::Idle if running => ("…".to_string(), p.muted),
-            PingState::Idle => (String::new(), p.muted),
-            PingState::Ok(ms) => (
-                if *ms < 1 {
-                    tr("under 1 ms").to_string()
-                } else {
-                    trf("{} ms", &[ms])
-                },
-                p.ok,
-            ),
-            PingState::Timeout => (tr("no answer").to_string(), p.warn),
-            PingState::Failed(_) => (tr("error").to_string(), p.err),
-        };
-        if !label.is_empty() {
-            let f = FontId::monospace(11.5);
-            let tw = ui
-                .painter()
-                .layout_no_wrap(label.clone(), f.clone(), Color32::WHITE)
-                .size()
-                .x;
-            let w = tw + 20.0;
-            let right = pc.x - r - 10.0;
-            let box_r = egui::Rect::from_min_max(
-                egui::pos2(right - w, pc.y - 13.0),
-                egui::pos2(right, pc.y + 13.0),
+        // The answer is written inside the shape, in the room it opened for it,
+        // and it fades in with the opening so the two do not arrive separately.
+        // A number in a card beside the control was the old shape; this one is
+        // one control that says what it measured.
+        let fade = ((open - 0.55) / 0.45).clamp(0.0, 1.0);
+        if !label.is_empty() && fade > 0.0 {
+            let room = egui::Rect::from_min_max(
+                egui::pos2(shape.left() + 4.0, shape.top()),
+                egui::pos2(right - 56.0, shape.bottom()),
             );
-            ui.painter()
-                .rect_filled(box_r, Rounding::same(13.0), p.card);
-            ui.painter()
-                .text(box_r.center(), Align2::CENTER_CENTER, label, f, col);
+            ui.painter().text(
+                room.center(),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::monospace(11.5),
+                col.gamma_multiply(fade),
+            );
         }
         let hint = if running {
             tr("Testing the tunnel…").to_string()
         } else {
-            match &self.ping {
-                PingState::Timeout => {
-                    tr("No answer inside the timeout. Press to test again.").to_string()
-                }
-                PingState::Failed(e) => trf("The test failed: {}", &[e]),
-                _ => tr("Measures the round trip to the selected server.").to_string(),
+            let failed = self
+                .st
+                .current()
+                .and_then(|s| self.lat.get(&s.key()).cloned())
+                .map(|r| r.is_err())
+                .unwrap_or(false);
+            if failed {
+                tr("No answer inside the timeout. Press to test again.").to_string()
+            } else {
+                tr("Measures the round trip to the selected server.").to_string()
             }
         };
         if resp.on_hover_text(hint).clicked() {

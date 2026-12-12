@@ -30,7 +30,7 @@ use v2rayrust::theme::Pal;
 use v2rayrust::vpn::Mode;
 
 use crate::session::become_dpi_aware;
-use crate::ui::{app_icon, window_from_state, Page, Period, PingState, SubFetch};
+use crate::ui::{app_icon, window_from_state, Page, Period, SubFetch};
 
 // Every icon is a glyph from a 5 KB subset of the Lucide font embedded in the
 // binary. Nothing comes from a system font, so no icon can render as a box.
@@ -215,9 +215,6 @@ struct App {
     /// check can ask the core for its own totals while it runs
     stat_port: u16,
     stat_secret: String,
-    /// the ping button: one press, one test, and the answer it last got
-    ping: PingState,
-    ping_rx: Option<Receiver<Result<u32, v2rayrust::probe::RttErr>>>,
     /// the running accounting check, and its last answer
     check_rx: Option<Receiver<String>>,
     accounting: Option<String>,

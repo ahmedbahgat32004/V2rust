@@ -225,3 +225,4 @@ seg:dns  |  a widget id, not a label: the same, for the resolver control
 seg:theme  |  a widget id, not a label: the same, for the theme control
 seg:lang  |  a widget id, not a label: the same, for the language control
 seg:period  |  a widget id, not a label: the same, for the per-app panel period control
+ping_open  |  a widget id, not a label: it scopes the test mark's open and close animation so nothing else shares it

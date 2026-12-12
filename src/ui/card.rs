@@ -29,10 +29,14 @@ impl App {
             Some((ip, _country, cc)) => (Some(ip.clone()), Some(cc.clone())),
             None => (None, None),
         };
-        let latency_ms = match &self.ping {
-            PingState::Ok(ms) => Some(*ms),
-            _ => None,
-        };
+        // the number the row for the connected server is showing, which is the
+        // one the test mark wrote: there is no second, older copy of it
+        let latency_ms = self
+            .st
+            .current()
+            .and_then(|s| self.lat.get(&s.key()).cloned())
+            .and_then(|r| r.ok())
+            .map(|d| d.ms);
         // the settings that only take effect in VPN mode, from the same values
         // the config builder reads
         let vpn_only = v2rayrust::vpn::split_rules_in_config(&self.st.split) > 0

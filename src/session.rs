@@ -304,8 +304,6 @@ impl App {
             dpi_logged: false,
             stat_port: 0,
             stat_secret: String::new(),
-            ping: PingState::Idle,
-            ping_rx: None,
             check_rx: None,
             accounting: None,
             row_hit: false,
@@ -1303,12 +1301,16 @@ impl App {
         // the ping button's answer clears itself: a number after three seconds,
         // a timeout or an error after six, so it can be read before it goes
         if let Some(t) = self.ping_at {
-            let hold = match self.ping {
-                PingState::Timeout | PingState::Failed(_) => 6,
-                _ => 3,
-            };
+            // a failure stays longer than a number: it is the one that has to be
+            // read, and the reason is in the hover text
+            let failed = self
+                .st
+                .current()
+                .and_then(|s| self.lat.get(&s.key()).cloned())
+                .map(|r| r.is_err())
+                .unwrap_or(false);
+            let hold = if failed { 6 } else { 3 };
             if t.elapsed() >= Duration::from_secs(hold) {
-                self.ping = PingState::Idle;
                 self.ping_at = None;
             } else if let Some(ctx) = &self.ctx {
                 ctx.request_repaint_after(Duration::from_millis(200));
@@ -1459,6 +1461,9 @@ impl App {
         if self.ping_left == 0 {
             self.rx_ping = None;
             self.ping_since = None;
+            // the pass is over, so the answer is on screen: the mark holds it
+            // for a few seconds and then goes back to being a circle
+            self.ping_at = Some(Instant::now());
         }
         if self.phase == Phase::Connected && !self.probed && self.rx_probe.is_none() {
             self.probed = true;
@@ -1552,26 +1557,8 @@ impl App {
                 }
             }
         }
-        // the ping button's answer, once. Nothing here runs on a timer: a test
-        // starts on a press and its result stays until the next press.
-        if let Some(rx) = &self.ping_rx {
-            if let Ok(r) = rx.try_recv() {
-                self.ping_rx = None;
-                self.ping = match r {
-                    Ok(ms) => PingState::Ok(ms),
-                    Err(v2rayrust::probe::RttErr::Timeout) => PingState::Timeout,
-                    Err(v2rayrust::probe::RttErr::TooFast(ms)) => PingState::Failed(format!(
-                        "the answer came back in {ms} ms, which is too fast for a round trip through the tunnel, so it is not shown as a time"
-                    )),
-                    Err(v2rayrust::probe::RttErr::Other(e)) => PingState::Failed(e),
-                };
-                self.ping_at = Some(Instant::now());
-            }
-        }
         // the tunnel going down takes the button, and its answer, with it
         if self.phase != Phase::Connected {
-            self.ping = PingState::Idle;
-            self.ping_rx = None;
             self.ping_at = None;
             self.tunnel_bad = None;
         }

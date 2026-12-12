@@ -1424,16 +1424,6 @@ pub(crate) fn clock() -> String {
     format!("{:02}:{:02}:{:02}", tod / 3600, (tod % 3600) / 60, tod % 60)
 }
 
-/// What a server's latency reading shows. The reading is taken when the list is
-/// drawn and when a row asks for it again; nothing starts on a timer.
-#[derive(Clone, PartialEq)]
-pub(crate) enum PingState {
-    Idle,
-    Ok(u32),
-    Timeout,
-    Failed(String),
-}
-
 /// One subscription fetch's answer: the servers it carried, what was skipped,
 /// and what the server said about the subscription itself.
 pub(crate) struct SubFetch {
