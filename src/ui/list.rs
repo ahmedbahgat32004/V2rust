@@ -55,32 +55,85 @@ impl App {
     /// The order the list is drawn in, with the heading to put before each run
     /// of rows. Empty when the search matches nothing, which the page says in
     /// words rather than leaving a blank list.
-    pub(crate) fn list_order(&self) -> Vec<(Option<String>, Vec<usize>)> {
-        let mut rows: Vec<(usize, Row)> = self.server_rows();
-        let kept: Vec<(usize, Row)> = rows
-            .drain(..)
-            .filter(|(_, r)| r.matches(&self.search))
-            .collect();
-        let mut only: Vec<Row> = kept.iter().map(|(_, r)| r.clone()).collect();
-        servers::sort(&mut only, self.sort_by);
-        let mut ordered: Vec<(usize, Row)> = Vec::with_capacity(only.len());
-        for r in &only {
-            if let Some(pos) = kept.iter().position(|(_, k)| k == r) {
-                ordered.push(kept[pos].clone());
+    ///
+    /// Positions, not rows: the page draws from the stored list, so the only
+    /// thing it needs from the order is which stored row goes where. The rows
+    /// are built once, and the order built from them is kept until one of its
+    /// inputs changes - the page, the picked rows and the drag all ask for it
+    /// inside one frame, and each of them used to rebuild every row and then
+    /// find each row by value, which is the square of the list per frame.
+    pub(crate) fn list_order(&self) -> std::sync::Arc<Vec<(Option<String>, Vec<usize>)>> {
+        let key = self.list_fingerprint();
+        if let Some((k, v)) = self.order_cache.borrow().as_ref() {
+            if *k == key {
+                return v.clone();
             }
         }
-        let flat: Vec<Row> = ordered.iter().map(|(_, r)| r.clone()).collect();
-        let mut out: Vec<(Option<String>, Vec<usize>)> = Vec::new();
-        for (name, group) in servers::group(&flat) {
-            let mut idx = Vec::new();
-            for g in &group {
-                if let Some(pos) = ordered.iter().position(|(_, r)| r == g) {
-                    idx.push(ordered[pos].0);
+        let rows: Vec<(usize, Row)> = self.server_rows();
+        let flat: Vec<Row> = rows.into_iter().map(|(_, r)| r).collect();
+        let mut kept = servers::filter_index(&flat, &self.search);
+        servers::sort_index(&flat, self.sort_by, &mut kept);
+        let out: std::sync::Arc<Vec<(Option<String>, Vec<usize>)>> = std::sync::Arc::new(
+            servers::group_index(&flat, &kept)
+                .into_iter()
+                .map(|(head, idxs)| (Some(head), idxs))
+                .collect(),
+        );
+        *self.order_cache.borrow_mut() = Some((key, out.clone()));
+        out
+    }
+
+    /// A fingerprint of everything the drawn order depends on: the order, the
+    /// search, which row is in use, every stored server's own fields, the
+    /// subscription names that become headings, and every measured latency. It
+    /// is cheaper than rebuilding the rows, and it cannot go stale the way a
+    /// dirty flag can - a flag that misses one of the places the list changes
+    /// shows him an order that is simply wrong.
+    fn list_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        servers::sort_key(self.sort_by).hash(&mut h);
+        self.search.hash(&mut h);
+        self.st.selected.hash(&mut h);
+        self.st.servers.len().hash(&mut h);
+        for s in &self.st.servers {
+            s.name.hash(&mut h);
+            // the two the row actually shows, so a locked server's hidden
+            // address cannot reach this even as a hash, and a change to a
+            // hidden address does not rebuild a list that looks the same
+            s.shown_address().hash(&mut h);
+            s.shown_host().hash(&mut h);
+            s.locked.hash(&mut h);
+            s.port.hash(&mut h);
+            s.protocol.hash(&mut h);
+            s.network.hash(&mut h);
+            s.security.hash(&mut h);
+            s.sub_id.hash(&mut h);
+        }
+        for sub in &self.st.subs {
+            sub.id.hash(&mut h);
+            sub.name.hash(&mut h);
+        }
+        // the readings, order-independent: the map's own iteration order is not
+        // part of what the list shows
+        let mut lat: u64 = 0;
+        for (k, v) in &self.lat {
+            let mut e = std::collections::hash_map::DefaultHasher::new();
+            k.hash(&mut e);
+            match v {
+                Ok(d) => {
+                    0u8.hash(&mut e);
+                    d.ms.hash(&mut e);
+                }
+                Err(x) => {
+                    1u8.hash(&mut e);
+                    x.hash(&mut e);
                 }
             }
-            out.push((Some(name), idx));
+            lat = lat.wrapping_add(e.finish());
         }
-        out
+        lat.hash(&mut h);
+        h.finish()
     }
 
 }

@@ -349,6 +349,7 @@ impl App {
             holding: false,
             checked_cfg: None,
             check_ok_key: None,
+            order_cache: std::cell::RefCell::new(None),
             tick_ms,
             tunnel_bad: None,
             ip_note: None,

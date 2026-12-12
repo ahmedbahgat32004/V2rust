@@ -482,7 +482,7 @@ impl App {
                 if self.st.servers.is_empty() {
                     // already said above; the order is empty either way
                 }
-                for (head, idxs) in &order {
+                for (head, idxs) in order.iter() {
                                         if let Some(h) = head {
                         if !idxs.is_empty() {
                             ui.label(RichText::new(h).size(9.5).color(p.muted));

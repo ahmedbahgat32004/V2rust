@@ -279,6 +279,9 @@ struct App {
     /// the inputs of the last config that passed the core's own check, so the
     /// same config is not validated twice by a second core process
     checked_cfg: Option<String>,
+    /// the drawn order of the list, and the fingerprint of the inputs it was
+    /// built from: one build per frame at most, however many places ask
+    order_cache: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<(Option<String>, Vec<usize>)>>)>>,
     /// the cache key of the text this run is about to hand the core, held until
     /// the tunnel comes up: what gets written down is a config that connected,
     /// never one that only parsed

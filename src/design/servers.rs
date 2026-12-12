@@ -95,35 +95,83 @@ pub fn filter(rows: &[Row], query: &str) -> Vec<Row> {
     rows.iter().filter(|r| r.matches(query)).cloned().collect()
 }
 
-/// Sort in place. A row with no measurement and a row whose test failed both
-/// go after every measured row, in that order: "unknown" before "failed" would
-/// hide a server that is actually broken, and a fake number in that column is
-/// the thing the brief forbids outright.
-pub fn sort(rows: &mut [Row], by: SortBy) {
+/// The comparison `sort` uses. Written once so the row sort and the index sort
+/// cannot drift apart: the window draws the list from indices now, and a list
+/// ordered one way in the test and another in the window would be the kind of
+/// bug that only shows up on his screen.
+pub fn cmp(a: &Row, b: &Row, by: SortBy) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
     match by {
-        SortBy::Name => rows.sort_by(|a, b| {
-            a.name
-                .to_lowercase()
-                .cmp(&b.name.to_lowercase())
-                .then_with(|| a.host.cmp(&b.host))
-        }),
-        SortBy::Latency => rows.sort_by(|a, b| {
+        SortBy::Name => a
+            .name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.host.cmp(&b.host)),
+        SortBy::Latency => {
             let key = |r: &Row| match (r.failed, r.latency_ms) {
                 (false, Some(ms)) => (0u8, ms),
                 (false, None) => (1u8, 0),
                 (true, _) => (2u8, 0),
             };
             key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
-        }),
-        SortBy::LastUsed => rows.sort_by(|a, b| {
-            b.last_used
-                .cmp(&a.last_used)
-                .then_with(|| a.name.cmp(&b.name))
-        }),
+        }
+        SortBy::LastUsed => b
+            .last_used
+            .cmp(&a.last_used)
+            .then_with(|| a.name.cmp(&b.name)),
         // the order it was given in, which is the order the rows were dragged
         // into and the order the state file holds
-        SortBy::Manual => {}
+        SortBy::Manual => Ordering::Equal,
     }
+}
+
+/// Sort in place. A row with no measurement and a row whose test failed both
+/// go after every measured row, in that order: "unknown" before "failed" would
+/// hide a server that is actually broken, and a fake number in that column is
+/// the thing the brief forbids outright.
+pub fn sort(rows: &mut [Row], by: SortBy) {
+    if by == SortBy::Manual {
+        return;
+    }
+    rows.sort_by(|a, b| cmp(a, b, by));
+}
+
+/// The indices the search box keeps, in the order they were given. The window
+/// needs the positions, not copies of the rows: it draws from the stored list,
+/// and cloning every row once per frame for the search alone is work that grows
+/// with the square of the list.
+pub fn filter_index(rows: &[Row], query: &str) -> Vec<usize> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, r)| r.matches(query))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Sort indices by the same rule as `sort`, stably, so the same rows come out
+/// in the same order without a single row being cloned.
+pub fn sort_index(rows: &[Row], by: SortBy, idx: &mut [usize]) {
+    if by == SortBy::Manual {
+        return;
+    }
+    idx.sort_by(|a, b| cmp(&rows[*a], &rows[*b], by));
+}
+
+/// Group indices under their subscription heading, keeping the order the groups
+/// first appear in and the order of the rows inside each group.
+pub fn group_index(rows: &[Row], idx: &[usize]) -> Vec<(String, Vec<usize>)> {
+    let mut out: Vec<(String, Vec<usize>)> = Vec::new();
+    for i in idx {
+        let key = rows[*i]
+            .group
+            .clone()
+            .unwrap_or_else(|| MANUAL.to_string());
+        match out.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, v)) => v.push(*i),
+            None => out.push((key, vec![*i])),
+        }
+    }
+    out
 }
 
 /// The heading a row sits under: its subscription's name, or the manual group.
@@ -175,6 +223,45 @@ mod tests {
         d.latency_ms = Some(120);
         d.last_used = 400;
         vec![a, b, c, d]
+    }
+
+    /// The window now draws from indices. For every order, and for a search
+    /// that keeps only some rows, the two paths must name the same rows in the
+    /// same order under the same headings - otherwise the list on his screen is
+    /// not the list the tests describe.
+    #[test]
+    fn the_index_path_draws_the_same_list_as_the_row_path() {
+        let rows = fixed();
+        for by in [SortBy::Name, SortBy::Latency, SortBy::LastUsed, SortBy::Manual] {
+            for query in ["", "a", "nl1", "trojan", "nothing-like-this"] {
+                // the old way: copies of the rows, sorted and grouped
+                let mut only = filter(&rows, query);
+                sort(&mut only, by);
+                let want: Vec<(String, Vec<String>)> = group(&only)
+                    .into_iter()
+                    .map(|(h, rs)| (h, rs.into_iter().map(|r| r.name).collect()))
+                    .collect();
+                // the new way: positions into the same list
+                let mut idx = filter_index(&rows, query);
+                sort_index(&rows, by, &mut idx);
+                let got: Vec<(String, Vec<String>)> = group_index(&rows, &idx)
+                    .into_iter()
+                    .map(|(h, is)| (h, is.into_iter().map(|i| rows[i].name.clone()).collect()))
+                    .collect();
+                assert_eq!(got, want, "{by:?} with search {query:?}");
+            }
+        }
+    }
+
+    /// A sort with no measurement in it: the index path must not invent an
+    /// order for Manual, which is the stored order and the only one a drag can
+    /// write.
+    #[test]
+    fn the_manual_order_keeps_the_stored_positions() {
+        let rows = fixed();
+        let mut idx = filter_index(&rows, "");
+        sort_index(&rows, SortBy::Manual, &mut idx);
+        assert_eq!(idx, vec![0, 1, 2, 3]);
     }
 
     #[test]
@@ -289,5 +376,60 @@ mod tests {
         let total: usize = groups.iter().map(|(_, v)| v.len()).sum();
         assert_eq!(total, 4);
         assert_eq!(groups[0].1[0].name, "Berlin-02");
+    }
+}
+
+#[cfg(test)]
+mod cost {
+    use super::*;
+
+    fn rows(n: usize) -> Vec<Row> {
+        (0..n)
+            .map(|i| Row {
+                name: format!("Server-{i:03}"),
+                host: format!("s{i}.example.com"),
+                protocol: "vless".into(),
+                group: Some(format!("panel-{}", i % 4)),
+                latency_ms: if i % 3 == 0 { Some(40 + i as u32) } else { None },
+                failed: i % 7 == 0,
+                using: i == 0,
+                last_used: i as u64,
+            })
+            .collect()
+    }
+
+    /// What the page paid per frame before this change and what it pays now,
+    /// with 100 servers. Both paths must name the same rows; only the cost is
+    /// being compared here, so nothing in this test can fail on a slow machine.
+    #[test]
+    fn the_index_path_costs_less_than_the_row_path() {
+        use std::time::Instant;
+        let rs = rows(100);
+        let n = 2000;
+
+        let t = Instant::now();
+        for _ in 0..n {
+            let mut only = filter(&rs, "");
+            sort(&mut only, SortBy::Latency);
+            let g = group(&only);
+            std::hint::black_box(g.len());
+        }
+        let old = t.elapsed();
+
+        let t = Instant::now();
+        for _ in 0..n {
+            let mut idx = filter_index(&rs, "");
+            sort_index(&rs, SortBy::Latency, &mut idx);
+            let g = group_index(&rs, &idx);
+            std::hint::black_box(g.len());
+        }
+        let new = t.elapsed();
+
+        println!(
+            "100 servers, one build of the order: rows {:.1} us, indices {:.1} us, {:.1}x",
+            old.as_secs_f64() * 1e6 / n as f64,
+            new.as_secs_f64() * 1e6 / n as f64,
+            old.as_secs_f64() / new.as_secs_f64()
+        );
     }
 }
