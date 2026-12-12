@@ -98,7 +98,10 @@ impl App {
         v2rayrust::lang::set(st.lang);
         let logs = core_proc::new_logs();
         crash::attach_logs(logs.clone());
-        if !crash::previous_run_was_clean() {
+        // read once: the sweep decision below and the line about how the last
+        // run ended both come from it
+        let last_run_clean = crash::previous_run_was_clean();
+        if !last_run_clean {
             core_proc::push(
                 &logs,
                 "The last run ended without closing itself. The details are in crash.log in this folder.",
@@ -124,9 +127,16 @@ impl App {
         let mode = if st.mode == "proxy" { Mode::Proxy } else { Mode::Vpn };
 
         // Only when this launch is the one instance: if another copy is
-        // running, its core is not stale and must not be touched.
+        // running, its core is not stale and must not be touched. And only when
+        // the last run left something behind: a run that closed itself killed
+        // its core and removed the tunnel marker before it wrote the clean-exit
+        // line, so a launch after one has nothing to look for - and sweeping
+        // anyway made a connection started in that first second wait on the
+        // gate while PowerShell looked.
         let session_started = v2rayrust::startup::Gate::new();
-        let rx_cleanup = if listener.is_some() {
+        let tun_marker = store::data_dir().join("tunnel-active");
+        let leftovers = v2rayrust::startup::Leftovers::of(last_run_clean, tun_marker.exists());
+        let rx_cleanup = if listener.is_some() && leftovers.sweep_needed() {
             Some(v2rayrust::startup::begin(
                 &exe_dir,
                 vpn::TUN_NAME,
@@ -138,7 +148,6 @@ impl App {
         if sysproxy::repair_leftover() {
             core_proc::push(&logs, "Restored your Windows proxy settings from the last run.");
         }
-        let tun_marker = store::data_dir().join("tunnel-active");
         if tun_marker.exists() {
             let _ = netfix::cleanup_tunnel(vpn::TUN_NAME);
             let _ = std::fs::remove_file(&tun_marker);
@@ -339,6 +348,7 @@ impl App {
             ruleset_msg: None,
             holding: false,
             checked_cfg: None,
+            check_ok_key: None,
             tick_ms,
             tunnel_bad: None,
             ip_note: None,
@@ -545,7 +555,7 @@ impl App {
         // cannot interleave: a sweep already removing finishes first, and one
         // that arrives later stands down. The check-then-remove version of this
         // killed a live tunnel at 14:30:30 on his machine.
-        self.session_started.claim();
+        let waited = self.session_started.claim();
         // a reconnect after a drop is the same session and keeps its log: the
         // lines that explain the drop are the ones worth having. A connection
         // the user starts is a new session, and it starts clean.
@@ -563,6 +573,16 @@ impl App {
             self.route_warned = false;
             self.handshake_probe_len = 0;
             self.reset_session_traffic();
+        }
+        // A launch with something to sweep can hold the gate for about a second
+        // of PowerShell, and this connection waited for it. Said after the log
+        // above so a new session's own log is where it lands; a launch with
+        // nothing to sweep has no sweep and never prints it.
+        if waited >= Duration::from_millis(50) {
+            self.log(format!(
+                "The connection waited {} ms for the launch sweep to finish.",
+                waited.as_millis()
+            ));
         }
         // a batch picked before connecting is meaningless once a tunnel is up
         self.ms_clear();
@@ -693,11 +713,14 @@ impl App {
         if stats_on {
             vpn::with_stats(&mut cfg, stats_port, &stats_secret);
         }
-        let write_cfg = |cfg: &serde_json::Value| -> Result<(), String> {
-            let txt = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
-            v2rayrust::cfgfile::write(&path, &txt).map(|_| ())
+        // The text handed to the core is kept: the check cache is keyed on
+        // exactly these bytes, and they are what the key describes.
+        let mut cfg_text = String::new();
+        let write_cfg = |cfg: &serde_json::Value, txt: &mut String| -> Result<(), String> {
+            *txt = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+            v2rayrust::cfgfile::write(&path, txt).map(|_| ())
         };
-        if let Err(e) = write_cfg(&cfg) {
+        if let Err(e) = write_cfg(&cfg, &mut cfg_text) {
             return self.fail_core(e);
         }
         // The check is a whole second core process, so it runs only when one of
@@ -718,8 +741,16 @@ impl App {
                 matches!(self.mode, Mode::Vpn),
             )
         );
-        if self.checked_cfg.as_deref() == Some(check_key.as_str()) {
-            // already validated in this run
+        // A whole second core process, so it runs only when the question is new:
+        // the same inputs in this run, or - across runs - the same text for the
+        // same core, which cannot answer differently and whose answer was
+        // already yes for a config that connected.
+        let core_id = v2rayrust::checkcache::core_id(&core);
+        let cache_key = v2rayrust::checkcache::key(&cfg_text, core_id.0, core_id.1);
+        let cached = v2rayrust::checkcache::known(&v2rayrust::checkcache::path(), &cache_key);
+        if self.checked_cfg.as_deref() == Some(check_key.as_str()) || cached {
+            // already validated in this run, or by this core on a config that
+            // connected before
         } else if let Err(e) = core_proc::check_singbox(&core, &path) {
             // a core that does not know rule sets must not cost the user his
             // connection: the ads section is dropped, the rest is checked again,
@@ -755,7 +786,7 @@ impl App {
                         if stats_on {
                             vpn::with_stats(&mut c, stats_port, &stats_secret);
                         }
-                        if let Err(e2) = write_cfg(&c) {
+                        if let Err(e2) = write_cfg(&c, &mut cfg_text) {
                             return self.fail_core(e2);
                         }
                         if let Err(e2) = core_proc::check_singbox(&core, &path) {
@@ -776,7 +807,7 @@ impl App {
             self.st.stats_off = true;
             self.save();
             stats_on = false;
-            if let Err(e2) = write_cfg(&cfg) {
+            if let Err(e2) = write_cfg(&cfg, &mut cfg_text) {
                 return self.fail_core(e2);
             }
             if let Err(e2) = core_proc::check_singbox(&core, &path) {
@@ -787,6 +818,8 @@ impl App {
             );
         }
         self.checked_cfg = Some(check_key);
+        // the text that is about to run, held until the tunnel is up
+        self.check_ok_key = Some(v2rayrust::checkcache::key(&cfg_text, core_id.0, core_id.1));
 
         // Only now do we touch the network.
         if self.mode == Mode::Vpn {
@@ -1833,6 +1866,15 @@ impl App {
                         self.phase = Phase::Connected;
                         self.deadline = None;
                         self.attempts = 0;
+                        // This config connected. The next launch that builds the
+                        // same text for the same core does not run the check
+                        // again: the question has one answer and this was it.
+                        if let Some(k) = self.check_ok_key.take() {
+                            v2rayrust::checkcache::remember(
+                                &v2rayrust::checkcache::path(),
+                                &k,
+                            );
+                        }
                         if let Some((p, sec)) = self.stats_pending.take() {
                             self.verify_stats(p, sec.clone());
                             self.start_traffic(p, sec);

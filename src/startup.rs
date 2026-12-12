@@ -36,9 +36,14 @@ impl Gate {
     /// A connection is starting. Waits only while a sweep is in the middle of a
     /// removal, which is exactly the case where starting before it finishes is
     /// what breaks the tunnel.
-    pub fn claim(&self) {
+    /// Returns how long the claim waited for a sweep in flight, so the log can
+    /// say what the launch sweep cost the connection instead of leaving it to be
+    /// guessed at. On a launch that has nothing to sweep the wait is zero.
+    pub fn claim(&self) -> std::time::Duration {
+        let started = std::time::Instant::now();
         let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
         *g = true;
+        started.elapsed()
     }
 
     /// Read under the same lock as the removal. The Windows sweep and the tests
@@ -95,6 +100,42 @@ impl Cleaned {
             );
         }
         Some(parts.join(" "))
+    }
+}
+
+/// What the run before this one left behind, decided from the two things the
+/// launch already reads: the last line of crash.log and the tunnel marker.
+///
+/// Both are written by the exit path, in this order: the core is killed, the
+/// tunnel marker goes, and only then is the clean-exit line written. So a clean
+/// line with no marker means that path ran to its end - no core of ours is still
+/// running and the adapter is already gone - and a launch that sweeps anyway
+/// spends about a second of PowerShell looking for nothing, while a connection
+/// started in that second waits on the gate for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leftovers {
+    /// the last run closed itself and took its marker with it
+    Nothing,
+    /// the last run closed itself but its marker is still there
+    Marker,
+    /// the last run did not close itself
+    DirtyRun,
+}
+
+impl Leftovers {
+    pub fn of(previous_run_was_clean: bool, tunnel_marker: bool) -> Self {
+        match (previous_run_was_clean, tunnel_marker) {
+            (true, false) => Self::Nothing,
+            (true, true) => Self::Marker,
+            (false, _) => Self::DirtyRun,
+        }
+    }
+
+    /// Whether the launch has anything to look for. Only the case where the
+    /// previous run closed itself and left no marker is skipped, and that is the
+    /// normal launch.
+    pub fn sweep_needed(self) -> bool {
+        self != Self::Nothing
     }
 }
 
@@ -176,6 +217,47 @@ mod tests {
         drop(held);
         t.join().unwrap();
         assert!(done.load(Ordering::SeqCst));
+        assert!(g.claimed());
+    }
+
+    /// The normal launch: the exit path ran to its end, so there is nothing of
+    /// ours behind and the sweep would only cost a second of PowerShell while a
+    /// connection started in that second waits on the gate.
+    #[test]
+    fn a_clean_exit_with_no_marker_skips_the_sweep() {
+        let l = Leftovers::of(true, false);
+        assert_eq!(l, Leftovers::Nothing);
+        assert!(!l.sweep_needed());
+    }
+
+    /// The marker is written when a session starts and removed by the exit path
+    /// before the clean line, so a clean line with the marker still there means
+    /// that path stopped short. That is a sweep.
+    #[test]
+    fn a_clean_exit_that_left_its_marker_still_sweeps() {
+        let l = Leftovers::of(true, true);
+        assert_eq!(l, Leftovers::Marker);
+        assert!(l.sweep_needed());
+    }
+
+    /// A run that was killed leaves no clean line, and the marker says nothing
+    /// about its core either way: both of those sweep.
+    #[test]
+    fn a_run_that_did_not_close_itself_always_sweeps() {
+        for marker in [false, true] {
+            let l = Leftovers::of(false, marker);
+            assert_eq!(l, Leftovers::DirtyRun, "marker {marker}");
+            assert!(l.sweep_needed(), "marker {marker}");
+        }
+    }
+
+    /// The wait the claim reports is what the log says the launch sweep cost a
+    /// connection. With no sweep in flight it is nothing at all.
+    #[test]
+    fn a_claim_with_no_sweep_reports_no_wait() {
+        let g = Gate::new();
+        let waited = g.claim();
+        assert!(waited < std::time::Duration::from_millis(20), "{waited:?}");
         assert!(g.claimed());
     }
 

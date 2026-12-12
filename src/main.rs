@@ -279,6 +279,10 @@ struct App {
     /// the inputs of the last config that passed the core's own check, so the
     /// same config is not validated twice by a second core process
     checked_cfg: Option<String>,
+    /// the cache key of the text this run is about to hand the core, held until
+    /// the tunnel comes up: what gets written down is a config that connected,
+    /// never one that only parsed
+    check_ok_key: Option<String>,
     /// how often the tick thread redraws: fast while something is happening,
     /// slow when the app is idle
     tick_ms: Arc<std::sync::atomic::AtomicU64>,

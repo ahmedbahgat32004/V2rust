@@ -14,6 +14,7 @@ pub mod anim;
 pub mod arabic;
 pub mod autostart;
 pub mod cfgfile;
+pub mod checkcache;
 pub mod chart;
 pub mod corepath;
 pub mod cpuprof;
