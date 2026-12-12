@@ -282,6 +282,9 @@ struct App {
     /// the log page's rows, built once per change of the log instead of once
     /// per frame, and the fingerprint of the log they were built from
     log_rows: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<crate::ui::log::LogRow>>)>>,
+    /// how long our own frame took, added up since the last ten-second line:
+    /// what is left of the frame's cost after this is subtracted is not ours
+    frame_build_ms: f64,
     /// how tall each row of the drawn list was the last time it was drawn, in
     /// drawing order: a row that is off screen is skipped and its height is
     /// added back as space, so the scroll range does not change

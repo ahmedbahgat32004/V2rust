@@ -32,6 +32,19 @@ impl App {
         dpi_awareness: String,
     ) -> Self {
         style(&cc.egui_ctx, &Pal::dark());
+        // What is actually drawing the window. A frame that costs tens of
+        // milliseconds on a window with eight cards on it is either our drawing
+        // or a renderer that is not the GPU, and this is the line that tells the
+        // two apart without a profiler on his machine.
+        let renderer_line = cc.gl.as_ref().map(|gl| {
+            use eframe::glow::HasContext as _;
+            let s = |name: u32| unsafe { gl.get_parameter_string(name) };
+            (
+                s(eframe::glow::VENDOR),
+                s(eframe::glow::RENDERER),
+                s(eframe::glow::VERSION),
+            )
+        });
         let mut fonts = egui::FontDefinitions::default();
         fonts.font_data.insert(
             "icons".to_owned(),
@@ -98,6 +111,25 @@ impl App {
         v2rayrust::lang::set(st.lang);
         let logs = core_proc::new_logs();
         crash::attach_logs(logs.clone());
+        // the renderer, said once per run: a window that costs tens of
+        // milliseconds a frame with eight cards on it is either our drawing or a
+        // renderer that is not the graphics card, and this line is the one that
+        // tells the two apart
+        match &renderer_line {
+            Some((vendor, renderer, version)) => {
+                core_proc::push(
+                    &logs,
+                    format!("Render: {vendor} | {renderer} | {version}"),
+                );
+                if v2rayrust::render::is_software(renderer) {
+                    core_proc::push(
+                        &logs,
+                        "warning: this window is being drawn on the processor, not the graphics card. Every frame is painted in software, which is what makes a repaint cost what it does here.",
+                    );
+                }
+            }
+            None => core_proc::push(&logs, "Render: no OpenGL context was reported."),
+        }
         // read once: the sweep decision below and the line about how the last
         // run ended both come from it
         let last_run_clean = crash::previous_run_was_clean();
@@ -351,6 +383,7 @@ impl App {
             check_ok_key: None,
             order_cache: std::cell::RefCell::new(None),
             row_h: std::cell::RefCell::new(Vec::new()),
+            frame_build_ms: 0.0,
             log_rows: std::cell::RefCell::new(None),
             tick_ms,
             tunnel_bad: None,

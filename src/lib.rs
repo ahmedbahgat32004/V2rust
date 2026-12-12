@@ -35,6 +35,7 @@ pub mod mem;
 pub mod probe;
 pub mod programicon;
 pub mod qr;
+pub mod render;
 pub mod settings_search;
 pub mod snapkeep;
 pub mod store;

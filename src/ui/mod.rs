@@ -762,6 +762,7 @@ impl eframe::App for App {
         // one where the kernel time is.
         v2rayrust::cpuprof::register_here("ui");
         v2rayrust::wakes::frame_start();
+        let build_t0 = std::time::Instant::now();
         // One line every ten seconds: how many frames this window drew. A
         // connected window with nothing happening should be one or two a second,
         // not sixty, and this is the number that says which it is.
@@ -788,13 +789,15 @@ impl eframe::App for App {
                     None => String::new(),
                 };
                 self.log(format!(
-                    "frames: {} in {:.1} s ({:.1}/s), phase {}; cpu: {}",
+                    "frames: {} in {:.1} s ({:.1}/s), our frame {:.1} ms, phase {}; cpu: {}",
                     self.frames_drawn,
                     secs,
                     per,
+                    self.frame_build_ms / self.frames_drawn.max(1) as f64,
                     if self.phase == Phase::Idle { "idle" } else { "up" },
                     if threads.is_empty() { "no named thread has used measurable time".to_string() } else { threads }
                 ));
+                self.frame_build_ms = 0.0;
                 if !split.is_empty() {
                     self.log(format!("cpu: {split}"));
                 }
@@ -1218,6 +1221,10 @@ impl eframe::App for App {
             .store(if busy { 250 } else { 1000 }, Ordering::Relaxed);
         // and close the frame's accounting: a frame no site of ours asked for
         // was asked for by egui itself, which is a source worth counting
+        // how long our own frame took: what is left of the frame's cost after
+        // this is subtracted is the tessellation, the driver and the present,
+        // which are not ours to fix with a faster draw
+        self.frame_build_ms += build_t0.elapsed().as_secs_f64() * 1000.0;
         v2rayrust::wakes::frame_end();
     }
 
