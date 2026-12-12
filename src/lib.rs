@@ -18,6 +18,7 @@ pub mod checkcache;
 pub mod chart;
 pub mod corepath;
 pub mod cpuprof;
+pub mod cost;
 pub mod crash;
 pub mod diag;
 pub mod diagbundle;

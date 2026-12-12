@@ -597,6 +597,16 @@ impl App {
         // that arrives later stands down. The check-then-remove version of this
         // killed a live tunnel at 14:30:30 on his machine.
         let waited = self.session_started.claim();
+        // What a connection costs the window before the core is asked for. The
+        // review called this path a place where the UI thread blocks through a
+        // name lookup, a config check and the firewall arm; the parts are timed
+        // here so the answer is a number rather than a reading of the code.
+        let mut phases: Vec<(&'static str, f64)> = Vec::new();
+        let mut mark = std::time::Instant::now();
+        let mut lap = |name: &'static str| {
+            phases.push((name, mark.elapsed().as_secs_f64() * 1000.0));
+            mark = std::time::Instant::now();
+        };
         // a reconnect after a drop is the same session and keeps its log: the
         // lines that explain the drop are the ones worth having. A connection
         // the user starts is a new session, and it starts clean.
@@ -681,6 +691,7 @@ impl App {
         // before 1.46, and the log says so.
         let (srv, note) = vpn::pin_dial_within(&srv, Duration::from_millis(1500));
         self.log(note);
+        lap("lookup");
         let resolver = v2rayrust::dns::Resolver::from_stored(&self.st.dns);
         // No upgrade of our own here. The check used to run before the tunnel
         // started, which meant the app opened a second connection to the same ws
@@ -722,6 +733,7 @@ impl App {
             Ok(c) => c,
             Err(e) => return self.fail_connect(e),
         };
+        lap("config");
         // Every other server rides along as an extra outbound, so a "Ping all"
         // while the tunnel is up is answered by the core that is already
         // running: it dials each server itself and no test traffic goes through
@@ -764,6 +776,7 @@ impl App {
         if let Err(e) = write_cfg(&cfg, &mut cfg_text) {
             return self.fail_core(e);
         }
+        lap("write");
         // The check is a whole second core process, so it runs only when one of
         // the inputs changed: the same inputs build the same config, and a
         // config that passed once in this run passes again.
@@ -859,6 +872,7 @@ impl App {
             );
         }
         self.checked_cfg = Some(check_key);
+        lap("check");
         // the text that is about to run, held until the tunnel is up
         self.check_ok_key = Some(v2rayrust::checkcache::key(&cfg_text, core_id.0, core_id.1));
 
@@ -871,6 +885,7 @@ impl App {
             // the filters go on before the core dials, so there is no moment
             // where the tunnel is up and nothing is blocked
             self.arm_kill_switch(&srv);
+            lap("arm");
         }
         // The file was written, checked by a second core, and is about to be run
         // by the one that keeps the tunnel. In between it sat in a folder any
@@ -911,6 +926,13 @@ impl App {
                 };
             }
             Err(e) => self.fail_core(e),
+        }
+        lap("start");
+        // Said only when it is worth a line: a connection that cost the window
+        // fifty milliseconds or more names the parts, and one that cost less
+        // says nothing, because most of them do.
+        if let Some(line) = v2rayrust::cost::line(&phases) {
+            self.log(line);
         }
     }
 
