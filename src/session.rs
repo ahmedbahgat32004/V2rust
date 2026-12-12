@@ -384,7 +384,7 @@ impl App {
             order_cache: std::cell::RefCell::new(None),
             row_h: std::cell::RefCell::new(Vec::new()),
             frame_build_ms: 0.0,
-            log_rows: std::cell::RefCell::new(None),
+            log_rows: v2rayrust::refcache::RefCache::new(),
             tick_ms,
             tunnel_bad: None,
             ip_note: None,

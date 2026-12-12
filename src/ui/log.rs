@@ -5,6 +5,7 @@ use crate::ui::tr;
 use crate::ui::page_scroll;
 use eframe::egui;
 use egui::{Align2, FontFamily, FontId, RichText, Rounding, Stroke};
+use v2rayrust::logrows::{build_rows, Ink};
 use v2rayrust::store::{self};
 
 impl App {
@@ -140,19 +141,17 @@ impl App {
             log_search.hash(&mut h);
             h.finish()
         };
-        let rows: std::sync::Arc<Vec<LogRow>> = match self.log_rows.borrow().as_ref() {
-            Some((k, v)) if *k == key => v.clone(),
-            _ => {
-                let lines: Vec<String> = self
-                    .logs
-                    .lock()
-                    .map(|g| g.iter().cloned().collect())
-                    .unwrap_or_default();
-                let built = std::sync::Arc::new(build_rows(&lines, log_level, &log_search));
-                *self.log_rows.borrow_mut() = Some((key, built.clone()));
-                built
-            }
-        };
+        // The build runs with the cache free: the first version matched on the
+        // borrow and wrote the rebuilt rows from inside the same match, so the
+        // cell was still borrowed and the write panicked on the main thread.
+        let rows = self.log_rows.get(key, || {
+            let lines: Vec<String> = self
+                .logs
+                .lock()
+                .map(|g| g.iter().cloned().collect())
+                .unwrap_or_default();
+            build_rows(&lines, log_level, &log_search)
+        });
         page_scroll(ui, "scroll-log-lines", true, None, |ui| {
                 if rows.is_empty() {
                     ui.label(RichText::new(t("Nothing logged yet.")).size(11.0).color(p.muted));
@@ -257,125 +256,6 @@ impl App {
             });
     }
 
-}
-
-/// The colour a row's level calls for. Two of these are needed per row: a full
-/// row reads information in the page's own ink, while the collapsed one-word row
-/// reads it in the accent.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Ink {
-    Text,
-    Ok,
-    Warn,
-    Err,
-}
-
-/// One drawn row of the log, with everything the drawing needs already worked
-/// out: the line, how many times it repeated, the timestamp split, the shaped
-/// text, the count, and both colours.
-pub(crate) struct LogRow {
-    pub(crate) text: String,
-    pub(crate) n: usize,
-    pub(crate) collapsed: String,
-    pub(crate) ts: String,
-    pub(crate) body: String,
-    pub(crate) count: Option<String>,
-    pub(crate) ink: Ink,
-    pub(crate) collapse_ink: Ink,
-}
-
-/// Keep what the level and the search ask for, fold each run of the same line
-/// into one row with its count, and work out everything the row draws.
-fn build_rows(lines: &[String], log_level: u8, log_search: &str) -> Vec<LogRow> {
-    let q = log_search.trim().to_lowercase();
-    let mut out: Vec<LogRow> = Vec::new();
-    for l in lines {
-        let low = l.to_lowercase();
-        let is_err = low.contains("error") || low.contains("failed") || low.contains("rejected");
-        let is_warn = low.contains("warning") || low.contains("retrying");
-        let level_ok = match log_level {
-            0 => is_err,
-            1 => is_err || is_warn,
-            _ => true,
-        };
-        if !level_ok || (!q.is_empty() && !low.contains(&q)) {
-            continue;
-        }
-        match out.last_mut() {
-            Some(r) if r.text == *l => {
-                r.n += 1;
-                r.collapsed = format!("\u{25b8} \u{00d7}{}  {}", r.n, r.text);
-            }
-            _ => {
-                // the row's own level: a retry that is still going is not an
-                // error, and only the last attempt of a run can be a failure
-                let retrying = low.contains("attempt ") && !low.contains("of 1 ");
-                let err = !retrying && is_err;
-                let warn = !err && is_warn;
-                let info = !err
-                    && !warn
-                    && (low.contains("connected")
-                        || low.contains("rolled back")
-                        || low.contains("restored")
-                        || low.contains("tunnel confirmed")
-                        || low.contains("dns probe")
-                        || low.contains("per-app stats")
-                        || low.contains("handshake check")
-                        || low.contains("core:"));
-                let ink = if err {
-                    Ink::Err
-                } else if warn {
-                    Ink::Warn
-                } else if info {
-                    Ink::Ok
-                } else {
-                    Ink::Text
-                };
-                let collapse_ink = if is_err {
-                    Ink::Err
-                } else if is_warn {
-                    Ink::Warn
-                } else if info {
-                    Ink::Ok
-                } else {
-                    Ink::Text
-                };
-                // the timestamp is its own column: split off first, so the
-                // sentence never carries it
-                let cut = l
-                    .find(' ')
-                    .filter(|i| *i <= 9 && l[..*i].contains(':'))
-                    .unwrap_or(0);
-                let (ts, rest) = l.split_at(cut);
-                // a trailing count is drawn beside the time, where the reference
-                // puts it, not inside the sentence
-                // the whole line, as before: a line that ends in a count keeps
-                // its timestamp at the head of the body, which is what the page
-                // has always drawn and not mine to change here
-                let (body, count) = match l.rsplit_once(' ') {
-                    Some((head, tail))
-                        if tail.ends_with('x')
-                            && tail[..tail.len() - 1].chars().all(|ch| ch.is_ascii_digit())
-                            && !tail[..tail.len() - 1].is_empty() =>
-                    {
-                        (head.to_string(), Some(tail.to_string()))
-                    }
-                    _ => (rest.to_string(), None),
-                };
-                out.push(LogRow {
-                    text: l.clone(),
-                    n: 1,
-                    collapsed: format!("\u{25b8} \u{00d7}1  {l}"),
-                    ts: ts.to_string(),
-                    body: v2rayrust::arabic::shape(&body).into_owned(),
-                    count,
-                    ink,
-                    collapse_ink,
-                });
-            }
-        }
-    }
-    out
 }
 
 /// Where a line's text starts: after the padding and the time's own column.
