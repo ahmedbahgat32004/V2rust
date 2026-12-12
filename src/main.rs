@@ -41,8 +41,6 @@ const I_SUN: &str = "\u{e178}";
 const I_MOON: &str = "\u{e11e}";
 const I_SHIELD: &str = "\u{e1ff}";
 
-
-
 // Rail glyphs from a 1.8 KB subset of the Nerd Fonts symbol font. Filled and
 // terminal-flavoured, which is the look he asked for. The small card actions
 // stay on Lucide on purpose: a trash can and a shield have to be unmistakable.
@@ -67,7 +65,6 @@ const PING_CAP: Duration = Duration::from_secs(12);
 
 /// One definition, in the design layer: the matrix reads what the window draws.
 pub(crate) use v2rayrust::design::state::Phase;
-
 
 /// The dialog that is open, if one is. One at a time, and every one of them is
 /// closed by the same Esc.
