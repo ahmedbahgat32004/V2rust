@@ -46,6 +46,50 @@ pub fn attach_logs(logs: Logs) {
     let _ = LOGS.set(logs);
 }
 
+/// How the run before this one ended, as far as the file can tell.
+///
+/// Three outcomes, because "did not end cleanly" was hiding the one that is
+/// neither a crash nor a clean exit: a process that was closed from outside -
+/// Task Manager, a machine shutting down, or a new build being put in its place.
+/// Seven of those in a row read as seven crashes in the crash log, which is a
+/// false alarm in the one file that exists to be trusted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    /// the app wrote its own exit line
+    Clean,
+    /// a panic block came after the last start
+    Crashed,
+    /// a start line and then nothing: the process was ended from outside
+    Killed,
+}
+
+/// Which of the three it was.
+pub fn how_it_ended(text: &str) -> Ending {
+    let mut crashed = false;
+    let mut clean = false;
+    for line in text.lines().filter(|l| l.starts_with("====")) {
+        if line.contains("start") {
+            // a new run: whatever came before belongs to the run before that
+            crashed = false;
+            clean = false;
+        } else if line.contains("crash") {
+            crashed = true;
+        } else if line.contains("clean exit") {
+            clean = true;
+        }
+    }
+    if clean {
+        Ending::Clean
+    } else if crashed {
+        Ending::Crashed
+    } else if text.lines().any(|l| l.starts_with("====")) {
+        Ending::Killed
+    } else {
+        // no file at all is not a run that died
+        Ending::Clean
+    }
+}
+
 /// Does this file say the run before ended by itself?
 pub fn ended_cleanly(text: &str) -> bool {
     match text.lines().filter(|l| l.starts_with("====")).next_back() {
@@ -59,16 +103,20 @@ pub fn init() {
     let prev = std::fs::read_to_string(path()).ok();
     let clean = prev.as_deref().map(ended_cleanly).unwrap_or(true);
     let _ = PREV_CLEAN.set(clean);
+    let ending = prev
+        .as_deref()
+        .map(how_it_ended)
+        .unwrap_or(Ending::Clean);
 
     append(&format!(
         "==== start {} version {} pid {} ({})\n",
         now(),
         env!("CARGO_PKG_VERSION"),
         std::process::id(),
-        if clean {
-            "previous run ended cleanly"
-        } else {
-            "previous run did NOT end cleanly"
+        match ending {
+            Ending::Clean => "previous run ended cleanly",
+            Ending::Crashed => "previous run crashed: see the block above",
+            Ending::Killed => "previous run was ended from outside: no crash, no exit line",
         }
     ));
 
@@ -197,6 +245,27 @@ mod tests {
         assert!(!ended_cleanly(
             "==== clean exit 4\n==== start 5\n==== crash 6\n==== end of crash\n"
         ));
+    }
+
+    /// The three endings, told apart. The middle one is what a run that was
+    /// closed from outside looks like: a start line and then nothing.
+    #[test]
+    fn the_three_endings_are_told_apart() {
+        assert_eq!(
+            how_it_ended("==== start 1\n==== clean exit 2\n"),
+            Ending::Clean
+        );
+        assert_eq!(
+            how_it_ended("==== start 1\n==== crash 2\npanic\n==== end of crash\n"),
+            Ending::Crashed
+        );
+        assert_eq!(how_it_ended("==== start 1\n"), Ending::Killed);
+        // a clean exit from an older run does not make this one clean
+        assert_eq!(
+            how_it_ended("==== start 1\n==== clean exit 2\n==== start 3\n"),
+            Ending::Killed
+        );
+        assert_eq!(how_it_ended(""), Ending::Clean, "no file is not a crash");
     }
 
     #[test]

@@ -1181,3 +1181,37 @@ fn a_press_on_proxy_took_effect_and_the_page_says_so() {
         "a name the core cannot build is still refused"
     );
 }
+
+/// Removing a rule removes it from the config the next connection is built
+/// from, and that config is the only place a block exists.
+///
+/// He removed a block, reconnected, and the program still had no internet. The
+/// app writes no per-program firewall entry and no route for a blocked program:
+/// the block is a `reject` rule inside the core's config, so a reconnect with
+/// the rule gone cannot still be blocking it. This test holds the half of that
+/// claim the code can prove - the config really is clean afterwards.
+#[test]
+fn a_rule_that_is_removed_is_gone_from_the_next_config() {
+    let exe = v2rayrust::vpn::split_exe_for("zapfast", Some(r"C:\x\zapfast.exe")).expect("offerable");
+    let mut rules = vec![SplitRule {
+        exe: exe.clone(),
+        mode: SplitMode::Block,
+    }];
+    let blocked = process_rules(&config_with(rules.clone()));
+    assert_eq!(blocked.len(), 1, "the block is one route rule: {blocked:?}");
+    assert!(
+        blocked[0].to_string().contains("zapfast.exe"),
+        "and it names the program: {blocked:?}"
+    );
+
+    // the press: segment 0 is Proxy
+    let mode = v2rayrust::vpn::apply_rule_segment(&mut rules, &exe, 0);
+    assert_eq!(mode, SplitMode::Proxy);
+    assert!(rules.is_empty(), "the record is gone: {rules:?}");
+
+    let after = process_rules(&config_with(rules));
+    assert!(
+        after.is_empty(),
+        "the next connection is built without it, so nothing is left to block the program: {after:?}"
+    );
+}

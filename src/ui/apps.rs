@@ -335,10 +335,22 @@ impl App {
             // say it took effect only if a rule will really be in the config:
             // the line that lied for nine releases is the one that said this
             if v2rayrust::vpn::press_took(&self.st.split, &exe, mode) {
-                self.log(format!(
-                    "{exe}: {}. Takes effect on the next connection.",
-                    mode.label()
-                ));
+                // With a tunnel up the sentence has to say what is still true:
+                // the running core keeps the rules it started with, so a rule
+                // that was just removed is still in force until a reconnect.
+                // Saying only "takes effect on the next connection" left him
+                // with a program that looked unblocked and had no internet.
+                if self.phase == Phase::Idle {
+                    self.log(format!(
+                        "{exe}: {}. Takes effect on the next connection.",
+                        mode.label()
+                    ));
+                } else {
+                    self.log(format!(
+                        "{exe}: {}. The tunnel is up, so the core that is running still has the rule it started with: this applies when you reconnect.",
+                        mode.label()
+                    ));
+                }
             } else {
                 self.log(format!(
                     "warning: {exe}: {} was not written as a rule, because this app cannot read it as a program file. Nothing changed.",
