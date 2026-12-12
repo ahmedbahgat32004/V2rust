@@ -880,7 +880,7 @@ impl App {
         // widening belongs to the answer: it opens once, when the number lands,
         // and closes after the hold (three seconds for a number, six for a
         // failure, the same hold the answer always had).
-        let running = self.rx_ping.is_some();
+        let running = self.rx_ping.is_some() && self.ping_disc;
         let holding = self.ping_at.is_some() && !running;
         let (label, label_col) = if connected && holding {
             self.ping_label()
@@ -1324,6 +1324,9 @@ impl App {
         if resp.on_hover_text(hint).clicked() {
             self.row_hit = true;
             self.ping_one(self.st.selected);
+            // this one is the disc's own test, so the disc is the thing that
+            // shows it is measuring
+            self.ping_disc = true;
         }
     }
 
@@ -1420,15 +1423,10 @@ impl App {
         if rows.is_empty() {
             return;
         }
-        // Only the rows this pass will really measure lose their number. While
-        // a tunnel is up that is the connected server alone; blanking the rest
-        // would throw away a good reading and then fail it for not being timed.
-        let measured: Vec<usize> =
-            if matches!(self.phase, Phase::Connected | Phase::Connecting) {
-                vec![self.st.selected]
-            } else {
-                rows.clone()
-            };
+        // Every row in the pass loses its number before the pass starts, so a
+        // number on the screen always belongs to this run and never to the one
+        // before it.
+        let measured: Vec<usize> = rows.clone();
         self.ping_keys = measured
             .iter()
             .filter_map(|i| self.st.servers.get(*i).map(|s| s.key()))
@@ -1440,13 +1438,24 @@ impl App {
         self.rx_ping = Some(rx);
         self.ping_left = measured.len();
         self.ping_since = Some(Instant::now());
+        // a pass that started from a button is not the disc's own test, so the
+        // disc does not turn into a spinner because of it
+        self.ping_disc = false;
 
-        // With a tunnel up a second core's traffic would go through that tunnel,
-        // so the only server that can be timed is the one carrying it, and the
-        // core that is already running is the one that times it.
+        // With a tunnel up, the core that is already running times every row:
+        // each server is one of its own outbounds, so it dials each server
+        // directly and no test traffic leaves through the tunnel. A second
+        // test core would have its dials captured by the tunnel, and its
+        // numbers would be the tunnel's, which is why this used to give up and
+        // time the connected server alone.
         if matches!(self.phase, Phase::Connected | Phase::Connecting) {
             if self.stat_port == 0 || self.stat_secret.is_empty() {
-                self.log("The running core has no stats endpoint, so the row keeps its last number.");
+                let why = "the running core has no stats endpoint, so it cannot be asked";
+                let keys = self.ping_keys.clone();
+                for k in keys {
+                    self.lat.insert(k, Err(why.to_string()));
+                }
+                self.log(format!("warning: {why}."));
                 self.ping_left = 0;
                 self.rx_ping = None;
                 self.ping_since = None;
@@ -1454,24 +1463,39 @@ impl App {
             }
             let port = self.stat_port;
             let secret = self.stat_secret.clone();
-            let idx = self.st.selected;
-            let target = match self.st.servers.get(idx) {
-                Some(s) => format!("{}:{}", s.address, s.port),
-                None => String::new(),
-            };
-            self.ping_left = 1;
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                let r = v2rayrust::delay::query(
-                    port,
-                    &secret,
-                    "proxy",
-                    v2rayrust::delay::TEST_TIMEOUT_MS,
-                )
-                .map(|ms| v2rayrust::delay::Delay { ms, target });
-                let _ = tx.send((idx, r));
-            });
-            self.log("Timing the connected server through the running core.");
+            let sel = self.st.selected;
+            // each row on its own thread, so a dead server costs its own
+            // timeout and the rest land as they answer
+            let mut asked = 0usize;
+            for i in measured.iter().copied() {
+                let Some(srv) = self.st.servers.get(i) else {
+                    continue;
+                };
+                let target = format!("{}:{}", srv.address, srv.port);
+                let tag = v2rayrust::delay::tag_while_connected(i, sel);
+                let tx = tx.clone();
+                let secret = secret.clone();
+                asked += 1;
+                std::thread::spawn(move || {
+                    let r = v2rayrust::delay::query(
+                        port,
+                        &secret,
+                        &tag,
+                        v2rayrust::delay::TEST_TIMEOUT_MS,
+                    )
+                    .map(|ms| v2rayrust::delay::Delay { ms, target });
+                    let _ = tx.send((i, r));
+                });
+            }
+            self.ping_left = asked;
+            if asked == 0 {
+                self.rx_ping = None;
+                self.ping_since = None;
+                return;
+            }
+            self.log(format!(
+                "Timing {asked} server(s) through the running core, each on its own connection."
+            ));
             return;
         }
 

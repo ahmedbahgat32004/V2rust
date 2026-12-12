@@ -43,6 +43,17 @@ pub fn tag(i: usize) -> String {
     format!("srv-{i}")
 }
 
+/// The outbound tag a row is timed through while a core is already running:
+/// the connected server is that core's own proxy outbound, and every other
+/// server rides along as one of the test outbounds the running config carries.
+pub fn tag_while_connected(i: usize, connected: usize) -> String {
+    if i == connected {
+        "proxy".to_string()
+    } else {
+        tag(i)
+    }
+}
+
 /// A config that holds one outbound per server plus the API that times them,
 /// and no inbound: nothing is proxied through this process, it only makes the
 /// requests the test asks for. The indices of the servers whose outbound could

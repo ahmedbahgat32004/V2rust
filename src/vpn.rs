@@ -723,6 +723,46 @@ pub fn outbound(srv: &Server) -> Result<Value, String> {
     Ok(ob)
 }
 
+/// Every server except the connected one, added to the config that is about to
+/// run as an extra outbound, so a delay test can be asked of the core that is
+/// already up.
+///
+/// Why this exists: with a tunnel up, a second test core's dials would be
+/// captured by the tunnel, so its numbers would be the tunnel's and mean
+/// nothing. The running core dials each server itself, the same way it dials the
+/// connected one, so each row is that server's own round trip.
+///
+/// Nothing about the connection changes. The connected outbound keeps its tag
+/// and `final` keeps pointing at it; these outbounds are reachable only by tag
+/// through the stats API, and a server that cannot be built into an outbound is
+/// left out rather than sent, because one entry the core refuses would stop it
+/// starting at all and a working tunnel is worth more than a row of numbers.
+/// The indices that were added come back.
+pub fn with_test_outbounds(cfg: &mut Value, servers: &[Server], connected: usize) -> Vec<usize> {
+    let mut extra = Vec::new();
+    let mut included = Vec::new();
+    for (i, srv) in servers.iter().enumerate() {
+        if i == connected || srv.validate().is_err() {
+            continue;
+        }
+        let Ok(mut ob) = outbound(srv) else {
+            continue;
+        };
+        ob["tag"] = json!(crate::delay::tag(i));
+        // the name this one dials has to resolve outside the tunnel, the same
+        // rule the connected outbound follows
+        ob["domain_resolver"] = json!("local");
+        extra.push(ob);
+        included.push(i);
+    }
+    if !extra.is_empty() {
+        if let Some(list) = cfg.get_mut("outbounds").and_then(Value::as_array_mut) {
+            list.extend(extra);
+        }
+    }
+    included
+}
+
 /// Look the server's name up once, before the core starts, and hand the core an
 /// address instead of a name.
 ///
@@ -1521,6 +1561,64 @@ mod stats_tests {
         let tls = tls_block(&s).expect("a tls block");
         assert_eq!(tls["utls"]["fingerprint"], json!("chrome"));
         assert_eq!(tls["alpn"], json!(["h2", "http/1.1"]));
+    }
+}
+
+#[cfg(test)]
+mod test_outbound_tests {
+    use super::*;
+
+    fn srv(host: &str, proto: &str) -> Server {
+        let mut s = crate::link::parse_link(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=ws&path=%2Fws&security=tls#t",
+        )
+        .expect("a server");
+        s.address = host.to_string();
+        s.protocol = proto.to_string();
+        s
+    }
+
+    /// The config that runs keeps its connection exactly as it was: the
+    /// connected outbound is first and `final` still points at it. Everything
+    /// else is an extra outbound with the tag the delay test asks for.
+    #[test]
+    fn every_other_server_is_an_extra_outbound_and_the_connection_is_untouched() {
+        let mut trojan = srv("c.example.com", "trojan");
+        trojan.password = "pw".to_string();
+        let servers = vec![srv("a.example.com", "vless"), srv("b.example.com", "vless"), trojan];
+        let mut cfg =
+            build_config(&servers[0], &crate::dns::Resolver::Automatic, false, false).unwrap();
+        let before = cfg["outbounds"][0].clone();
+        let included = with_test_outbounds(&mut cfg, &servers, 0);
+        assert_eq!(included, vec![1, 2], "the connected one is not duplicated");
+        let list = cfg["outbounds"].as_array().unwrap();
+        assert_eq!(list.len(), 4, "proxy, direct, and the two extras");
+        assert_eq!(cfg["outbounds"][0], before, "the connected outbound is untouched");
+        assert_eq!(cfg["route"]["final"], json!("proxy"));
+        assert_eq!(list[2]["tag"], json!(crate::delay::tag(1)));
+        assert_eq!(list[2]["server"], json!("b.example.com"));
+        assert_eq!(list[3]["tag"], json!(crate::delay::tag(2)));
+        // each extra resolves its own name outside the tunnel, like the
+        // connected outbound does
+        assert_eq!(list[2]["domain_resolver"], json!("local"));
+    }
+
+    /// One server the core cannot build must not be sent: a config it refuses
+    /// means no connection at all, which is worse than a row without a number.
+    #[test]
+    fn a_server_that_cannot_be_built_is_left_out_of_the_running_config() {
+        let servers = vec![srv("a.example.com", "vless"), srv("b.example.com", "hysteria2")];
+        let mut cfg =
+            build_config(&servers[0], &crate::dns::Resolver::Automatic, false, false).unwrap();
+        let included = with_test_outbounds(&mut cfg, &servers, 0);
+        assert_eq!(included, Vec::<usize>::new());
+        assert_eq!(cfg["outbounds"].as_array().unwrap().len(), 2, "nothing was added");
+    }
+
+    #[test]
+    fn the_connected_row_is_timed_through_the_cores_own_proxy() {
+        assert_eq!(crate::delay::tag_while_connected(0, 0), "proxy");
+        assert_eq!(crate::delay::tag_while_connected(2, 0), crate::delay::tag(2));
     }
 }
 

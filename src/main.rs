@@ -165,6 +165,9 @@ struct App {
     ping_left: usize,
     /// when the running pass started, so a waiting row can show its own clock
     ping_since: Option<Instant>,
+    /// Whether the running pass is the disc's own test. A pass from a button
+    /// leaves it false, so the disc does not spin for work it did not start.
+    ping_disc: bool,
     session_start: Option<Instant>,
     /// when this attempt started, so the card can say how long it has tried
     connect_started: Option<Instant>,

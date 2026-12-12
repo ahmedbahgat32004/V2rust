@@ -275,6 +275,7 @@ impl App {
             rx_ping: None,
             ping_left: 0,
             ping_since: None,
+            ping_disc: false,
             session_start: None,
             connect_started: None,
                         search: String::new(),
@@ -652,6 +653,12 @@ impl App {
             Ok(c) => c,
             Err(e) => return self.fail_connect(e),
         };
+        // Every other server rides along as an extra outbound, so a "Ping all"
+        // while the tunnel is up is answered by the core that is already
+        // running: it dials each server itself and no test traffic goes through
+        // the tunnel. The connection itself is untouched - these outbounds are
+        // only reachable by tag through the stats endpoint below.
+        vpn::with_test_outbounds(&mut cfg, &self.st.servers, self.st.selected);
         if self.st.allow_insecure {
             vpn::apply_insecure(&mut cfg);
         }
@@ -732,6 +739,7 @@ impl App {
                 };
                 match rebuilt {
                     Ok(mut c) => {
+                        vpn::with_test_outbounds(&mut c, &self.st.servers, self.st.selected);
                         if self.st.allow_insecure {
                             vpn::apply_insecure(&mut c);
                         }
