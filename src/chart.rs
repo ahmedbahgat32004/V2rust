@@ -75,6 +75,10 @@ pub struct Geo {
     pub divider_y: f32,
     /// the drag strip: x0, y0, x1, y1
     pub grip: (f32, f32, f32, f32),
+    /// the gutter with the axis numbers is on the right: the chart is mirrored
+    /// left to right, which is what an Arabic window asks for. Time does not
+    /// mirror - see `column_x`.
+    pub lead_right: bool,
 }
 
 impl Geo {
@@ -91,6 +95,17 @@ impl Geo {
 }
 
 pub fn geo(width: f32, height: f32) -> Geo {
+    geo_side(width, height, false)
+}
+
+/// The same geometry with the axis on either side.
+///
+/// The chart is mirrored left to right in Arabic - the axis numbers move to the
+/// right edge and the title and the legend swap ends - but **time does not
+/// mirror**: the columns are days in order, oldest on the left, newest on the
+/// right, in both languages. Mirroring the plot would make the last seven days
+/// read backwards, which is a worse lie than an axis on the wrong side.
+pub fn geo_side(width: f32, height: f32, lead_right: bool) -> Geo {
     let gutter = 48.0;
     // the grip strip owns the bottom band, the labels sit above it with GAP of
     // clear air, and the plot starts above the labels
@@ -103,15 +118,23 @@ pub fn geo(width: f32, height: f32) -> Geo {
     // number is drawn inside the plot: nothing the chart draws can reach the
     // title or the legend.
     let top = TITLE_BAND;
+    // the gutter and the 10 px of clear air swap ends, and the plot keeps the
+    // width it had, so a mirrored chart is the same chart and not a narrower one
+    let (plot_l, plot_r) = if lead_right {
+        (10.0, width - gutter)
+    } else {
+        (gutter, width - 10.0)
+    };
     Geo {
         base,
         top,
         gutter,
-        plot_l: gutter,
-        plot_r: width - 10.0,
+        plot_l,
+        plot_r,
         label_y,
         divider_y,
         grip: (0.0, divider_y, width, height),
+        lead_right,
     }
 }
 
@@ -154,9 +177,10 @@ mod tests {
     /// the handle at all. Checked at every size the drag can reach.
     #[test]
     fn the_grip_strip_is_always_below_the_labels_at_every_size() {
+        for side in [false, true] {
         for h in (140..=640).step_by(4).map(|h| h as f32) {
             for w in [260.0f32, 320.0, 420.0, 560.0, 760.0, 900.0] {
-                let g = geo(w, h);
+                let g = geo_side(w, h, side);
                 // the labels' bottom edge, then clear air, then the strip
                 assert!(
                     g.grip.1 >= g.label_y + GAP - 0.01,
@@ -186,6 +210,7 @@ mod tests {
                     span / n as f32
                 );
             }
+        }
         }
     }
 
@@ -247,6 +272,70 @@ mod tests {
             let days = ["2026-12-05","2026-12-06","2026-12-07","2026-12-08","2026-12-09","2026-12-10","2026-12-11"];
             let labels: Vec<&str> = days.iter().map(|d| day_label(d)).collect();
             println!("LABELS {labels:?}");
+        }
+    }
+
+    /// The Arabic chart is the English chart mirrored: the gutter and the ten
+    /// pixels of clear air swap ends and nothing else moves. A mirror that also
+    /// changed the plot's width would draw the same seven days at a different
+    /// scale in the two languages.
+    #[test]
+    fn the_arabic_chart_is_the_english_chart_mirrored() {
+        for h in [140.0f32, 240.0, 400.0, 640.0] {
+            for w in [260.0f32, 420.0, 760.0, 900.0] {
+                let en = geo_side(w, h, false);
+                let ar = geo_side(w, h, true);
+                assert!((ar.plot_l - (w - en.plot_r)).abs() < 0.01, "at {w}x{h}");
+                assert!((ar.plot_r - (w - en.plot_l)).abs() < 0.01, "at {w}x{h}");
+                assert!(
+                    (ar.plot_r - ar.plot_l - (en.plot_r - en.plot_l)).abs() < 0.01,
+                    "the plot is not the same width at {w}x{h}"
+                );
+                // the plot's top and bottom, and the strip, do not mirror
+                assert_eq!((ar.base, ar.top, ar.label_y, ar.divider_y), (en.base, en.top, en.label_y, en.divider_y));
+                assert_eq!(ar.grip, en.grip);
+            }
+        }
+    }
+
+    /// The numbers are beside the plot on the side the language reads from:
+    /// left of it in English, right of it in Arabic, and never on top of it.
+    #[test]
+    fn the_axis_numbers_are_beside_the_plot_on_the_reading_side() {
+        let (w, h) = (560.0f32, 300.0f32);
+        let en = geo_side(w, h, false);
+        let ar = geo_side(w, h, true);
+        // English: the gutter is left of the plot, so a right-aligned number
+        // has the gutter's width to sit in
+        assert!(en.plot_l >= en.gutter, "the English gutter is not left of the plot");
+        assert!(en.plot_l - 6.0 > 0.0, "the English numbers leave the card");
+        // Arabic: the gutter is right of the plot
+        assert!((w - ar.plot_r - ar.gutter).abs() < 0.01, "the Arabic gutter is not right of the plot");
+        assert!(ar.plot_r + 6.0 < w, "the Arabic numbers leave the card");
+        assert!(ar.lead_right && !en.lead_right);
+    }
+
+    /// Time runs left to right in both languages: the newest day is the
+    /// rightmost column, whichever side the axis is on. This is the one thing
+    /// the mirror must not touch, and it is the thing a reader would notice
+    /// last and trust least.
+    #[test]
+    fn time_still_runs_left_to_right_in_both_languages() {
+        for side in [false, true] {
+            let g = geo_side(760.0, 300.0, side);
+            for n in 1..=14usize {
+                let first = g.column_x(0, n);
+                let last = g.column_x(n - 1, n);
+                assert!(n == 1 || last > first, "n={n} side={side}: {last} is not right of {first}");
+                assert!(g.plot_l < first && last < g.plot_r, "n={n} side={side}: a column left the plot");
+                // and every column advances
+                let mut prev = f32::MIN;
+                for i in 0..n {
+                    let x = g.column_x(i, n);
+                    assert!(x > prev, "n={n} side={side}: column {i} did not advance");
+                    prev = x;
+                }
+            }
         }
     }
 

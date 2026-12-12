@@ -443,17 +443,24 @@ impl App {
         let (chart, chart_resp) =
             ui.allocate_exact_size(egui::vec2(width, want), egui::Sense::click());
         ui.painter().rect_filled(chart, Rounding::same(9.0), p.card);
+        // Where everything sits is one function's decision, shared with the
+        // tests, so the strip that resizes the chart can never end up in the
+        // row of dates. The side the axis sits on comes from the same helper
+        // the rail and the scrollbar use.
+        let g = v2rayrust::chart::geo_side(width, want, Self::lead_right());
+        // the card's title starts at the leading edge, whichever edge that is
+        let (title_x, title_anchor) = if g.lead_right {
+            (chart.right() - 14.0, Align2::RIGHT_CENTER)
+        } else {
+            (chart.left() + 14.0, Align2::LEFT_CENTER)
+        };
         ui.painter().text(
-            egui::pos2(chart.left() + 14.0, chart.top() + 14.0),
-            Align2::LEFT_CENTER,
+            egui::pos2(title_x, chart.top() + 14.0),
+            title_anchor,
             "LAST 7 DAYS",
             FontId::new(9.5, FontFamily::Proportional),
             p.muted,
         );
-        // Where everything sits is one function's decision, shared with the
-        // tests, so the strip that resizes the chart can never end up in the
-        // row of dates.
-        let g = v2rayrust::chart::geo(width, want);
         let cw = chart.width();
         let at = |x: f32, y: f32| egui::pos2(chart.left() + x, chart.top() + y);
         // the strip: the card's whole bottom band, closed off from the plot by
@@ -534,9 +541,16 @@ impl App {
             if k + 1 == steps.len() {
                 continue;
             }
+            // the numbers sit in the gutter, which is on the right in Arabic:
+            // the same reading side as the rest of the window
+            let (nx, na) = if g.lead_right {
+                (chart.right() - gutter + 6.0, Align2::LEFT_CENTER)
+            } else {
+                (chart.left() + gutter - 6.0, Align2::RIGHT_CENTER)
+            };
             ui.painter().text(
-                egui::pos2(chart.left() + gutter - 6.0, y),
-                Align2::RIGHT_CENTER,
+                egui::pos2(nx, y),
+                na,
                 if *v == 0 {
                     "0".to_string()
                 } else {
@@ -652,17 +666,20 @@ impl App {
                 if today { p.text } else { p.muted },
             );
         }
-        // the legend, in the same two colours as the lines
-        let mut lx = chart.right() - 14.0;
+        // The legend, in the same two colours as the bars. It grows from the
+        // trailing edge in English and from the leading edge in Arabic, so the
+        // word and its swatch stay in the same order the eye reads them.
+        let rtl = g.lead_right;
+        let mut lx = if rtl { chart.left() + 14.0 } else { chart.right() - 14.0 };
         for (label, col) in [("UP", p.mauve), ("DOWN", p.ok)] {
             ui.painter().text(
                 egui::pos2(lx, chart.top() + 14.0),
-                Align2::RIGHT_CENTER,
+                if rtl { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER },
                 label,
                 FontId::new(9.0, FontFamily::Proportional),
                 p.muted,
             );
-            lx -= 26.0;
+            lx += if rtl { 26.0 } else { -26.0 };
             ui.painter().rect_filled(
                 egui::Rect::from_center_size(
                     egui::pos2(lx, chart.top() + 14.0),
@@ -671,7 +688,7 @@ impl App {
                 Rounding::same(2.0),
                 col,
             );
-            lx -= 14.0;
+            lx += if rtl { 14.0 } else { -14.0 };
         }
         if peak == 0 {
             ui.painter().text(
