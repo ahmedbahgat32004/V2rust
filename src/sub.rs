@@ -4,6 +4,31 @@ use crate::link::{b64_decode, import_config_file, parse_link, servers_from_confi
 use serde_json::Value;
 
 /// Decode whatever a subscription URL or a paste box gave us into servers.
+/// A subscription address must be https.
+///
+/// The address is the token that fetches the server list: over plain http it
+/// travels in clear on every refresh, to anything on the path, and the answer it
+/// brings back is a list of servers that then become the tunnel. The rule-set
+/// address has been https-only for a while; this is the same rule for the same
+/// reason.
+pub fn check_subscription_url(url: &str) -> Result<(), String> {
+    let u = url.trim();
+    if u.is_empty() {
+        return Err("Paste the subscription address first.".to_string());
+    }
+    let lower = u.to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        return Ok(());
+    }
+    if lower.starts_with("http://") {
+        return Err(
+            "A subscription address has to start with https://. The address is the key that fetches your servers, so over plain http it would be sent in the clear every time the list refreshes."
+                .to_string(),
+        );
+    }
+    Err("A subscription address has to start with https://".to_string())
+}
+
 pub fn decode_subscription(text: &str) -> Result<Vec<Server>, String> {
     decode_subscription_report(text).map(|(list, _)| list)
 }
@@ -356,5 +381,21 @@ mod tests {
         .unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].port, 8443);
+    }
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::*;
+
+    #[test]
+    fn a_subscription_must_be_https_and_the_reason_is_given() {
+        assert!(check_subscription_url("https://example.com/sub?token=x").is_ok());
+        assert!(check_subscription_url("HTTPS://EXAMPLE.COM/sub").is_ok());
+        let e = check_subscription_url("http://example.com/sub?token=x").expect_err("plain http");
+        assert!(e.contains("https://"), "{e}");
+        assert!(e.contains("in the clear"), "the reason has to be in the sentence: {e}");
+        assert!(check_subscription_url("example.com/sub").is_err());
+        assert!(check_subscription_url("  ").is_err());
     }
 }

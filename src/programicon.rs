@@ -62,6 +62,17 @@ pub fn tile_letter(name: &str) -> String {
     }
 }
 
+/// Whether this is a network path: two leading separators, in either form.
+///
+/// Windows reads a double backslash and a double forward slash the same way, and
+/// both make the icon lookup reach out over the network. Kept in the library,
+/// and tested, because the call site is Windows-only and its tests never run in
+/// a Linux build.
+pub fn is_network_path(path: &str) -> bool {
+    let p = path.trim();
+    p.starts_with("\\\\") || p.starts_with("//")
+}
+
 #[cfg(windows)]
 pub fn file_icon_rgba(path: &str, size: u32) -> Option<(usize, usize, Vec<u8>)> {
     use windows_sys::Win32::Graphics::Gdi::{
@@ -72,6 +83,14 @@ pub fn file_icon_rgba(path: &str, size: u32) -> Option<(usize, usize, Vec<u8>)> 
     use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, DI_NORMAL};
 
     if path.trim().is_empty() || size == 0 || size > 256 {
+        return None;
+    }
+    // A path that starts with two separators is a network share, and asking
+    // Windows for its icon makes this process - which runs elevated - open a
+    // connection to it, handing the machine's credentials to whoever owns that
+    // share. A rule can carry such a path, so it is refused here and not only
+    // where the rule is made.
+    if is_network_path(path) {
         return None;
     }
     let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
@@ -173,5 +192,23 @@ mod tests {
         assert!(bgra_to_rgba(&[1, 2, 3]).is_none());
         assert!(file_icon_rgba("", 32).is_none());
         assert!(file_icon_rgba("C:\\x.exe", 0).is_none());
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    /// The finding this closes: an icon lookup on a network path makes the
+    /// elevated process open a connection to somebody else's share.
+    #[test]
+    fn a_network_path_is_refused_in_either_form() {
+        assert!(is_network_path(r"\\attacker.example\share\app.exe"));
+        assert!(is_network_path("//attacker.example/share/app.exe"));
+        assert!(is_network_path(r"  \\host\share"));
+        assert!(!is_network_path(r"C:\Program Files\App\app.exe"));
+        assert!(!is_network_path("C:/Program Files/App/app.exe"));
+        assert!(!is_network_path("app.exe"));
+        assert!(!is_network_path(""));
     }
 }

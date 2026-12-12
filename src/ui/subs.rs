@@ -122,8 +122,8 @@ impl App {
     /// user added this address or asked for it now.
     pub(crate) fn start_sub_fetch(&mut self, url: String) {
         let url = url.trim().to_string();
-        if url.is_empty() {
-            self.dialog_error = Some("Paste the subscription address first.".into());
+        if let Err(e) = v2rayrust::sub::check_subscription_url(&url) {
+            self.dialog_error = Some(e);
             return;
         }
         if self.rx_sub.is_some() {
