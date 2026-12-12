@@ -16,6 +16,7 @@ pub mod autostart;
 pub mod cfgfile;
 pub mod chart;
 pub mod corepath;
+pub mod cpuprof;
 pub mod crash;
 pub mod diag;
 pub mod diagbundle;

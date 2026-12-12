@@ -762,12 +762,16 @@ impl eframe::App for App {
             let secs = self.frames_since.elapsed().as_secs_f32().max(0.1);
             let per = self.frames_drawn as f32 / secs;
             if self.st.detailed_log {
+                // frames first, then whose processor time it was: the second
+                // half is what names the cost when the first half is innocent
+                let threads = v2rayrust::cpuprof::report(&mut self.cpu_prev);
                 self.log(format!(
-                    "frames: {} in {:.1} s ({:.1}/s), phase {}",
+                    "frames: {} in {:.1} s ({:.1}/s), phase {}; cpu: {}",
                     self.frames_drawn,
                     secs,
                     per,
-                    if self.phase == Phase::Idle { "idle" } else { "up" }
+                    if self.phase == Phase::Idle { "idle" } else { "up" },
+                    if threads.is_empty() { "no named thread has used measurable time".to_string() } else { threads }
                 ));
             }
             self.frames_drawn = 0;

@@ -240,3 +240,5 @@ warning: {failed} of the picked servers could not be locked and were left out.  
 frames: {} in {:.1} s ({:.1}/s), phase {}  |  an app log line and its two state words: the log is the diagnostic record and stays English
 idle  |  an app log line and its two state words: the log is the diagnostic record and stays English
 up  |  an app log line and its two state words: the log is the diagnostic record and stays English
+frames: {} in {:.1} s ({:.1}/s), phase {}; cpu: {}  |  an app log line and its wording: the log is the diagnostic record and stays English
+no named thread has used measurable time  |  an app log line and its wording: the log is the diagnostic record and stays English

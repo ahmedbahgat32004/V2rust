@@ -84,6 +84,8 @@ struct App {
     /// only honest way to answer "is this window drawing while nothing moves":
     /// count them and write the number where the user can read it.
     frames_drawn: u32,
+    /// Each named thread's CPU seconds as of the last report, for the delta.
+    cpu_prev: Vec<(&'static str, f64)>,
     frames_since: Instant,
     st: AppState,
     mode: Mode,

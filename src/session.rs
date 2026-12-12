@@ -277,6 +277,7 @@ impl App {
             ping_since: None,
             ping_disc: false,
             frames_drawn: 0,
+            cpu_prev: Vec::new(),
             frames_since: Instant::now(),
             session_start: None,
             connect_started: None,
@@ -896,16 +897,26 @@ impl App {
         let period = Duration::from_millis(self.st.traffic_period_ms.clamp(500, 2000) as u64);
         let visible = self.traffic_visible.clone();
         let ctx = self.ctx.clone();
-        std::thread::spawn(move || {
+        v2rayrust::cpuprof::spawn_named("traffic", move || {
             let mut runner = apps::Runner::new(port, secret, logs.clone());
             let mut next = Instant::now() + period;
             loop {
-                while Instant::now() < next {
+                // One sleep to the next reading, not twenty short ones: the old
+                // loop woke every 50 ms to look at the clock, which is twenty
+                // thread wakeups a second for a reading that happens once every
+                // one to two. A stop still lands within one period, which is
+                // what the short sleeps were for and no longer needs them.
+                loop {
                     if stop.load(Ordering::Relaxed) {
                         runner.finish();
+                        v2rayrust::cpuprof::unregister();
                         return;
                     }
-                    std::thread::sleep(Duration::from_millis(50));
+                    let now = Instant::now();
+                    if now >= next {
+                        break;
+                    }
+                    std::thread::sleep((next - now).min(Duration::from_millis(250)));
                 }
                 next += period;
                 if next < Instant::now() {
