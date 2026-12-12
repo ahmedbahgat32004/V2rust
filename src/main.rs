@@ -283,7 +283,7 @@ struct App {
     checked_cfg: Option<String>,
     /// the log page's rows, built once per change of the log instead of once
     /// per frame, and the fingerprint of the log they were built from
-    log_rows: std::cell::RefCell<Option<(u64, std::sync::Arc<Vec<crate::ui::log::LogRow>>)>>,
+    log_rows: v2rayrust::refcache::RefCache<v2rayrust::logrows::LogRow>,
     /// how long our own frame took, added up since the last ten-second line:
     /// what is left of the frame's cost after this is subtracted is not ours
     frame_build_ms: f64,
