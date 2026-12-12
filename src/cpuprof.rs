@@ -27,6 +27,13 @@ where
     });
 }
 
+/// Register the calling thread under a name, for a thread the app did not start
+/// itself: the UI thread is created by the platform, and it is the one thread the
+/// per-thread report could not see.
+pub fn register_here(name: &'static str) {
+    register(name);
+}
+
 fn register(name: &'static str) {
     let id = current_id();
     if let Ok(mut g) = REGISTRY.lock() {

@@ -757,6 +757,10 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // The UI thread is made by the platform, so it names itself before the
+        // report can see it. It is the one thread missing from the list, and the
+        // one where the kernel time is.
+        v2rayrust::cpuprof::register_here("ui");
         // One line every ten seconds: how many frames this window drew. A
         // connected window with nothing happening should be one or two a second,
         // not sixty, and this is the number that says which it is.
