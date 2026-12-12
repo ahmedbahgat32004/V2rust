@@ -234,26 +234,77 @@ fn no_label_is_written_in_place() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let allow = allowlist(&root.join("tests").join("allowlist").join("untranslated.txt"));
     let mut offenders = Vec::new();
+    let mut counts = Vec::new();
     for f in ui_files(root) {
         let text = std::fs::read_to_string(&f).expect("a ui source file");
-        for (line, lit) in label_literals(&text) {
-            if !lit.contains(' ') {
+        let name = f.file_name().and_then(|x| x.to_str()).unwrap_or("?");
+        let mut n = 0;
+        for d in drawn_strings(&text) {
+            if d.wired || !d.lit.contains(' ') {
                 continue;
             }
-            if allow.iter().any(|a| a == &lit) {
+            // a string of nothing but holes and punctuation is not a label
+            if !d.lit.chars().any(|c| c.is_alphabetic()) || is_glyph(&d.lit) {
                 continue;
             }
-            let name = f.file_name().and_then(|x| x.to_str()).unwrap_or("?");
-            offenders.push(format!("{name}:{line} {lit:?}"));
+            if allow.iter().any(|a| a == &d.lit) {
+                continue;
+            }
+            n += 1;
+            offenders.push(format!("{name}:{} [{}] {:?}", d.line, d.site, d.lit));
         }
+        counts.push(format!("{name} {n}"));
     }
+    println!("unwired drawn strings, per file: {}", counts.join(", "));
     assert!(
         offenders.is_empty(),
         "{} label(s) written in place, so they stay English in an Arabic window. \
-         Wire each one through tr, or add it to tests/allowlist/untranslated.txt \
+         Wire each one through tr/trf, or add it to tests/allowlist/untranslated.txt \
          with a reason: {offenders:#?}",
         offenders.len()
     );
+}
+
+/// The scan can see what it is judging.
+///
+/// This is the guard on the guard. The rule above went green for a release
+/// while the window was drawing long English paragraphs, because the scan
+/// stopped at the end of the line and because it never looked at
+/// `painter().text`. A scan that goes blind again has to fail here first.
+#[test]
+fn the_scan_sees_a_painter_string_a_format_and_a_wrapped_line() {
+    let text = r##"
+        ui.painter().text(pos, anchor, "drawn by the painter", font, col);
+        let n = 2;
+        ui.label(format!("{n} servers", n = n));
+        ui.label(
+            RichText::new(
+                "a literal on its own line",
+            ),
+        );
+        ui.label(tr("already wired"));
+        ui.label(format!(tr("{} of {} used"), a, b));
+    "##;
+    let got = drawn_strings(text);
+    for want in [
+        "drawn by the painter",
+        "{n} servers",
+        "a literal on its own line",
+        "already wired",
+        "{} of {} used",
+    ] {
+        assert!(
+            got.iter().any(|d| d.lit == want),
+            "the scan cannot see {want:?}, so a page can be judged by a rule that \
+             does not read it: {:?}",
+            got.iter().map(|d| &d.lit).collect::<Vec<_>>()
+        );
+    }
+    let wired = |want: &str| got.iter().find(|d| d.lit == want).map(|d| d.wired);
+    assert_eq!(wired("already wired"), Some(true), "tr(...) is wired");
+    assert_eq!(wired("{} of {} used"), Some(true), "trf(...) is wired");
+    assert_eq!(wired("drawn by the painter"), Some(false), "a painter string is not");
+    assert_eq!(wired("{n} servers"), Some(false), "a format! template is not");
 }
 
 /// A missing translation is a number, not a silence.
@@ -284,27 +335,29 @@ fn a_missing_translation_is_a_number_not_a_silence() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let allowed = allowlist(&root.join("tests").join("allowlist").join("untranslated.txt"));
     let mut gone: Vec<String> = Vec::new();
+    let mut counts: Vec<String> = Vec::new();
     for (page, file) in PAGES {
         let text = std::fs::read_to_string(root.join("src").join("ui").join(file))
             .unwrap_or_else(|e| panic!("{file}: {e}"));
-        let mut all = label_literals(&text);
-        all.extend(wired_literals(&text));
-        all.sort();
-        for (line, lit) in all {
+        let mut n = 0;
+        for d in drawn_strings(&text) {
             // an allowlisted label stays English by decision, and the allowlist
             // carries the reason
-            if allowed.iter().any(|a| a == &lit) {
+            if allowed.iter().any(|a| a == &d.lit) {
                 continue;
             }
             // a glyph constant is not a word: `"\u{26a0}"` is a warning sign
-            if !lit.chars().any(|c| c.is_alphabetic()) || is_glyph(&lit) {
+            if !d.lit.chars().any(|c| c.is_alphabetic()) || is_glyph(&d.lit) {
                 continue;
             }
-            if !lang::table_has(&lit) {
-                gone.push(format!("{page} {file}:{line} {lit:?}"));
+            if !lang::table_has(&d.lit) {
+                n += 1;
+                gone.push(format!("{page} {file}:{} [{}] {:?}", d.line, d.site, d.lit));
             }
         }
+        counts.push(format!("{page} {n}"));
     }
+    println!("drawn strings with no table entry, per page: {}", counts.join(", "));
     assert!(
         gone.is_empty(),
         "{} string(s) a page draws have no entry in lang::TABLE: {gone:#?}",
@@ -346,10 +399,35 @@ fn allowlist(p: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
-/// The string literals that are the direct argument of a call that draws words.
-/// A literal wrapped in `tr(...)`/`t(...)` is not one of these: the character
-/// after the `(` is not a quote.
-fn label_literals(text: &str) -> Vec<(usize, String)> {
+/// A string the window can draw, where the scan found it, and whether it is
+/// already wired through `tr`/`trf`.
+struct Drawn {
+    line: usize,
+    lit: String,
+    wired: bool,
+    site: &'static str,
+}
+
+/// Every string a ui file draws.
+///
+/// The first version of this scan read `label(` / `Button::new(` / `RichText::new(`
+/// / `hint_text(` / `on_hover_text(` and stopped at the end of the line, so a
+/// literal written on the line below the call was invisible - which is the
+/// style this tree is written in. It could not see `painter().text(...)`, whose
+/// text is the third argument, and it counted nothing a `format!` produced. A
+/// rule that cannot see the page it is judging is the failure this gate exists
+/// to prevent, so the scan now:
+///
+///   * walks whitespace including newlines, so the shape of the call does not
+///     decide whether a string is checked;
+///   * reads the third argument of `painter().text(pos, anchor, text, ..)`;
+///   * treats every `format!` template in a ui file as drawn, because the log
+///     lines those build are drawn in the Log page like every other line.
+///
+/// It is still a scan and not a proof: a string assembled at run time out of
+/// pieces the scan cannot follow is not seen, and a page whose text comes from
+/// another module is checked in that module. The report says so.
+fn drawn_strings(text: &str) -> Vec<Drawn> {
     const CALLS: &[&str] = &[
         "label(",
         "Button::new(",
@@ -358,92 +436,216 @@ fn label_literals(text: &str) -> Vec<(usize, String)> {
         "on_hover_text(",
     ];
     let b: Vec<char> = text.chars().collect();
-    let mut out = Vec::new();
+    let mut out: Vec<Drawn> = Vec::new();
+
+    for call in CALLS {
+        let cc: Vec<char> = call.chars().collect();
+        let mut i = 0;
+        while i + cc.len() <= b.len() {
+            if b[i..i + cc.len()] == cc[..] {
+                let mut j = i + cc.len();
+                skip_ws(&b, &mut j);
+                if j < b.len() && b[j] == '"' {
+                    if let Some(d) = drawn_at(&b, j, "call") {
+                        out.push(d);
+                    }
+                }
+                i += cc.len();
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    // `painter().text(pos, anchor, text, font, colour)`: the drawn string is the
+    // third argument, and it is the one that used to be invisible.
+    let pfx: Vec<char> = "painter()".chars().collect();
     let mut i = 0;
-    let mut line = 1;
-    while i < b.len() {
-        if b[i] == '\n' {
-            line += 1;
+    while i + pfx.len() <= b.len() {
+        if b[i..i + pfx.len()] != pfx[..] {
             i += 1;
             continue;
         }
-        let mut hit = None;
-        for c in CALLS {
-            let cc: Vec<char> = c.chars().collect();
-            if i + cc.len() <= b.len() && b[i..i + cc.len()] == cc[..] {
-                hit = Some(cc.len());
-                break;
-            }
+        let mut j = i + pfx.len();
+        skip_ws(&b, &mut j);
+        if j >= b.len() || b[j] != '.' {
+            i += pfx.len();
+            continue;
         }
-        if let Some(n) = hit {
-            // the literal must be the first thing after the paren
-            let mut j = i + n;
-            while j < b.len() && (b[j] == ' ' || b[j] == '\t') {
-                j += 1;
-            }
-            if j < b.len() && b[j] == '"' {
-                let start_line = line;
-                let mut s = String::new();
-                j += 1;
-                while j < b.len() && b[j] != '"' {
-                    if b[j] == '\\' && j + 1 < b.len() {
-                        s.push(b[j]);
-                        j += 1;
-                    }
-                    s.push(b[j]);
-                    j += 1;
+        j += 1;
+        skip_ws(&b, &mut j);
+        if !starts(&b, j, "text(") {
+            i += pfx.len();
+            continue;
+        }
+        let open = j + 4;
+        let args = split_args(&b, open);
+        if args.len() >= 3 {
+            let (a, e) = args[2];
+            let mut k = a;
+            skip_ws(&b, &mut k);
+            if k < e && b[k] == '"' {
+                if let Some(d) = drawn_at(&b, k, "painter") {
+                    out.push(d);
                 }
-                out.push((start_line, s));
-                i = j;
-                continue;
+            } else if starts(&b, k, "format!") {
+                let mut m = k + 7;
+                skip_ws(&b, &mut m);
+                if m < b.len() && b[m] == '(' {
+                    m += 1;
+                    skip_ws(&b, &mut m);
+                    if m < b.len() && b[m] == '"' {
+                        if let Some(d) = drawn_at(&b, m, "painter") {
+                            out.push(d);
+                        }
+                    }
+                }
             }
         }
-        i += 1;
+        i += pfx.len();
     }
+
+    // Every `format!` template in a ui file: the sentence it builds is drawn,
+    // in a card, in the notice bar or in the log page.
+    let f: Vec<char> = "format!".chars().collect();
+    let mut i = 0;
+    while i + f.len() <= b.len() {
+        if b[i..i + f.len()] != f[..] {
+            i += 1;
+            continue;
+        }
+        let mut j = i + f.len();
+        skip_ws(&b, &mut j);
+        if j < b.len() && b[j] == '(' {
+            j += 1;
+            skip_ws(&b, &mut j);
+            if j < b.len() && b[j] == '"' {
+                if let Some(d) = drawn_at(&b, j, "format") {
+                    out.push(d);
+                }
+            }
+        }
+        i += f.len();
+    }
+
+    // The strings already wired through tr/t/trf: they are drawn, so they still
+    // need a table entry, and the rule that counts missing translations has to
+    // see them.
+    for call in ["tr(", "trf(", "t("] {
+        let cc: Vec<char> = call.chars().collect();
+        let mut i = 0;
+        while i + cc.len() <= b.len() {
+            if b[i..i + cc.len()] == cc[..] {
+                let before_ok = i == 0
+                    || !(b[i - 1].is_alphanumeric() || b[i - 1] == '_' || b[i - 1] == '!');
+                let mut j = i + cc.len();
+                skip_ws(&b, &mut j);
+                if before_ok && j < b.len() && b[j] == '"' {
+                    if let Some(d) = drawn_at(&b, j, "tr") {
+                        out.push(Drawn { wired: true, ..d });
+                    }
+                }
+                i += cc.len();
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    out.sort_by_key(|d| (d.line, d.lit.clone()));
+    out.dedup_by(|a, b| a.line == b.line && a.lit == b.lit);
     out
 }
 
-/// The literals that are already inside a `t(...)`/`tr(...)` call. They are
-/// wired, and rule 2 is happy with them, but they still have to be translated:
-/// a wired string with no entry draws in English and counts a miss.
-fn wired_literals(text: &str) -> Vec<(usize, String)> {
-    let b: Vec<char> = text.chars().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    let mut line = 1;
-    while i < b.len() {
-        if b[i] == '\n' {
-            line += 1;
-            i += 1;
-            continue;
+fn drawn_at(b: &[char], i: usize, site: &'static str) -> Option<Drawn> {
+    let (lit, _) = literal_at(b, i)?;
+    Some(Drawn {
+        line: b[..i].iter().filter(|c| **c == '\n').count() + 1,
+        wired: is_wired(b, i),
+        lit,
+        site,
+    })
+}
+
+fn starts(b: &[char], i: usize, what: &str) -> bool {
+    let w: Vec<char> = what.chars().collect();
+    i + w.len() <= b.len() && b[i..i + w.len()] == w[..]
+}
+
+fn skip_ws(b: &[char], i: &mut usize) {
+    while *i < b.len() && (b[*i] == ' ' || b[*i] == '\t' || b[*i] == '\n' || b[*i] == '\r') {
+        *i += 1;
+    }
+}
+
+/// The literal starting at `b[i] == '"'`, escapes kept exactly as written, and
+/// the index just past the closing quote.
+fn literal_at(b: &[char], i: usize) -> Option<(String, usize)> {
+    if i >= b.len() || b[i] != '"' {
+        return None;
+    }
+    let mut s = String::new();
+    let mut j = i + 1;
+    while j < b.len() && b[j] != '"' {
+        if b[j] == '\\' && j + 1 < b.len() {
+            s.push(b[j]);
+            j += 1;
         }
-        let opens = b[i] == 't' && i + 1 < b.len() && b[i + 1] == '(';
-        let opens_tr = b[i] == 't' && text[i..].starts_with("tr(");
-        if opens || opens_tr {
-            let mut j = i + if opens_tr { 3 } else { 2 };
-            while j < b.len() && (b[j] == ' ' || b[j] == '\t') {
-                j += 1;
-            }
-            if j < b.len() && b[j] == '"' {
-                let start = line;
-                let mut s = String::new();
-                j += 1;
-                while j < b.len() && b[j] != '"' {
-                    if b[j] == '\\' && j + 1 < b.len() {
-                        s.push(b[j]);
-                        j += 1;
-                    }
-                    s.push(b[j]);
-                    j += 1;
+        s.push(b[j]);
+        j += 1;
+    }
+    Some((s, j + 1))
+}
+
+/// The spans of the top-level arguments of the call whose `(` is at `open`.
+fn split_args(b: &[char], open: usize) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut depth = 0usize;
+    let mut start = open + 1;
+    let mut i = open;
+    while i < b.len() {
+        match b[i] {
+            '"' => {
+                if let Some((_, j)) = literal_at(b, i) {
+                    i = j;
+                    continue;
                 }
-                out.push((start, s));
-                i = j;
-                continue;
             }
+            '(' => {
+                depth += 1;
+            }
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    spans.push((start, i));
+                    return spans;
+                }
+            }
+            ',' if depth == 1 => {
+                spans.push((start, i));
+                start = i + 1;
+            }
+            _ => {}
         }
         i += 1;
     }
-    out
+    spans
+}
+
+/// Is this literal the direct argument of `tr(...)`/`t(...)`/`trf(...)`?
+fn is_wired(b: &[char], i: usize) -> bool {
+    let mut j = i;
+    let mut back = 0;
+    while j > 0 {
+        j -= 1;
+        if b[j] == ' ' || b[j] == '\t' || b[j] == '\n' || b[j] == '\r' {
+            continue;
+        }
+        back = j;
+        break;
+    }
+    let tail: String = b[back.saturating_sub(3)..=back].iter().collect();
+    tail.ends_with("tr(") || tail.ends_with("t(") || tail.ends_with("trf(")
 }
 
 /// Every string literal in a source text, escapes kept as written.
