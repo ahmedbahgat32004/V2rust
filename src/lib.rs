@@ -65,5 +65,6 @@ pub mod update;
 pub mod theme;
 pub mod usage;
 pub mod vpn;
+pub mod wakes;
 
 pub const APP_NAME: &str = "V2RayRust";

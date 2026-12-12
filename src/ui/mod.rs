@@ -793,6 +793,12 @@ impl eframe::App for App {
                 if !split.is_empty() {
                     self.log(format!("cpu: {split}"));
                 }
+                // and who asked for the frames: if the count is high and this
+                // names one site, that site is the armer
+                let who = v2rayrust::wakes::take();
+                if !who.is_empty() {
+                    self.log(format!("frames asked for by: {who}"));
+                }
             }
             self.frames_drawn = 0;
             self.frames_since = Instant::now();
@@ -849,6 +855,7 @@ impl eframe::App for App {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     // while the wait is running the window stays alive and quiet
+                    v2rayrust::wakes::note("mod:852");
                     ctx.request_repaint_after(std::time::Duration::from_millis(200));
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -927,6 +934,7 @@ impl eframe::App for App {
             }
         }
         if moving {
+            v2rayrust::wakes::note("mod:930");
             ctx.request_repaint_after(Duration::from_millis(50));
         }
 
@@ -1081,6 +1089,7 @@ impl eframe::App for App {
             None => 1.0,
         };
         if page_t < 1.0 {
+            v2rayrust::wakes::note("mod:1084");
             ctx.request_repaint_after(Duration::from_millis(16));
         } else if self.page_anim.is_some() {
             // the page has arrived: clearing it here is what stops the flag from
@@ -1140,6 +1149,7 @@ impl eframe::App for App {
 
         // one frame a second for the session clock; the breath, the easing
         // numbers and the sampler each ask for their own frames
+        v2rayrust::wakes::note("mod:1143");
         ctx.request_repaint_after(Duration::from_millis(1000));
         // and the tick thread's own period: a quarter of a second while there
         // is something to watch, a full second when the app is idle, which is

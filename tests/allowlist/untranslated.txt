@@ -244,3 +244,14 @@ frames: {} in {:.1} s ({:.1}/s), phase {}; cpu: {}  |  an app log line and its w
 no named thread has used measurable time  |  an app log line and its wording: the log is the diagnostic record and stays English
 cpu: {split}  |  an app log line: the log is the diagnostic record and stays English
 process: kernel {:.2}s, user {:.2}s since the last line  |  an app log line: the log is the diagnostic record and stays English
+frames asked for by: {who}  |  an app log line: the log is the diagnostic record and stays English
+dialogs:59  |  an internal label for the frame-wake report, never drawn
+home:453  |  an internal label for the frame-wake report, never drawn
+home:952  |  an internal label for the frame-wake report, never drawn
+home:993  |  an internal label for the frame-wake report, never drawn
+home:1253  |  an internal label for the frame-wake report, never drawn
+mod:852  |  an internal label for the frame-wake report, never drawn
+mod:930  |  an internal label for the frame-wake report, never drawn
+mod:1084  |  an internal label for the frame-wake report, never drawn
+mod:1143  |  an internal label for the frame-wake report, never drawn
+traffic  |  an internal label for the frame-wake report, never drawn
