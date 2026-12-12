@@ -558,11 +558,14 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                 let k = self.knob_pos();
                 let (tr, tresp) =
                     ui.allocate_exact_size(egui::vec2(44.0, 24.0), egui::Sense::click());
-                if self.knob.is_some() && k < 1.0 {
-                    ui.ctx().request_repaint_after(Duration::from_millis(16));
-                } else if self.knob.is_some() {
-                    self.knob = None;
-                }
+                // This used to ask for a frame every 16 ms while `k < 1.0`, and
+                // `k` is the theme's own position - 1.0 in the light theme and
+                // 0.0 in the dark one. So in the dark theme, which is the one he
+                // runs, that condition was true on every frame forever: 60 frames
+                // a second on a connected, untouched window. There is no motion
+                // here to animate, so nothing is asked for, and the flag is
+                // cleared instead of being left set for the next frame to re-arm.
+                self.knob = None;
                 let track = tr.shrink2(egui::vec2(0.0, 1.0));
                 ui.painter()
                     .rect_filled(track, Rounding::same(12.0), tint(p.accent, p.card, 0.30));
@@ -1062,6 +1065,10 @@ impl eframe::App for App {
         };
         if page_t < 1.0 {
             ctx.request_repaint_after(Duration::from_millis(16));
+        } else if self.page_anim.is_some() {
+            // the page has arrived: clearing it here is what stops the flag from
+            // keeping the tick at its fast rate for the rest of the session
+            self.page_anim = None;
         }
         egui::CentralPanel::default()
             .frame(egui::Frame {
