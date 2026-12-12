@@ -46,7 +46,15 @@ impl App {
             Dialog::Share => 6,
         };
         let id = egui::Id::new("dialog_opened").with(which);
-        if ctx.memory(|m| m.data.get_temp::<std::time::Instant>(id)).is_none() {
+        // With no dialog open there is nothing to fade in. This used to stamp the
+        // "just opened" time for `which == 0` as well and then remove it at the
+        // bottom of the frame because no dialog was open - so every frame it was
+        // stamped again, the fade was always at its first moment, and a 16 ms
+        // frame was requested sixty times a second for a window with no dialog on
+        // it at all. That was the whole idle frame rate.
+        if which == 0 {
+            ctx.memory_mut(|m| m.data.remove::<std::time::Instant>(id));
+        } else if ctx.memory(|m| m.data.get_temp::<std::time::Instant>(id)).is_none() {
             ctx.memory_mut(|m| m.data.insert_temp(id, std::time::Instant::now()));
         }
         let opened = ctx
@@ -54,9 +62,9 @@ impl App {
             .unwrap_or_else(std::time::Instant::now);
         let now = std::time::Instant::now();
         let t = v2rayrust::anim::progress(opened, now, v2rayrust::anim::NORMAL);
-        if v2rayrust::anim::moving(opened, now, v2rayrust::anim::NORMAL) {
+        if which != 0 && v2rayrust::anim::moving(opened, now, v2rayrust::anim::NORMAL) {
             // only while it is moving: a settled dialog costs no frames
-            v2rayrust::wakes::note("dialogs:59");
+            v2rayrust::wakes::note("dialogs:59", 16);
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
         if self.dialog == Dialog::None {

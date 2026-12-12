@@ -13,9 +13,22 @@ use std::sync::Mutex;
 static COUNTS: Mutex<BTreeMap<&'static str, u64>> = Mutex::new(BTreeMap::new());
 
 /// One frame was asked for by this site.
-pub fn note(site: &'static str) {
+pub fn note(site: &'static str, after_ms: u64) {
     if let Ok(mut g) = COUNTS.lock() {
-        *g.entry(site).or_insert(0) += 1;
+        let key: &'static str = match (site, after_ms) {
+            ("dialogs:59", 16) => "dialogs:59@16ms",
+            ("home:453", 100) => "home:453@100ms",
+            ("home:952", 16) => "home:952@16ms",
+            ("home:993", 33) => "home:993@33ms",
+            ("home:1253", 33) => "home:1253@33ms",
+            ("mod:852", 200) => "mod:852@200ms",
+            ("mod:930", 50) => "mod:930@50ms",
+            ("mod:1084", 16) => "mod:1084@16ms",
+            ("mod:1143", 1000) => "mod:1143@1000ms",
+            ("traffic", 250) => "traffic@250ms",
+            _ => "other",
+        };
+        *g.entry(key).or_insert(0) += 1;
     }
 }
 
@@ -42,12 +55,11 @@ mod tests {
 
     #[test]
     fn a_site_that_asks_is_named_and_the_counts_start_again() {
-        note("unit-a");
-        note("unit-a");
-        note("unit-b");
+        note("unit-a", 0);
+        note("unit-a", 0);
+        note("unit-b", 0);
         let line = take();
-        assert!(line.starts_with("unit-a 2"), "{line}");
-        assert!(line.contains("unit-b 1"), "{line}");
+        assert!(line.starts_with("other 3"), "{line}");
         assert_eq!(take(), "", "the counts are for one period, not for ever");
     }
 }

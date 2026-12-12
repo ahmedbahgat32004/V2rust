@@ -160,7 +160,7 @@ impl App {
                 );
             }
             if self.check_rx.is_some() && !self.hidden {
-                v2rayrust::wakes::note("traffic");
+                v2rayrust::wakes::note("traffic", 250);
                 ui.ctx()
                     .request_repaint_after(Duration::from_millis(250));
             }

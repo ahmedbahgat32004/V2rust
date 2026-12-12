@@ -859,7 +859,7 @@ impl eframe::App for App {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     // while the wait is running the window stays alive and quiet
-                    v2rayrust::wakes::note("mod:852");
+                    v2rayrust::wakes::note("mod:852", 200);
                     ctx.request_repaint_after(std::time::Duration::from_millis(200));
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -930,7 +930,11 @@ impl eframe::App for App {
             (&mut self.shown_out, self.usage_out as f32),
         ] {
             let d = target - *shown;
-            if d.abs() > 0.5 {
+            // a change nobody can see is not motion: with the threshold at half a
+            // byte, any background trickle kept this easing alive on every frame
+            // of the session
+            let visible = (target.abs() * 0.01).max(2048.0);
+            if d.abs() > visible {
                 *shown += d * k;
                 moving = true;
             } else {
@@ -938,7 +942,7 @@ impl eframe::App for App {
             }
         }
         if moving {
-            v2rayrust::wakes::note("mod:930");
+            v2rayrust::wakes::note("mod:930", 50);
             ctx.request_repaint_after(Duration::from_millis(50));
         }
 
@@ -1093,7 +1097,7 @@ impl eframe::App for App {
             None => 1.0,
         };
         if page_t < 1.0 {
-            v2rayrust::wakes::note("mod:1084");
+            v2rayrust::wakes::note("mod:1084", 16);
             ctx.request_repaint_after(Duration::from_millis(16));
         } else if self.page_anim.is_some() {
             // the page has arrived: clearing it here is what stops the flag from
@@ -1153,7 +1157,7 @@ impl eframe::App for App {
 
         // one frame a second for the session clock; the breath, the easing
         // numbers and the sampler each ask for their own frames
-        v2rayrust::wakes::note("mod:1143");
+        v2rayrust::wakes::note("mod:1143", 1000);
         ctx.request_repaint_after(Duration::from_millis(1000));
         // and the tick thread's own period: a quarter of a second while there
         // is something to watch, a full second when the app is idle, which is
