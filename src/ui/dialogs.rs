@@ -727,20 +727,26 @@ impl App {
                         ui.add_space(10.0);
                         // Normal: the plain links, one per line, which is what
                         // the recipient's own importer already reads.
+                        let last_locked = self.st.share_locked;
+                        let (normal_fill, normal_col) = if last_locked {
+                            (self.pal.card_hi, self.pal.text)
+                        } else {
+                            (self.pal.accent, self.pal.on_accent)
+                        };
                         if ui
                             .add(
                                 egui::Button::new(
                                     RichText::new(tr("Normal"))
                                         .size(12.0)
-                                        .color(self.pal.on_accent),
+                                        .color(normal_col),
                                 )
-                                .fill(self.pal.accent)
+                                .fill(normal_fill)
                                 .rounding(Rounding::same(7.0))
                                 .min_size(egui::vec2(110.0, 28.0)),
                             )
                             .clicked()
                         {
-                            self.share_selected();
+                            self.share_selected(false);
                             self.dialog = Dialog::None;
                         }
                         ui.label(
@@ -753,17 +759,27 @@ impl App {
                         // disabled because the format does not exist yet: a
                         // button that copied plain links under the word
                         // "locked" would be worse than no button at all.
-                        ui.add_enabled(
-                            false,
-                            egui::Button::new(
-                                RichText::new(tr("Locked")).size(12.0).color(self.pal.muted),
+                        let (locked_fill, locked_col) = if last_locked {
+                            (self.pal.accent, self.pal.on_accent)
+                        } else {
+                            (self.pal.card_hi, self.pal.text)
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(tr("Locked")).size(12.0).color(locked_col),
+                                )
+                                .fill(locked_fill)
+                                .rounding(Rounding::same(7.0))
+                                .min_size(egui::vec2(110.0, 28.0)),
                             )
-                            .fill(self.pal.card_hi)
-                            .rounding(Rounding::same(7.0))
-                            .min_size(egui::vec2(110.0, 28.0)),
-                        );
+                            .clicked()
+                        {
+                            self.share_selected(true);
+                            self.dialog = Dialog::None;
+                        }
                         ui.label(
-                            RichText::new(tr("Not built yet: the locked format comes next."))
+                            RichText::new(tr("The recipient needs this app to open a locked link. The address is hidden on screen, and the link itself still carries it."))
                                 .size(10.5)
                                 .color(self.pal.muted),
                         );
@@ -876,6 +892,16 @@ impl App {
         let Some(srv) = self.st.servers.get(i).cloned() else {
             return;
         };
+        if srv.locked {
+            // there is nothing here the user may change: the address is not his
+            // to see, and every other field would let him rebuild it
+            self.notice = Some(trf(
+                "{} was shared with its address hidden, so it cannot be edited. Delete it and add another if it stops working.",
+                &[&srv.name],
+            ));
+            self.dialog = Dialog::None;
+            return;
+        }
         self.edit_idx = i;
         self.edit_name = srv.name.clone();
         self.edit_addr = srv.address.clone();

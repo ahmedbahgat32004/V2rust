@@ -13,6 +13,31 @@ use v2rayrust::vpn::{self};
 impl App {
 
     pub(crate) fn add_from_text(&mut self, text: &str) {
+        // A locked link is unwrapped here, before anything else looks at it: it
+        // is an ordinary share link with the address hidden, and the record it
+        // becomes has to remember that the address is not to be shown.
+        let mut locked_links: Vec<String> = Vec::new();
+        let mut cleaned = String::new();
+        for line in text.lines() {
+            let t = line.trim();
+            if v2rayrust::locked::is_locked(t) {
+                match v2rayrust::locked::unwrap(t) {
+                    Ok(inner) => {
+                        locked_links.push(inner.clone());
+                        cleaned.push_str(&inner);
+                        cleaned.push('\n');
+                    }
+                    Err(e) => {
+                        self.dialog_error = Some(e);
+                        return;
+                    }
+                }
+            } else {
+                cleaned.push_str(line);
+                cleaned.push('\n');
+            }
+        }
+        let text = cleaned.as_str();
         // a whole client config carries routing, inbounds and settings this app
         // does not keep: it takes the server out of it and nothing else, and the
         // log says so rather than letting the user believe the rest came along
@@ -30,6 +55,14 @@ impl App {
         if list.is_empty() {
             self.dialog_error = Some("Nothing usable was found in that text.".into());
             return;
+        }
+        // the ones that came in locked are marked before anything can show them
+        if !locked_links.is_empty() {
+            for s in &mut list {
+                if locked_links.iter().any(|l| l.trim() == s.raw.trim()) {
+                    s.locked = true;
+                }
+            }
         }
         // A server this core cannot carry would fail at the next connection
         // attempt, when the user can no longer do anything about it. It is kept
@@ -250,6 +283,14 @@ impl App {
         let Some(srv) = self.st.servers.get(self.edit_idx) else {
             return;
         };
+        if srv.locked {
+            // a QR code of the link is the link, which is the address
+            self.dialog_error = Some(trf(
+                "{} was shared with its address hidden, so it cannot be shown as a QR code.",
+                &[&srv.name],
+            ));
+            return;
+        }
         let link = srv.raw.trim().to_string();
         if link.is_empty() {
             return;

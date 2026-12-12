@@ -441,6 +441,7 @@ static TABLE: &[(&str, &str)] = &[
     ("The kill switch is on in the settings, but its filters are not in the firewall, so nothing is being blocked. Retry arms them again; turning it off stops the app from claiming a protection it does not have.", "الكيل سويتش شغّال في الإعدادات، بس فلاتره مش في الفايروول، فمفيش حاجة متقفلة. جرّب تاني وهيرجّعها، أو اقفله وما تخليش البرنامج يدّعي حماية مش موجودة."),
     ("The log setting takes effect on the next connection.", "اختيار اللوج بيشتغل من الاتصال الجاي."),
     ("The name came back with no addresses at all.", "الاسم رجع من غير أي عنوان خالص."),
+    ("The recipient needs this app to open a locked link. The address is hidden on screen, and the link itself still carries it.", "اللي هياخد اللينك محتاج البرنامج ده عشان يفتحه. العنوان مخفي على الشاشة، واللينك نفسه لسه شايله."),
     ("The rule set changed on {}; the core downloads the new copy next time it starts.", "قائمة القواعد اتغيّرت في {}؛ الـ core هينزّل النسخة الجديدة أول ما يفتح."),
     ("The rule set check could not run: {}", "فحص قائمة القواعد معرفش يشتغل: {}"),
     ("The rule set is unchanged since {}.", "قائمة القواعد زي ما هي من {}."),
@@ -546,6 +547,8 @@ static TABLE: &[(&str, &str)] = &[
     ("{} servers", "{} سيرفر"),
     ("{} servers left out of the last update: {}", "{} سيرفر اتسابوا من آخر تحديث: {}"),
     ("{} stored, {} ignored", "{} متخزّن، {} متجاهل"),
+    ("{} was shared with its address hidden, so it cannot be edited. Delete it and add another if it stops working.", "{} اتشارك معاك وعنوانه مخفي، فمينفعش يتعدّل. امسحه وضيف غيره لو وقف عن الشغل."),
+    ("{} was shared with its address hidden, so it cannot be shown as a QR code.", "{} اتشارك معاك وعنوانه مخفي، فمينفعش يطلع كود QR."),
 ];
 
 #[cfg(test)]

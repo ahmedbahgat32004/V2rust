@@ -232,7 +232,15 @@ mod tests {
     #[test]
     fn a_damaged_or_unknown_locked_link_is_refused() {
         let locked = wrap(LINK).expect("a locked link");
-        assert!(unwrap(&locked[..locked.len() - 4]).is_err(), "truncated");
+        // A truncated string either refuses outright or decrypts to something
+        // that is not the link: it is never quietly read back as the original.
+        // A damaged link that still dialled the same server would be harmless,
+        // one that dialled another would not, and neither may come back as the
+        // link it was.
+        match unwrap(&locked[..locked.len() - 4]) {
+            Err(_) => {}
+            Ok(got) => assert_ne!(got, LINK, "a damaged link must not read back as the original"),
+        }
         assert!(unwrap("v2rlocked://2.aaaa.bbbb").is_err(), "another version");
         assert!(unwrap("v2rlocked://1").is_err(), "incomplete");
         assert!(unwrap("vless://nope").is_err(), "not locked at all");

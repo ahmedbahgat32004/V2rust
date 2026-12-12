@@ -293,6 +293,10 @@ pub struct AppState {
     /// open, and everything that explains a failure is written anyway.
     #[serde(default)]
     pub detailed_log: bool,
+    /// The last answer given in the Share dialog, so the next one opens on it.
+    /// Cheap to keep and it is the answer he gave last time.
+    #[serde(default)]
+    pub share_locked: bool,
     /// Fail closed: when the core dies while a session was live, keep the kill
     /// switch's filters armed instead of releasing them, so traffic stays
     /// blocked until the user retries or disconnects. Off by default, because it
@@ -343,6 +347,7 @@ impl Default for AppState {
             window: None,
             traffic_period_ms: def_traffic_period(),
             detailed_log: false,
+            share_locked: false,
             fail_closed: false,
             lang: def_lang(),
             subs: Vec::new(),

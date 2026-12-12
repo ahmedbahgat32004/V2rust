@@ -1355,8 +1355,19 @@ impl App {
     }
 
     /// Every picked server's link on the clipboard, one per line, in one paste.
-    pub(crate) fn share_selected(&mut self) {
-        let servers = self.selected_servers_in_order();
+    pub(crate) fn share_selected(&mut self, locked: bool) {
+        self.st.share_locked = locked;
+        self.save();
+        let picked = self.selected_servers_in_order();
+        let (servers, hidden): (Vec<_>, Vec<_>) = picked.into_iter().partition(|s| !s.locked);
+        if !hidden.is_empty() {
+            // the locked link is the address: copying it would hand over the
+            // very thing the lock hides
+            self.log(format!(
+                "warning: {} locked server(s) were left out of the share: the locked link is the address.",
+                hidden.len()
+            ));
+        }
         let (text, skipped) = v2rayrust::share::links(&servers);
         let copied = servers.len().saturating_sub(skipped);
         if copied == 0 {
@@ -1365,6 +1376,26 @@ impl App {
             );
             return;
         }
+        let text = if locked {
+            // one locked link per line: each carries its own key, and the
+            // recipient's app reads it exactly where it reads a link
+            let mut out: Vec<String> = Vec::new();
+            let mut failed = 0usize;
+            for s in &servers {
+                match v2rayrust::link::to_link(s).and_then(|l| v2rayrust::locked::wrap(&l)) {
+                    Ok(w) => out.push(w),
+                    Err(_) => failed += 1,
+                }
+            }
+            if failed > 0 {
+                self.log(format!(
+                    "warning: {failed} of the picked servers could not be locked and were left out."
+                ));
+            }
+            out.join("\n")
+        } else {
+            text
+        };
         self.ctx_copy(text);
         self.share_copied = Some((copied, std::time::Instant::now()));
         self.log(format!(

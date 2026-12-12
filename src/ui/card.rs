@@ -169,7 +169,7 @@ impl App {
                 self.save();
                 self.log("Kill switch turned off from the status card.");
             }
-            Action::EditServer => self.dialog = Dialog::Edit,
+            Action::EditServer => self.open_edit(),
             Action::CopyDetails => {
                 let s = state::status(&self.status_flags());
                 self.ctx_copy(s.text);
