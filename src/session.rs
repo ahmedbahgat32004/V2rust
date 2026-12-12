@@ -305,6 +305,7 @@ impl App {
             stat_port: 0,
             stat_secret: String::new(),
             check_rx: None,
+            share_copied: None,
             accounting: None,
             row_hit: false,
             quitting: false,

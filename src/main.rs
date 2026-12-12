@@ -76,6 +76,7 @@ enum Dialog {
     Edit,
     Delete,
     DeleteMany,
+    Share,
 }
 
 struct App {
@@ -242,6 +243,8 @@ struct App {
     ip_tries: u8,
     /// when the ping button's answer appeared, so it can clear itself
     ping_at: Option<Instant>,
+    /// the last share that copied, and how many links: shown for a few seconds
+    share_copied: Option<(usize, Instant)>,
     /// when the last handshake check ran, so a burst of failed handshakes in
     /// the core's log produces one check and not one per line
     handshake_probe_at: Option<Instant>,

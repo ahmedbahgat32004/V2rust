@@ -1403,6 +1403,12 @@ pub(crate) fn style(ctx: &egui::Context, p: &Pal) {
     ctx.style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 8.0);
         s.spacing.button_padding = egui::vec2(10.0, 6.0);
+        // egui animates every widget's own hover and press for itself, and its
+        // default is a tenth of a second: too quick to read as a transition on a
+        // control this size. The app's FAST is the same number the hand-drawn
+        // marks use, so a button warming under the pointer and a disc settling
+        // are the same gesture at the same speed.
+        s.animation_time = v2rayrust::anim::FAST;
         s.text_styles = [
             (TextStyle::Heading, FontId::new(20.0, FontFamily::Proportional)),
             (TextStyle::Body, FontId::new(13.5, FontFamily::Proportional)),

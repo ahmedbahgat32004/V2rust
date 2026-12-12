@@ -52,6 +52,7 @@ pub mod sysproxy;
 pub mod scrollbar;
 pub mod secret;
 pub mod select;
+pub mod share;
 pub mod startup;
 pub mod stats;
 pub mod status;

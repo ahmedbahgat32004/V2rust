@@ -329,11 +329,22 @@ impl App {
             }
         }
         let sel_n = self.sel.len();
-        let bar_h = if sel_n >= 2 { 42.0 } else { 0.0 };
-        if sel_n >= 2 {
+        // One picked row is a selection: a share of one is a real thing to want,
+        // and a bar that only appears at two makes the first pick look ignored.
+        let bar_h = if sel_n >= 1 { 42.0 } else { 0.0 };
+        // The bar's row appears the moment the first server is picked, because
+        // its height is what the list below it is measured against; only what it
+        // says fades in, so the list moves once instead of sliding.
+        let bar_fade = ui.ctx().animate_bool_with_time(
+            ui.id().with("sel_bar"),
+            sel_n >= 1,
+            v2rayrust::anim::NORMAL,
+        );
+        if sel_n >= 1 {
             let doomed = self.ms_delete_list().len();
             let held = sel_n - doomed;
             ui.horizontal(|ui| {
+                ui.set_opacity(0.25 + 0.75 * bar_fade);
                 ui.label(
                     RichText::new(trf("{} selected", &[&sel_n]))
                         .size(12.0)
@@ -384,6 +395,36 @@ impl App {
                     self.move_selected_to_top();
                 }
                 ui.add_space(6.0);
+                // The share: every picked server's link, on the clipboard in one
+                // press, in the order the list shows them.
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new(t("Share")).size(11.5).color(p.text))
+                            .fill(p.card_hi)
+                            .rounding(Rounding::same(7.0))
+                            .min_size(egui::vec2(0.0, 26.0)),
+                    )
+                    .on_hover_text(tr("Copy the picked servers' links, one per line, to paste them all at once."))
+                    .clicked()
+                {
+                    self.row_hit = true;
+                    self.dialog = Dialog::Share;
+                }
+                ui.add_space(6.0);
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new(t("Select all")).size(11.5).color(p.muted))
+                            .fill(p.card_hi)
+                            .rounding(Rounding::same(7.0))
+                            .min_size(egui::vec2(0.0, 26.0)),
+                    )
+                    .clicked()
+                {
+                    self.row_hit = true;
+                    let n = self.st.servers.len();
+                    self.sel.all(self.st.selected, n);
+                }
+                ui.add_space(6.0);
                 if ui
                     .add(
                         egui::Button::new(RichText::new(t("Clear")).size(11.5).color(p.muted))
@@ -395,6 +436,25 @@ impl App {
                 {
                     self.row_hit = true;
                     self.ms_clear();
+                }
+                // What the last share did, on the row it happened on, for a few
+                // seconds: a copy with no answer is a copy he cannot trust.
+                if let Some((n, at)) = self.share_copied {
+                    if at.elapsed() < std::time::Duration::from_secs(3) {
+                        // it leaves by fading rather than by vanishing, over the
+                        // last 400 ms of the three seconds it is up
+                        let left = 3.0 - at.elapsed().as_secs_f32();
+                        let a = (left / 0.4).clamp(0.0, 1.0);
+                        ui.scope(|ui| {
+                            ui.set_opacity(a);
+                            Self::chip(ui, &p, &trf("Copied {} link(s).", &[&n]), ChipTone::Ok);
+                        });
+                        if let Some(ctx) = &self.ctx {
+                            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                        }
+                    } else {
+                        self.share_copied = None;
+                    }
                 }
             });
             ui.add_space(4.0);
@@ -832,11 +892,20 @@ impl App {
             .ctx()
             .animate_bool_with_time(ui.id().with("ping_open"), extra > 0.0, 0.22);
         let grown = snap(open * extra, ui.ctx().pixels_per_point());
-        // the numbers only exist on a live connection: hidden on idle, on a
-        // failed connect and after a stop, and the disc never moves because it
-        // is placed from the same anchor either way
-        if connected {
-            self.traffic_pill(ui, area, grown);
+        // How far the disc has come from idle to connected. The ring, the fill,
+        // the mark and the pill all follow this one number, so a connect or a
+        // disconnect is a short cross-fade instead of a swap in one frame. It is
+        // driven by the phase, which is a state and not a measurement, so nothing
+        // here animates a number a timer updates.
+        let conn = ui.ctx().animate_bool_with_time(
+            ui.id().with("fab_conn"),
+            connected,
+            v2rayrust::anim::NORMAL,
+        );
+        // the numbers only exist on a live connection, and they fade with the
+        // disc instead of appearing in one frame
+        if conn > 0.01 {
+            self.traffic_pill(ui, area, grown, conn);
         }
         // the centre and the radius are snapped to the device pixel grid first,
         // so the disc, the ring and the mark inside it all sit on whole physical
@@ -893,25 +962,7 @@ impl App {
                     .unwrap_or(false);
             self.ping_button(ui, c, ppp, grown, open, &label, label_col, disc_running);
         }
-        if connected {
-            // The square is the stop: red when the tunnel is up, because that
-            // is the control that ends it and he asked for the colour to say so.
-            // Amber when the tunnel is up but nothing has got through it, because
-            // that is not a healthy session and a plain red would not say which
-            // problem it is.
-            let tone = if self.tunnel_bad.is_some() { p.warn } else { p.err };
-            ui.painter().circle_filled(c, r, tint(tone, p.bg, 0.12));
-            ui.painter()
-                .circle_stroke(c, r - 1.0, Stroke::new(2.0_f32, tone));
-            // 14 x 14 snapped: an even number of device pixels, centred on the
-            // snapped centre, so all four edges land on pixel boundaries
-            let side = snap(14.0, ppp);
-            ui.painter().rect_filled(
-                egui::Rect::from_center_size(c, egui::vec2(side, side)),
-                Rounding::same(snap(2.0, ppp)),
-                tone,
-            );
-        } else if self.phase == Phase::Connecting {
+        if self.phase == Phase::Connecting {
             // working, and the same click cancels: the same language as the live
             // button, a ring and a mark, in the accent colour, plus one turning
             // arc outside the ring so the motion reads as working
@@ -942,27 +993,45 @@ impl App {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
             }
         } else {
-            // Idle is the play, and the whole control says what it does: a green
-            // ring and a green triangle. The ring used to be green in both
-            // states, which made the red square look like a mistake on a control
-            // that had not changed. One colour decision, from the state that
-            // decides the mark.
-            ui.painter().circle_filled(c, r, p.overlay0);
+            // The square is the stop: red when the tunnel is up, because that is
+            // the control that ends it and he asked for the colour to say so.
+            // Amber when the tunnel is up but nothing has got through it, because
+            // that is not a healthy session and a plain red would not say which
+            // problem it is. Idle is the green play. One colour decision for the
+            // whole control, and the two marks are a cross-fade of each other.
+            let tone = if self.tunnel_bad.is_some() { p.warn } else { p.err };
             ui.painter()
-                .circle_stroke(c, r - 1.0, Stroke::new(2.0_f32, p.ok));
+                .circle_filled(c, r, lerp_color(p.overlay0, tint(tone, p.bg, 0.12), conn));
+            ui.painter().circle_stroke(
+                c,
+                r - 1.0,
+                Stroke::new(2.0_f32, lerp_color(p.ok, tone, conn)),
+            );
             // a vector triangle, every point on the device pixel grid, and
             // nudged right by half its own offset so it looks centred inside the
             // disc instead of measuring centred
-            let tri = vec![
-                egui::pos2(snap(c.x - 4.6, ppp), snap(c.y - 8.6, ppp)),
-                egui::pos2(snap(c.x + 10.2, ppp), snap(c.y, ppp)),
-                egui::pos2(snap(c.x - 4.6, ppp), snap(c.y + 8.6, ppp)),
-            ];
-            // the play is green: the same green the disc uses for a live
-            // session, so the mark carries the state in its colour as well as
-            // its shape - a green play to start, a red square to stop
-            ui.painter()
-                .add(egui::Shape::convex_polygon(tri, p.ok, Stroke::NONE));
+            if conn < 1.0 {
+                let tri = vec![
+                    egui::pos2(snap(c.x - 4.6, ppp), snap(c.y - 8.6, ppp)),
+                    egui::pos2(snap(c.x + 10.2, ppp), snap(c.y, ppp)),
+                    egui::pos2(snap(c.x - 4.6, ppp), snap(c.y + 8.6, ppp)),
+                ];
+                ui.painter().add(egui::Shape::convex_polygon(
+                    tri,
+                    p.ok.gamma_multiply(1.0 - conn),
+                    Stroke::NONE,
+                ));
+            }
+            if conn > 0.0 {
+                // 14 x 14 snapped: an even number of device pixels, centred on
+                // the snapped centre, so all four edges land on pixel boundaries
+                let side = snap(14.0, ppp);
+                ui.painter().rect_filled(
+                    egui::Rect::from_center_size(c, egui::vec2(side, side)),
+                    Rounding::same(snap(2.0, ppp)),
+                    tone.gamma_multiply(conn),
+                );
+            }
         }
         let hint = match self.phase {
             Phase::Idle => tr("Connect").to_string(),
@@ -992,7 +1061,7 @@ impl App {
     /// What the session has done, beside the disc: how long it has been up and
     /// what has come down it. Two numbers and no words, because the words are in
     /// the hover text and the pill is 44 px tall.
-    pub(crate) fn traffic_pill(&self, ui: &mut egui::Ui, area: egui::Rect, grown: f32) {
+    pub(crate) fn traffic_pill(&self, ui: &mut egui::Ui, area: egui::Rect, grown: f32, fade: f32) {
         let p = self.pal;
         let h = 44.0;
         let cy = area.bottom() - 52.0;
@@ -1033,10 +1102,16 @@ impl App {
         let hov = ui
             .ctx()
             .animate_bool_with_time(ui.id().with("traffic_hover"), resp.hovered(), 0.12);
-        ui.painter()
-            .rect_filled(rect, Rounding::same(h / 2.0), lerp_color(p.pill, p.pill_hi, hov));
-        ui.painter()
-            .rect_stroke(rect, Rounding::same(h / 2.0), Stroke::new(1.0_f32, p.pill_border));
+        ui.painter().rect_filled(
+            rect,
+            Rounding::same(h / 2.0),
+            lerp_color(p.pill, p.pill_hi, hov).gamma_multiply(fade),
+        );
+        ui.painter().rect_stroke(
+            rect,
+            Rounding::same(h / 2.0),
+            Stroke::new(1.0_f32, p.pill_border.gamma_multiply(fade)),
+        );
         // the clock on the leading side, the total on the trailing one, so the
         // pair reads in the direction the window reads
         let (left, right_edge) = if Self::lead_right() {
@@ -1049,14 +1124,14 @@ impl App {
             if Self::lead_right() { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER },
             &down,
             vfont.clone(),
-            p.pill_fg,
+            p.pill_fg.gamma_multiply(fade),
         );
         ui.painter().text(
             egui::pos2(right_edge, cy),
             if Self::lead_right() { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER },
             &up,
             vfont.clone(),
-            p.pill_fg,
+            p.pill_fg.gamma_multiply(fade),
         );
         resp.on_hover_text(trf(
             "Since this connection: {} up. Down {}.",
@@ -1249,6 +1324,53 @@ impl App {
         if resp.on_hover_text(hint).clicked() {
             self.row_hit = true;
             self.ping_one(self.st.selected);
+        }
+    }
+
+    /// The picked servers, in the order the list shows them.
+    pub(crate) fn selected_servers_in_order(&self) -> Vec<v2rayrust::link::Server> {
+        let flat: Vec<usize> = self
+            .list_order()
+            .iter()
+            .flat_map(|(_, v)| v.iter().copied())
+            .collect();
+        let picked = self.sel.picked_rows();
+        let mut rows: Vec<usize> = flat
+            .into_iter()
+            .filter(|i| picked.contains(i))
+            .collect();
+        // a row the drawn order does not know about (filtered out by a search,
+        // or added since) still gets shared, after the ones that do
+        for i in picked {
+            if !rows.contains(&i) {
+                rows.push(i);
+            }
+        }
+        rows.iter()
+            .filter_map(|i| self.st.servers.get(*i).cloned())
+            .collect()
+    }
+
+    /// Every picked server's link on the clipboard, one per line, in one paste.
+    pub(crate) fn share_selected(&mut self) {
+        let servers = self.selected_servers_in_order();
+        let (text, skipped) = v2rayrust::share::links(&servers);
+        let copied = servers.len().saturating_sub(skipped);
+        if copied == 0 {
+            self.log(
+                "warning: none of the picked servers could be written as a link, so nothing was copied.",
+            );
+            return;
+        }
+        self.ctx_copy(text);
+        self.share_copied = Some((copied, std::time::Instant::now()));
+        self.log(format!(
+            "Copied {copied} server link(s) to the clipboard, one per line."
+        ));
+        if skipped > 0 {
+            self.log(format!(
+                "warning: {skipped} of the picked servers could not be written as a link and were left out."
+            ));
         }
     }
 

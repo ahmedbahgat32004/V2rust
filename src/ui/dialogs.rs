@@ -43,6 +43,7 @@ impl App {
             Dialog::Edit => 3,
             Dialog::Delete => 4,
             Dialog::DeleteMany => 5,
+            Dialog::Share => 6,
         };
         let id = egui::Id::new("dialog_opened").with(which);
         if ctx.memory(|m| m.data.get_temp::<std::time::Instant>(id)).is_none() {
@@ -702,6 +703,83 @@ impl App {
                                 self.dialog = Dialog::None;
                             }
                         });
+                    });
+                if !open {
+                    self.dialog = Dialog::None;
+                }
+            }
+
+            Dialog::Share => {
+                let mut open = true;
+                let n = self.selected_servers_in_order().len();
+                egui::Window::new(tr("Share"))
+                    .collapsible(false)
+                    .resizable(false)
+                    .open(&mut open)
+                    .default_width(420.0)
+                    .show(ctx, |ui| {
+                        ui.set_opacity(0.4 + 0.6 * t);
+                        ui.label(
+                            RichText::new(trf("{} selected", &[&n]))
+                                .size(12.5)
+                                .color(self.pal.text),
+                        );
+                        ui.add_space(10.0);
+                        // Normal: the plain links, one per line, which is what
+                        // the recipient's own importer already reads.
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(tr("Normal"))
+                                        .size(12.0)
+                                        .color(self.pal.on_accent),
+                                )
+                                .fill(self.pal.accent)
+                                .rounding(Rounding::same(7.0))
+                                .min_size(egui::vec2(110.0, 28.0)),
+                            )
+                            .clicked()
+                        {
+                            self.share_selected();
+                            self.dialog = Dialog::None;
+                        }
+                        ui.label(
+                            RichText::new(tr("Copy the links as they are, one per line."))
+                                .size(10.5)
+                                .color(self.pal.muted),
+                        );
+                        ui.add_space(12.0);
+                        // Locked is named where he said the choice belongs, and
+                        // disabled because the format does not exist yet: a
+                        // button that copied plain links under the word
+                        // "locked" would be worse than no button at all.
+                        ui.add_enabled(
+                            false,
+                            egui::Button::new(
+                                RichText::new(tr("Locked")).size(12.0).color(self.pal.muted),
+                            )
+                            .fill(self.pal.card_hi)
+                            .rounding(Rounding::same(7.0))
+                            .min_size(egui::vec2(110.0, 28.0)),
+                        );
+                        ui.label(
+                            RichText::new(tr("Not built yet: the locked format comes next."))
+                                .size(10.5)
+                                .color(self.pal.muted),
+                        );
+                        ui.add_space(10.0);
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(crate::t("Close")).size(12.0).color(self.pal.muted),
+                                )
+                                .fill(self.pal.card_hi)
+                                .rounding(Rounding::same(7.0)),
+                            )
+                            .clicked()
+                        {
+                            self.dialog = Dialog::None;
+                        }
                     });
                 if !open {
                     self.dialog = Dialog::None;
