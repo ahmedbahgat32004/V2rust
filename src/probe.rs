@@ -615,16 +615,16 @@ mod handshake_tests {
     #[test]
     fn a_redirect_says_where_it_points_and_who_answered() {
         let head = "HTTP/1.1 308 Permanent Redirect\r\nContent-Length: 0\r\n\
-                    Location: https://www.nagwa.com.ahmedmedo.bond/ahmedmedo\r\n\
+                    Location: https://www.example.com/ws\r\n\
                     Server: cloudflare\r\nUpgrade: websocket\r\n\r\n";
         let a = parse_ws_answer(head, 268);
         assert_eq!(a.status, "HTTP/1.1 308 Permanent Redirect");
-        assert_eq!(a.location, "https://www.nagwa.com.ahmedmedo.bond/ahmedmedo");
+        assert_eq!(a.location, "https://www.example.com/ws");
         assert_eq!(a.server, "cloudflare");
         assert!(!a.is_switching());
         assert_eq!(
             a.summary(),
-            "HTTP/1.1 308 Permanent Redirect | Location: https://www.nagwa.com.ahmedmedo.bond/ahmedmedo | Server: cloudflare (in 268 ms)"
+            "HTTP/1.1 308 Permanent Redirect | Location: https://www.example.com/ws | Server: cloudflare (in 268 ms)"
         );
     }
 

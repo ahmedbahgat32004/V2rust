@@ -164,7 +164,7 @@ mod tests {
                 "uuid": "5840fa1b-28e7-4f8a-aad2-d18b5401a187",
                 "tls": { "enabled": true, "server_name": "example.com",
                          "reality": { "public_key": "PUBKEY", "short_id": "ab12" } },
-                "transport": { "type": "ws", "path": "/ahmedmedo" }
+                "transport": { "type": "ws", "path": "/ws" }
             }],
             "inbounds": [{ "type": "tun", "interface_name": "V2RayRust" }]
         });
@@ -174,7 +174,7 @@ mod tests {
             "s3cret",
             "PUBKEY",
             "ab12",
-            "/ahmedmedo",
+            "/ws",
         ] {
             assert!(!text.contains(secret), "{secret} survived: {text}");
         }

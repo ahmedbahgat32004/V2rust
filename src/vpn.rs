@@ -1638,7 +1638,7 @@ mod dial_tests {
         let mut s = srv();
         s.address = "localhost".into();
         s.sni = String::new();
-        s.host = "www.nagwa.com.ahmedmedo.bond".into();
+        s.host = "www.example.com".into();
         let (p, note) = pin_dial(&s).expect("lookup");
         assert!(note.contains("localhost"), "{note}");
         assert!(note.contains("127.0.0.1"), "{note}");
@@ -1650,7 +1650,7 @@ mod dial_tests {
         assert_eq!(ob["tls"]["server_name"], "localhost");
         assert_eq!(
             ob["transport"]["headers"]["Host"],
-            "www.nagwa.com.ahmedmedo.bond"
+            "www.example.com"
         );
         // and the outbound's own resolver is pinned to the system one
         assert_eq!(ob["domain_resolver"], "local");

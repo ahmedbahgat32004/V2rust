@@ -931,7 +931,7 @@ V2RayRust 1.59
 العنوان على طول، مش الاسم.
 
 1) الاسم بيتحوّل لعنوان مرة واحدة قبل الاتصال، وبيتسجّل في السجل سطر زي:
-   server: www.nagwa.com is 172.67.69.52 (looked up before connecting;
+   server: server.example.com is 203.0.113.10 (looked up before connecting;
    the tunnel dials that address)
    كده بتشوف البرنامج داخل على أي جهاز فعلاً.
 2) الاسم بيفضل زي ما هو في شهادة TLS وفي هيدر Host، فالسيرفر بيشوف نفس
