@@ -265,6 +265,7 @@ static TABLE: &[(&str, &str)] = &[
     ("no traffic", "مفيش ترافيك"),
     ("or use Proxy mode", "أو استخدم وضع البروكسي"),
     ("proxy mode", "وضع البروكسي"),
+    ("sing-box.exe belongs next to V2RayRust.exe, in {}. Unzip the whole folder there.", "sing-box.exe لازم يبقى جنب V2RayRust.exe، في {}. فك ضغط الفولدر كله هناك."),
     ("the live row stays", "الصف الشغّال بيفضل"),
     ("this folder: {}", "الفولدر ده: {}"),
     ("up · {}", "طالع · {}"),
@@ -272,6 +273,7 @@ static TABLE: &[(&str, &str)] = &[
     ("warning: start with Windows: {e}", "تحذير: يبدأ مع ويندوز: {e}"),
     ("{}  ·  THE APPS THAT USED IT", "{}  ·  البرامج اللي استخدمته"),
     ("{} (VPN mode only)", "{} (وضع الـ VPN بس)"),
+    ("{} could not be read by this build: {}. The file they came from is kept as a backup.", "{} مش مقروءين في النسخة دي: {}. الملف اللي جم منه محفوظ كنسخة احتياطية."),
     ("{} of {} used", "{} من {} مستخدم"),
 ];
 

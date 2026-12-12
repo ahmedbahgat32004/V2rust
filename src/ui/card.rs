@@ -7,6 +7,7 @@
 //! while the kill switch was armed and not blocking.
 
 use crate::*;
+use crate::ui::trf;
 use eframe::egui;
 use egui::{RichText, Rounding};
 use v2rayrust::design::state::{self, Action, Flags, Level, Phase};
@@ -171,17 +172,16 @@ impl App {
             }
             Action::ShowThem => {
                 let names: Vec<String> = self.st.bad_servers.clone();
-                self.notice = Some(format!(
+                self.notice = Some(trf(
                     "{} could not be read by this build: {}. The file they came from is kept as a backup.",
-                    names.len(),
-                    names.join(", ")
+                    &[&names.len().to_string(), &names.join(", ")],
                 ));
             }
             Action::Remove => self.forget_unreadable_servers(),
             Action::LocateCore => {
-                self.notice = Some(format!(
+                self.notice = Some(trf(
                     "sing-box.exe belongs next to V2RayRust.exe, in {}. Unzip the whole folder there.",
-                    v2rayrust::store::data_dir().display()
+                    &[&v2rayrust::store::data_dir().display()],
                 ));
             }
         }
