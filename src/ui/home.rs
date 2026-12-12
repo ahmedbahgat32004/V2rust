@@ -99,7 +99,7 @@ impl App {
                             && ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new("Remove it")
+                                        RichText::new(t("Remove it"))
                                             .size(11.0)
                                             .color(p.on_accent),
                                     )
@@ -166,7 +166,7 @@ impl App {
             ui.with_layout(Self::trailing_layout(), |ui| {
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("Subscription").size(11.5).color(p.text))
+                        egui::Button::new(RichText::new(t("Subscription")).size(11.5).color(p.text))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
@@ -179,7 +179,7 @@ impl App {
                 ui.add_space(6.0);
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("+  Add").size(11.5).color(p.text))
+                        egui::Button::new(RichText::new(t("+  Add")).size(11.5).color(p.text))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
@@ -244,7 +244,7 @@ impl App {
                                     if ui
                                         .add(
                                             egui::Button::new(
-                                                RichText::new("Retry")
+                                                RichText::new(t("Retry"))
                                                     .size(11.5)
                                                     .color(p.on_accent),
                                             )
@@ -262,7 +262,7 @@ impl App {
                                     if ui
                                         .add(
                                             egui::Button::new(
-                                                RichText::new("Dismiss")
+                                                RichText::new(t("Dismiss"))
                                                     .size(11.5)
                                                     .color(p.muted),
                                             )
@@ -279,7 +279,7 @@ impl App {
                                         if ui
                                             .add(
                                                 egui::Button::new(
-                                                    RichText::new("Repair network")
+                                                    RichText::new(t("Repair network"))
                                                         .size(11.5)
                                                         .color(p.text),
                                                 )
@@ -334,7 +334,7 @@ impl App {
                 ui.add_space(4.0);
                 if held > 0 {
                     ui.label(
-                        RichText::new("the live row stays")
+                        RichText::new(t("the live row stays"))
                             .size(11.0)
                             .color(p.muted),
                     )
@@ -346,7 +346,7 @@ impl App {
                 if ui
                     .add(
                         egui::Button::new(
-                            RichText::new("Delete selected").size(11.5).color(p.on_accent),
+                            RichText::new(t("Delete selected")).size(11.5).color(p.on_accent),
                         )
                         .fill(p.err)
                         .rounding(Rounding::same(7.0))
@@ -361,7 +361,7 @@ impl App {
                 // picked servers to the top of the list, keeping their order
                                 if ui
                     .add(
-                        egui::Button::new(RichText::new("Move to top").size(11.5).color(p.text))
+                        egui::Button::new(RichText::new(t("Move to top")).size(11.5).color(p.text))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
@@ -377,7 +377,7 @@ impl App {
                 ui.add_space(6.0);
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("Clear").size(11.5).color(p.muted))
+                        egui::Button::new(RichText::new(t("Clear")).size(11.5).color(p.muted))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
@@ -408,7 +408,7 @@ impl App {
                 if self.st.servers.is_empty() {
                     ui.add_space(30.0);
                     ui.label(
-                        RichText::new("No servers yet. Press + Add and paste a link.")
+                        RichText::new(t("No servers yet. Press + Add and paste a link."))
                             .size(12.5)
                             .color(p.muted),
                     );
@@ -549,7 +549,7 @@ impl App {
         );
         if locked {
             resp.clone()
-                .on_hover_text("Disconnect first to switch servers.");
+                .on_hover_text(t("Disconnect first to switch servers."));
         }
         if resp.clicked() && !locked {
             self.row_hit = true;
@@ -767,7 +767,7 @@ impl App {
                 p.muted,
             );
         }
-        if resp.on_hover_text("Open the subscriptions").clicked() {
+        if resp.on_hover_text(t("Open the subscriptions")).clicked() {
             self.row_hit = true;
             self.dialog = Dialog::Sub;
         }

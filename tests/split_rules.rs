@@ -290,7 +290,8 @@ fn a_missing_translation_is_a_number_not_a_silence() {
         all.extend(wired_literals(&text));
         all.sort();
         for (line, lit) in all {
-            if !lit.chars().any(|c| c.is_alphabetic()) {
+            // a glyph constant is not a word: `"\u{26a0}"` is a warning sign
+            if !lit.chars().any(|c| c.is_alphabetic()) || is_glyph(&lit) {
                 continue;
             }
             if !lang::table_has(&lit) {
@@ -467,6 +468,16 @@ fn string_literals(text: &str) -> Vec<String> {
         i += 1;
     }
     out
+}
+
+/// A literal that is nothing but one escaped code point, which is a glyph and
+/// not a word the table could translate.
+fn is_glyph(s: &str) -> bool {
+    let r = s.strip_prefix("\\u{").and_then(|x| x.strip_suffix('}'));
+    match r {
+        Some(hex) => !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit()),
+        None => false,
+    }
 }
 
 fn is_arabic(c: char) -> bool {
