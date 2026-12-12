@@ -108,7 +108,7 @@ pub fn table_has(en: &str) -> bool {
 /// so the release gate is this list holding all six, not "mostly done". A page
 /// is added here in the same commit that finishes it.
 pub fn wired_pages() -> &'static [&'static str] {
-    &["settings", "home", "apps", "traffic"]
+    &["settings", "home", "apps", "traffic", "log"]
 }
 
 /// The Arabic for an English string, or the English itself when the table has
@@ -142,6 +142,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Connect even when the server's certificate cannot be verified.", "اتصل حتى لو شهادة السيرفر مش متأكد منها."),
     ("Connect on launch", "اتصل أول ما يفتح"),
     ("Connect to the selected server as soon as the app starts.", "اتصل بالسيرفر المختار أول ما البرنامج يفتح."),
+    ("Copy log", "انسخ اللوج"),
     ("DNS over HTTP/3", "DNS على HTTP/3"),
     ("Data folder", "فولدر البيانات"),
     ("Delete selected", "امسح المحدد"),
@@ -161,15 +162,18 @@ static TABLE: &[(&str, &str)] = &[
     ("Kill switch (block traffic if the tunnel drops)", "الكيل سويتش (اقفل الترافيك لو التونل وقع)"),
     ("LANGUAGE", "اللغة"),
     ("Launch V2RayRust when you sign in to Windows.", "افتح V2RayRust لما تدخل ويندوز."),
+    ("Log", "اللوج"),
     ("Look up a name with this PC's resolver, to see what it answers before you change anything here.", "اسأل عن اسم بريسولفر الجهاز ده، تشوف بيرد بإيه قبل ما تغيّر أي حاجة هنا."),
     ("Move to top", "طلّعه فوق"),
     ("New look", "الشكل الجديد"),
     ("No servers yet. Press + Add and paste a link.", "مفيش سيرفرات لسه. دوس + ضيف والزق لينك."),
+    ("Nothing logged yet.", "لسه مفيش حاجة في اللوج."),
     ("Off blocks IPv6 outright. On carries it through the server.", "لما تقفله، IPv6 بيتقفل خالص. ولما تشغّله، بيعدّي من السيرفر."),
     ("Off is the normal setting. With it on, a tunnel that drops takes the machine offline instead of letting traffic out unguarded, and a failed reconnect leaves you offline until you press Disconnect. The block belongs to this program: close the app and it is gone.", "مقفول هو الوضع الطبيعي. لما تشغّله، التونل لو وقع بياخد الجهاز أوفلاين بدل ما الترافيك يخرج من غير حماية، ولو إعادة الاتصال فشلت تفضل أوفلاين لحد ما تدوس Disconnect. القفل ده بتاع البرنامج ده: تقفله والقفل يروح."),
     ("Off refuses QUIC, so browsers use TCP. On lets them use it.", "لما تقفله، QUIC بيترفض فالمتصفحات تستخدم TCP. ولما تشغّله، بتقدر تستخدمه."),
     ("Off. Nothing is added to Windows, and nothing starts on its own.", "مقفول. مفيش حاجة بتتضاف لويندوز، ومفيش حاجة بتفتح لوحدها."),
     ("On: a tunnel that dies leaves the kill switch blocking until you retry or disconnect. Off: the filters come off with the tunnel.", "لما تشغّله: لو التونل وقع، الكيل سويتش يفضل قافل لحد ما تعمل Retry أو Disconnect. ولما تقفله: الفلاتر بتتشال مع التونل."),
+    ("Open folder", "افتح الفولدر"),
     ("Open the subscriptions", "افتح الاشتراكات"),
     ("PER APP", "لكل برنامج"),
     ("PER-APP PANEL", "لوحة البرامج"),
@@ -177,6 +181,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Per-app refresh changed. It takes effect on the next connection.", "مدة تحديث البرامج اتغيّرت. بتشتغل من الاتصال الجاي."),
     ("Plain DNS over UDP", "DNS عادي على UDP"),
     ("Presentation only. The same state, the same actions and the same words either way: nothing about connecting, the kill switch or the files changes with it.", "شكل بس. نفس الحالة ونفس الأزرار ونفس الكلام في الحالتين: مفيش حاجة في الاتصال أو الكيل سويتش أو الملفات بتتغيّر."),
+    ("Put everything in this log on the clipboard.", "حط كل اللي في اللوج ده على الكليبورد."),
     ("Refresh each subscription on the interval its server asks for, and once after start.", "حدّث كل اشتراك بالمدة اللي سيرفرها بيطلبها، ومرة كمان بعد ما البرنامج يفتح."),
     ("Reject the domains in a rule set you paste below. Nothing is shipped with the app.", "ارفض الدومينات اللي في قائمة القواعد اللي بتلزقها تحت. مفيش حاجة جاهزة مع البرنامج."),
     ("Remove it", "شيله"),
@@ -187,8 +192,10 @@ static TABLE: &[(&str, &str)] = &[
     ("Run as administrator", "شغّله كأدمن"),
     ("SUBSCRIPTIONS", "الاشتراكات"),
     ("Save", "احفظ"),
+    ("Save diagnostics", "احفظ التشخيص"),
     ("Search name, host, protocol", "دوّر بالاسم أو الهوست أو البروتوكول"),
     ("Search settings", "دوّر في الإعدادات"),
+    ("Search the log", "دوّر في اللوج"),
     ("Send the local network straight out instead of through the tunnel.", "الشبكة المحلية تخرج على طول، مش من جوه التونل."),
     ("Start with Windows", "يبدأ مع ويندوز"),
     ("Subscription", "الاشتراك"),

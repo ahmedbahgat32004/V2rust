@@ -10,11 +10,11 @@ impl App {
     pub(crate) fn draw_log_panel(&mut self, ui: &mut egui::Ui) {
         let p = self.pal;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Log").size(12.0).strong().color(p.text));
+            ui.label(RichText::new(t("Log")).size(12.0).strong().color(p.text));
             ui.with_layout(Self::trailing_layout(), |ui| {
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("Open folder").size(11.0).color(p.muted))
+                        egui::Button::new(RichText::new(t("Open folder")).size(11.0).color(p.muted))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(6.0)),
                     )
@@ -26,7 +26,7 @@ impl App {
                 }
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("Clear").size(11.0).color(p.muted))
+                        egui::Button::new(RichText::new(t("Clear")).size(11.0).color(p.muted))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(6.0)),
                     )
@@ -38,11 +38,11 @@ impl App {
                 }
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("Copy log").size(11.0).color(p.muted))
+                        egui::Button::new(RichText::new(t("Copy log")).size(11.0).color(p.muted))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(6.0)),
                     )
-                    .on_hover_text("Put everything in this log on the clipboard.")
+                    .on_hover_text(t("Put everything in this log on the clipboard."))
                     .clicked()
                 {
                     let all: Vec<String> =
@@ -52,7 +52,7 @@ impl App {
                 }
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("Save diagnostics").size(11.0).color(p.muted))
+                        egui::Button::new(RichText::new(t("Save diagnostics")).size(11.0).color(p.muted))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(6.0)),
                     )
@@ -117,7 +117,7 @@ impl App {
                 let w = (ui.available_width() - 8.0).max(100.0);
                 ui.add_sized(
                     [w, 22.0],
-                    egui::TextEdit::singleline(&mut search).hint_text("Search the log"),
+                    egui::TextEdit::singleline(&mut search).hint_text(t("Search the log")),
                 );
             });
             ui.ctx()
@@ -136,7 +136,7 @@ impl App {
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 if lines.is_empty() {
-                    ui.label(RichText::new("Nothing logged yet.").size(11.0).color(p.muted));
+                    ui.label(RichText::new(t("Nothing logged yet.")).size(11.0).color(p.muted));
                 }
                                 let shown: Vec<(String, usize)> = {
                     let keep = |l: &String| {
