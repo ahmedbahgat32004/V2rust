@@ -1,7 +1,7 @@
-//! Core logic for a small NetMod-like V2Ray/Xray client.
+//! Core logic for a small sing-box client for Windows.
 //!
-//! This crate holds everything that is not the GUI: link parsing, Xray config
-//! generation, server storage and subscription decoding. It builds and tests on
+//! This crate holds everything that is not the GUI: link parsing, the config
+//! the core runs, server storage and subscription decoding. It builds and tests on
 //! any platform; the Windows-only pieces (process control, system proxy,
 //! WinHTTP download) are behind `cfg(windows)`.
 

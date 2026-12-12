@@ -1314,11 +1314,6 @@ impl App {
     /// detached process, and a watchdog ends the process within about a second
     /// even if a thread or a network call is stuck, so nothing is ever left for
     /// the user to kill in Task Manager.
-
-    /// The one exit path. Everything here is either instant or handed to a
-    /// detached process, and a watchdog ends the process within about a second
-    /// even if a thread or a network call is stuck, so nothing is ever left for
-    /// the user to kill in Task Manager.
     pub(crate) fn hard_quit(&mut self, ctx: &egui::Context) {
         if self.quitting {
             return;
@@ -2090,7 +2085,6 @@ pub(crate) fn run_delay_core(
     let _ = std::fs::remove_file(&path);
 }
 
-/// A free loopback port for the core's stats endpoint.
 /// A loopback port for the core's stats endpoint.
 ///
 /// Windows keeps ranges of ports back for Hyper-V and WinNAT, and a bind inside

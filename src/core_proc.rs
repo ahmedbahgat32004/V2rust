@@ -1,4 +1,4 @@
-//! Starting, watching and stopping the bundled Xray core on Windows.
+//! Starting, watching and stopping the bundled sing-box core on Windows.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
@@ -83,10 +83,6 @@ pub fn strip_ansi(s: &str) -> String {
 /// folder live in `crate::corepath`, where they can be tested.
 pub fn find_exe(exe_dir: &Path, name: &str) -> Option<PathBuf> {
     crate::corepath::find(exe_dir, std::env::current_exe().ok().as_deref(), name)
-}
-
-pub fn find_core(exe_dir: &Path) -> Option<PathBuf> {
-    find_exe(exe_dir, "xray.exe")
 }
 
 pub fn find_vpn_core(exe_dir: &Path) -> Option<PathBuf> {
@@ -175,11 +171,6 @@ pub fn core_version(core: &Path) -> Option<String> {
     } else {
         Some(tok)
     }
-}
-
-/// Validate an Xray config with `xray run -test` before we use it.
-pub fn check_config(core: &Path, config: &Path) -> Result<(), String> {
-    check_with(core, &["run", "-test", "-c"], config)
 }
 
 /// Validate a sing-box config with `sing-box check`.

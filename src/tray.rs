@@ -5,7 +5,6 @@
 
 use eframe::egui;
 use std::sync::Mutex;
-use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum TrayAction {
@@ -46,11 +45,18 @@ pub fn request_show() {
 /// channels is what makes a click or a menu item act immediately instead of
 /// waiting for a repaint that may never come while the window is hidden.
 pub fn spawn_event_thread(ctx: egui::Context) {
-    v2rayrust::cpuprof::spawn_named("tray", move || loop {
-        let mut woke = false;
-        if let Ok(ev) =
-            tray_icon::TrayIconEvent::receiver().recv_timeout(Duration::from_millis(250))
-        {
+    // One blocking loop per channel. tray-icon has a receiver for the icon's
+    // events and another for the menu's, and no way to wait on both, so this
+    // used to wait 250 ms on one and look at the other: a thread waking four
+    // times a second to find nothing, for the life of the process, which is
+    // exactly what keeps an idle app out of its lowest power state. A thread
+    // asleep on a channel costs nothing until a click arrives.
+    {
+        let ctx = ctx.clone();
+        v2rayrust::cpuprof::spawn_named("tray", move || loop {
+            let Ok(ev) = tray_icon::TrayIconEvent::receiver().recv() else {
+                return;
+            };
             match ev {
                 tray_icon::TrayIconEvent::Click {
                     button: tray_icon::MouseButton::Left,
@@ -59,26 +65,26 @@ pub fn spawn_event_thread(ctx: egui::Context) {
                 }
                 | tray_icon::TrayIconEvent::DoubleClick { .. } => {
                     request_show();
-                    woke = true;
+                    ctx.request_repaint();
                 }
                 _ => {}
             }
+        });
+    }
+    v2rayrust::cpuprof::spawn_named("tray-menu", move || loop {
+        let Ok(ev) = tray_icon::menu::MenuEvent::receiver().recv() else {
+            return;
+        };
+        let ids = IDS.lock().ok().and_then(|g| g.clone());
+        let Some((show, toggle, quit)) = ids else { continue };
+        if ev.id == show {
+            request_show();
+        } else if ev.id == toggle {
+            push(TrayAction::Toggle);
+        } else if ev.id == quit {
+            push(TrayAction::Quit);
         }
-        while let Ok(ev) = tray_icon::menu::MenuEvent::receiver().try_recv() {
-            let ids = IDS.lock().ok().and_then(|g| g.clone());
-            let Some((show, toggle, quit)) = ids else { continue };
-            if ev.id == show {
-                request_show();
-            } else if ev.id == toggle {
-                push(TrayAction::Toggle);
-            } else if ev.id == quit {
-                push(TrayAction::Quit);
-            }
-            woke = true;
-        }
-        if woke {
-            ctx.request_repaint();
-        }
+        ctx.request_repaint();
     });
 }
 
