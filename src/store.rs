@@ -289,14 +289,22 @@ pub struct AppState {
     /// turns a dead tunnel into a machine with no network until someone acts.
     #[serde(default)]
     pub fail_closed: bool,
-    /// The language the window draws in. Arabic unless the setting says
-    /// otherwise, and an older file without this field loads as Arabic.
-    #[serde(default)]
+    /// The language the window draws in: Arabic unless the setting says
+    /// otherwise. A file written before the language existed has no key at all,
+    /// and `def_lang` is what it loads as.
+    #[serde(default = "def_lang")]
     pub lang: crate::lang::Lang,
 }
 
 fn def_traffic_period() -> u16 {
     1000
+}
+
+/// What a file with no `lang` key loads as. Named rather than left to
+/// `Lang::default`, so the promise in the field's own doc is a function a test
+/// can call by name.
+fn def_lang() -> crate::lang::Lang {
+    crate::lang::Lang::Arabic
 }
 
 impl Default for AppState {
@@ -319,7 +327,7 @@ impl Default for AppState {
             traffic_period_ms: def_traffic_period(),
             detailed_log: false,
             fail_closed: false,
-            lang: crate::lang::Lang::Arabic,
+            lang: def_lang(),
             subs: Vec::new(),
             auto_update_subs: true,
             start_with_windows: false,

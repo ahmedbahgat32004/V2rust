@@ -1,6 +1,7 @@
 //! The window's words, in the two languages it speaks.
 //!
-//! Arabic is the default and English is the setting, so every string the window
+//! Arabic is the default (`Lang::default` is `Arabic`, and a state file with no
+//! language key loads as Arabic) and English is the setting, so every string the window
 //! shows goes through `tr` and the table below decides what comes out. The
 //! English stays in the call sites as the argument, which keeps the code
 //! readable and makes a missing translation visible: an entry the table does not
@@ -19,13 +20,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Lang {
-    /// The words in the window are English until the Arabic table is complete,
-    /// so English is what a fresh install gets: a window that reads right to
-    /// left in English is the one arrangement nobody asked for. Arabic becomes
-    /// the default when the translation ships, in one line.
+    /// The language of the window: Arabic is what a fresh install gets, the
+    /// layout is right to left, and every label in the window comes from the
+    /// table below. English is the setting, and it changes the words, not the
+    /// geometry.
     #[default]
-    English,
     Arabic,
+    English,
 }
 
 /// The language the window is drawing in. Set once when the state file loads,

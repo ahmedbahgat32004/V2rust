@@ -1,0 +1,9 @@
+{
+  "servers": [],
+  "selected": 0,
+  "socks_port": 10808,
+  "http_port": 10809,
+  "set_system_proxy": true,
+  "mode": "vpn",
+  "theme": "dark"
+}

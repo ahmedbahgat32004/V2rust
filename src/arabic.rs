@@ -1,10 +1,16 @@
-//! Arabic for content strings only.
+//! Arabic: the language of the window, shaping and layout in one place.
 //!
-//! The window stays left to right and no label changes. What arrives from the
-//! outside - a server name out of a subscription, a line of the core's log - can
-//! be Arabic, and egui 0.29 shapes nothing: it draws every character in the
-//! order it is stored, with no joining forms, so Arabic would come out as
-//! isolated letters running the wrong way.
+//! This module is the half that draws; `lang` is the half that has the words.
+//! The window is Arabic unless the setting says English, and Arabic means the
+//! layout as well as the labels: the rail is on the right edge, a row reads
+//! right to left, and every edge that used to mean "right" now asks for the
+//! trailing edge.
+//!
+//! egui 0.29 shapes nothing: it draws every character in the order it is
+//! stored, with no joining forms, so Arabic would come out as isolated letters
+//! running the wrong way. That is what this module fixes, for every string the
+//! window shows and for what arrives from outside - a server name out of a
+//! subscription, a line of the core's log.
 //!
 //! This does the two things such a string needs and nothing else:
 //!   1. each letter is replaced by the joined form the letters around it ask

@@ -6,16 +6,22 @@
 /// decides for itself from its own title and description; this list only decides
 /// whether a section has anything to show.
 pub const SECTION_WORDS: &[(&str, &str)] = &[
-    ("LOOK", "new look presentation tinted log rows chips pills proportion bars classic window"),
-    ("NETWORK", "fail closed kill switch bypass local network plain dns udp http/3 fake ip block ad domains"),
-    ("DNS", "dns resolver protocol address custom"),
-    ("SUBSCRIPTIONS", "subscriptions update automatically refresh interval"),
-    ("TLS", "allow insecure tls ciphers ipv6 quic udp 443 certificate"),
-    ("STARTUP", "start with windows connect on launch autostart"),
-    ("LOG", "detailed log troubleshooting core per-connection"),
-    ("APPEARANCE", "appearance theme dark light language arabic english"),
-    ("RECOVERY", "recovery restore network diagnostics bundle"),
-    ("ABOUT", "about version core adapter data folder self-test files"),
+    (
+        "NETWORK",
+        "fail closed kill switch bypass local network plain dns udp http/3 fake ip block ad domains \
+         اقفال قفل تام كيل سويتش تجاوز الشبكة المحلية دنس udp اعلانات دومينات",
+    ),
+    ("DNS", "dns resolver protocol address custom دنس ريسولفر بروتوكول عنوان"),
+    (
+        "SUBSCRIPTIONS",
+        "subscriptions update automatically refresh interval اشتراكات تحديث تلقائي",
+    ),
+    ("TLS", "allow insecure tls ciphers ipv6 quic udp 443 certificate شهادة شفرات"),
+    ("STARTUP", "start with windows connect on launch autostart يبدأ مع ويندوز اتصال تلقائي"),
+    ("LOG", "detailed log troubleshooting core per-connection لوج سجل مفصّل"),
+    ("APPEARANCE", "appearance theme dark light language arabic english مظهر ثيم لغة عربي انجليزي"),
+    ("RECOVERY", "recovery restore network diagnostics bundle استرجاع رجّع الشبكة تشخيص"),
+    ("ABOUT", "about version core adapter data folder self-test files عن الإصدار النسخة"),
 ];
 
 /// Does this text answer the search? An empty search matches everything, so an
@@ -72,6 +78,16 @@ mod tests {
         assert!(!section_on("kill switch", "ABOUT"));
         assert!(section_on("theme", "APPEARANCE"));
         assert!(!section_on("theme", "DNS"));
+    }
+
+    #[test]
+    fn an_arabic_word_finds_the_section_it_belongs_to() {
+        // the window is Arabic, so the box is typed in Arabic: a section whose
+        // words are only English is a section that cannot be found
+        assert!(section_on("\u{0634}\u{0628}\u{0643}\u{0629}", "NETWORK"));
+        assert!(section_on("\u{0644}\u{063a}\u{0629}", "APPEARANCE"));
+        assert!(!section_on("\u{0644}\u{063a}\u{0629}", "NETWORK"));
+        assert!(anything("\u{062f}\u{0646}\u{0633}"));
     }
 
     #[test]

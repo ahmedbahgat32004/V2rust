@@ -354,3 +354,41 @@ fn a_plaintext_secret_is_sealed_once_and_still_loads() {
     assert_eq!(again.servers[1].password, password);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The language a file with no language key loads as.
+///
+/// The fixture is not a captured 1.97 file: no real one exists on this machine,
+/// and a real one would carry a server list and a window rectangle, none of
+/// which this test is about. It is a minimal state file written by hand with the
+/// `lang` key absent, which is exactly the shape 1.97 wrote, and the test says
+/// so rather than pretending to be a capture.
+#[test]
+fn an_old_file_loads_as_arabic() {
+    let p = fixture("servers-v1.97-minimal-no-lang.json");
+    let st = AppState::load(&p);
+    assert_eq!(
+        st.lang,
+        v2rayrust::lang::Lang::Arabic,
+        "a file written before the language existed must open as Arabic"
+    );
+}
+
+/// And the other direction, so the default cannot eat a real choice: a file that
+/// says English opens in English, and says so again after a save.
+#[test]
+fn a_file_with_english_stays_english() {
+    let dir = std::env::temp_dir().join(format!("v2rust-lang-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let p = dir.join("servers.json");
+    std::fs::write(&p, r#"{"servers":[],"lang":"English","mode":"vpn"}"#).expect("written");
+    let st = AppState::load(&p);
+    assert_eq!(
+        st.lang,
+        v2rayrust::lang::Lang::English,
+        "an English choice in the file must survive the default"
+    );
+    st.save(&p).expect("saved");
+    let again = AppState::load(&p);
+    assert_eq!(again.lang, v2rayrust::lang::Lang::English, "and must survive a save");
+    let _ = std::fs::remove_dir_all(&dir);
+}

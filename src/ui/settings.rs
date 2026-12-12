@@ -748,7 +748,15 @@ impl App {
         let q: String = ui
             .data(|d| d.get_temp(egui::Id::new("settings_query")))
             .unwrap_or_default();
-        if !Self::settings_hit(&q, &format!("{title} {desc}")) {
+        // The row answers in both languages: the words it is drawn with, and
+        // the words the table would draw in the other one. A window in Arabic
+        // with an English-only row is a row you cannot find by typing Arabic.
+        let other = format!(
+            "{} {}",
+            v2rayrust::lang::ar(title),
+            v2rayrust::lang::ar(desc)
+        );
+        if !Self::settings_hit(&q, &format!("{title} {desc} {other}")) {
             return false;
         }
         let before = *v;
