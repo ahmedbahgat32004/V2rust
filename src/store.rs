@@ -438,6 +438,19 @@ impl AppState {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        // A save with nothing new in it costs nothing. The window drag and the
+        // traffic page both save, and on most frames neither has anything to
+        // say: hashing the state as it stands is a fraction of the cost of
+        // cloning it, sealing every credential again, and writing the file.
+        let clear = serde_json::to_string(self).unwrap_or_default();
+        let fingerprint = crate::cfgfile::Digest::of(clear.as_bytes()).hash;
+        if let Ok(g) = LAST_SAVED.lock() {
+            if let Some((p, h)) = &*g {
+                if p == path && *h == fingerprint {
+                    return Ok(());
+                }
+            }
+        }
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
@@ -451,7 +464,9 @@ impl AppState {
         let _ = backup_before_sealing(path);
         let mut sealed = self.clone();
         seal_servers(&mut sealed);
-        let txt = serde_json::to_string_pretty(&sealed).unwrap_or_else(|_| "{}".to_string());
+        // Compact, not pretty: the file is read by this app, and the indentation
+        // is a third of the bytes for no reader's benefit.
+        let txt = serde_json::to_string(&sealed).unwrap_or_else(|_| "{}".to_string());
         // write to a temp file then rename, so a crash never leaves a half file
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, txt)?;
@@ -459,9 +474,17 @@ impl AppState {
         // the pre-sealing copy is a plaintext copy of every credential: once
         // the file it protects holds nothing in clear, it goes
         let _ = drop_seal_backup_after_save(path);
+        if let Ok(mut g) = LAST_SAVED.lock() {
+            *g = Some((path.to_path_buf(), fingerprint));
+        }
         Ok(())
     }
 }
+
+/// What the last write to each path put there, as a fingerprint of the state in
+/// clear. A save that would write the same file again does not write it.
+static LAST_SAVED: std::sync::Mutex<Option<(std::path::PathBuf, u64)>> =
+    std::sync::Mutex::new(None);
 
 pub fn data_dir() -> PathBuf {
     // A test run must never touch the real folder: one environment variable,
@@ -1216,6 +1239,114 @@ mod seal_tests {
         fs::write(&bak, r#"{"servers":[{"uuid":"clear-uuid"}]}"#).unwrap();
         assert!(!drop_seal_backup_after_save(&path), "it must not be dropped");
         assert!(bak.exists(), "the copy is still the only way back");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+
+    fn tmpdir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "v2r-save-{name}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// The window drag and the traffic page both save, and most of those saves
+    /// have nothing to say. A save that would write the same file again must not
+    /// write it - the marker below is what a write would destroy.
+    #[test]
+    fn a_save_with_nothing_new_does_not_write_again() {
+        let dir = tmpdir("skip");
+        let path = dir.join("state.json");
+        let st = AppState::default();
+        st.save(&path).unwrap();
+        std::fs::write(&path, "{\"marker\":1}").unwrap();
+        st.save(&path).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{\"marker\":1}",
+            "an unchanged state overwrote the file"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// And a change is still written, and written as JSON that reads back.
+    #[test]
+    fn a_changed_state_is_written_and_reads_back() {
+        let dir = tmpdir("write");
+        let path = dir.join("state.json");
+        let st = AppState::default();
+        st.save(&path).unwrap();
+        let mut changed = st.clone();
+        changed.theme = "light".to_string();
+        changed.save(&path).unwrap();
+        let txt = std::fs::read_to_string(&path).unwrap();
+        assert!(txt.contains("light"), "the change is not in the file: {txt}");
+        assert!(!txt.contains('\n'), "the file is written compact: {txt}");
+        let back = AppState::load(&path);
+        assert_eq!(back.theme, "light");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What the two paths cost, with 100 servers: an unchanged save against a
+    /// real one. Nothing here can fail on a slow machine; it prints the numbers.
+    #[test]
+    fn an_unchanged_save_costs_a_fraction_of_a_real_one() {
+        use std::time::Instant;
+        let dir = tmpdir("cost");
+        let path = dir.join("state.json");
+        let mut st = AppState::default();
+        for i in 0..100 {
+            let mut s = crate::link::Server::default();
+            s.name = format!("Server-{i}");
+            s.address = format!("s{i}.example.com");
+            s.port = 443;
+            s.uuid = format!("00000000-0000-0000-0000-{:012}", i);
+            s.password = format!("secret-{i}");
+            st.servers.push(s);
+        }
+        st.save(&path).unwrap();
+        let n = 200;
+        let t = Instant::now();
+        for _ in 0..n {
+            st.save(&path).unwrap();
+        }
+        let unchanged = t.elapsed();
+        let t = Instant::now();
+        for i in 0..n {
+            st.socks_port = 1080 + (i as u16 % 7);
+            st.save(&path).unwrap();
+        }
+        let changed = t.elapsed();
+        // what the indentation alone cost, on the same state
+        let mut sealed = st.clone();
+        seal_servers(&mut sealed);
+        let t = Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(serde_json::to_string(&sealed).unwrap());
+        }
+        let compact = t.elapsed();
+        let t = Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(serde_json::to_string_pretty(&sealed).unwrap());
+        }
+        let pretty = t.elapsed();
+        println!(
+            "100 servers, one save: unchanged {:.0} us, written {:.0} us; json compact {:.0} us, pretty {:.0} us, {} bytes against {}",
+            unchanged.as_secs_f64() * 1e6 / n as f64,
+            changed.as_secs_f64() * 1e6 / n as f64,
+            compact.as_secs_f64() * 1e6 / n as f64,
+            pretty.as_secs_f64() * 1e6 / n as f64,
+            serde_json::to_string(&sealed).unwrap().len(),
+            serde_json::to_string_pretty(&sealed).unwrap().len()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
