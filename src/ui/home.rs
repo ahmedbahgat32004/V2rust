@@ -451,8 +451,9 @@ impl App {
                             Self::chip(ui, &p, &trf("Copied {} link(s).", &[&n]), ChipTone::Ok);
                         });
                         if let Some(ctx) = &self.ctx {
-                            v2rayrust::wakes::note("home:453", 100);
-                            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                            let ms = v2rayrust::wakes::paced(self.hidden, 100);
+                            v2rayrust::wakes::note("home:453", ms);
+                            ctx.request_repaint_after(std::time::Duration::from_millis(ms));
                         }
                     } else {
                         self.share_copied = None;
@@ -1022,8 +1023,9 @@ impl App {
             })
             .unwrap_or(1.0);
         if settled < 1.0 {
-            v2rayrust::wakes::note("home:952", 16);
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+            let ms = v2rayrust::wakes::paced(self.hidden, 16);
+            v2rayrust::wakes::note("home:952", ms);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(ms));
         }
         let pop = 1.0 + 0.10 * (1.0 - settled);
         let r = snap(28.0 * scale * pop, ppp);
@@ -1064,8 +1066,9 @@ impl App {
                 Stroke::new(2.0_f32, p.accent),
             );
             if !self.hidden {
-                v2rayrust::wakes::note("home:993", 33);
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                let ms = v2rayrust::wakes::paced(self.hidden, 33);
+                v2rayrust::wakes::note("home:993", ms);
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(ms));
             }
         } else {
             // The square is the stop: red when the tunnel is up, because that is
@@ -1324,8 +1327,9 @@ impl App {
             ui.painter()
                 .add(egui::Shape::line(pts, Stroke::new(2.0_f32, p.ok)));
             if !self.hidden {
-                v2rayrust::wakes::note("home:1253", 33);
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                let ms = v2rayrust::wakes::paced(self.hidden, 33);
+                v2rayrust::wakes::note("home:1253", ms);
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(ms));
             }
         } else {
             // A gauge, drawn rather than typed: the icon font that carried this

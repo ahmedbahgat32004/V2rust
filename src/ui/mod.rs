@@ -1083,8 +1083,9 @@ impl eframe::App for App {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     // while the wait is running the window stays alive and quiet
-                    v2rayrust::wakes::note("mod:852", 200);
-                    ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                    let ms = v2rayrust::wakes::paced(self.hidden, 200);
+                    v2rayrust::wakes::note("mod:852", ms);
+                    ctx.request_repaint_after(std::time::Duration::from_millis(ms));
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.launch_wait = None;
@@ -1167,8 +1168,9 @@ impl eframe::App for App {
             }
         }
         if moving {
-            v2rayrust::wakes::note("mod:930", 50);
-            ctx.request_repaint_after(Duration::from_millis(50));
+            let ms = v2rayrust::wakes::paced(self.hidden, 50);
+            v2rayrust::wakes::note("mod:930", ms);
+            ctx.request_repaint_after(std::time::Duration::from_millis(ms));
         }
 
 
@@ -1322,8 +1324,9 @@ impl eframe::App for App {
             None => 1.0,
         };
         if page_t < 1.0 {
-            v2rayrust::wakes::note("mod:1084", 16);
-            ctx.request_repaint_after(Duration::from_millis(16));
+            let ms = v2rayrust::wakes::paced(self.hidden, 16);
+            v2rayrust::wakes::note("mod:1084", ms);
+            ctx.request_repaint_after(std::time::Duration::from_millis(ms));
         } else if self.page_anim.is_some() {
             // the page has arrived: clearing it here is what stops the flag from
             // keeping the tick at its fast rate for the rest of the session

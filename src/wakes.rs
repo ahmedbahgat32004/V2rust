@@ -20,6 +20,30 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
+/// The slowest a hidden window may be drawn at.
+///
+/// A window in the tray has nobody looking at it. The tunnel, the counters, the
+/// tray menu and the single-instance hand-off all live on their own threads, so
+/// a frame is only ever needed to put something on a screen that is not there.
+/// While the window is hidden every site that asks for a frame is held to this
+/// floor, and the frame body leaves one request armed at it, which is what keeps
+/// the event loop asleep between them instead of spinning on a deadline that has
+/// already passed.
+pub const HIDDEN_FLOOR_MS: u64 = 1000;
+
+/// What a site's request becomes once the window is hidden: never sooner than
+/// the floor, and unchanged while the window is on screen.
+///
+/// This is the whole rule in one place so it can be tested without a window, and
+/// so the next site that asks for a frame cannot forget it.
+pub fn paced(hidden: bool, ms: u64) -> u64 {
+    if hidden {
+        ms.max(HIDDEN_FLOOR_MS)
+    } else {
+        ms
+    }
+}
+
 static COUNTS: Mutex<BTreeMap<&'static str, u64>> = Mutex::new(BTreeMap::new());
 /// Sites that armed a repaint that was not due yet, and how many frames that
 /// happened on. Reported apart from the frames they did not cause.
@@ -213,6 +237,19 @@ pub fn take() -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// A hidden window is drawn at the floor whatever a site asks for, and a
+    /// window on screen at exactly what the site asked for. This is the rule
+    /// that keeps the tray from costing frames.
+    #[test]
+    fn a_hidden_window_is_drawn_at_the_floor_and_nothing_faster() {
+        for ms in [0u64, 16, 33, 50, 100, 200, 250, 999, 1000, 5000] {
+            assert_eq!(paced(false, ms), ms, "visible, asking {ms}");
+            assert_eq!(paced(true, ms), ms.max(HIDDEN_FLOOR_MS), "hidden, asking {ms}");
+        }
+        assert_eq!(paced(true, 16), 1000);
+        assert_eq!(paced(true, 0), HIDDEN_FLOOR_MS);
+    }
     use super::*;
 
     /// The named total the report puts beside the frame counter: the frames a
