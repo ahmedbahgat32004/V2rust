@@ -99,10 +99,8 @@ pub fn cleanup_routes_direct(tun: &str) -> Result<usize, String> {
             windows_sys::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2;
         for i in 0..n {
             let row = &*rows.add(i);
-            if row.InterfaceLuid.Value == luid.Value {
-                if DeleteIpForwardEntry2(row) == 0 {
-                    removed += 1;
-                }
+            if row.InterfaceLuid.Value == luid.Value && DeleteIpForwardEntry2(row) == 0 {
+                removed += 1;
             }
         }
         FreeMibTable(table as *const core::ffi::c_void);

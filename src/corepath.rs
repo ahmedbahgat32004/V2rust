@@ -197,26 +197,36 @@ mod tests {
         assert_eq!(find(&d, None, "sing-box.exe"), Some(f), "the search finds it");
     }
 
-    /// A folder that cannot be written is a refusal with a sentence, not a
-    /// silent fallback to somewhere else.
+    /// The refusal the whole placement rests on, and it asserts on every
+    /// platform: a *file* where the core folder has to go is a refusal with a
+    /// sentence, not a silent fallback somewhere else. This is the portable
+    /// shape of the question - the read-only attribute on a directory does not
+    /// stop a file being created inside it on Windows, so the old version of
+    /// this test asserted nothing on the only platform that has the problem.
     #[test]
-    fn a_folder_that_cannot_be_written_is_refused() {
+    fn a_folder_that_cannot_be_made_is_refused() {
         let d = tmp("readonly");
+        let dir = d.join("core");
+        std::fs::write(&dir, b"not a folder").unwrap();
+        let e = can_install_into(&d).expect_err("a file where the folder goes is a refusal");
+        assert!(e.contains("could not be made"), "{e}");
+    }
+
+    /// And the unix half: a folder that exists but cannot be written.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_folder_is_refused() {
+        let d = tmp("readonly-unix");
         let dir = d.join("core");
         std::fs::create_dir_all(&dir).unwrap();
         let mut perms = std::fs::metadata(&dir).unwrap().permissions();
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             perms.set_mode(0o500);
         }
         std::fs::set_permissions(&dir, perms).unwrap();
         let r = can_install_into(&d);
-        #[cfg(unix)]
         assert!(r.is_err(), "a read-only folder is refused: {r:?}");
-        #[cfg(not(unix))]
-        let _ = r;
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mut back = std::fs::metadata(&dir).unwrap().permissions();

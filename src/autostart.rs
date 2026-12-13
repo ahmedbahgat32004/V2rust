@@ -201,7 +201,7 @@ pub fn ensure_in_background(
         }
         Err(e) => crate::core_proc::push(
             &logs,
-            &format!("warning: start with Windows is on but could not be restored: {e}"),
+            format!("warning: start with Windows is on but could not be restored: {e}"),
         ),
     });
 }

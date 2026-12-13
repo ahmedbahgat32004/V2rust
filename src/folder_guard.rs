@@ -79,7 +79,7 @@ pub fn lock(dir: &Path) -> Result<(), String> {
         let mut defaulted: i32 = 0;
         let ok = GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted);
         if ok == 0 || present == 0 || dacl.is_null() {
-            LocalFree(sd as *mut std::ffi::c_void);
+            LocalFree(sd);
             return Err("the security descriptor came back without a DACL".to_string());
         }
         let rc = SetNamedSecurityInfoW(
@@ -91,7 +91,7 @@ pub fn lock(dir: &Path) -> Result<(), String> {
             dacl,
             std::ptr::null_mut(),
         );
-        LocalFree(sd as *mut std::ffi::c_void);
+        LocalFree(sd);
         if rc != ERROR_SUCCESS {
             return Err(format!(
                 "Windows refused to change the access to {} (error {rc})",
@@ -128,14 +128,14 @@ fn check(dir: &Path) -> Result<(), String> {
         let mut control: u16 = 0;
         let mut revision: u32 = 0;
         let ctl_ok = GetSecurityDescriptorControl(sd, &mut control, &mut revision);
-        let protected = ctl_ok != 0 && (control & SE_DACL_PROTECTED as u16) != 0;
+        let protected = ctl_ok != 0 && (control & SE_DACL_PROTECTED) != 0;
         let entries = if dacl.is_null() { 0 } else { (*dacl).AceCount };
         let accounts = if dacl.is_null() {
             Vec::new()
         } else {
             ace_accounts(dacl, entries)
         };
-        LocalFree(sd as *mut std::ffi::c_void);
+        LocalFree(sd);
         if !protected {
             return Err(format!(
                 "{} still inherits the access of the folder above it",

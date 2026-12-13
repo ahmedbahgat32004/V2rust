@@ -59,7 +59,7 @@ pub fn strip_ansi(s: &str) -> String {
         if c == '\u{1b}' {
             if it.peek() == Some(&'[') {
                 it.next();
-                while let Some(n) = it.next() {
+                for n in it.by_ref() {
                     if ('@'..='~').contains(&n) {
                         break;
                     }

@@ -712,9 +712,6 @@ mod wfp {
         }
     }
 
-    /// The mask address for 224.0.0.0/4.
- 
- 
     /// Close the session. Everything it added goes with it, which is the whole
     /// safety story of this module: there is nothing left to clean up later.
     pub fn disarm() -> Result<usize, String> {

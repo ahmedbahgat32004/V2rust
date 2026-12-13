@@ -23,17 +23,15 @@ jobs:
       # `mod ui` is declared in main.rs, so nothing but the binary target ever
       # compiles the window code and its tests have never run on this platform.
       - run: cargo test --bins --features gui
-      # A ratchet, not a silent red. The first run of this step found 50 lints
-      # across 21 kinds in code that had never been linted with the gui feature
-      # on, and 50 is the baseline: the count may only go down. A run that adds
-      # a lint fails here, so the promise in the release note has something
-      # enforcing it. Every one of the 50 is in clippy's style or complexity
-      # group; correctness and suspicious are deny-by-default and would have
-      # shown up as errors in any clippy run at all.
+      # A ratchet, and it has ratcheted. The first run of this step found 50
+      # lints across 21 kinds in code that had never been linted with the gui
+      # feature on; the baseline is 0 now and the count may only stay there. A
+      # run that adds a lint fails here, so the promise in the release note has
+      # something enforcing it.
       - name: clippy (baseline 50, may only go down)
         shell: pwsh
         run: |
-          $baseline = 50
+          $baseline = 0
           $log = (cargo clippy --all-targets --all-features -- -D warnings 2>&1 | Out-String)
           Write-Output $log
           # one lint is an "error: ..." line followed by its location line; the
