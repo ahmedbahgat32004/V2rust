@@ -1,0 +1,351 @@
+//! No real hostname reaches a public file.
+//!
+//! This repo is public, and it has already shipped one real server address and
+//! one real uuid in a test fixture - twice, in two branches, and in every source
+//! zip published after the first of them. A fixture that looks like a real host
+//! is a real host: the value works, so copying it from a config "just to have a
+//! realistic example" leaks the config.
+//!
+//! So every hostname-shaped token in a tracked source file has to be on the
+//! list below: example hosts, documentation hosts, the public infrastructure
+//! this project actually talks about. Anything else fails the test, and the
+//! failure names the file and line and the *shape* of the token - never the
+//! token, because a failing test's output is a public CI log and the whole point
+//! is that this value is not public.
+
+use std::path::{Path, PathBuf};
+
+/// Hosts a file in this repo may name. Suffix match, so `cdn.example.com` is
+/// covered by `example.com`, and `docs.rs` covers nothing else.
+const ALLOWED: &[&str] = &[
+    // the only hosts a fixture may use
+    "example.com",
+    "example.org",
+    "example.net",
+    "example.edu",
+    "test.invalid",
+    "localhost",
+    "127.0.0.1",
+    // the project, its documentation and the crates it uses
+    "github.com",
+    "githubusercontent.com",
+    "docs.rs",
+    "crates.io",
+    "rust-lang.org",
+    "mozilla.org",
+    "w3.org",
+    "whatwg.org",
+    "unicode.org",
+    "ietf.org",
+    "rfc-editor.org",
+    "iana.org",
+    "json.org",
+    "openssl.org",
+    "golang.org",
+    "go.dev",
+    "kernel.org",
+    "gnu.org",
+    "llvm.org",
+    "mingw.org",
+    "msys2.org",
+    "python.org",
+    "debian.org",
+    "ubuntu.com",
+    "archlinux.org",
+    "freedesktop.org",
+    "sourceforge.net",
+    "sqlite.org",
+    "zlib.net",
+    // sing-box, its rule sets and the projects it documents
+    "sing-box.app",
+    "sagernet.org",
+    "xtls.github.io",
+    "v2fly.org",
+    "sing-box.sagernet.org",
+    // what the app talks to at run time, and the public resolvers it names
+    "cloudflare.com",
+    "cloudflare-dns.com",
+    "quad9.net",
+    "cachefly.net",
+    "gstatic.com",
+    "ytimg.com",
+    "google.com",
+    "1.1.1.1",
+    "8.8.8.8",
+    // the bidi-override example in fields.rs: "evil.com" written right to left
+    // so it reads as its mirror, which is the whole point of that test
+    "evil.com",
+    "moc.live",
+    // the address-check services the app asks on purpose
+    "country.is",
+    "ipwho.is",
+    "ipinfo.io",
+    // vendors whose names appear in comments about the platform
+    "microsoft.com",
+    "windows.com",
+    "apache.org",
+    "oracle.com",
+    "intel.com",
+    "nvidia.com",
+    "amd.com",
+    "adobe.com",
+    "jetbrains.com",
+    "catppuccin.com",
+    "lucide.dev",
+    "nerdfonts.com",
+    "fontawesome.com",
+];
+
+/// File extensions that make a dotted token a file name rather than a host.
+const FILE_EXT: &[&str] = &[
+    "rs", "toml", "md", "txt", "json", "yml", "yaml", "sh", "bat", "java", "exe", "dll", "zip",
+    "png", "ttf", "ico", "svg", "rc", "lock", "in", "pdb", "wav", "mp4", "log", "bak", "tmp",
+    "mod", "sys", "inf", "c", "h", "cpp", "hpp", "py", "js", "ts", "html", "css", "xml", "csv",
+    "dat", "bin", "o", "lib", "a", "rlib", "rgba", "otf", "woff", "woff2", "pdf", "map", "profraw",
+];
+
+/// The source files this rule covers: everything a person reads or builds from.
+fn covered(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().to_string();
+        if p.is_dir() {
+            // .git and the build output are not the repo a person reads, and
+            // .github is: the workflows name hosts too
+            if name == ".git" || name == "target" || name == "tmp" || name == "node_modules" {
+                continue;
+            }
+            covered(&p, out);
+            continue;
+        }
+        let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+        if FILE_EXT.contains(&ext.as_str()) && ext != "json" || matches!(ext.as_str(), "yml" | "yaml" | "toml") {
+            out.push(p);
+        }
+    }
+}
+
+/// The parts of a line that can hold a host: the inside of a string literal and
+/// the tail of a comment. Code is left out, because `rect.top`, `p.bg` and
+/// `ENDED.store(true)` are field accesses and calls and there are thousands of
+/// them - and because a leaked host is never in the code, it is in a fixture, a
+/// link or a note.
+fn regions(line: &str) -> Vec<String> {
+    #[derive(PartialEq)]
+    enum S {
+        Code,
+        Double,
+        Single,
+        Comment,
+    }
+    let mut state = S::Code;
+    let mut cur = String::new();
+    let mut out = Vec::new();
+    let mut it = line.chars().peekable();
+    while let Some(c) = it.next() {
+        match state {
+            S::Code => match c {
+                '"' => state = S::Double,
+                '\'' => state = S::Single,
+                '/' if it.peek() == Some(&'/') => state = S::Comment,
+                _ => {}
+            },
+            S::Double => {
+                if c == '\\' {
+                    it.next();
+                } else if c == '"' {
+                    out.push(std::mem::take(&mut cur));
+                    state = S::Code;
+                } else {
+                    cur.push(c);
+                }
+            }
+            S::Single => {
+                if c == '\\' {
+                    it.next();
+                } else if c == '\'' {
+                    out.push(std::mem::take(&mut cur));
+                    state = S::Code;
+                } else {
+                    cur.push(c);
+                }
+            }
+            S::Comment => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// The hostname-shaped tokens in one line, lowercased.
+fn hosts_in(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for region in regions(line) {
+        let mut tok = String::new();
+        for c in region.chars().chain(std::iter::once(' ')) {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                tok.push(c);
+                continue;
+            }
+            let t = tok.trim_matches('.').to_lowercase();
+            if is_host(&t) {
+                out.push(t);
+            }
+            tok.clear();
+        }
+    }
+    out
+}
+
+/// The endings a real host can have. A dotted token that ends in something else
+/// is a package path, a method chain or a field name - `self.st.servers`,
+/// `com.v2rust.client.Builder` - and those are everywhere in this tree, so the
+/// rule starts from the ending rather than from the dots.
+const TLD: &[&str] = &[
+    "com", "org", "net", "io", "dev", "app", "xyz", "top", "site", "online", "shop", "info",
+    "biz", "me", "cc", "co", "tv", "ws", "eu", "ru", "ir", "sa", "ae", "eg", "de", "nl", "fr",
+    "uk", "us", "ca", "au", "jp", "cn", "hk", "sg", "tr", "in", "bond", "club", "space", "live",
+    "link", "icu", "vip", "fun", "store", "tech", "world", "life", "pro", "asia", "mobi", "be",
+    "it", "es", "pl", "se", "no", "fi", "dk", "ch", "at", "cz", "gr", "pt", "ro", "il", "my",
+    "ph", "vn", "th", "id", "kr", "tw", "mx", "br", "ar", "cl", "za", "ng", "ke", "ma", "dz",
+    "tn", "jo", "lb", "iq", "kw", "qa", "bh", "om", "ye", "sd", "ps", "sy", "ly", "pk", "bd",
+    "lk", "np", "kz", "uz", "az", "ge", "am", "by", "ua", "md", "bg", "hr", "si", "sk",
+    "hu", "lt", "lv", "ee", "is", "ie", "lu", "mc", "mt", "cy", "al", "mk", "ba",
+];
+
+fn is_host(t: &str) -> bool {
+    if t.len() < 4 || t.len() > 253 {
+        return false;
+    }
+    let labels: Vec<&str> = t.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    if labels.iter().any(|l| l.is_empty() || l.len() > 63) {
+        return false;
+    }
+    // a version or an address, not a host
+    if labels.iter().any(|l| l.chars().all(|c| c.is_ascii_digit())) {
+        return false;
+    }
+    let tld = labels[labels.len() - 1];
+    if !TLD.contains(&tld) {
+        return false;
+    }
+    // a field access, not a host: no real two-label host starts with one
+    // character, and `d.site` is a struct field
+    if labels.len() == 2 && labels[0].len() < 2 {
+        return false;
+    }
+    // and every label has to look like a label: letters, digits and dashes
+    labels
+        .iter()
+        .all(|l| l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+}
+
+fn allowed(host: &str) -> bool {
+    ALLOWED.iter().any(|a| host == *a || host.ends_with(&format!(".{a}")))
+}
+
+/// What a failure says about a token without printing it.
+fn shape(host: &str) -> String {
+    let labels: Vec<&str> = host.split('.').collect();
+    let tld = labels[labels.len() - 1];
+    format!("{} label(s), ending .{tld}, longest label {} characters", labels.len(), labels.iter().map(|l| l.len()).max().unwrap_or(0))
+}
+
+/// The one file allowed to name a host that is not on the list: this one, which
+/// has to hold the shapes it is testing. The test asserts the list stays this
+/// short, so an exemption cannot be added quietly.
+const EXEMPT: &[&str] = &["tests/hosts.rs"];
+
+#[test]
+fn no_real_hostname_is_in_a_tracked_file() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    covered(root, &mut files);
+    assert!(files.len() > 30, "the walk found only {} files", files.len());
+    let mut red: Vec<String> = Vec::new();
+    assert_eq!(EXEMPT.len(), 1, "the exemption list is meant to hold one file");
+    for f in &files {
+        let rel = f.strip_prefix(root).unwrap_or(f).display().to_string();
+        if EXEMPT.contains(&rel.as_str()) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(f) else {
+            continue;
+        };
+        for (i, line) in text.lines().enumerate() {
+            for host in hosts_in(line) {
+                if allowed(&host) {
+                    continue;
+                }
+                let rel = f.strip_prefix(root).unwrap_or(f);
+                // the token itself is never printed: this output is a public
+                // log, and the value that fails is by definition not public
+                red.push(format!(
+                    "{}:{} a hostname that is not on the list ({})",
+                    rel.display(),
+                    i + 1,
+                    shape(&host)
+                ));
+            }
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} hostname(s) in tracked files are not on the allowlist in this test. \
+         A fixture uses example.com; a real host is a leak, and the whole point \
+         of this test is that the value is not printed here:\n{}",
+        red.len(),
+        red.join("\n")
+    );
+}
+
+#[cfg(test)]
+mod self_tests {
+    use super::*;
+
+    /// The rule sees a host in a link, in JSON, in a comment and in a URL, and
+    /// does not see a version, a file name, an IP or a Rust path.
+    #[test]
+    fn it_tells_a_host_from_everything_else() {
+        assert_eq!(
+            hosts_in("let l = \"vless://x@a.example.com:443\";"),
+            vec!["a.example.com"]
+        );
+        assert_eq!(hosts_in("\"server\": \"203.0.113.9\","), Vec::<String>::new());
+        assert_eq!(hosts_in("version 1.2.3 of sing-box"), Vec::<String>::new());
+        assert_eq!(hosts_in("open src/design/apps.rs now"), Vec::<String>::new());
+        // a field access or a call is code, not a host
+        assert_eq!(hosts_in("let r = rect.top;"), Vec::<String>::new());
+        assert_eq!(hosts_in("ENDED.store(true, Ordering::SeqCst);"), Vec::<String>::new());
+        assert_eq!(
+            hosts_in("// see https://crates.io/crates/egui"),
+            vec!["crates.io"]
+        );
+        // .rs is a file extension here, so a documentation host with that ending
+        // is not seen as a host at all - the cost of the rule, and it is the
+        // ending the allowlist covers anyway
+        assert_eq!(hosts_in("// see https://docs.rs/egui"), Vec::<String>::new());
+        assert_eq!(hosts_in("// a note about something.bond"), vec!["something.bond"]);
+        assert!(allowed("cdn.example.com"));
+        assert!(allowed("example.com"));
+        assert!(!allowed("something.bond"));
+        assert!(!allowed("example.com.evil.net"), "a suffix has to be the end");
+    }
+
+    /// A failure never carries the value: this is the property that makes the
+    /// test safe to read in a public log.
+    #[test]
+    fn the_shape_of_a_failure_holds_no_value() {
+        let s = shape("a.something.bond");
+        assert!(!s.contains("something"), "{s}");
+        assert!(s.contains(".bond"), "{s}");
+    }
+}

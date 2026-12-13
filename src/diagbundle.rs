@@ -161,7 +161,7 @@ mod tests {
                 "tag": "proxy",
                 "server": "example.com",
                 "server_port": 443,
-                "uuid": "5840fa1b-28e7-4f8a-aad2-d18b5401a187",
+                "uuid": "11111111-2222-3333-4444-555555555555",
                 "tls": { "enabled": true, "server_name": "example.com",
                          "reality": { "public_key": "PUBKEY", "short_id": "ab12" } },
                 "transport": { "type": "ws", "path": "/ws" }
@@ -170,7 +170,7 @@ mod tests {
         });
         let text = serde_json::to_string(&redact(&cfg)).unwrap();
         for secret in [
-            "5840fa1b-28e7-4f8a-aad2-d18b5401a187",
+            "11111111-2222-3333-4444-555555555555",
             "s3cret",
             "PUBKEY",
             "ab12",
