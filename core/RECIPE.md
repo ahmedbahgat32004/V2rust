@@ -61,3 +61,27 @@ The digest the release records is the sha256 of the built binary. The installer
 fetches that asset, checks the digest, then asks the core to accept the config
 the app generates before it is allowed anywhere near the app's folder - a
 release can be the right bytes and still be built without the components above.
+
+Since 1.148 the address, the size, the digest and the version the installer
+checks are pinned in `src/coresrc.rs`, and the asset comes from this repository's
+own `core-v1.14.9` release rather than from the sing-box project. A release can
+be rewritten by whoever can reach it; a constant in the source cannot be changed
+without a commit that says so.
+
+## GOMAXPROCS: measured, not adopted
+
+Karing's notes cap `GOMAXPROCS` at 8. Measured on a Windows runner by
+`.github/workflows/core-bench.yml`, the same binary twice - once unset, once at
+8 - with startup to the first request through the tunnel, CPU time per second
+with no traffic, and the median of three 8 MB transfers through a socks inbound:
+
+| run | startup | idle CPU | throughput |
+|---|---|---|---|
+| unset | 262 ms | 0.00 ms/s | 64.12 MB/s |
+| GOMAXPROCS=8 | 171 ms | 0.00 ms/s | 66.40 MB/s |
+
+A second run of the same workflow put throughput the other way (-12.7%) with the
+same zero idle CPU, so the throughput difference is noise between runs and not a
+gain. Idle CPU is unmeasurable in a one-minute window either way, and startup
+happens once per connection. Left out: the app does not set `GOMAXPROCS`, and
+nothing was taken from Karing except the question.
