@@ -365,6 +365,91 @@ pub fn count_download(url: &str, proxy: Option<&str>, stop_at: usize) -> Result<
     }
 }
 
+/// Download a file to disk and return what arrived: the byte count and the
+/// sha256 of those exact bytes.
+///
+/// The bytes are hashed as they are written, so the digest is of what landed on
+/// disk rather than of what was meant to. Nothing is verified here - the caller
+/// compares the digest with the one the release published, and a mismatch is a
+/// file it deletes rather than one it trusts.
+pub fn download_to(url: &str, path: &std::path::Path, stop_at: usize) -> Result<(u64, String), String> {
+    let (secure, host, port, path_part) = split_url(url.trim())?;
+    let agent = wide("V2RayRust/1.0");
+    let hostw = wide(&host);
+    let pathw = wide(&path_part);
+    let verb = wide("GET");
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("could not make the folder: {e}"))?;
+    }
+    let mut file = std::fs::File::create(path).map_err(|e| format!("could not open the file: {e}"))?;
+    let mut hash = crate::sha256::Sha256::new();
+    use std::io::Write as _;
+    let mut got: u64 = 0;
+    unsafe {
+        let session = Handle(WinHttpOpen(agent.as_ptr(), ACCESS_TYPE_NO_PROXY, ptr::null(), ptr::null(), 0));
+        if session.0.is_null() {
+            return Err("could not open a session".into());
+        }
+        let connect = Handle(WinHttpConnect(session.0, hostw.as_ptr(), port, 0));
+        if connect.0.is_null() {
+            return Err(format!("could not connect to {host}"));
+        }
+        let request = Handle(WinHttpOpenRequest(
+            connect.0,
+            verb.as_ptr(),
+            pathw.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            ptr::null(),
+            if secure { FLAG_SECURE } else { 0 },
+        ));
+        if request.0.is_null() {
+            return Err("could not build the request".into());
+        }
+        if WinHttpSendRequest(request.0, ptr::null(), 0, ptr::null_mut(), 0, 0, 0) == 0 {
+            return Err(format!("could not send the request to {host}"));
+        }
+        if WinHttpReceiveResponse(request.0, ptr::null_mut()) == 0 {
+            return Err(format!("{host} did not answer"));
+        }
+        let mut status: u32 = 0;
+        let mut len = std::mem::size_of::<u32>() as u32;
+        let ok = WinHttpQueryHeaders(
+            request.0,
+            QUERY_STATUS_CODE | QUERY_FLAG_NUMBER,
+            ptr::null(),
+            &mut status as *mut u32 as *mut c_void,
+            &mut len,
+            ptr::null_mut(),
+        );
+        if ok == 0 {
+            return Err("could not read the HTTP status".into());
+        }
+        if status != 200 {
+            return Err(format!("the server answered HTTP {status}"));
+        }
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let mut read: u32 = 0;
+            if WinHttpReadData(request.0, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut read) == 0 {
+                return Err(format!("the download stopped after {got} bytes"));
+            }
+            if read == 0 {
+                break;
+            }
+            let n = read as usize;
+            if got as usize + n > stop_at {
+                return Err(format!("the file is larger than {stop_at} bytes, which is not the core"));
+            }
+            file.write_all(&buf[..n]).map_err(|e| format!("could not write the file: {e}"))?;
+            hash.update(&buf[..n]);
+            got += n as u64;
+        }
+    }
+    file.flush().map_err(|e| format!("could not finish the file: {e}"))?;
+    Ok((got, hash.hex()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_header_block;

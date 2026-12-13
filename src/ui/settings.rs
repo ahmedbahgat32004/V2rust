@@ -827,6 +827,45 @@ impl App {
                         );
                     }
                 });
+                // Replace it from here, so getting a new core is a button rather
+                // than unpacking a zip. Same path a config swap takes: download,
+                // check the digest the release published, ask the new binary for
+                // its own version, and only then touch anything the app runs.
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let busy = self.core_update_rx.is_some();
+                    let running = self.phase != Phase::Idle;
+                    if ui
+                        .add_enabled(
+                            !busy && !running,
+                            egui::Button::new(
+                                RichText::new(if busy {
+                                    tr("Updating the core…")
+                                } else {
+                                    tr("Update the core")
+                                })
+                                .size(11.5)
+                                .color(p.on_accent),
+                            )
+                            .fill(p.accent)
+                            .rounding(Rounding::same(7.0))
+                            .min_size(egui::vec2(0.0, 26.0)),
+                        )
+                        .on_hover_text(tr(
+                            "Downloads the latest Windows core from the sing-box project, checks it against the digest the release publishes, asks it for its own version, and puts it in place. Nothing is replaced while a connection is running.",
+                        ))
+                        .clicked()
+                    {
+                        self.update_core();
+                    }
+                    if let Some(m) = &self.core_update {
+                        ui.label(
+                            RichText::new(v2rayrust::lang::tr_any_shaped(m))
+                                .size(10.5)
+                                .color(p.muted),
+                        );
+                    }
+                });
                 // The rule set is fetched by the core, so this app never holds
                 // the file. It can ask the address whether it changed, and that
                 // is all: nothing is downloaded, replaced or re-addressed.

@@ -38,6 +38,63 @@ pub fn parse_latest(json: &str) -> Option<Latest> {
     })
 }
 
+/// The one file a Windows build of this app can use out of a sing-box release:
+/// the zip that holds `sing-box.exe` for 64-bit Windows.
+///
+/// The release also carries a `legacy-windows-7` zip, a pile of Android APKs and
+/// a checksum file. Picking the wrong one is the difference between a core that
+/// runs and a core that does not start at all, so the name is matched exactly:
+/// `sing-box-<version>-windows-amd64.zip`, nothing before it and nothing after.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asset {
+    pub name: String,
+    pub size: u64,
+    pub url: String,
+    /// The digest the release itself states, lowercase hex, without its
+    /// `sha256:` prefix. Empty when the release does not state one, which means
+    /// the download cannot be verified and must not be installed.
+    pub sha256: String,
+}
+
+impl Asset {
+    /// Whether this asset can be installed: it needs an address to fetch it
+    /// from and a digest to check it against. A release without a digest is a
+    /// release this app will not install from, however new it is.
+    pub fn installable(&self) -> bool {
+        !self.url.trim().is_empty() && self.sha256.len() == 64 && self.size > 0
+    }
+}
+
+/// The newest release, and the Windows asset in it when it has one.
+pub fn parse_release(json: &str) -> Option<(Latest, Option<Asset>)> {
+    let latest = parse_latest(json)?;
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let want = format!("sing-box-{}-windows-amd64.zip", latest.version);
+    let asset = v
+        .get("assets")
+        .and_then(|a| a.as_array())
+        .and_then(|list| {
+            list.iter().find_map(|a| {
+                let name = a.get("name")?.as_str()?;
+                if name != want {
+                    return None;
+                }
+                let digest = a.get("digest").and_then(|d| d.as_str()).unwrap_or("");
+                Some(Asset {
+                    name: name.to_string(),
+                    size: a.get("size").and_then(|s| s.as_u64()).unwrap_or(0),
+                    url: a
+                        .get("browser_download_url")
+                        .and_then(|u| u.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    sha256: digest.trim().trim_start_matches("sha256:").to_lowercase(),
+                })
+            })
+        });
+    Some((latest, asset))
+}
+
 /// The version the core printed, as numbers. sing-box answers
 /// `sing-box version 1.14.8`; anything else is refused rather than compared.
 pub fn version_of(report: &str) -> Option<String> {
@@ -166,6 +223,62 @@ pub fn ruleset_seen_after(
         return None;
     }
     Some((key.to_string(), now))
+}
+
+#[cfg(test)]
+mod asset_tests {
+    use super::*;
+
+    const BODY: &str = r#"{
+        "tag_name": "v1.14.9",
+        "html_url": "https://github.com/SagerNet/sing-box/releases/tag/v1.14.9",
+        "assets": [
+            {"name": "SFA-1.14.9-universal.apk", "size": 128839384, "digest": "sha256:aa", "browser_download_url": "https://example.com/a.apk"},
+            {"name": "sing-box-1.14.9-windows-amd64-legacy-windows-7.zip", "size": 27183811, "digest": "sha256:bb", "browser_download_url": "https://example.com/legacy.zip"},
+            {"name": "sing-box-1.14.9-windows-amd64.zip", "size": 33253213, "digest": "sha256:51fe912f6b357aca1863a747e9e521603c922fdc1557eecbef5f1271186c76f1", "browser_download_url": "https://example.com/core.zip"},
+            {"name": "sing-box_1.14.9_checksums.txt", "size": 900, "digest": "sha256:cc", "browser_download_url": "https://example.com/sums.txt"}
+        ]
+    }"#;
+
+    #[test]
+    fn the_windows_core_is_the_one_picked() {
+        let (latest, asset) = parse_release(BODY).expect("a release");
+        assert_eq!(latest.version, "1.14.9");
+        let a = asset.expect("the release has a Windows core");
+        assert_eq!(a.name, "sing-box-1.14.9-windows-amd64.zip");
+        assert_eq!(a.size, 33253213);
+        assert_eq!(a.url, "https://example.com/core.zip");
+        assert_eq!(a.sha256.len(), 64);
+        assert!(!a.sha256.starts_with("sha256:"));
+        assert!(a.installable());
+    }
+
+    #[test]
+    fn a_release_without_a_digest_is_not_installable() {
+        let body = BODY.replace(
+            r#", "digest": "sha256:51fe912f6b357aca1863a747e9e521603c922fdc1557eecbef5f1271186c76f1""#,
+            "",
+        );
+        let (_, asset) = parse_release(&body).expect("a release");
+        let a = asset.expect("the zip is still named");
+        assert!(a.sha256.is_empty());
+        assert!(!a.installable(), "no digest, no install");
+
+        let no_windows = r#"{"tag_name":"v9.9.9","html_url":"https://example.com","assets":[{"name":"x.apk","size":1,"digest":"sha256:aa","browser_download_url":"https://example.com/x"}]}"#;
+        let (latest, asset) = parse_release(no_windows).expect("a release");
+        assert_eq!(latest.version, "9.9.9");
+        assert!(asset.is_none(), "nothing to install");
+    }
+
+    #[test]
+    fn the_legacy_windows_zip_is_never_picked() {
+        let body = BODY.replace(
+            r#""name": "sing-box-1.14.9-windows-amd64.zip""#,
+            r#""name": "sing-box-1.14.9-windows-amd64-notit.zip""#,
+        );
+        let (_, asset) = parse_release(&body).expect("a release");
+        assert!(asset.is_none(), "the legacy zip must not be picked");
+    }
 }
 
 #[cfg(test)]

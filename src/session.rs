@@ -357,6 +357,8 @@ impl App {
             check_rx: None,
             stack_rx: None,
             stack_busy: None,
+            core_update_rx: None,
+            core_update: None,
             share_copied: None,
             accounting: None,
             row_hit: false,
@@ -1114,6 +1116,138 @@ impl App {
 
     /// Arm the kill switch when the user turned it on. The decision and both
     /// sentences live in killswitch, where they are tested.
+    /// Replace the bundled core with the latest release, from inside the app.
+    ///
+    /// The path is the same one a config swap takes: download to a folder of its
+    /// own, check the bytes against the digest the release published, ask the new
+    /// binary for its own version, and only then touch anything the app runs. The
+    /// core that was there is renamed rather than deleted and stays until a
+    /// connection has worked with the new one, so a core that does not run is a
+    /// rename away from being put back.
+    ///
+    /// Nothing is replaced while anything is running: the file being replaced is
+    /// the one the tunnel's process was started from.
+    pub(crate) fn update_core(&mut self) {
+        if self.core_update_rx.is_some() {
+            return;
+        }
+        if self.phase != Phase::Idle || self.child.is_some() {
+            self.log(
+                "warning: the core can only be replaced while nothing is running. Disconnect first.",
+            );
+            self.core_update = Some(
+                "Disconnect first: the core cannot be replaced while a tunnel is running."
+                    .to_string(),
+            );
+            return;
+        }
+        if self.core_path.is_none() {
+            self.log("warning: there is no core next to the app to replace.");
+            self.core_update = Some("There is no core next to the app to replace.".to_string());
+            return;
+        }
+        let local = self.core_version.clone();
+        let dir = store::data_dir().join("core-update");
+        let (tx, rx) = channel();
+        self.core_update_rx = Some(rx);
+        self.core_update = Some("Checking the release feed…".to_string());
+        self.log("Core update: checking the release feed.");
+        std::thread::spawn(move || {
+            let step = || -> Result<(PathBuf, String), String> {
+                let body = net::fetch_text(
+                    "https://api.github.com/repos/SagerNet/sing-box/releases/latest",
+                )?;
+                let (latest, asset) = v2rayrust::update::parse_release(&body)
+                    .ok_or_else(|| "the release feed did not read as a release".to_string())?;
+                let asset = asset.ok_or_else(|| {
+                    format!(
+                        "release {} has no Windows 64-bit core in it",
+                        latest.version
+                    )
+                })?;
+                if !asset.installable() {
+                    return Err(format!(
+                        "release {} does not publish a digest for its Windows core, so it cannot be checked and will not be installed",
+                        latest.version
+                    ));
+                }
+                if !v2rayrust::update::is_newer(local.as_deref().unwrap_or("0"), &latest.version) {
+                    return Err(format!(
+                        "the core in this folder is {} and the latest release is {}: nothing to do",
+                        local.as_deref().unwrap_or("an unknown version"),
+                        latest.version
+                    ));
+                }
+                let _ = std::fs::remove_dir_all(&dir);
+                let zip = dir.join(&asset.name);
+                let (got, digest) = net::download_to(&asset.url, &zip, 120 * 1024 * 1024)?;
+                if got != asset.size {
+                    return Err(format!(
+                        "the download is {got} bytes and the release says {}: nothing was replaced",
+                        asset.size
+                    ));
+                }
+                if digest != asset.sha256 {
+                    let _ = std::fs::remove_file(&zip);
+                    return Err(
+                        "the download does not match the digest the release published, so it was deleted and nothing was replaced"
+                            .to_string(),
+                    );
+                }
+                let out = dir.join(&latest.version);
+                v2rayrust::coreinstall::extract(&zip, &out)?;
+                let exe = v2rayrust::coreinstall::find_exe(&out).ok_or_else(|| {
+                    "the release zip has no sing-box.exe in it".to_string()
+                })?;
+                // the last check before the app's own folder changes: the new
+                // binary has to answer for itself
+                let said = core_proc::core_version(&exe)
+                    .ok_or_else(|| "the new core does not answer its own version".to_string())?;
+                if !said.contains(&latest.version) {
+                    return Err(format!(
+                        "the new core answers {said}, not {}, so nothing was replaced",
+                        latest.version
+                    ));
+                }
+                Ok((exe, latest.version))
+            };
+            let _ = tx.send(step());
+        });
+    }
+
+    /// Put the downloaded core in place, once the worker says it is good. Runs on
+    /// the window's thread, and re-checks that nothing started while the download
+    /// was running: the file being replaced is the one a tunnel would be running.
+    fn install_core(&mut self, new: PathBuf, version: String) {
+        if self.phase != Phase::Idle || self.child.is_some() {
+            self.log(
+                "warning: a connection started while the core was downloading, so the new core was not put in place.",
+            );
+            self.core_update = Some(
+                "A connection started while the core was downloading, so nothing was replaced."
+                    .to_string(),
+            );
+            return;
+        }
+        let Some(current) = self.core_path.clone() else {
+            return;
+        };
+        match v2rayrust::coreinstall::swap(&current, &new) {
+            Ok(()) => {
+                self.core_version = Some(version.clone());
+                self.log(format!(
+                    "Core updated to {version}. The one it replaced is kept as sing-box.exe.old until a connection works."
+                ));
+                self.core_update = Some(format!("Updated to {version}."));
+                let _ = std::fs::remove_dir_all(store::data_dir().join("core-update"));
+            }
+            Err(e) => {
+                self.log(format!("error: {e}"));
+                self.core_update = Some(e);
+            }
+        }
+    }
+
     /// Ask the project for its latest release, on a thread: the answer is the
     /// only thing that leaves this machine, and nothing comes back but a body.
     pub(crate) fn check_core_update(&mut self) {
@@ -1845,6 +1979,18 @@ impl App {
                 self.accounting = Some(line);
             }
         }
+        if let Some(rx) = &self.core_update_rx {
+            if let Ok(res) = rx.try_recv() {
+                self.core_update_rx = None;
+                match res {
+                    Ok((new, version)) => self.install_core(new, version),
+                    Err(e) => {
+                        self.log(format!("warning: {e}"));
+                        self.core_update = Some(e);
+                    }
+                }
+            }
+        }
         if let Some(rx) = &self.stack_rx {
             if let Ok((stack, run)) = rx.try_recv() {
                 self.stack_rx = None;
@@ -2080,6 +2226,17 @@ impl App {
                         self.phase = Phase::Connected;
                         self.deadline = None;
                         self.attempts = 0;
+                        // a replaced core that has just carried a connection is
+                        // no longer on trial: the one it replaced is dropped
+                        if let Some(c) = self.core_path.clone() {
+                            if v2rayrust::coreinstall::kept_exists(&c)
+                                && v2rayrust::coreinstall::commit(&c)
+                            {
+                                self.log(
+                                    "The new core connected, so the copy it replaced (sing-box.exe.old) was removed.",
+                                );
+                            }
+                        }
                         // This config connected. The next launch that builds the
                         // same text for the same core does not run the check
                         // again: the question has one answer and this was it.
