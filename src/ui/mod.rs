@@ -1020,7 +1020,7 @@ impl eframe::App for App {
                 let requested = v2rayrust::repaint::take();
                 self.log(format!(
                     "{}, named by a site: {named}",
-                    v2rayrust::repaint::line(drawn, requested)
+                    v2rayrust::repaint::line(drawn, requested, self.hidden)
                 ));
                 // and who asked, when the difference is big enough to be worth
                 // naming: one request in five either way

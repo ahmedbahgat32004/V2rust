@@ -54,9 +54,15 @@ pub fn take() -> u64 {
 /// difference. A positive delta is requests that did not become frames (egui
 /// coalesced them); a negative one is frames nobody asked for by name, which is
 /// the shape of a site arming a timer.
-pub fn line(drawn: u64, requested: u64) -> String {
+///
+/// It also says whether the window was on screen. One word, because a cost while
+/// hidden and the same cost while visible are two different bugs, and a log that
+/// makes a reader reconstruct which one it was from a "Window closed" line and
+/// two timestamps is a log that wastes a day.
+pub fn line(drawn: u64, requested: u64, hidden: bool) -> String {
     let delta = requested as i64 - drawn as i64;
-    format!("frames drawn: {drawn}, requested: {requested}, delta: {delta:+}")
+    let where_ = if hidden { ", window hidden" } else { ", window shown" };
+    format!("frames drawn: {drawn}, requested: {requested}, delta: {delta:+}{where_}")
 }
 
 /// Whether the difference is big enough to be worth naming the sites that
@@ -97,16 +103,31 @@ mod tests {
     }
 
     #[test]
-    fn the_line_carries_both_numbers_and_the_difference() {
+    fn the_line_carries_both_numbers_the_difference_and_the_window() {
         assert_eq!(
-            line(336, 401),
-            "frames drawn: 336, requested: 401, delta: +65"
+            line(336, 401, false),
+            "frames drawn: 336, requested: 401, delta: +65, window shown"
         );
         assert_eq!(
-            line(336, 300),
-            "frames drawn: 336, requested: 300, delta: -36"
+            line(336, 300, false),
+            "frames drawn: 336, requested: 300, delta: -36, window shown"
         );
-        assert_eq!(line(0, 0), "frames drawn: 0, requested: 0, delta: +0");
+        assert_eq!(
+            line(0, 0, false),
+            "frames drawn: 0, requested: 0, delta: +0, window shown"
+        );
+    }
+
+    /// The word that makes a hidden-window log read without timestamps: the same
+    /// numbers, and which of the two states produced them.
+    #[test]
+    fn a_hidden_window_says_so_on_the_line() {
+        assert_eq!(
+            line(2, 2, true),
+            "frames drawn: 2, requested: 2, delta: +0, window hidden"
+        );
+        assert!(line(2, 2, true).ends_with("window hidden"));
+        assert!(line(2, 2, false).ends_with("window shown"));
     }
 
     /// The threshold the report asked for: about twenty percent.
