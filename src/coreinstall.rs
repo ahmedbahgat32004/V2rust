@@ -51,6 +51,20 @@ pub fn find_exe(root: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Whether a candidate core's own answer says that the tunnel stack it was
+/// asked for no longer means anything.
+///
+/// A core can accept a config and ignore a field in it. sing-box 1.15 marks the
+/// TUN `stack` option deprecated: `check -c` exits 0 with a warning, so the
+/// digest and the config check both pass, and the switch the comparison exists
+/// for silently becomes a no-op - three rows measuring the same stack under
+/// three names, with a winner printed from noise. The warning is the only place
+/// the core says so, so it is read as a refusal.
+pub fn stack_is_deprecated(check_output: &str) -> bool {
+    let t = check_output.to_lowercase();
+    t.contains("deprecated") && t.contains("stack")
+}
+
 /// A downloaded archive, opened so that nothing can change it while it is
 /// checked and unpacked.
 ///
@@ -196,6 +210,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// A core that takes the config and warns that the tunnel stack is
+    /// deprecated is refused, and one that takes it quietly is not. The text is
+    /// the real one 1.15.0-beta.1 prints.
+    #[test]
+    fn a_deprecated_stack_is_a_refusal() {
+        let real = "WARN[0000] `stack` option in TUN is deprecated in sing-box 1.15.0 and will be removed in sing-box 1.17.0, checkout documentation for migration: https://sing-box.sagernet.org/migration/#migrate-tun-stack";
+        assert!(stack_is_deprecated(real));
+        assert!(stack_is_deprecated(&real.to_lowercase()));
+        // the empty output of a core that had nothing to say
+        assert!(!stack_is_deprecated(""));
+        // a warning about something else is not this warning
+        assert!(!stack_is_deprecated("WARN legacy outbound deprecated"));
+        assert!(!stack_is_deprecated("WARN the stack is large"));
     }
 
     /// What is measured is the file on disk, read back through the handle that

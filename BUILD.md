@@ -5,10 +5,10 @@ shadowsocks over tcp/ws/grpc/h2), written in Rust with egui.
 
 This archive is the complete source of the client. It builds `V2RayRust.exe`.
 The release zip additionally carries two third-party binaries the app runs but
-does not contain: `sing-box.exe` (v1.14.8, see `NOTICE.txt`, which is in the
-release zip) and `wintun.dll`. Put both next to the built exe. Neither is in the
-source archive, because the source archive is the tree that built the exe and
-nothing else.
+does not contain: `sing-box.exe` (v1.14.9, see below and `NOTICE.txt`, which is
+in the release zip) and `wintun.dll`. Put both next to the built exe. Neither is
+in the source archive, because the source archive is the tree that built the exe
+and nothing else.
 
 ## What you need
 
@@ -57,3 +57,51 @@ Tests (host platform, no Windows needed):
 - `examples/gencfg.rs` prints the exact core configs the app writes, for any
   server link, which is the quickest way to compare behaviour with another
   client.
+
+## The core in the release zip
+
+`sing-box.exe` is the **upstream v1.14.9 Windows 64-bit release binary**,
+unmodified, from the project's own release:
+
+- release: https://github.com/SagerNet/sing-box/releases/tag/v1.14.9
+- asset: `sing-box-1.14.9-windows-amd64.zip`, 33,253,213 bytes,
+  sha256 `51fe912f6b357aca1863a747e9e521603c922fdc1557eecbef5f1271186c76f1`
+  (the digest GitHub publishes for that asset)
+- `sing-box.exe` inside it,
+  sha256 `3b05bed4dcbfcaf2cea3de786486d8bcc0354582b104a31db67c3a7c27ff9b2c`
+
+`go version -m sing-box.exe` on it reports
+`mod github.com/sagernet/sing-box v1.14.9`, `vcs.revision 45705f2fd5aaece9b64ee55802b5ec04e658c6a0`,
+`vcs.modified false`, and build tags that include the two this app needs:
+`with_gvisor` (the tunnel stack switch) and `with_clash_api` (per-app traffic).
+
+```
+with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,
+with_tailscale,with_ccm,with_ocm,with_cloudflared,with_naive_outbound,with_purego,
+with_usbip,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0
+```
+
+It was checked against the config this app generates - a TUN inbound with
+`"stack": "gvisor"` and the `clash_api` section - with `sing-box check -c`, and
+accepted it. The Windows and Linux assets of one release are built by the same
+workflow with the same tags, so the Linux asset of v1.14.9 was the one run for
+that check on a machine that can execute it; the tags above are read from the
+Windows binary itself.
+
+### Why an earlier package carried a local build
+
+1.14 shipped a core built here, because the core it replaced had been built
+without the clash API and refused the app's config outright. That build is
+recorded for the record, not shipped any more:
+
+- source: `github.com/sagernet/sing-box` v1.14.8
+- command: `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -tags with_gvisor,with_utls,with_clash_api ./cmd/sing-box`
+- toolchain: Go 1.26.6
+- result: sha256 `64ba85ad2df81e37ea97973cb6625f9758c5fb805c2bb3a32aff775d6cea8112`
+- `go version -m` on it says `mod github.com/sagernet/sing-box (devel)` with no
+  `vcs.*` lines, which is what a build from an untagged tree looks like; that is
+  why its version reads `(devel)` and why its hash matches no release asset.
+
+`-trimpath` was on for that build, but bit-for-bit reproducibility was never
+tested and is not claimed: Go embeds module metadata and build paths that can
+change with the toolchain patch level.

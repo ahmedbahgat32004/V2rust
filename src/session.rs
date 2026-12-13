@@ -1281,12 +1281,24 @@ impl App {
                     let probe = dir.join("candidate-config.json");
                     std::fs::write(&probe, text.as_bytes())
                         .map_err(|e| format!("the check config could not be written: {e}"))?;
-                    let took = core_proc::check_singbox(&exe, &probe);
+                    let took = core_proc::check_output(&exe, &probe);
                     let _ = std::fs::remove_file(&probe);
-                    if let Err(e) = took {
-                        return Err(format!(
-                            "the new core refused the config this app builds, so nothing was replaced: {e}"
-                        ));
+                    let said_check = match took {
+                        Ok(said) => said,
+                        Err(e) => {
+                            return Err(format!(
+                                "the new core refused the config this app builds, so nothing was replaced: {e}"
+                            ))
+                        }
+                    };
+                    // a core that takes the config and warns the tunnel stack is
+                    // deprecated is worse than one that refuses it: the switch
+                    // would look like it worked and measure nothing
+                    if v2rayrust::coreinstall::stack_is_deprecated(&said_check) {
+                        return Err(
+                            "the new core takes the config but says the tunnel stack option is deprecated, which would make the stack switch do nothing, so nothing was replaced"
+                                .to_string(),
+                        );
                     }
                 }
                 Ok((exe, latest.version))

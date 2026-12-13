@@ -178,6 +178,27 @@ pub fn check_singbox(core: &Path, config: &Path) -> Result<(), String> {
     check_with(core, &["check", "-c"], config)
 }
 
+/// The same check, but returning what the core said when it accepted the
+/// config: a core can take a config and warn that a field in it no longer means
+/// what it used to, and that warning is the only place it says so.
+pub fn check_output(core: &Path, config: &Path) -> Result<String, String> {
+    let out = Command::new(core)
+        .arg("check")
+        .arg("-c")
+        .arg(config)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("could not run the core to test the config: {e}"))?;
+    let mut msg = String::from_utf8_lossy(&out.stderr).to_string();
+    msg.push_str(&String::from_utf8_lossy(&out.stdout));
+    if out.status.success() {
+        Ok(msg.trim().to_string())
+    } else {
+        Err(format!("the core rejected this config: {}", msg.trim()))
+    }
+}
+
 fn check_with(core: &Path, args: &[&str], config: &Path) -> Result<(), String> {
     let mut cmd = Command::new(core);
     for a in args {
