@@ -583,6 +583,10 @@ impl AppState {
                         st.tun_stack = "gvisor".to_string();
                         st.tun_stack_removed = true;
                     }
+                    // and the measurements taken on those stacks go with them: a
+                    // row the window can no longer produce is worse than no row,
+                    // and his file certainly has both - he measured them himself
+                    st.stack_runs.drop_stacks(&["mixed", "system"]);
                     AppState::repair_from_links(&mut st);
                     repair_split_rules(&mut st);
                     unseal_servers(&mut st);

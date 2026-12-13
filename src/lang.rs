@@ -333,7 +333,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Locked", "مقفول"),
     ("Log", "اللوج"),
     ("Look up a name with this PC's resolver, to see what it answers before you change anything here.", "اسأل عن اسم بريسولفر الجهاز ده، تشوف بيرد بإيه قبل ما تغيّر أي حاجة هنا."),
-    ("Measure this stack", "قيس المكدّس ده"),
+    ("Measure the tunnel", "قيس النفق"),
     ("Measures the ping and a fixed 8 MB download through the tunnel on the stack the tunnel is running, and keeps the result so two stacks can be compared. The download goes through your server to a speed host, so the figure is a rough measure of that path rather than a precise speed test.", "بيقيس البنج وتنزيل 8 ميجا ثابت من خلال النفق على المكدّس اللي النفق شغال عليه، وبيحفظ النتيجة عشان تقدر تقارن مكدّسين. التنزيل بيروح من السيرفر بتاعك لسيرفر سرعات، فالرقم تقدير تقريبي للمسار ده مش اختبار سرعة دقيق."),
     ("Measures the round trip to the selected server.", "بيقيس الرحلة للسيرفر المختار."),
     ("Measuring the stack: 8 MB through the tunnel…", "بيقيس المكدّس: 8 ميجا من خلال النفق…"),

@@ -1,15 +1,11 @@
-//! One measurement per tunnel stack, kept side by side.
+//! The tunnel measurement: how fast the connection actually is, measured once
+//! and remembered.
 //!
-//! The switch that picks the stack is only worth having if the choice can be
-//! made on a number. Three manual runs, each remembered by hand, is not a
-//! comparison: the server has to be the same, the download has to be the same
-//! size, and the two numbers have to be readable at once.
-//!
-//! So a measurement is one record per stack - the ping through the tunnel, the
-//! download through the tunnel, when it ran and on which server - and a later
-//! run on the same stack replaces the old one instead of piling up. The table
-//! is the three stacks in a fixed order, with the numbers that exist and a dash
-//! where one does not.
+//! There used to be three stacks to compare and a table to compare them in. The
+//! switch is gone - gvisor is the only stack - so what is left is the
+//! measurement itself: one record, replaced by the next run rather than piling
+//! up, with the ping through the tunnel, the download through the tunnel, when
+//! it ran and on which server.
 //!
 //! Everything here is arithmetic and text, so it can be tested without a
 //! window and without a tunnel.
@@ -17,8 +13,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// The stacks the switch offers, in the order the table shows them.
-pub const STACKS: [&str; 3] = ["gvisor", "mixed", "system"];
+/// The one stack there is. Kept as a name rather than removed outright: the
+/// record in the state file is keyed by it, and a stored file from before the
+/// removal still has to be read.
+pub const STACK: &str = "gvisor";
 
 /// One run of the measurement on one stack.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -44,16 +42,6 @@ pub struct Run {
     pub server: String,
 }
 
-impl Run {
-    /// Whether this run measured the same thing as that one: the same server
-    /// and a download that moved the same number of bytes.
-    pub fn comparable_with(&self, other: &Run) -> bool {
-        !self.server.trim().is_empty()
-            && self.server == other.server
-            && self.bytes > 0
-            && self.bytes == other.bytes
-    }
-}
 
 /// The unit the numbers in a table were recorded in. 1 is megabytes per second
 /// with a megabyte of 1024*1024 bytes, and it is what every table this build
@@ -127,58 +115,24 @@ impl Table {
         self.runs.insert(key, run);
     }
 
+    /// Forget the runs for stacks that no longer exist. Called when the state
+    /// file is read, so a measurement for a stack the window cannot show is not
+    /// carried into a build that cannot produce another one.
+    pub fn drop_stacks(&mut self, gone: &[&str]) {
+        for name in gone {
+            self.runs.remove(&name.trim().to_lowercase());
+        }
+    }
+
     pub fn get(&self, stack: &str) -> Option<&Run> {
         self.runs.get(&stack.trim().to_lowercase())
     }
 
-    /// The three stacks in the order the switch shows them, each with its run
-    /// or nothing.
+    /// The measurement, if there is one.
     pub fn rows(&self) -> Vec<(&'static str, Option<&Run>)> {
-        STACKS
-            .iter()
-            .map(|s| (*s, self.runs.get(*s)))
-            .collect()
+        vec![(STACK, self.runs.get(STACK))]
     }
 
-    /// The server every recorded run used, when they all used the same one.
-    /// `None` when nothing has been measured or when the runs are not
-    /// comparable, which is the case the table has to say out loud.
-    pub fn one_server(&self) -> Option<&str> {
-        let mut names = self.runs.values().map(|r| r.server.trim()).filter(|s| !s.is_empty());
-        let first = names.next()?;
-        if names.all(|s| s == first) {
-            Some(first)
-        } else {
-            None
-        }
-    }
-
-    /// The faster of two stacks, with how many times faster, when both were
-    /// measured on the same server with the same download.
-    pub fn faster(&self, a: &str, b: &str) -> Option<(&'static str, f32)> {
-        let (ra, rb) = (self.get(a)?, self.get(b)?);
-        if !ra.comparable_with(rb) {
-            return None;
-        }
-        let (sa, sb) = (ra.mbps?, rb.mbps?);
-        if sa <= 0.0 || sb <= 0.0 {
-            return None;
-        }
-        let (win, hi, lo) = if sa >= sb {
-            (self.name(a), sa, sb)
-        } else {
-            (self.name(b), sb, sa)
-        };
-        Some((win, hi / lo))
-    }
-
-    fn name(&self, key: &str) -> &'static str {
-        STACKS
-            .iter()
-            .find(|s| **s == key.trim().to_lowercase())
-            .copied()
-            .unwrap_or("gvisor")
-    }
 }
 
 /// A ping for the table: whole milliseconds, or a dash.
@@ -209,65 +163,6 @@ pub fn speed_mbps(bytes: u64, secs: f64) -> Option<f32> {
         return None;
     }
     Some((bytes as f64 / (1024.0 * 1024.0) / secs) as f32)
-}
-
-/// What the table can say about the runs it holds. The sentence a person acts
-/// on lives here rather than in the draw function, so the rule that decides it
-/// is the rule that is tested.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Verdict {
-    /// nothing measured, or only one stack: there is nothing to compare yet
-    Nothing,
-    /// runs that are not a comparison: a different server, or a download that
-    /// moved a different number of bytes
-    NotComparable,
-    /// this stack measured faster than that one on the same server and download
-    Faster {
-        win: &'static str,
-        times: f32,
-        loser: &'static str,
-    },
-}
-
-/// Which stack is faster, if any two runs are comparable.
-pub fn verdict(t: &Table) -> Verdict {
-    if t.runs.is_empty() {
-        return Verdict::Nothing;
-    }
-    if t.one_server().is_none() {
-        return Verdict::NotComparable;
-    }
-    // the same server is not enough: a download that moved a different number
-    // of bytes measured a different thing, and two numbers like that are not a
-    // comparison either
-    let mut sizes: Vec<u64> = t
-        .runs
-        .values()
-        .filter(|r| r.mbps.is_some())
-        .map(|r| r.bytes)
-        .collect();
-    sizes.sort_unstable();
-    sizes.dedup();
-    if sizes.len() > 1 {
-        return Verdict::NotComparable;
-    }
-    let mut best: Option<(&'static str, f32, &'static str)> = None;
-    for a in STACKS {
-        for b in STACKS {
-            if a >= b {
-                continue;
-            }
-            if let Some((win, times)) = t.faster(a, b) {
-                if best.map(|(_, t, _)| times > t).unwrap_or(true) {
-                    best = Some((win, times, if win == a { b } else { a }));
-                }
-            }
-        }
-    }
-    match best {
-        Some((win, times, loser)) => Verdict::Faster { win, times, loser },
-        None => Verdict::Nothing,
-    }
 }
 
 /// When a run happened, as an age rather than a date: a comparison is about
@@ -329,56 +224,36 @@ mod tests {
         assert_eq!(back, t);
     }
 
-    /// Two runs on the same server with different byte counts are not a
-    /// comparison either, and the page says so instead of saying nothing.
+    /// One row, and it is the row for the one stack there is. The old shape of
+    /// this test checked three rows in the switch's order; the switch is gone,
+    /// so what it asserts now is that a stored run for a stack that no longer
+    /// exists is not drawn and does not shift anything.
     #[test]
-    fn a_different_download_is_not_a_comparison() {
-        let mut t = Table::default();
-        t.record("gvisor", run("Berlin", 40.0, 10.0, 8 << 20));
-        t.record("mixed", run("Berlin", 35.0, 15.0, 4 << 20));
-        assert_eq!(verdict(&t), Verdict::NotComparable);
-    }
-
-    /// The table is the three stacks in the switch's order, with a dash where a
-    /// stack has not been measured, so it does not jump around as runs land.
-    #[test]
-    fn the_rows_are_the_three_stacks_in_order() {
+    fn the_table_has_one_row_and_it_is_the_measurement() {
         let mut t = Table::default();
         t.record("mixed", run("Berlin", 35.0, 15.0, 8 << 20));
         let rows = t.rows();
-        assert_eq!(rows.len(), 3);
+        assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0, "gvisor");
-        assert!(rows[0].1.is_none());
-        assert_eq!(rows[1].0, "mixed");
-        assert_eq!(rows[1].1.unwrap().mbps, Some(15.0));
-        assert_eq!(rows[2].0, "system");
-        assert!(rows[2].1.is_none());
+        assert!(rows[0].1.is_none(), "a run for a stack that is gone is not drawn");
+        t.record("gvisor", run("Berlin", 40.0, 10.0, 8 << 20));
+        let rows = t.rows();
+        assert_eq!(rows[0].1.unwrap().mbps, Some(10.0));
     }
 
-    /// Two runs are only a comparison on the same server with the same
-    /// download. Anything else is two numbers, and saying which is faster from
-    /// them would be a guess.
+    /// A run for a stack that no longer exists is dropped when the file is
+    /// read, and a run for the stack that is left is kept.
     #[test]
-    fn a_comparison_needs_the_same_server_and_the_same_download() {
+    fn the_runs_for_removed_stacks_are_dropped() {
         let mut t = Table::default();
         t.record("gvisor", run("Berlin", 40.0, 10.0, 8 << 20));
         t.record("mixed", run("Berlin", 35.0, 15.0, 8 << 20));
-        assert_eq!(t.one_server(), Some("Berlin"));
-        let (win, times) = t.faster("gvisor", "mixed").expect("comparable");
-        assert_eq!(win, "mixed");
-        assert!((times - 1.5).abs() < 0.001, "{times}");
-
-        // a different server is not a comparison
-        let mut t2 = t.clone();
-        t2.record("system", run("Cairo", 30.0, 30.0, 8 << 20));
-        assert_eq!(t2.one_server(), None);
-        assert_eq!(t2.faster("gvisor", "system"), None);
-
-        // nor is a download that moved a different number of bytes
-        let mut t3 = t.clone();
-        t3.record("system", run("Berlin", 30.0, 30.0, 4 << 20));
-        assert_eq!(t3.faster("gvisor", "system"), None);
-        assert_eq!(t3.one_server(), Some("Berlin"), "the server is still the same one");
+        t.record("system", run("Cairo", 30.0, 30.0, 8 << 20));
+        t.drop_stacks(&["mixed", "system"]);
+        assert_eq!(t.runs.len(), 1);
+        assert!(t.get("gvisor").is_some());
+        assert!(t.get("mixed").is_none());
+        assert!(t.get("system").is_none());
     }
 
     /// A missing number is a dash, never a zero: a ping the core did not answer
@@ -434,35 +309,4 @@ mod tests {
         assert_eq!(speed_text(speed_mbps(8 * 1024 * 1024, 2.0)), "4.0 MB/s");
     }
 
-    /// The sentence the reader acts on: it needs two comparable runs, and it
-    /// names the faster stack. One run, or runs on different servers, say
-    /// nothing.
-    #[test]
-    fn the_verdict_names_the_faster_stack_only_when_the_runs_compare() {
-        let mut t = Table::default();
-        assert_eq!(verdict(&t), Verdict::Nothing);
-        t.record("gvisor", run("Berlin", 40.0, 10.0, 8 << 20));
-        assert_eq!(verdict(&t), Verdict::Nothing, "one stack is not a comparison");
-        t.record("mixed", run("Berlin", 35.0, 15.0, 8 << 20));
-        assert_eq!(
-            verdict(&t),
-            Verdict::Faster { win: "mixed", times: 1.5, loser: "gvisor" }
-        );
-        t.record("system", run("Cairo", 30.0, 30.0, 8 << 20));
-        assert_eq!(verdict(&t), Verdict::NotComparable, "another server");
-    }
-
-    /// Three comparable runs: the winner is the fastest of them, against the
-    /// slowest, which is the widest gap the table can honestly state.
-    #[test]
-    fn the_verdict_takes_the_fastest_against_the_slowest() {
-        let mut t = Table::default();
-        t.record("gvisor", run("Berlin", 40.0, 10.0, 8 << 20));
-        t.record("mixed", run("Berlin", 35.0, 15.0, 8 << 20));
-        t.record("system", run("Berlin", 38.0, 20.0, 8 << 20));
-        assert_eq!(
-            verdict(&t),
-            Verdict::Faster { win: "system", times: 2.0, loser: "gvisor" }
-        );
-    }
 }

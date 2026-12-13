@@ -203,16 +203,12 @@ impl App {
                     ui.add_space(8.0);
                     ui.label(RichText::new("gvisor").size(10.5).color(p.muted));
                 });
-                // the one stack there is, so the measurement below always files
-                // under it and the table has one row
-                let picked = v2rayrust::vpn::TunStack::Gvisor;
                 ui.add_space(6.0);
                 {
-                    // The comparison: one button that measures the stack that
-                    // is picked right now, and a table of what each stack last
-                    // measured, so flipping the switch and pressing it again is
-                    // the whole job. Same server, same eight megabytes, same
-                    // order, or the two numbers would not be a comparison.
+                    // The measurement: one button, and the last run it kept.
+                    // It used to be a comparison between three stacks; the
+                    // switch is gone, so what is left is the number for this
+                    // tunnel, which is still worth having.
                     ui.add_space(4.0);
                     let running = self.stack_busy.clone();
                     let can = self.phase == Phase::Connected && self.mode == Mode::Vpn;
@@ -221,7 +217,7 @@ impl App {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new(t("Measure this stack"))
+                                        RichText::new(t("Measure the tunnel"))
                                             .size(10.5)
                                             .color(p.on_accent),
                                     )
@@ -230,7 +226,7 @@ impl App {
                                     .min_size(egui::vec2(0.0, 20.0)),
                                 )
                                 .on_hover_text(tr(
-                                    "Measures the ping and a fixed 8 MB download through the tunnel on the stack the tunnel is running, and keeps the result so two stacks can be compared. The download goes through your server to a speed host, so the figure is a rough measure of that path rather than a precise speed test.",
+                                    "Measures the ping and a fixed 8 MB download through the tunnel and keeps the result. The download goes through your server to a speed host, so the figure is a rough measure of that path rather than a precise speed test.",
                                 ))
                                 .clicked()
                             {
@@ -266,56 +262,28 @@ impl App {
                         .size(9.5)
                         .color(p.muted),
                     );
-                    // Which stack a press measures. The switch above only
-                    // becomes a config at connect, so a run is filed under the
-                    // stack the tunnel is running - and when that is not the
-                    // one picked above, the page says so rather than letting
-                    // the number land under a name that did not carry it.
-                    if let Some(live) = self.running_stack.clone() {
-                        if live != picked.key() {
-                            ui.label(
-                                RichText::new(trf(
-                                    "The tunnel is running {}, so a measurement now is filed under {} and not {}. Disconnect and connect again to measure {}.",
-                                    &[
-                                        &v2rayrust::lang::tr_any_shaped(&live),
-                                        &v2rayrust::lang::tr_any_shaped(&live),
-                                        &v2rayrust::lang::tr_any_shaped(picked.key()),
-                                        &v2rayrust::lang::tr_any_shaped(picked.key()),
-                                    ],
-                                ))
-                                .size(9.5)
-                                .color(p.warn),
-                            );
-                        }
-                    }
                     let rows = self.st.stack_runs.rows();
                     let any = rows.iter().any(|(_, r)| r.is_some());
                     if any {
                         let now_s = crate::ui::unix_now();
                         ui.add_space(4.0);
                         egui::Grid::new("stack-compare")
-                            .num_columns(4)
+                            .num_columns(3)
                             .spacing([14.0, 3.0])
                             .show(ui, |ui| {
-                                for h in ["Stack", "Ping", "Download", "When"] {
+                                for h in ["Ping", "Download", "When"] {
                                     let head = ui.label(
                                         RichText::new(t(h)).size(9.5).color(p.muted),
                                     );
                                     if h == "Ping" {
                                         head.on_hover_text(tr(
-                                            "The delay test asks the core for this server's round trip directly, so it never crosses the tunnel: all three stacks show the same ping. It is a control, not a stack effect - if it moves between runs, the server or the line moved.",
+                                            "The delay test asks the core for this server's round trip directly, so it never crosses the tunnel: it is a control, not a measure of the tunnel - if it moves between runs, the server or the line moved.",
                                         ));
                                     }
                                 }
                                 ui.end_row();
-                                for (key, run) in rows.iter() {
-                                    let active = *key == picked.key();
-                                    let ink = if active { p.accent } else { p.text };
-                                    ui.label(
-                                        RichText::new(v2rayrust::lang::tr_any_shaped(key))
-                                            .size(10.5)
-                                            .color(ink),
-                                    );
+                                for (_key, run) in rows.iter() {
+                                    let ink = p.text;
                                     let (ping, speed, when) = match run {
                                         Some(r) => (
                                             v2rayrust::stackcmp::ping_text(r.ping_ms),
@@ -330,36 +298,6 @@ impl App {
                                     ui.end_row();
                                 }
                             });
-                        // the one sentence a table cannot say: which is faster,
-                        // and only when the two runs really are comparable.
-                        // The rule lives in the library with a test, because
-                        // this is the sentence he acts on.
-                        match v2rayrust::stackcmp::verdict(&self.st.stack_runs) {
-                            v2rayrust::stackcmp::Verdict::NotComparable => {
-                                ui.label(
-                                    RichText::new(tr(
-                                        "These runs are not comparable: they were not on the same server, or the download moved a different number of bytes.",
-                                    ))
-                                    .size(9.5)
-                                    .color(p.warn),
-                                );
-                            }
-                            v2rayrust::stackcmp::Verdict::Faster { win, times, loser } => {
-                                ui.label(
-                                    RichText::new(trf(
-                                        "{} is {} times faster than {} on this server.",
-                                        &[
-                                            &v2rayrust::lang::tr_any_shaped(win),
-                                            &format!("{times:.1}"),
-                                            &v2rayrust::lang::tr_any_shaped(loser),
-                                        ],
-                                    ))
-                                    .size(9.5)
-                                    .color(p.ok),
-                                );
-                            }
-                            v2rayrust::stackcmp::Verdict::Nothing => {}
-                        }
                     }
                 }
                 ui.add_space(6.0);
