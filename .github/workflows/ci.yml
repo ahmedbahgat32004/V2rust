@@ -23,12 +23,27 @@ jobs:
       # `mod ui` is declared in main.rs, so nothing but the binary target ever
       # compiles the window code and its tests have never run on this platform.
       - run: cargo test --bins --features gui
-      # Not met yet, and kept visible rather than deleted: the first run of this
-      # step found 50 lints across 21 kinds in code that had never been linted
-      # with the gui feature on. Clearing them is the first item after 1.144; the
-      # gate this release rests on is the test suite above, which is green.
-      - run: cargo clippy --all-targets -- -D warnings
-        continue-on-error: true
+      # A ratchet, not a silent red. The first run of this step found 50 lints
+      # across 21 kinds in code that had never been linted with the gui feature
+      # on, and 50 is the baseline: the count may only go down. A run that adds
+      # a lint fails here, so the promise in the release note has something
+      # enforcing it. Every one of the 50 is in clippy's style or complexity
+      # group; correctness and suspicious are deny-by-default and would have
+      # shown up as errors in any clippy run at all.
+      - name: clippy (baseline 50, may only go down)
+        shell: pwsh
+        run: |
+          $baseline = 50
+          $log = (cargo clippy --all-targets -- -D warnings 2>&1 | Out-String)
+          Write-Output $log
+          # one lint is an "error: ..." line followed by its location line; the
+          # "could not compile" summary is not, so it is not counted
+          $n = ([regex]::Matches($log, '(?m)^error: [^\r\n]+\r?\n\s*-->')).Count
+          Write-Output "clippy findings: $n (baseline $baseline)"
+          if ($n -gt $baseline) {
+            Write-Output "::error::clippy findings grew to $n from $baseline"
+            exit 1
+          }
       - run: cargo build --release --features gui
       # The closest thing to running the app that a runner can do: no window, no
       # administrator rights, no network, a made-up server at 127.0.0.1:1. It
