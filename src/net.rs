@@ -372,7 +372,12 @@ pub fn count_download(url: &str, proxy: Option<&str>, stop_at: usize) -> Result<
 /// disk rather than of what was meant to. Nothing is verified here - the caller
 /// compares the digest with the one the release published, and a mismatch is a
 /// file it deletes rather than one it trusts.
-pub fn download_to(url: &str, path: &std::path::Path, stop_at: usize) -> Result<(u64, String), String> {
+pub fn download_to(
+    url: &str,
+    path: &std::path::Path,
+    stop_at: usize,
+    progress: &mut dyn FnMut(u64),
+) -> Result<(u64, String), String> {
     let (secure, host, port, path_part) = split_url(url.trim())?;
     let agent = wide("V2RayRust/1.0");
     let hostw = wide(&host);
@@ -444,6 +449,7 @@ pub fn download_to(url: &str, path: &std::path::Path, stop_at: usize) -> Result<
             file.write_all(&buf[..n]).map_err(|e| format!("could not write the file: {e}"))?;
             hash.update(&buf[..n]);
             got += n as u64;
+            progress(got);
         }
     }
     file.flush().map_err(|e| format!("could not finish the file: {e}"))?;

@@ -25,6 +25,14 @@ use v2rayrust::sysproxy::{self};
 use v2rayrust::theme::Pal;
 use v2rayrust::vpn::{self, Mode};
 
+/// What the core update's worker sends back: how much has arrived, then the
+/// answer. A download with no number in it is a button that looks dead for a
+/// minute on a slow line.
+pub(crate) enum CoreUpdate {
+    Bytes(u64, u64),
+    Done(Result<(PathBuf, String), String>),
+}
+
 impl App {
 
     pub(crate) fn new(
@@ -359,6 +367,7 @@ impl App {
             stack_busy: None,
             core_update_rx: None,
             core_update: None,
+            core_dl: None,
             share_copied: None,
             accounting: None,
             row_hit: false,
@@ -1150,6 +1159,7 @@ impl App {
         let dir = store::data_dir().join("core-update");
         let (tx, rx) = channel();
         self.core_update_rx = Some(rx);
+        self.core_dl = None;
         self.core_update = Some("Checking the release feed…".to_string());
         self.log("Core update: checking the release feed.");
         std::thread::spawn(move || {
@@ -1180,7 +1190,15 @@ impl App {
                 }
                 let _ = std::fs::remove_dir_all(&dir);
                 let zip = dir.join(&asset.name);
-                let (got, digest) = net::download_to(&asset.url, &zip, 120 * 1024 * 1024)?;
+                // a number that moves, once a megabyte, so a slow line is a
+                // wait with a figure in it rather than a dead button
+                let mut last = 0u64;
+                let (got, digest) = net::download_to(&asset.url, &zip, 120 * 1024 * 1024, &mut |n| {
+                    if n - last >= 1024 * 1024 {
+                        last = n;
+                        let _ = tx.send(CoreUpdate::Bytes(n, asset.size));
+                    }
+                })?;
                 if got != asset.size {
                     return Err(format!(
                         "the download is {got} bytes and the release says {}: nothing was replaced",
@@ -1211,7 +1229,7 @@ impl App {
                 }
                 Ok((exe, latest.version))
             };
-            let _ = tx.send(step());
+            let _ = tx.send(CoreUpdate::Done(step()));
         });
     }
 
@@ -1980,8 +1998,25 @@ impl App {
             }
         }
         if let Some(rx) = &self.core_update_rx {
-            if let Ok(res) = rx.try_recv() {
+            // drain what has arrived: the byte count comes often, the answer
+            // once, and the answer has to win even if it is behind a count
+            let mut done: Option<Result<(PathBuf, String), String>> = None;
+            let mut bytes: Option<(u64, u64)> = None;
+            while let Ok(m) = rx.try_recv() {
+                match m {
+                    CoreUpdate::Bytes(got, total) => bytes = Some((got, total)),
+                    CoreUpdate::Done(res) => {
+                        done = Some(res);
+                        break;
+                    }
+                }
+            }
+            if let Some((got, total)) = bytes {
+                self.core_dl = Some((got, total));
+            }
+            if let Some(res) = done {
                 self.core_update_rx = None;
+                self.core_dl = None;
                 match res {
                     Ok((new, version)) => self.install_core(new, version),
                     Err(e) => {

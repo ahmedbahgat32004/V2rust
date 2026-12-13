@@ -293,6 +293,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Disconnect first: the core cannot be replaced while a tunnel is running.", "افصل الأول: الكور مش بيتبدّل والنفق شغّال."),
     ("Dismiss", "اقفل"),
     ("Download", "التنزيل"),
+    ("Downloading the core: {} of {} MB…", "بينزّل الكور: {} من {} ميجا…"),
     ("Downloading the subscription", "بينزّل الاشتراك"),
     ("Downloads 8 MB through the tunnel, then compares what arrived with what the app and the core counted.", "بينزّل 8 ميجا من خلال النفق، وبعدين يقارن اللي وصل باللي البرنامج والـ core عدّوه."),
     ("Downloads the latest Windows core from the sing-box project, checks it against the digest the release publishes, asks it for its own version, and puts it in place. Nothing is replaced while a connection is running.", "بينزّل آخر نسخة ويندوز من الكور من مشروع sing-box، ويتأكد منها بالبصمة اللي النسخة بتنشرها، ويسأله عن نسخته، وبعدين يحطّه مكان القديم. مفيش حاجة بتتبدّل وانت متصل."),

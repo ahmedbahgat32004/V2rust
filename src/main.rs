@@ -29,7 +29,7 @@ use v2rayrust::sysproxy::ProxyBackup;
 use v2rayrust::theme::Pal;
 use v2rayrust::vpn::Mode;
 
-use crate::session::become_dpi_aware;
+use crate::session::{become_dpi_aware, CoreUpdate};
 use crate::ui::{app_icon, window_from_state, Page, Period, SubFetch};
 
 // Every icon is a glyph from a 5 KB subset of the Lucide font embedded in the
@@ -242,8 +242,10 @@ struct App {
     stack_busy: Option<String>,
     /// the running core update: the new binary and its version when it has been
     /// downloaded, checked and asked its own version, or the reason it stopped
-    core_update_rx: Option<Receiver<Result<(PathBuf, String), String>>>,
+    core_update_rx: Option<Receiver<CoreUpdate>>,
     core_update: Option<String>,
+    /// bytes so far and the size the release states, while the core downloads
+    core_dl: Option<(u64, u64)>,
     /// did this frame's click land on a row or on the selection bar? A click
     /// anywhere else clears a multi-selection.
     row_hit: bool,

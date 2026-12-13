@@ -858,12 +858,28 @@ impl App {
                     {
                         self.update_core();
                     }
-                    if let Some(m) = &self.core_update {
-                        ui.label(
-                            RichText::new(v2rayrust::lang::tr_any_shaped(m))
+                    match (&self.core_dl, &self.core_update) {
+                        (Some((got, total)), _) if *total > 0 => {
+                            ui.label(
+                                RichText::new(trf(
+                                    "Downloading the core: {} of {} MB…",
+                                    &[
+                                        &format!("{:.1}", *got as f64 / 1_000_000.0),
+                                        &format!("{:.1}", *total as f64 / 1_000_000.0),
+                                    ],
+                                ))
                                 .size(10.5)
                                 .color(p.muted),
-                        );
+                            );
+                        }
+                        (_, Some(m)) => {
+                            ui.label(
+                                RichText::new(v2rayrust::lang::tr_any_shaped(m))
+                                    .size(10.5)
+                                    .color(p.muted),
+                            );
+                        }
+                        _ => {}
                     }
                 });
                 // The rule set is fetched by the core, so this app never holds
