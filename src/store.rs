@@ -228,11 +228,11 @@ pub struct AppState {
     /// describes this load, not the user's settings.
     #[serde(skip)]
     pub tun_stack_removed: bool,
-    /// What each tunnel stack measured the last time it was measured: one
-    /// record per stack, replaced on every run, so the three can be compared on
-    /// the page where the switch lives.
-    #[serde(default)]
-    pub stack_runs: crate::stackcmp::Table,
+    /// The per-stack measurement table that builds up to 1.147 kept. Read so an
+    /// old file still loads, and never written: the comparison it belonged to is
+    /// gone, and so is the switch that produced it.
+    #[serde(default, skip_serializing)]
+    pub stack_runs: serde_json::Value,
     #[serde(default)]
     pub allow_insecure: bool,
     #[serde(default)]
@@ -457,7 +457,7 @@ impl Default for AppState {
             last_used_raw: 0,
             tun_stack: String::new(),
             tun_stack_removed: false,
-            stack_runs: crate::stackcmp::Table::default(),
+            stack_runs: serde_json::Value::Null,
             socks_port: def_socks(),
             http_port: def_http(),
             set_system_proxy: true,
@@ -583,10 +583,8 @@ impl AppState {
                         st.tun_stack = "gvisor".to_string();
                         st.tun_stack_removed = true;
                     }
-                    // and the measurements taken on those stacks go with them: a
-                    // row the window can no longer produce is worse than no row,
-                    // and his file certainly has both - he measured them himself
-                    st.stack_runs.drop_stacks(&["mixed", "system"]);
+                    // the table itself is dropped on the way in; the field
+                    // above exists only so an old file still loads
                     AppState::repair_from_links(&mut st);
                     repair_split_rules(&mut st);
                     unseal_servers(&mut st);
@@ -1106,6 +1104,31 @@ mod tests {
     /// that key carries the uuid and the password. Loading such a file drops
     /// those entries, and the next save writes it without them - which is the
     /// scrub, not just a promise not to write them again.
+    /// A file written by a build that had the stack comparison still loads: the
+    /// table is read and dropped, the stored stack is read as gvisor and the
+    /// session is told it was moved. The comparison is gone, so the only thing
+    /// this has to do is not fail on the file that carries its remains.
+    #[test]
+    fn a_file_with_the_old_stack_table_still_loads() {
+        let p = tmp("old-stack-table");
+        std::fs::write(
+            &p,
+            r#"{"tun_stack":"mixed","stack_runs":{"unit":1,"runs":{"mixed":{"ping_ms":35.0,"mbps":15.0,"at":1700000000,"bytes":8388608,"server":"s"}}}}"#,
+        )
+        .expect("write");
+        let st = AppState::load(&p);
+        assert_eq!(st.tun_stack, "gvisor", "the removed stack reads as the one stack");
+        assert!(st.tun_stack_removed, "and the session is told it moved");
+        // written back without the table at all
+        st.save(&p).expect("saved");
+        let text = std::fs::read_to_string(&p).expect("read");
+        assert!(
+            !text.contains("stack_runs"),
+            "the table is not written back: {text}"
+        );
+        let _ = std::fs::remove_file(&p);
+    }
+
     #[test]
     fn a_file_from_before_the_fix_is_scrubbed_on_load() {
         // first statement, as in lang.rs: this test changes the language global

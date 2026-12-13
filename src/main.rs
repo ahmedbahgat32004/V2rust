@@ -238,8 +238,6 @@ struct App {
     accounting: Option<String>,
     /// the running stack measurement: the stack it is measuring and, when it
     /// lands, the record that goes into the table on the Settings page
-    stack_rx: Option<Receiver<(String, v2rayrust::stackcmp::Run)>>,
-    stack_busy: Option<String>,
     /// the ping pass has finished and the page is offering to sort by it, until
     /// he takes the offer or starts another pass
     ping_offer: bool,

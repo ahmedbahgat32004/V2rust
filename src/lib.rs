@@ -47,14 +47,7 @@ pub mod refcache;
 pub mod render;
 pub mod settings_search;
 pub mod snapkeep;
-pub mod stackcmp;
 
-/// Temporary: a deliberate unused binding, to prove the clippy ratchet fails a
-/// job when the count goes above the pin. Removed in the commit that follows.
-pub fn clippy_gate_probe() -> u32 {
-    let unused_for_the_gate = 41u32;
-    7
-}
 pub mod store;
 pub mod sub;
 pub mod svcpipe;
