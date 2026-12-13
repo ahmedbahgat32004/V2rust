@@ -56,13 +56,12 @@ pub fn relaunch_as_admin() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe_w = wide(&exe.display().to_string());
     let verb = wide("runas");
-    let params = wide("--elevated");
     let rc = unsafe {
         ShellExecuteW(
             ptr::null_mut(),
             verb.as_ptr(),
             exe_w.as_ptr(),
-            params.as_ptr(),
+            ptr::null(),
             ptr::null(),
             1,
         )
