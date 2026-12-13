@@ -44,6 +44,10 @@ jobs:
             Write-Output "::error::clippy findings grew to $n from $baseline"
             exit 1
           }
+          # cargo exits non-zero because of -D warnings, and that is the state
+          # this step tolerates up to the baseline: the exit code of the last
+          # native command would otherwise fail the step at exactly 50
+          exit 0
       - run: cargo build --release --features gui
       # The closest thing to running the app that a runner can do: no window, no
       # administrator rights, no network, a made-up server at 127.0.0.1:1. It
