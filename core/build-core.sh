@@ -16,6 +16,12 @@ if [ "$have" != "$GO_VERSION" ]; then
     exit 1
 fi
 
+# an absolute output path: the build happens in a throwaway directory, and a
+# relative path would put the binary there and take it with the directory
+case "$OUT" in
+    /*) ;;
+    *) OUT="$PWD/$OUT" ;;
+esac
 mkdir -p "$(dirname "$OUT")"
 # `go build pkg@version` is not allowed outside a module, so the build happens in
 # a throwaway module that requires exactly this version: the version is resolved
