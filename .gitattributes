@@ -1,0 +1,5 @@
+# The golden configs are compared byte for byte, so git must not rewrite their
+# line endings on a Windows checkout: the test writes "\n" and a CRLF checkout
+# would make the comparison fail on the runner for a reason that has nothing to
+# do with the config.
+tests/fixtures/*.json text eol=lf
