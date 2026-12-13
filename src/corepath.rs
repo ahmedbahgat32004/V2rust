@@ -51,11 +51,22 @@ fn normalise(p: &Path) -> PathBuf {
     } else {
         s.to_string()
     };
-    // Windows does not tell case apart in a path, so `C:\Apps` and `c:\apps`
-    // are one folder and must not read as two. Everywhere else case is the
-    // file's identity and folding it would invent a match.
-    let plain = if cfg!(windows) { plain.to_lowercase() } else { plain };
     PathBuf::from(plain)
+}
+
+/// Windows does not tell case apart in a path, so `C:\Apps` and `c:\apps` are
+/// one folder and must not read as two. Everywhere else case is the file's
+/// identity and folding it would invent a match.
+///
+/// This is a separate step on purpose: the folded text has to be the whole path,
+/// including the part that was put back on the end of a resolved prefix, or two
+/// halves of one path end up spelled in two cases and the comparison fails
+/// again - which is how the first version of this was wrong.
+fn fold(p: PathBuf) -> PathBuf {
+    if !cfg!(windows) {
+        return p;
+    }
+    PathBuf::from(p.to_string_lossy().to_lowercase())
 }
 
 /// `p` in the same spelling as a resolved path, whether or not `p` exists yet.
@@ -103,8 +114,8 @@ fn resolve(p: &Path) -> PathBuf {
 }
 
 pub fn inside(root: &Path, p: &Path) -> bool {
-    let r = resolve(root);
-    let c = resolve(p);
+    let r = fold(resolve(root));
+    let c = fold(resolve(p));
     c != r && c.starts_with(&r)
 }
 
