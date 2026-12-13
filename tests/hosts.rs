@@ -266,16 +266,6 @@ const TLD: &[&str] = &[
     "hu", "lt", "lv", "ee", "is", "ie", "lu", "mc", "mt", "cy", "al", "mk", "ba",
 ];
 
-/// Endings that are file extensions here, even though one or two of them are
-/// also country codes: `BUILD.md` in a sentence is a file this repo has, and
-/// reading it as a host under Moldova is noise that would teach everyone to
-/// ignore the test.
-const NOT_A_HOST_END: &[&str] = &[
-    "md", "txt", "json", "toml", "yml", "yaml", "bat", "exe", "dll", "zip", "png", "ttf", "ico",
-    "svg", "csv", "log", "py", "js", "ts", "html", "css", "xml", "pdf", "lock", "in", "inf",
-    "sys", "mod", "bak", "tmp",
-];
-
 fn is_host(t: &str) -> bool {
     if t.len() < 4 || t.len() > 253 {
         return false;
@@ -292,7 +282,7 @@ fn is_host(t: &str) -> bool {
         return false;
     }
     let tld = labels[labels.len() - 1];
-    if !TLD.contains(&tld) || NOT_A_HOST_END.contains(&tld) {
+    if !TLD.contains(&tld) {
         return false;
     }
     // a field access, not a host: no real two-label host starts with one
@@ -304,6 +294,32 @@ fn is_host(t: &str) -> bool {
     labels
         .iter()
         .all(|l| l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+}
+
+/// Whether this token is a file this repo actually has, named at the root:
+/// `BUILD.md` in a sentence is a document here, and reading it as a host under
+/// Moldova's country code is noise that teaches everyone to ignore the test.
+///
+/// The test is the file, not a list of extensions. Excluding extensions
+/// wholesale would hide `vpn.example.md`, `sub.provider.in` and anything under
+/// `.zip`, and `.in` and `.py` are real provider endings, not exotic ones.
+fn is_a_file_here(root_names: &std::collections::HashSet<String>, token: &str) -> bool {
+    !token.contains('/') && root_names.contains(&token.to_lowercase())
+}
+
+/// The names at the root, lowercased: the token a line yields is lowercased
+/// before it is compared, so `BUILD.md` and `build.md` have to match the same
+/// file on a case-sensitive filesystem.
+fn root_file_names(root: &Path) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for e in entries.flatten() {
+            if e.path().is_file() {
+                out.insert(e.file_name().to_string_lossy().to_lowercase());
+            }
+        }
+    }
+    out
 }
 
 fn allowed(host: &str) -> bool {
@@ -326,6 +342,7 @@ const EXEMPT: &[&str] = &["tests/hosts.rs"];
 /// the file, the line and the shape - never the token.
 fn offenders(root: &Path, files: &[PathBuf], exempt: &[&str]) -> Vec<String> {
     let mut red: Vec<String> = Vec::new();
+    let root_names = root_file_names(root);
     for f in files {
         let rel = f.strip_prefix(root).unwrap_or(f).display().to_string();
         if exempt.contains(&rel.as_str()) {
@@ -338,7 +355,7 @@ fn offenders(root: &Path, files: &[PathBuf], exempt: &[&str]) -> Vec<String> {
         for (i, line) in text.lines().enumerate() {
             let found = if prose { hosts_in_prose(line) } else { hosts_in(line) };
             for host in found {
-                if allowed(&host) {
+                if allowed(&host) || is_a_file_here(&root_names, &host) {
                     continue;
                 }
                 let rel = f.strip_prefix(root).unwrap_or(f);
@@ -438,16 +455,38 @@ mod self_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A file name in a sentence is not a host: `BUILD.md` ends in Moldova's
-    /// country code and `README.txt` in nothing at all, and both are files this
-    /// repo has.
+    /// A file name in a sentence is not a host, and a host under the same ending
+    /// still is. `BUILD.md` is a document this repo has, so it is silent;
+    /// `vpn.example.md` is not a file here, so it is a host under Moldova's
+    /// country code and the test has to say so. The old rule excluded the whole
+    /// `.md` ending, which also hid every real host written that way.
     #[test]
-    fn a_file_name_is_not_a_host() {
-        assert_eq!(hosts_in_prose("the recipe is in BUILD.md"), Vec::<String>::new());
-        assert_eq!(hosts_in_prose("see README.txt and notes.yaml"), Vec::<String>::new());
-        assert_eq!(hosts_in_prose("sing-box.exe and wintun.dll"), Vec::<String>::new());
-        // a real host under a real ending is still seen
-        assert_eq!(hosts_in_prose("server: de2.vpncorp.net is up"), vec!["de2.vpncorp.net"]);
+    fn a_file_name_is_not_a_host_and_a_host_under_the_same_ending_still_is() {
+        let dir = std::env::temp_dir().join(format!("v2r-hosts-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // the two files the rule is allowed to recognise, at the root
+        std::fs::write(dir.join("BUILD.md"), b"# build").unwrap();
+        std::fs::write(dir.join("README.txt"), b"readme").unwrap();
+        let planted = dir.join("notes.md");
+        std::fs::write(
+            &planted,
+            "the recipe is in BUILD.md and the readme is README.txt\n\
+             server: vpn.example.md is 203.0.113.9 (looked up before connecting\n\
+             and sub.provider.in and node.example.py are hosts too\n",
+        )
+        .unwrap();
+        let red = offenders(&dir, &[planted], &[]);
+        // vpn.example.md on line 2, sub.provider.in on line 3; node.example.py
+        // is not a host because `py` is not an ending this rule knows
+        assert_eq!(red.len(), 2, "{red:#?}");
+        // the file names stay silent, the hosts do not
+        assert!(red.iter().all(|r| !r.contains("BUILD") && !r.contains("README")), "{red:#?}");
+        assert_eq!(red.iter().filter(|r| r.starts_with("notes.md:2 ")).count(), 1, "{red:#?}");
+        assert_eq!(red.iter().filter(|r| r.starts_with("notes.md:3 ")).count(), 1, "{red:#?}");
+        // and the shape is all that is printed, never the value
+        assert!(!red.join("\n").contains("provider"), "{red:#?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A failure never carries the value: this is the property that makes the

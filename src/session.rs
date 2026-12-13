@@ -366,6 +366,7 @@ impl App {
             stack_rx: None,
             stack_busy: None,
             save_due: None,
+            ping_offer: false,
             running_stack: None,
             core_update_rx: None,
             core_update: None,
@@ -2033,6 +2034,23 @@ impl App {
             self.rx_ping = None;
             self.ping_since = None;
             self.ping_at = Some(Instant::now());
+            // The pass is over. Sorting by ping is already live: in that order
+            // the list re-sorted itself as the numbers landed. In any other
+            // order nothing moved under his cursor, and it stays that way -
+            // the page offers the switch instead, or makes it if he asked for
+            // that in Settings. Never while he is dragging a row.
+            use v2rayrust::design::servers::{after_ping_pass, AfterPing};
+            match after_ping_pass(self.sort_by, self.st.auto_sort_ping, self.drag_srv.is_some()) {
+                AfterPing::Nothing => {}
+                AfterPing::Offer => self.ping_offer = true,
+                AfterPing::Switch => {
+                    self.sort_by = v2rayrust::design::servers::SortBy::Latency;
+                    self.st.list_sort =
+                        v2rayrust::design::servers::sort_key(self.sort_by).to_string();
+                    self.ping_offer = false;
+                    self.save_due = Some(Instant::now());
+                }
+            }
         }
         if self.phase == Phase::Connected && !self.probed && self.rx_probe.is_none() {
             self.probed = true;

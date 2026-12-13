@@ -468,6 +468,7 @@ impl App {
         let bar_extra = {
             let before = ui.available_height();
             self.draw_list_bar(ui);
+            self.draw_ping_offer(ui);
             before - ui.available_height()
         };
         let footer_h = 0.0;
@@ -1551,6 +1552,8 @@ impl App {
         let (tx, rx) = channel();
         self.rx_ping = Some(rx);
         self.ping_left = measured.len();
+        // the offer belongs to the pass that produced it
+        self.ping_offer = false;
         self.ping_since = Some(Instant::now());
         // the deadline for this pass, from the size of the list it is timing
         self.ping_cap = Some(v2rayrust::delay::pass_deadline(measured.len()));

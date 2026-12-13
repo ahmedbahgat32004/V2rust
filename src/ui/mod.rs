@@ -52,13 +52,24 @@ impl App {
     /// changed it - the connect transition, where a stall is the one thing he
     /// would notice. It lands a moment later, on a frame that is being built
     /// anyway, and never in the same frame as the change.
-    pub(crate) fn write_deferred_save(&mut self) {
-        if let Some(at) = self.save_due {
-            if at.elapsed() >= Duration::from_millis(200) {
-                self.save_due = None;
-                self.save();
-            }
+    ///
+    /// How much later is 0.2 to 1.2 seconds, not 200 ms: the window draws on an
+    /// idle tick of a second, so a save that comes due just after one waits for
+    /// the next. That is the point - nothing is waiting for it.
+    ///
+    /// Never while a pointer button is down. He may already be dragging a row
+    /// by the time it comes due, and a save inside a drag frame is exactly the
+    /// stall this is avoiding.
+    pub(crate) fn write_deferred_save(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.save_due else { return };
+        if at.elapsed() < Duration::from_millis(200) {
+            return;
         }
+        if ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        self.save_due = None;
+        self.save();
     }
 
     pub(crate) fn note_window(&mut self, ctx: &egui::Context) {
@@ -1089,7 +1100,7 @@ impl eframe::App for App {
             ));
         }
         self.note_window(ctx);
-        self.write_deferred_save();
+        self.write_deferred_save(ctx);
         if self.fit_screen {
             // 1040x720 is a fine default on a desktop and too big on a small
             // laptop at 150%, where the whole screen is only 900 points wide

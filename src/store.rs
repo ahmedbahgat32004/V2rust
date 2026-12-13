@@ -182,6 +182,12 @@ pub struct AppState {
     /// stored in, so a drag survives a restart.
     #[serde(default = "def_sort")]
     pub list_sort: String,
+    /// Whether the list sorts itself by ping when a ping pass finishes. Off by
+    /// default: a list that moves on its own is the kind of thing people
+    /// either love or hate, and it is his list. When it is off the page says
+    /// the pass finished and offers one press to sort by ping.
+    #[serde(default)]
+    pub auto_sort_ping: bool,
     /// When each server last carried a connection, by a hash of the server's own
     /// key, in seconds since the epoch. Kept beside the list rather than on the
     /// record: a subscription refresh replaces the record, and the date it was
@@ -435,6 +441,7 @@ impl Default for AppState {
             servers: Vec::new(),
             selected: 0,
             list_sort: def_sort(),
+            auto_sort_ping: false,
             last_used: std::collections::BTreeMap::new(),
             raw_last_used: None,
             last_used_scrubbed: 0,

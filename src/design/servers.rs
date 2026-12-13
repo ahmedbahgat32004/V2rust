@@ -50,6 +50,37 @@ pub enum SortBy {
     Manual,
 }
 
+/// What a finished ping pass does to the order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterPing {
+    /// nothing: the order is already by ping, or a row is in the air
+    Nothing,
+    /// switch the list to ping order, because he asked for that in Settings
+    Switch,
+    /// leave the list alone and offer the switch
+    Offer,
+}
+
+/// What a finished ping pass should do, given the order it would change, the
+/// setting, and whether he is dragging a row right now.
+///
+/// In ping order there is nothing to do: the list re-sorted itself as the
+/// numbers landed, because the drawn order is built from them. In any other
+/// order the list must not move on its own - a list that reorders itself while
+/// he is reading it is worse than one that is in the wrong order - so the page
+/// offers the switch, unless he asked for the automatic one. And a drag always
+/// wins: the row under his cursor stays where it is.
+pub fn after_ping_pass(by: SortBy, auto: bool, dragging: bool) -> AfterPing {
+    if by == SortBy::Latency || dragging {
+        return AfterPing::Nothing;
+    }
+    if auto {
+        AfterPing::Switch
+    } else {
+        AfterPing::Offer
+    }
+}
+
 /// The order's name as the state file keeps it: one word, no spaces, and the
 /// same word `sort_from` reads back.
 pub fn sort_key(by: SortBy) -> &'static str {
@@ -311,6 +342,26 @@ mod tests {
         sort(&mut rows, SortBy::Name);
         let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, vec!["Amsterdam-01", "Berlin-02", "My home", "Paris-03"]);
+    }
+
+    /// A finished ping pass never moves a list he did not ask to have moved,
+    /// and never touches one mid-drag.
+    #[test]
+    fn a_finished_ping_pass_only_reorders_when_he_asked_for_it() {
+        use AfterPing::*;
+        // ping order: already sorted, nothing to do
+        assert_eq!(after_ping_pass(SortBy::Latency, false, false), Nothing);
+        assert_eq!(after_ping_pass(SortBy::Latency, true, false), Nothing);
+        // any other order, setting off: the page offers
+        assert_eq!(after_ping_pass(SortBy::Manual, false, false), Offer);
+        assert_eq!(after_ping_pass(SortBy::Name, false, false), Offer);
+        assert_eq!(after_ping_pass(SortBy::LastUsed, false, false), Offer);
+        // setting on: it switches
+        assert_eq!(after_ping_pass(SortBy::Manual, true, false), Switch);
+        // and a drag in flight wins over both
+        assert_eq!(after_ping_pass(SortBy::Manual, false, true), Nothing);
+        assert_eq!(after_ping_pass(SortBy::Manual, true, true), Nothing);
+        assert_eq!(after_ping_pass(SortBy::Name, true, true), Nothing);
     }
 
     #[test]

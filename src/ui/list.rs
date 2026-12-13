@@ -85,7 +85,15 @@ impl App {
         let rows: Vec<(usize, Row)> = self.server_rows();
         let flat: Vec<Row> = rows.into_iter().map(|(_, r)| r).collect();
         let mut kept = servers::filter_index(&flat, &self.search);
-        servers::sort_index(&flat, self.sort_by, &mut kept);
+        // A row in the air holds the list still: numbers landing during a drag
+        // would move the row out from under his cursor, and a list that
+        // reorders itself mid-drag is a list he cannot use.
+        let by = if self.drag_srv.is_some() {
+            servers::SortBy::Manual
+        } else {
+            self.sort_by
+        };
+        servers::sort_index(&flat, by, &mut kept);
         // the drawn rows changed, so what each of them cost to draw is no longer
         // the same list of rows
         self.row_h.borrow_mut().clear();
@@ -155,6 +163,52 @@ impl App {
         ui.add_space(4.0);
     }
 
+    /// The line under the list bar when a ping pass has finished and the order
+    /// is not by ping: the pass moved nothing, and one press switches. Drawn
+    /// only while the offer stands, and the offer belongs to the pass that
+    /// produced it.
+    pub(crate) fn draw_ping_offer(&mut self, ui: &mut egui::Ui) {
+        if !self.ping_offer || self.sort_by == v2rayrust::design::servers::SortBy::Latency {
+            return;
+        }
+        let p = self.pal;
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(t("The ping pass finished. Sort the list by ping?"))
+                    .size(10.5)
+                    .color(p.muted),
+            );
+            ui.add_space(4.0);
+            if ui
+                .add(
+                    egui::Button::new(RichText::new(t("Sort by ping")).size(10.0).color(p.on_accent))
+                        .fill(p.accent)
+                        .rounding(Rounding::same(6.0))
+                        .min_size(egui::vec2(0.0, 20.0)),
+                )
+                .clicked()
+            {
+                self.sort_by = v2rayrust::design::servers::SortBy::Latency;
+                self.st.list_sort =
+                    v2rayrust::design::servers::sort_key(self.sort_by).to_string();
+                self.ping_offer = false;
+                self.save_due = Some(std::time::Instant::now());
+            }
+            if ui
+                .add(
+                    egui::Button::new(RichText::new(t("Keep this order")).size(10.0).color(p.muted))
+                        .fill(p.card_hi)
+                        .rounding(Rounding::same(6.0))
+                        .min_size(egui::vec2(0.0, 20.0)),
+                )
+                .clicked()
+            {
+                self.ping_offer = false;
+            }
+        });
+        ui.add_space(4.0);
+    }
+
     /// A fingerprint of everything the drawn order depends on: the order, the
     /// search, which row is in use, every stored server's own fields, the
     /// subscription names that become headings, and every measured latency. It
@@ -165,6 +219,8 @@ impl App {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         servers::sort_key(self.sort_by).hash(&mut h);
+        // a drag holds the order still, so the drag itself is part of the key
+        self.drag_srv.is_some().hash(&mut h);
         self.search.hash(&mut h);
         self.st.selected.hash(&mut h);
         self.st.servers.len().hash(&mut h);

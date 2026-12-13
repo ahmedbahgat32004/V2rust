@@ -22,7 +22,9 @@ fn the_readme_names_the_version_in_cargo_toml() {
     let first = text.lines().next().unwrap_or("");
     // 1.138.0 in Cargo.toml is "1.138" on the line: the patch zero is noise a
     // reader does not need, and the comparison trims it rather than the file
-    let v = env!("CARGO_PKG_VERSION").trim_end_matches(".0");
+    let v = env!("CARGO_PKG_VERSION")
+        .strip_suffix(".0")
+        .unwrap_or(env!("CARGO_PKG_VERSION"));
     let want = format!("V2RayRust {v}");
     assert_eq!(first.trim(), want.trim(), "the README's first line is the version");
     // and the heading is underlined the way every section in it is
@@ -42,7 +44,18 @@ fn the_readme_has_a_note_for_this_release_and_the_ones_before_it() {
     let text = readme();
     let sections: Vec<&str> = text.split("===============").collect();
     assert!(sections.len() >= 5, "the older sections are still there: {}", sections.len());
-    // sections[0] is the title block; the newest note is the one after it
+    // sections[0] is the title block, and its first line has to be the version
+    // line: prepending last release's note under this release's version would
+    // otherwise pass, because the version line would still be at the top
+    let v = env!("CARGO_PKG_VERSION")
+        .strip_suffix(".0")
+        .unwrap_or(env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        sections[0].lines().next().unwrap_or("").trim(),
+        format!("V2RayRust {v}"),
+        "the first section opens with the version line"
+    );
+    // the newest note is the one after it
     let newest = sections[1];
     assert!(
         newest.lines().count() > 6,

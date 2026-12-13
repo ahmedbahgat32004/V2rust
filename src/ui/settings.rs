@@ -172,6 +172,17 @@ impl App {
                     }
                 }
                 ui.add_space(6.0);
+                // Whether the list sorts itself when a ping pass finishes. Off by
+                // default: a list that moves on its own is the kind of thing
+                // people either want or hate, and it is his list.
+                dirty |= Self::check_row(
+                    ui,
+                    &p,
+                    "Sort the list by ping after a ping pass",
+                    "On: the server list switches to ping order by itself when a ping pass finishes. Off: it stays in the order you chose and the page offers the switch instead. Neither ever moves a row you are dragging.",
+                    &mut self.st.auto_sort_ping,
+                );
+                ui.add_space(6.0);
                 dirty |= Self::check_row(
                     ui,
                     &p,

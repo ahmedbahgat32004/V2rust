@@ -240,6 +240,9 @@ struct App {
     /// lands, the record that goes into the table on the Settings page
     stack_rx: Option<Receiver<(String, v2rayrust::stackcmp::Run)>>,
     stack_busy: Option<String>,
+    /// the ping pass has finished and the page is offering to sort by it, until
+    /// he takes the offer or starts another pass
+    ping_offer: bool,
     /// a save that was deferred out of a frame that mattered, and when it was
     /// deferred: written on a later frame rather than in the frame that drew
     /// the change
