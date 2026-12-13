@@ -58,13 +58,53 @@ fn normalise(p: &Path) -> PathBuf {
     PathBuf::from(plain)
 }
 
-/// Whether `p` is really inside `root`, judged after both are resolved so a
-/// symlink or a `..` in the way cannot make a path outside look like a path
-/// inside. A path that cannot be resolved is compared as it is written, in the
-/// same spelling as the resolved one.
+/// `p` in the same spelling as a resolved path, whether or not `p` exists yet.
+///
+/// Resolving the leaf fails when the file has not been written, and comparing
+/// the written path to a resolved one compares two spellings of the same folder:
+/// on Windows the resolved side is the long form of the name and the written
+/// side can be the 8.3 short form (`RUNNER~1`), which is why the case this test
+/// covers kept failing after the verbatim prefix was handled. So the longest
+/// part of the path that does exist is resolved, and the rest is put back on the
+/// end.
+///
+/// A `..` in the part that could not be resolved is refused: resolving is what
+/// takes a `..` out of the way, and a comparison that keeps one would let a path
+/// climb out of its root and still read as inside. Nothing that fails closed
+/// here can be mistaken for a path that is really inside.
+fn resolve(p: &Path) -> PathBuf {
+    if let Ok(c) = p.canonicalize() {
+        return normalise(&c);
+    }
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = p.to_path_buf();
+    loop {
+        if let Ok(c) = cur.canonicalize() {
+            let mut out = normalise(&c);
+            for part in tail.iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        match (
+            cur.file_name().map(|n| n.to_os_string()),
+            cur.parent().map(|x| x.to_path_buf()),
+        ) {
+            (Some(name), Some(parent)) if !parent.as_os_str().is_empty() => {
+                if name == ".." || name == "." {
+                    return PathBuf::new();
+                }
+                tail.push(name);
+                cur = parent;
+            }
+            _ => return normalise(p),
+        }
+    }
+}
+
 pub fn inside(root: &Path, p: &Path) -> bool {
-    let r = normalise(&root.canonicalize().unwrap_or_else(|_| root.to_path_buf()));
-    let c = normalise(&p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
+    let r = resolve(root);
+    let c = resolve(p);
     c != r && c.starts_with(&r)
 }
 
@@ -249,6 +289,9 @@ mod tests {
         );
         // and the folder itself is not "inside" itself
         assert!(!inside(&d, &d));
+        // a path that climbs and does not exist cannot be resolved, so it is
+        // refused rather than compared with its `..` still in it
+        assert!(!inside(&d, &d.join("core").join("..").join("..").join("out.exe")));
     }
 
     #[cfg(unix)]
