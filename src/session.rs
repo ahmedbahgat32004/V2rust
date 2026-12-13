@@ -369,7 +369,6 @@ impl App {
             check_rx: None,
             save_due: None,
             ping_offer: false,
-            running_stack: None,
             core_update_rx: None,
             core_update: None,
             core_dl: None,
@@ -623,7 +622,6 @@ impl App {
         }
         self.phase = Phase::Idle;
         self.deadline = None;
-        self.running_stack = None;
     }
 
     pub(crate) fn rollback(&mut self, reason: String) {
@@ -818,7 +816,6 @@ impl App {
         // The stack this connection is carrying traffic with, kept so a
         // measurement is filed under the stack that produced it rather than
         // under whatever the settings page happens to say.
-        self.running_stack = Some(route_opts.stack.key().to_string());
         // said once per connection, because both of them are per server and
         // both of them are the first thing to suspect when a connection that
         // used to work starts dying
@@ -1640,7 +1637,6 @@ impl App {
         self.disarm_kill_switch();
         self.phase = Phase::Idle;
         self.deadline = None;
-        self.running_stack = None;
         self.probed = false;
         self.rx_probe = None;
         // a cancel is not a failure: no red text, no retry, no error line

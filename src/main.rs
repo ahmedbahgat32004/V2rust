@@ -236,8 +236,6 @@ struct App {
     /// the running accounting check, and its last answer
     check_rx: Option<Receiver<String>>,
     accounting: Option<String>,
-    /// the running stack measurement: the stack it is measuring and, when it
-    /// lands, the record that goes into the table on the Settings page
     /// the ping pass has finished and the page is offering to sort by it, until
     /// he takes the offer or starts another pass
     ping_offer: bool,
@@ -245,9 +243,6 @@ struct App {
     /// deferred: written on a later frame rather than in the frame that drew
     /// the change
     save_due: Option<std::time::Instant>,
-    /// the stack the live tunnel was built with, which is the only stack a
-    /// measurement may be filed under; set at connect, cleared when it ends
-    running_stack: Option<String>,
     /// the running core update: the new binary and its version when it has been
     /// downloaded, checked and asked its own version, or the reason it stopped
     core_update_rx: Option<Receiver<CoreUpdate>>,
