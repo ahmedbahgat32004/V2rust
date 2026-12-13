@@ -1538,6 +1538,11 @@ pub(crate) fn clipboard_image() -> Result<(usize, usize, Vec<u8>), String> {
     let img = cb
         .get_image()
         .map_err(|_| "the clipboard has no picture in it".to_string())?;
+    // the clipboard is not ours: a picture in it can be any size, and the
+    // reader must not be the thing that finds out how big it is
+    if !v2rayrust::qr::image_ok(img.width, img.height) {
+        return Err("the picture on the clipboard is too large to read as a QR code".to_string());
+    }
     Ok((img.width, img.height, img.bytes.into_owned()))
 }
 

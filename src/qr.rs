@@ -4,6 +4,26 @@
 //! the screen stay in the window code, so the encoding and the decoding can be
 //! tested on any OS.
 
+/// The largest picture the reader will take from the clipboard: 4096 pixels on
+/// a side, which is 64 MB of RGBA at the top corner. A screenshot of a QR code
+/// is a few hundred pixels square; anything this size is a mistake or a picture
+/// that is not a QR code, and decoding it would be an allocation the app made on
+/// somebody else's word.
+pub const MAX_IMAGE_SIDE: usize = 4096;
+
+/// Whether a picture of this size is one the reader will look at.
+pub fn image_ok(width: usize, height: usize) -> bool {
+    width > 0
+        && height > 0
+        && width <= MAX_IMAGE_SIDE
+        && height <= MAX_IMAGE_SIDE
+        && width
+            .checked_mul(height)
+            .and_then(|px| px.checked_mul(4))
+            .map(|bytes| bytes <= MAX_IMAGE_SIDE * MAX_IMAGE_SIDE * 4)
+            .unwrap_or(false)
+}
+
 /// The squares of a QR code as an RGBA image, one pixel per module scaled up.
 /// `None` when the text is too long for a QR code, which is a fact about the
 /// text, not an error worth a dialog.
@@ -53,6 +73,19 @@ pub fn decode_rgba(width: usize, height: usize, rgba: &[u8]) -> Result<String, S
 
 #[cfg(test)]
 mod tests {
+    /// The clipboard is not ours: a picture that arrives in it can be any size,
+    /// and the reader must not be the thing that finds out how big it is.
+    #[test]
+    fn a_picture_bigger_than_the_cap_is_refused() {
+        assert!(image_ok(1, 1));
+        assert!(image_ok(300, 300));
+        assert!(image_ok(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE), "the corner is allowed");
+        assert!(!image_ok(MAX_IMAGE_SIDE + 1, 10));
+        assert!(!image_ok(10, MAX_IMAGE_SIDE + 1));
+        assert!(!image_ok(0, 10));
+        assert!(!image_ok(usize::MAX, usize::MAX), "and nothing wraps");
+    }
+
     use super::*;
 
     #[test]

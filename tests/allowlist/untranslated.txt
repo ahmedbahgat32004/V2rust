@@ -283,3 +283,4 @@ gvisor  |  sing-box's own name for its userspace tunnel stack: a product word, t
 mixed  |  sing-box's own name for its mixed tunnel stack: a product word, the same in both languages
 system  |  sing-box's own name for the system tunnel stack: a product word, the same in both languages
 warning: the link could not be copied privately ({e}), so it was copied the ordinary way and may be in the clipboard history.  |  an app log line: the log is the diagnostic record and stays English
+the picture on the clipboard is too large to read as a QR code  |  a dialog error line: the dialogs draw their errors as they are, in both languages
