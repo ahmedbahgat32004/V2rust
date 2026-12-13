@@ -46,6 +46,7 @@ pub mod refcache;
 pub mod render;
 pub mod settings_search;
 pub mod snapkeep;
+pub mod stackcmp;
 pub mod store;
 pub mod sub;
 pub mod svcpipe;

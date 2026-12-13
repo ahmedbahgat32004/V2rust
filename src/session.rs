@@ -355,6 +355,8 @@ impl App {
             stat_port: 0,
             stat_secret: String::new(),
             check_rx: None,
+            stack_rx: None,
+            stack_busy: None,
             share_copied: None,
             accounting: None,
             row_hit: false,
@@ -1258,6 +1260,99 @@ impl App {
     /// and with what the per-program rows add up to. One line of numbers comes
     /// back to the log and to the panel, so a wrong number is reported instead
     /// of described.
+    /// Measure the stack the app is running on, so the two runs can be put
+    /// side by side on the page where the switch lives.
+    ///
+    /// One measurement is the same work every time: the ping the core's own
+    /// delay test gives for the server this tunnel is on, then a fixed eight
+    /// megabytes pulled through the tunnel and timed. Same server, same size,
+    /// same order - which is what makes two runs a comparison rather than two
+    /// numbers. The record replaces whatever that stack had, so the table is
+    /// always the latest state of each stack and never a history to read
+    /// through.
+    pub(crate) fn measure_stack(&mut self) {
+        if self.phase != Phase::Connected || self.stack_rx.is_some() {
+            return;
+        }
+        if self.mode != Mode::Vpn {
+            self.log(
+                "warning: the tunnel stack only applies to VPN mode, so there is nothing to measure in Proxy mode.",
+            );
+            return;
+        }
+        if self.stat_port == 0 {
+            self.log(
+                "warning: the stack measurement needs the core's stats endpoint for the ping, and this core does not offer one.",
+            );
+            return;
+        }
+        let Some(srv) = self.st.current().cloned() else {
+            return;
+        };
+        let stack = v2rayrust::vpn::TunStack::from_stored(&self.st.tun_stack).key().to_string();
+        let port = self.stat_port;
+        let secret = self.stat_secret.clone();
+        let proxy = if self.mode == Mode::Proxy {
+            Some(format!("127.0.0.1:{}", self.st.http_port))
+        } else {
+            None
+        };
+        let tag = v2rayrust::delay::tag_while_connected(self.st.selected, self.st.selected);
+        let server = srv.name.clone();
+        let (tx, rx) = channel();
+        self.stack_rx = Some(rx);
+        self.stack_busy = Some("Measuring the stack: 8 MB through the tunnel…".to_string());
+        self.log(format!(
+            "Measuring the {stack} stack: the ping for this server, then 8 MB through the tunnel."
+        ));
+        std::thread::spawn(move || {
+            let ping = v2rayrust::delay::query(port, &secret, &tag, 5000).ok().map(|ms| ms as f32);
+            let known = 8usize * 1024 * 1024;
+            let urls = [
+                format!("http://speed.cloudflare.com/__down?bytes={known}"),
+                "http://cachefly.cachefly.net/10mb.test".to_string(),
+            ];
+            for u in &urls {
+                let t0 = std::time::Instant::now();
+                match net::count_download(u, proxy.as_deref(), 12 * 1024 * 1024) {
+                    Ok(n) if n > 0 => {
+                        let secs = t0.elapsed().as_secs_f64().max(0.001);
+                        let mbps = (n as f64 * 8.0 / secs / 1_000_000.0) as f32;
+                        let at = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs() as i64)
+                            .unwrap_or(0);
+                        let _ = tx.send((
+                            stack.clone(),
+                            v2rayrust::stackcmp::Run {
+                                ping_ms: ping,
+                                mbps: Some(mbps),
+                                at,
+                                bytes: n as u64,
+                                server: server.clone(),
+                            },
+                        ));
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            let _ = tx.send((
+                stack.clone(),
+                v2rayrust::stackcmp::Run {
+                    ping_ms: ping,
+                    mbps: None,
+                    at: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0),
+                    bytes: 0,
+                    server: server.clone(),
+                },
+            ));
+        });
+    }
+
     pub(crate) fn start_accounting_check(&mut self) {
         if self.phase != Phase::Connected || self.check_rx.is_some() {
             return;
@@ -1748,6 +1843,20 @@ impl App {
                 self.check_rx = None;
                 self.log(line.clone());
                 self.accounting = Some(line);
+            }
+        }
+        if let Some(rx) = &self.stack_rx {
+            if let Ok((stack, run)) = rx.try_recv() {
+                self.stack_rx = None;
+                self.stack_busy = None;
+                let ping = v2rayrust::stackcmp::ping_text(run.ping_ms);
+                let speed = v2rayrust::stackcmp::speed_text(run.mbps);
+                self.st.stack_runs.record(&stack, run);
+                self.save();
+                self.log(format!(
+                    "Measured the {stack} stack on {}: ping {ping}, download {speed}.",
+                    self.st.current().map(|s| s.name.clone()).unwrap_or_default()
+                ));
             }
         }
         if let Some(rx) = &self.rx_lat {

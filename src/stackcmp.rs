@@ -1,0 +1,268 @@
+//! One measurement per tunnel stack, kept side by side.
+//!
+//! The switch that picks the stack is only worth having if the choice can be
+//! made on a number. Three manual runs, each remembered by hand, is not a
+//! comparison: the server has to be the same, the download has to be the same
+//! size, and the two numbers have to be readable at once.
+//!
+//! So a measurement is one record per stack - the ping through the tunnel, the
+//! download through the tunnel, when it ran and on which server - and a later
+//! run on the same stack replaces the old one instead of piling up. The table
+//! is the three stacks in a fixed order, with the numbers that exist and a dash
+//! where one does not.
+//!
+//! Everything here is arithmetic and text, so it can be tested without a
+//! window and without a tunnel.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// The stacks the switch offers, in the order the table shows them.
+pub const STACKS: [&str; 3] = ["gvisor", "mixed", "system"];
+
+/// One run of the measurement on one stack.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Run {
+    /// Round trip through the tunnel, in milliseconds. `None` when the core
+    /// could not answer the delay test, which is a fact worth showing as a dash
+    /// rather than as a zero.
+    #[serde(default)]
+    pub ping_ms: Option<f32>,
+    /// Download through the tunnel, in megabytes per second.
+    #[serde(default)]
+    pub mbps: Option<f32>,
+    /// When it ran, in seconds since the epoch.
+    #[serde(default)]
+    pub at: i64,
+    /// How many bytes the download actually moved, so a run that was cut short
+    /// cannot pass for a full one.
+    #[serde(default)]
+    pub bytes: u64,
+    /// The server it ran on. Two runs on different servers are not a
+    /// comparison, and the table says so instead of implying one.
+    #[serde(default)]
+    pub server: String,
+}
+
+impl Run {
+    /// Whether this run measured the same thing as that one: the same server
+    /// and a download that moved the same number of bytes.
+    pub fn comparable_with(&self, other: &Run) -> bool {
+        !self.server.trim().is_empty()
+            && self.server == other.server
+            && self.bytes > 0
+            && self.bytes == other.bytes
+    }
+}
+
+/// What has been measured so far, one record per stack.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Table {
+    #[serde(default)]
+    pub runs: BTreeMap<String, Run>,
+}
+
+impl Table {
+    /// Keep this run for this stack, replacing whatever that stack had. A
+    /// comparison is of the latest state of each stack, not a history: two
+    /// numbers from different days on the same page would be a trap.
+    pub fn record(&mut self, stack: &str, run: Run) {
+        let key = stack.trim().to_lowercase();
+        if key.is_empty() {
+            return;
+        }
+        self.runs.insert(key, run);
+    }
+
+    pub fn get(&self, stack: &str) -> Option<&Run> {
+        self.runs.get(&stack.trim().to_lowercase())
+    }
+
+    /// The three stacks in the order the switch shows them, each with its run
+    /// or nothing.
+    pub fn rows(&self) -> Vec<(&'static str, Option<&Run>)> {
+        STACKS
+            .iter()
+            .map(|s| (*s, self.runs.get(*s)))
+            .collect()
+    }
+
+    /// The server every recorded run used, when they all used the same one.
+    /// `None` when nothing has been measured or when the runs are not
+    /// comparable, which is the case the table has to say out loud.
+    pub fn one_server(&self) -> Option<&str> {
+        let mut names = self.runs.values().map(|r| r.server.trim()).filter(|s| !s.is_empty());
+        let first = names.next()?;
+        if names.all(|s| s == first) {
+            Some(first)
+        } else {
+            None
+        }
+    }
+
+    /// The faster of two stacks, with how many times faster, when both were
+    /// measured on the same server with the same download.
+    pub fn faster(&self, a: &str, b: &str) -> Option<(&'static str, f32)> {
+        let (ra, rb) = (self.get(a)?, self.get(b)?);
+        if !ra.comparable_with(rb) {
+            return None;
+        }
+        let (sa, sb) = (ra.mbps?, rb.mbps?);
+        if sa <= 0.0 || sb <= 0.0 {
+            return None;
+        }
+        let (win, hi, lo) = if sa >= sb {
+            (self.name(a), sa, sb)
+        } else {
+            (self.name(b), sb, sa)
+        };
+        Some((win, hi / lo))
+    }
+
+    fn name(&self, key: &str) -> &'static str {
+        STACKS
+            .iter()
+            .find(|s| **s == key.trim().to_lowercase())
+            .copied()
+            .unwrap_or("gvisor")
+    }
+}
+
+/// A ping for the table: whole milliseconds, or a dash.
+pub fn ping_text(v: Option<f32>) -> String {
+    match v {
+        Some(ms) if ms.is_finite() && ms >= 0.0 => format!("{:.0} ms", ms),
+        _ => "-".to_string(),
+    }
+}
+
+/// A download for the table: one decimal, or a dash.
+pub fn speed_text(v: Option<f32>) -> String {
+    match v {
+        Some(mb) if mb.is_finite() && mb >= 0.0 => format!("{:.1} MB/s", mb),
+        _ => "-".to_string(),
+    }
+}
+
+/// When a run happened, as an age rather than a date: a comparison is about
+/// which number is newer, and "3 min ago" answers that without a calendar.
+pub fn when_text(at: i64, now: i64) -> String {
+    let age = now.saturating_sub(at).max(0);
+    match age {
+        0..=59 => "just now".to_string(),
+        60..=3599 => format!("{} min ago", age / 60),
+        3600..=86399 => format!("{} h ago", age / 3600),
+        86400..=172799 => "yesterday".to_string(),
+        _ => format!("{} days ago", age / 86400),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(server: &str, ping: f32, mbps: f32, bytes: u64) -> Run {
+        Run {
+            ping_ms: Some(ping),
+            mbps: Some(mbps),
+            at: 1_700_000_000,
+            bytes,
+            server: server.to_string(),
+        }
+    }
+
+    /// The finding this closes: a second run replaces the first for that stack
+    /// rather than adding a row, so the table cannot show two numbers for one
+    /// stack and leave the reader to guess which is current.
+    #[test]
+    fn a_second_run_replaces_the_first() {
+        let mut t = Table::default();
+        t.record("gvisor", run("Berlin", 40.0, 10.0, 8 << 20));
+        t.record("gvisor", run("Berlin", 38.0, 12.5, 8 << 20));
+        assert_eq!(t.runs.len(), 1);
+        assert_eq!(t.get("gvisor").unwrap().mbps, Some(12.5));
+        assert_eq!(t.get("Gvisor").unwrap().ping_ms, Some(38.0), "the name is not case sensitive");
+    }
+
+    /// The table is the three stacks in the switch's order, with a dash where a
+    /// stack has not been measured, so it does not jump around as runs land.
+    #[test]
+    fn the_rows_are_the_three_stacks_in_order() {
+        let mut t = Table::default();
+        t.record("mixed", run("Berlin", 35.0, 15.0, 8 << 20));
+        let rows = t.rows();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].0, "gvisor");
+        assert!(rows[0].1.is_none());
+        assert_eq!(rows[1].0, "mixed");
+        assert_eq!(rows[1].1.unwrap().mbps, Some(15.0));
+        assert_eq!(rows[2].0, "system");
+        assert!(rows[2].1.is_none());
+    }
+
+    /// Two runs are only a comparison on the same server with the same
+    /// download. Anything else is two numbers, and saying which is faster from
+    /// them would be a guess.
+    #[test]
+    fn a_comparison_needs_the_same_server_and_the_same_download() {
+        let mut t = Table::default();
+        t.record("gvisor", run("Berlin", 40.0, 10.0, 8 << 20));
+        t.record("mixed", run("Berlin", 35.0, 15.0, 8 << 20));
+        assert_eq!(t.one_server(), Some("Berlin"));
+        let (win, times) = t.faster("gvisor", "mixed").expect("comparable");
+        assert_eq!(win, "mixed");
+        assert!((times - 1.5).abs() < 0.001, "{times}");
+
+        // a different server is not a comparison
+        let mut t2 = t.clone();
+        t2.record("system", run("Cairo", 30.0, 30.0, 8 << 20));
+        assert_eq!(t2.one_server(), None);
+        assert_eq!(t2.faster("gvisor", "system"), None);
+
+        // nor is a download that moved a different number of bytes
+        let mut t3 = t.clone();
+        t3.record("system", run("Berlin", 30.0, 30.0, 4 << 20));
+        assert_eq!(t3.faster("gvisor", "system"), None);
+        assert_eq!(t3.one_server(), Some("Berlin"), "the server is still the same one");
+    }
+
+    /// A missing number is a dash, never a zero: a ping the core did not answer
+    /// is not a ping of zero milliseconds.
+    #[test]
+    fn a_missing_number_is_a_dash() {
+        assert_eq!(ping_text(None), "-");
+        assert_eq!(ping_text(Some(f32::NAN)), "-");
+        assert_eq!(ping_text(Some(0.0)), "0 ms");
+        assert_eq!(ping_text(Some(41.6)), "42 ms");
+        assert_eq!(speed_text(None), "-");
+        assert_eq!(speed_text(Some(13.44)), "13.4 MB/s");
+        assert_eq!(speed_text(Some(0.0)), "0.0 MB/s");
+    }
+
+    /// The age of a run, which is what tells the reader whether the number is
+    /// from this session or from last week.
+    #[test]
+    fn the_age_of_a_run() {
+        let now = 1_700_000_000;
+        assert_eq!(when_text(now, now), "just now");
+        assert_eq!(when_text(now - 90, now), "1 min ago");
+        assert_eq!(when_text(now - 7200, now), "2 h ago");
+        assert_eq!(when_text(now - 90000, now), "yesterday");
+        assert_eq!(when_text(now - 4 * 86400, now), "4 days ago");
+        assert_eq!(when_text(now + 500, now), "just now", "a clock that went backwards");
+    }
+
+    /// A table written to the state file and read back is the same table: the
+    /// comparison has to survive the restart that follows flipping the switch.
+    #[test]
+    fn the_table_survives_a_round_trip_through_the_state_file() {
+        let mut t = Table::default();
+        t.record("gvisor", run("Berlin", 40.0, 10.0, 8 << 20));
+        let text = serde_json::to_string(&t).unwrap();
+        let back: Table = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, t);
+        // and an older state file with no table at all reads as an empty one
+        let empty: Table = serde_json::from_str("{}").unwrap();
+        assert!(empty.runs.is_empty());
+    }
+}

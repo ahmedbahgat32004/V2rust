@@ -236,6 +236,10 @@ struct App {
     /// the running accounting check, and its last answer
     check_rx: Option<Receiver<String>>,
     accounting: Option<String>,
+    /// the running stack measurement: the stack it is measuring and, when it
+    /// lands, the record that goes into the table on the Settings page
+    stack_rx: Option<Receiver<(String, v2rayrust::stackcmp::Run)>>,
+    stack_busy: Option<String>,
     /// did this frame's click land on a row or on the selection bar? A click
     /// anywhere else clears a multi-selection.
     row_hit: bool,

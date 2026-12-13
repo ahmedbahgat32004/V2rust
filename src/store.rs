@@ -202,6 +202,11 @@ pub struct AppState {
     /// before this one did.
     #[serde(default)]
     pub tun_stack: String,
+    /// What each tunnel stack measured the last time it was measured: one
+    /// record per stack, replaced on every run, so the three can be compared on
+    /// the page where the switch lives.
+    #[serde(default)]
+    pub stack_runs: crate::stackcmp::Table,
     #[serde(default)]
     pub allow_insecure: bool,
     #[serde(default)]
@@ -339,6 +344,7 @@ impl Default for AppState {
             selected: 0,
             list_sort: def_sort(),
             tun_stack: String::new(),
+            stack_runs: crate::stackcmp::Table::default(),
             socks_port: def_socks(),
             http_port: def_http(),
             set_system_proxy: true,

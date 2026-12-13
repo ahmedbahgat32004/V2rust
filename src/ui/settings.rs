@@ -221,6 +221,132 @@ impl App {
                         self.st.tun_stack = picked.key().to_string();
                         dirty = true;
                     }
+                    // The comparison: one button that measures the stack that
+                    // is picked right now, and a table of what each stack last
+                    // measured, so flipping the switch and pressing it again is
+                    // the whole job. Same server, same eight megabytes, same
+                    // order, or the two numbers would not be a comparison.
+                    ui.add_space(4.0);
+                    let running = self.stack_busy.clone();
+                    let can = self.phase == Phase::Connected && self.mode == Mode::Vpn;
+                    ui.horizontal(|ui| {
+                        if can && running.is_none() {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(t("Measure this stack"))
+                                            .size(10.5)
+                                            .color(p.on_accent),
+                                    )
+                                    .fill(p.accent)
+                                    .rounding(Rounding::same(6.0))
+                                    .min_size(egui::vec2(0.0, 20.0)),
+                                )
+                                .on_hover_text(tr(
+                                    "Measures the ping and a fixed 8 MB download through the tunnel on the stack picked above, and keeps the result so two stacks can be compared.",
+                                ))
+                                .clicked()
+                            {
+                                self.measure_stack();
+                            }
+                        }
+                        match (&running, can) {
+                            (Some(b), _) => {
+                                ui.label(
+                                    RichText::new(v2rayrust::lang::tr_any_shaped(b))
+                                        .size(10.5)
+                                        .color(p.muted),
+                                );
+                            }
+                            (None, false) => {
+                                ui.label(
+                                    RichText::new(tr(
+                                        "The measurement runs while connected, in VPN mode.",
+                                    ))
+                                    .size(10.5)
+                                    .color(p.muted),
+                                );
+                            }
+                            (None, true) => {}
+                        }
+                    });
+                    let rows = self.st.stack_runs.rows();
+                    let any = rows.iter().any(|(_, r)| r.is_some());
+                    if any {
+                        let now_s = crate::ui::unix_now();
+                        ui.add_space(4.0);
+                        egui::Grid::new("stack-compare")
+                            .num_columns(4)
+                            .spacing([14.0, 3.0])
+                            .show(ui, |ui| {
+                                for h in ["Stack", "Ping", "Download", "When"] {
+                                    ui.label(
+                                        RichText::new(t(h)).size(9.5).color(p.muted),
+                                    );
+                                }
+                                ui.end_row();
+                                for (key, run) in rows.iter() {
+                                    let active = *key == picked.key();
+                                    let ink = if active { p.accent } else { p.text };
+                                    ui.label(
+                                        RichText::new(v2rayrust::lang::tr_any_shaped(key))
+                                            .size(10.5)
+                                            .color(ink),
+                                    );
+                                    let (ping, speed, when) = match run {
+                                        Some(r) => (
+                                            v2rayrust::stackcmp::ping_text(r.ping_ms),
+                                            v2rayrust::stackcmp::speed_text(r.mbps),
+                                            v2rayrust::stackcmp::when_text(r.at, now_s),
+                                        ),
+                                        None => ("-".to_string(), "-".to_string(), "-".to_string()),
+                                    };
+                                    for v in [ping, speed, when] {
+                                        ui.label(RichText::new(v).size(10.5).color(ink));
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                        // the one sentence a table cannot say: which is faster,
+                        // and only when the two runs really are comparable
+                        if self.st.stack_runs.one_server().is_none() {
+                            ui.label(
+                                RichText::new(tr(
+                                    "These runs are not comparable: they were not on the same server, or the download moved a different number of bytes.",
+                                ))
+                                .size(9.5)
+                                .color(p.warn),
+                            );
+                        } else {
+                            let mut best: Option<(&str, f32, &str)> = None;
+                            for a in v2rayrust::stackcmp::STACKS {
+                                for b in v2rayrust::stackcmp::STACKS {
+                                    if a >= b {
+                                        continue;
+                                    }
+                                    if let Some((win, times)) = self.st.stack_runs.faster(a, b) {
+                                        if best.map(|(_, t, _)| times > t).unwrap_or(true) {
+                                            best = Some((win, times, if win == a { b } else { a }));
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some((win, times, loser)) = best {
+                                ui.label(
+                                    RichText::new(trf(
+                                        "{} is {} times faster than {} on this server.",
+                                        &[
+                                            &v2rayrust::lang::tr_any_shaped(win),
+                                            &format!("{times:.1}"),
+                                            &v2rayrust::lang::tr_any_shaped(loser),
+                                        ],
+                                    ))
+                                    .size(9.5)
+                                    .color(p.ok),
+                                );
+                            }
+                        }
+                    }
                 }
                 ui.add_space(6.0);
                 let udp = self.st.dns_proto == "udp";
