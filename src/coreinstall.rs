@@ -51,6 +51,69 @@ pub fn find_exe(root: &Path) -> Option<PathBuf> {
     None
 }
 
+/// A downloaded archive, opened so that nothing can change it while it is
+/// checked and unpacked.
+///
+/// The staging folder is one this app can write as the user, so a program
+/// running as the user can replace the zip between the digest check and the
+/// unpack - and the binary that comes out of that unpack is asked for its
+/// version and then renamed in as the core, which runs with administrator
+/// rights. A digest check alone does not close that: it proves a fact about a
+/// file that can still change afterwards.
+///
+/// This is the handle that closes it. On Windows the file is opened for reading
+/// and shared for reading only, so while the handle lives no other process can
+/// write it, rename over it, or delete it - a rename needs delete access, and
+/// that is denied. The bytes measured through this handle are the bytes the
+/// unpacker reads, and the unpacker is reading them through the same sharing
+/// rules.
+pub struct Pinned {
+    file: std::fs::File,
+}
+
+impl Pinned {
+    /// Open the archive for checking. The handle stays alive for as long as the
+    /// value does; dropping it releases the sharing rules.
+    pub fn open(path: &Path) -> Result<Pinned, String> {
+        let mut o = std::fs::OpenOptions::new();
+        o.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            /// others may read the file; nobody may write, rename or delete it
+            const FILE_SHARE_READ: u32 = 0x0000_0001;
+            o.share_mode(FILE_SHARE_READ);
+        }
+        let file = o
+            .open(path)
+            .map_err(|e| format!("the download could not be opened for checking: {e}"))?;
+        Ok(Pinned { file })
+    }
+
+    /// The size and the sha256 of exactly the bytes the unpacker will read.
+    pub fn measure(&mut self) -> Result<(u64, String), String> {
+        use std::io::{Read, Seek, SeekFrom};
+        self.file
+            .seek(SeekFrom::Start(0))
+            .map_err(|e| format!("the download could not be read back: {e}"))?;
+        let mut h = crate::sha256::Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        let mut total = 0u64;
+        loop {
+            let n = self
+                .file
+                .read(&mut buf)
+                .map_err(|e| format!("the download could not be read back: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+            total += n as u64;
+        }
+        Ok((total, h.hex()))
+    }
+}
+
 /// Put `new` where `current` is, keeping the old one beside it. Both steps are
 /// renames inside one folder, so neither can leave a half-written core.
 pub fn swap(current: &Path, new: &Path) -> Result<(), String> {
@@ -133,6 +196,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// What is measured is the file on disk, read back through the handle that
+    /// stops anyone changing it: the size and the digest are of the bytes the
+    /// unpacker will read, not of the bytes that came down the socket.
+    #[test]
+    fn the_archive_is_measured_from_the_file_the_unpacker_reads() {
+        let dir = tmp("pinned");
+        let zip = dir.join("core.zip");
+        std::fs::write(&zip, b"PK\x03\x04 not really a zip").unwrap();
+        let mut p = Pinned::open(&zip).unwrap();
+        let (size, digest) = p.measure().unwrap();
+        assert_eq!(size, 21);
+        // the sha256 of those exact bytes, from the crate's own implementation
+        let mut h = crate::sha256::Sha256::new();
+        h.update(b"PK\x03\x04 not really a zip");
+        assert_eq!(digest, h.hex());
+        // measured again, it starts from the beginning rather than the end
+        assert_eq!(p.measure().unwrap(), (size, digest));
+        // a file that is not there is an error, not an empty measurement
+        assert!(Pinned::open(&dir.join("nothing.zip")).is_err());
     }
 
     /// The kept copy sits next to the core it replaced, under one name, so

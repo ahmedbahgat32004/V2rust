@@ -1164,6 +1164,13 @@ impl App {
             return;
         }
         let local = self.core_version.clone();
+        // The config this app builds for the server it would connect to. The
+        // candidate core is asked to take it before it is allowed near the app's
+        // folder: a release can publish a digest, answer its own version, and
+        // still be built without the tunnel stack or the stats endpoint this app
+        // depends on, and then the stack switch would quietly measure the same
+        // stack three times under three names.
+        let candidate = self.candidate_config();
         let dir = store::data_dir().join("core-update");
         let (tx, rx) = channel();
         self.core_update_rx = Some(rx);
@@ -1197,6 +1204,20 @@ impl App {
                     ));
                 }
                 let _ = std::fs::remove_dir_all(&dir);
+                // The archive and the unpacked core live in a folder only an
+                // administrator can write while they are there. The staging
+                // folder was one any process running as the user could write,
+                // which is the whole hole: the zip could be swapped after the
+                // digest check and the binary out of the swapped zip is run for
+                // its version and renamed in as the core, which runs elevated.
+                std::fs::create_dir_all(&dir)
+                    .map_err(|e| format!("the update folder could not be made: {e}"))?;
+                if let Err(e) = v2rayrust::folder_guard::lock(&dir) {
+                    let _ = std::fs::remove_dir_all(&dir);
+                    return Err(format!(
+                        "the update folder could not be made administrator-only, so nothing was downloaded: {e}"
+                    ));
+                }
                 let zip = dir.join(&asset.name);
                 // a number that moves, once a megabyte, so a slow line is a
                 // wait with a figure in it rather than a dead button
@@ -1220,8 +1241,24 @@ impl App {
                             .to_string(),
                     );
                 }
+                // The digest above was computed while the bytes went past. What
+                // matters is the file on disk: it is opened so that nothing can
+                // write, rename or delete it, measured through that handle, and
+                // unpacked while the handle is still open. So the bytes that
+                // were checked are the bytes that get unpacked.
+                let mut pinned = v2rayrust::coreinstall::Pinned::open(&zip)?;
+                let (on_disk, disk_digest) = pinned.measure()?;
+                if on_disk != asset.size || disk_digest != asset.sha256 {
+                    let _ = std::fs::remove_file(&zip);
+                    return Err(
+                        "the file on disk is not the file that was downloaded, so it was deleted and nothing was replaced"
+                            .to_string(),
+                    );
+                }
                 let out = dir.join(&latest.version);
-                v2rayrust::coreinstall::extract(&zip, &out)?;
+                let extracted = v2rayrust::coreinstall::extract(&zip, &out);
+                drop(pinned);
+                extracted?;
                 let exe = v2rayrust::coreinstall::find_exe(&out).ok_or_else(|| {
                     "the release zip has no sing-box.exe in it".to_string()
                 })?;
@@ -1229,16 +1266,78 @@ impl App {
                 // binary has to answer for itself
                 let said = core_proc::core_version(&exe)
                     .ok_or_else(|| "the new core does not answer its own version".to_string())?;
-                if !said.contains(&latest.version) {
+                // equality on the parsed version, not a substring: "1.14.9" is
+                // inside "1.14.90", and a report that names no version at all
+                // ("(devel)") is not a match either
+                let answered = v2rayrust::update::version_of(&said);
+                if answered.as_deref() != Some(latest.version.trim()) {
                     return Err(format!(
                         "the new core answers {said}, not {}, so nothing was replaced",
                         latest.version
                     ));
                 }
+                // and it has to be able to carry the config this app builds
+                if let Some(text) = candidate.clone() {
+                    let probe = dir.join("candidate-config.json");
+                    std::fs::write(&probe, text.as_bytes())
+                        .map_err(|e| format!("the check config could not be written: {e}"))?;
+                    let took = core_proc::check_singbox(&exe, &probe);
+                    let _ = std::fs::remove_file(&probe);
+                    if let Err(e) = took {
+                        return Err(format!(
+                            "the new core refused the config this app builds, so nothing was replaced: {e}"
+                        ));
+                    }
+                }
                 Ok((exe, latest.version))
             };
             let _ = tx.send(CoreUpdate::Done(step()));
         });
+    }
+
+    /// The config this app would hand the core for the server it would connect
+    /// to, as text: the question a candidate core has to answer before it is
+    /// allowed to replace the one that works. `None` when there is no server or
+    /// the config cannot be built, which means there is nothing to ask - the
+    /// download then proceeds on the digest and the version alone.
+    fn candidate_config(&self) -> Option<String> {
+        let srv = self.st.current()?.clone();
+        let resolver = v2rayrust::dns::Resolver::from_stored(&self.st.dns);
+        let route_opts = vpn::RouteOpts {
+            split: self.st.split.clone(),
+            bypass_lan: self.st.bypass_lan,
+            stack: vpn::TunStack::from_stored(&self.st.tun_stack),
+            // a rule set is fetched from the network when the core starts; the
+            // check is about what this build understands, so it is left out
+            ads: None,
+        };
+        let dns_opts = v2rayrust::dns::DnsOpts {
+            udp: self.st.dns_proto == "udp",
+            h3: self.st.dns_h3,
+            fakeip: self.st.dns_fakeip,
+        };
+        let mut cfg = match self.mode {
+            Mode::Vpn => vpn::build_config_opts(
+                &srv,
+                &resolver,
+                self.st.ipv6,
+                self.st.allow_quic,
+                &route_opts,
+                &dns_opts,
+            )
+            .ok()?,
+            Mode::Proxy => vpn::build_proxy_config(&srv, self.st.socks_port, self.st.http_port, &resolver).ok()?,
+        };
+        vpn::with_test_outbounds(&mut cfg, &self.st.servers, self.st.selected);
+        if self.st.allow_insecure {
+            vpn::apply_insecure(&mut cfg);
+        }
+        // the stats section the app asks for, so a core built without the clash
+        // api is refused here rather than after it has replaced a working core
+        if !self.st.stats_off {
+            vpn::with_stats(&mut cfg, 9090, "check-only");
+        }
+        serde_json::to_string_pretty(&cfg).ok()
     }
 
     /// Put the downloaded core in place, once the worker says it is good. Runs on

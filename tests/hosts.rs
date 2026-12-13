@@ -22,6 +22,11 @@
 //! encoded, is not seen. Its job is to catch the mistake that already happened
 //! twice - a working config pasted into a fixture - and it does catch that. It
 //! is not a reason to relax about what goes into a file.
+//!
+//! Where it looks: in a code file, inside quotes and after `//`, because code
+//! itself is field accesses. In a prose or data file - README, .md, .txt, .json,
+//! .yml, .toml, .csv - every line whole, because the line that leaked in 1.98
+//! was a sentence in a README with no quotes and no comment marker near it.
 
 use std::path::{Path, PathBuf};
 
@@ -192,24 +197,57 @@ fn regions(line: &str) -> Vec<String> {
     out
 }
 
-/// The hostname-shaped tokens in one line, lowercased.
+/// The hostname-shaped tokens in one piece of text, lowercased.
+fn tokens_in(text: &str, out: &mut Vec<String>) {
+    let mut tok = String::new();
+    for c in text.chars().chain(std::iter::once(' ')) {
+        if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+            tok.push(c);
+            continue;
+        }
+        let t = tok.trim_matches('.').to_lowercase();
+        if is_host(&t) {
+            out.push(t);
+        }
+        tok.clear();
+    }
+}
+
+/// The hostname-shaped tokens in one line of code: inside quotes, and after a
+/// `//`. Code itself is left out because `rect.top`, `p.on_accent` and
+/// `ENDED.store` are field accesses and calls, and there are thousands of them.
 fn hosts_in(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     for region in regions(line) {
-        let mut tok = String::new();
-        for c in region.chars().chain(std::iter::once(' ')) {
-            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
-                tok.push(c);
-                continue;
-            }
-            let t = tok.trim_matches('.').to_lowercase();
-            if is_host(&t) {
-                out.push(t);
-            }
-            tok.clear();
-        }
+        tokens_in(&region, &mut out);
     }
+    out.sort();
+    out.dedup();
     out
+}
+
+/// The hostname-shaped tokens in one line of prose or data: the whole line, no
+/// matter how it is written. This is the shape that leaked in 1.98 - a README
+/// line naming a server and its address in a sentence, with no quotes and no
+/// comment marker anywhere near it, which the quoted-text scan above cannot see.
+fn hosts_in_prose(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    tokens_in(line, &mut out);
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Whether this file is prose or data rather than code. A file that is not code
+/// has no expressions in it, so every line is scanned whole; a code file is
+/// scanned where a value is written, because a field access is not a host.
+fn is_prose(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|x| x.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    matches!(ext.as_str(), "md" | "txt" | "json" | "yml" | "yaml" | "toml" | "csv")
 }
 
 /// The endings a real host can have. A dotted token that ends in something else
@@ -274,24 +312,22 @@ fn shape(host: &str) -> String {
 /// short, so an exemption cannot be added quietly.
 const EXEMPT: &[&str] = &["tests/hosts.rs"];
 
-#[test]
-fn no_real_hostname_is_in_a_tracked_file() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = Vec::new();
-    covered(root, &mut files);
-    assert!(files.len() > 30, "the walk found only {} files", files.len());
+/// Every host in these files that is not on the allowlist, as lines that name
+/// the file, the line and the shape - never the token.
+fn offenders(root: &Path, files: &[PathBuf], exempt: &[&str]) -> Vec<String> {
     let mut red: Vec<String> = Vec::new();
-    assert_eq!(EXEMPT.len(), 1, "the exemption list is meant to hold one file");
-    for f in &files {
+    for f in files {
         let rel = f.strip_prefix(root).unwrap_or(f).display().to_string();
-        if EXEMPT.contains(&rel.as_str()) {
+        if exempt.contains(&rel.as_str()) {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(f) else {
             continue;
         };
+        let prose = is_prose(f);
         for (i, line) in text.lines().enumerate() {
-            for host in hosts_in(line) {
+            let found = if prose { hosts_in_prose(line) } else { hosts_in(line) };
+            for host in found {
                 if allowed(&host) {
                     continue;
                 }
@@ -307,6 +343,17 @@ fn no_real_hostname_is_in_a_tracked_file() {
             }
         }
     }
+    red
+}
+
+#[test]
+fn no_real_hostname_is_in_a_tracked_file() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    covered(root, &mut files);
+    assert!(files.len() > 30, "the walk found only {} files", files.len());
+    assert_eq!(EXEMPT.len(), 1, "the exemption list is meant to hold one file");
+    let red = offenders(root, &files, EXEMPT);
     assert!(
         red.is_empty(),
         "{} hostname(s) in tracked files are not on the allowlist in this test. \
@@ -348,6 +395,37 @@ mod self_tests {
         assert!(allowed("example.com"));
         assert!(!allowed("something.bond"));
         assert!(!allowed("example.com.evil.net"), "a suffix has to be the end");
+    }
+
+    /// The line that leaked in 1.98's README, in its real shape: a sentence
+    /// naming the server and its address, with no quotes and no comment marker.
+    /// Planted in a prose file, the scan has to see it - and a code file with the
+    /// same host inside a comment has to keep being seen too.
+    #[test]
+    fn the_shape_that_leaked_in_a_readme_is_caught() {
+        let dir = std::env::temp_dir().join(format!("v2r-hosts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // the shape: prose, a name, a host, an address, no quoting anywhere
+        let planted = dir.join("README.md");
+        std::fs::write(
+            &planted,
+            "server: de2.vpncorp.net is 203.0.113.9 (looked up before connecting\n",
+        )
+        .unwrap();
+        let code = dir.join("note.rs");
+        std::fs::write(&code, "// the server de2.vpncorp.net\nlet x = 1;\n").unwrap();
+        let files = vec![planted.clone(), code.clone()];
+        let red = offenders(&dir, &files, &[]);
+        assert_eq!(red.len(), 2, "{red:#?}");
+        assert!(red[0].starts_with("README.md:1 "), "{}", red[0]);
+        assert!(red[1].starts_with("note.rs:1 "), "{}", red[1]);
+        // the value itself never reaches the output
+        assert!(!red.join("\n").contains("vpncorp"), "{red:#?}");
+        // and the field accesses a whole-line scan would trip over stay quiet
+        assert_eq!(hosts_in("let r = rect.top;"), Vec::<String>::new());
+        assert_eq!(hosts_in_prose("a value of 0.5 and 1.2.3"), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A failure never carries the value: this is the property that makes the

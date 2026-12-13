@@ -55,11 +55,60 @@ impl Run {
     }
 }
 
+/// The unit the numbers in a table were recorded in. 1 is megabytes per second
+/// with a megabyte of 1024*1024 bytes. 0 - or nothing at all - is what a table
+/// written before the rate was corrected holds, and those numbers are megabits
+/// per second: eight times too large for the same download. Two runs in
+/// different units side by side read as one being eight times faster, which is
+/// exactly the wrong answer this page exists to avoid, so a table from before
+/// the stamp is dropped rather than migrated: a number recorded in a unit that
+/// cannot be recovered cannot be converted honestly, because the bytes and the
+/// seconds it came from were never stored.
+pub const UNIT: u32 = 1;
+
 /// What has been measured so far, one record per stack.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Table {
+    /// the unit the recorded numbers are in; a table read from a file with any
+    /// other value is discarded whole
+    pub unit: u32,
     #[serde(default)]
     pub runs: BTreeMap<String, Run>,
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Table {
+            unit: UNIT,
+            runs: BTreeMap::new(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Table {
+    fn deserialize<D>(d: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Raw {
+            #[serde(default)]
+            unit: u32,
+            #[serde(default)]
+            runs: BTreeMap<String, Run>,
+        }
+        let raw = Raw::deserialize(d)?;
+        if raw.unit == UNIT {
+            Ok(Table {
+                unit: UNIT,
+                runs: raw.runs,
+            })
+        } else {
+            // a table from a build whose rate was wrong: nothing in it can be
+            // trusted beside a number from this one
+            Ok(Table::default())
+        }
+    }
 }
 
 impl Table {
@@ -184,6 +233,20 @@ pub fn verdict(t: &Table) -> Verdict {
     if t.one_server().is_none() {
         return Verdict::NotComparable;
     }
+    // the same server is not enough: a download that moved a different number
+    // of bytes measured a different thing, and two numbers like that are not a
+    // comparison either
+    let mut sizes: Vec<u64> = t
+        .runs
+        .values()
+        .filter(|r| r.mbps.is_some())
+        .map(|r| r.bytes)
+        .collect();
+    sizes.sort_unstable();
+    sizes.dedup();
+    if sizes.len() > 1 {
+        return Verdict::NotComparable;
+    }
     let mut best: Option<(&'static str, f32, &'static str)> = None;
     for a in STACKS {
         for b in STACKS {
@@ -241,6 +304,35 @@ mod tests {
         assert_eq!(t.runs.len(), 1);
         assert_eq!(t.get("gvisor").unwrap().mbps, Some(12.5));
         assert_eq!(t.get("Gvisor").unwrap().ping_ms, Some(38.0), "the name is not case sensitive");
+    }
+
+    /// A table written by a build whose rate was eight times too high is not
+    /// carried into this one: its numbers cannot be converted, because the bytes
+    /// and seconds they came from were never stored, and beside a correct number
+    /// they would read as a stack being eight times faster.
+    #[test]
+    fn a_table_from_before_the_unit_stamp_is_dropped() {
+        let old = r#"{"runs":{"gvisor":{"ping_ms":40.0,"mbps":80.0,"at":1,"bytes":8388608,"server":"Berlin"}}}"#;
+        let back: Table = serde_json::from_str(old).unwrap();
+        assert!(back.runs.is_empty(), "the megabits table is not carried over");
+        assert_eq!(back.unit, UNIT);
+        // and a table written by this build round-trips with its numbers
+        let mut t = Table::default();
+        t.record("gvisor", run("Berlin", 40.0, 10.0, 8 << 20));
+        let text = serde_json::to_string(&t).unwrap();
+        assert!(text.contains("\"unit\":1"));
+        let back: Table = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, t);
+    }
+
+    /// Two runs on the same server with different byte counts are not a
+    /// comparison either, and the page says so instead of saying nothing.
+    #[test]
+    fn a_different_download_is_not_a_comparison() {
+        let mut t = Table::default();
+        t.record("gvisor", run("Berlin", 40.0, 10.0, 8 << 20));
+        t.record("mixed", run("Berlin", 35.0, 15.0, 4 << 20));
+        assert_eq!(verdict(&t), Verdict::NotComparable);
     }
 
     /// The table is the three stacks in the switch's order, with a dash where a
