@@ -2280,6 +2280,15 @@ impl App {
                         self.phase = Phase::Connected;
                         self.deadline = None;
                         self.attempts = 0;
+                        // When this server last carried a connection, for the
+                        // list's "last used" order. The key is the server's own,
+                        // so a subscription refresh that replaces the record
+                        // keeps the date.
+                        let used = self.st.current().map(|s| s.key());
+                        if let Some(k) = used {
+                            self.st.note_connected(&k, store::now_secs());
+                            self.save();
+                        }
                         // a replaced core that has just carried a connection is
                         // no longer on trial: the one it replaced is dropped
                         if let Some(c) = self.core_path.clone() {

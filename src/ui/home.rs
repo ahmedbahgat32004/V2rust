@@ -462,10 +462,14 @@ impl App {
             });
             ui.add_space(4.0);
         }
-        // The search box and the sort control are gone: the list is the list,
-        // in the order the user put it in. Nothing above it competes with the
-        // three things he keeps there.
-        let bar_extra = 0.0;
+        // The search box and the sort control, above the list. The list can be
+        // long, and a search is the only way to find one server in it without
+        // reading every row.
+        let bar_extra = {
+            let before = ui.available_height();
+            self.draw_list_bar(ui);
+            before - ui.available_height()
+        };
         let footer_h = 0.0;
         
         let list_h = (area.height() - 40.0 - bar_h - strip_h - bar_extra - footer_h).max(80.0);
@@ -483,6 +487,15 @@ impl App {
                 
                 if self.st.servers.is_empty() {
                     // already said above; the order is empty either way
+                } else if order.iter().all(|(_, v)| v.is_empty()) {
+                    // a search that matches nothing says so, rather than
+                    // leaving an empty page under the box
+                    ui.add_space(20.0);
+                    ui.label(
+                        RichText::new(t("Nothing matches that search."))
+                            .size(12.5)
+                            .color(p.muted),
+                    );
                 }
                 // Only the rows in the scroll window are built. A card is a
                 // whole row of widgets and text, and the page used to build one

@@ -274,6 +274,20 @@ mod tests {
         assert_eq!(filter(&rows, "nothing-like-this").len(), 0);
     }
 
+    /// A locked server has no address to search. The row it produces carries
+    /// its name and nothing of its address, so a search for part of that address
+    /// finds nothing - it cannot be used to ask whether an address is there -
+    /// and the server is still found by the name he gave it.
+    #[test]
+    fn a_locked_row_is_found_by_its_name_and_has_no_address_to_search() {
+        let rows = vec![row("Work laptop", "", "vless", None)];
+        assert_eq!(filter(&rows, "work").len(), 1, "by name");
+        assert_eq!(filter(&rows, "laptop").len(), 1, "part of the name");
+        assert_eq!(filter(&rows, "de2").len(), 0, "no address in the row at all");
+        assert_eq!(filter(&rows, "address").len(), 0, "and no placeholder either");
+        assert_eq!(filter(&rows, "vless").len(), 1, "the protocol is still searchable");
+    }
+
     #[test]
     fn sorting_by_latency_puts_measured_first_then_unknown_then_failed() {
         let mut rows = fixed();

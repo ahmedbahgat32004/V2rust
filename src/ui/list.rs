@@ -8,6 +8,9 @@
 //! row itself.
 
 use crate::*;
+use eframe::egui;
+use crate::ui::{t, tr};
+use egui::{RichText, Rounding};
 use v2rayrust::design::servers::{self, Row};
 
 impl App {
@@ -39,13 +42,23 @@ impl App {
                         } else {
                             s.name.clone()
                         },
-                        host: s.shown_host(),
+                        // A locked server has no address to search: it is not
+                        // shown, and matching a hidden value would let a search
+                        // answer whether an address is there. Its name is the
+                        // only thing there is to search it by.
+                        host: if s.may_show_address() {
+                            s.shown_host()
+                        } else {
+                            String::new()
+                        },
                         protocol: s.protocol_line(),
                         group,
                         latency_ms,
                         failed,
                         using: i == self.st.selected,
-                        last_used: 0,
+                        // when this server last carried a connection; a server
+                        // that never has stays at 0 and sorts last
+                        last_used: self.st.last_used_at(&s.key()).unwrap_or(0),
                     },
                 )
             })
@@ -86,6 +99,62 @@ impl App {
         out
     }
 
+    /// The search box and the sort control, above the list.
+    ///
+    /// The design layer decides what a search keeps and what each order puts
+    /// first; this is only the face. The order is the user's, so a press is
+    /// written to the state file at once and a restart draws the same list.
+    pub(crate) fn draw_list_bar(&mut self, ui: &mut egui::Ui) {
+        use v2rayrust::design::servers::{sort_key, SortBy};
+        let p = self.pal;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let w = (ui.available_width() - 250.0).max(120.0);
+            ui.add_sized(
+                [w, 24.0],
+                egui::TextEdit::singleline(&mut self.search)
+                    .hint_text(t("Search name, host, protocol"))
+                    .text_color(p.text)
+                    .font(egui::TextStyle::Body),
+            );
+            // "Yours" is the order the rows were dragged into: it is the only
+            // order a drag can write, and the only one where the list on screen
+            // is the list in the state file.
+            for (label, by) in [
+                ("Name", SortBy::Name),
+                ("Ping", SortBy::Latency),
+                ("Last used", SortBy::LastUsed),
+                ("Yours", SortBy::Manual),
+            ] {
+                let on = self.sort_by == by;
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(t(label))
+                                .size(10.0)
+                                .color(if on { p.on_accent } else { p.muted }),
+                        )
+                        .fill(if on { p.accent } else { p.card_hi })
+                        .rounding(Rounding::same(6.0))
+                        .min_size(egui::vec2(0.0, 22.0)),
+                    )
+                    .on_hover_text(tr(match by {
+                        SortBy::Name => "Order the list by name.",
+                        SortBy::Latency => "Fastest measured first. A server that was never tested comes after the measured ones, and one whose test failed comes last.",
+                        SortBy::LastUsed => "The server you connected to most recently first. A server that has never carried a connection comes last.",
+                        SortBy::Manual => "The order you dragged the rows into. A drag switches to it, because it is the only order where the list on screen is the list that is stored.",
+                    }))
+                    .clicked()
+                {
+                    self.sort_by = by;
+                    self.st.list_sort = sort_key(by).to_string();
+                    self.save();
+                }
+            }
+        });
+        ui.add_space(4.0);
+    }
+
     /// A fingerprint of everything the drawn order depends on: the order, the
     /// search, which row is in use, every stored server's own fields, the
     /// subscription names that become headings, and every measured latency. It
@@ -112,6 +181,9 @@ impl App {
             s.network.hash(&mut h);
             s.security.hash(&mut h);
             s.sub_id.hash(&mut h);
+            // the "last used" date is part of the order: a connect has to move
+            // the row, and nothing else in this list changes when it does
+            self.st.last_used_at(&s.key()).unwrap_or(0).hash(&mut h);
         }
         for sub in &self.st.subs {
             sub.id.hash(&mut h);

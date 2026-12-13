@@ -182,6 +182,13 @@ pub struct AppState {
     /// stored in, so a drag survives a restart.
     #[serde(default = "def_sort")]
     pub list_sort: String,
+    /// When each server last carried a connection, by the server's own key, in
+    /// seconds since the epoch. Kept beside the list rather than on the record:
+    /// a subscription refresh replaces the record, and the date it was last
+    /// used is a fact about the use, not about the link. A record imported from
+    /// someone else therefore cannot carry his date with it.
+    #[serde(default)]
+    pub last_used: std::collections::BTreeMap<String, u64>,
     #[serde(default = "def_socks")]
     pub socks_port: u16,
     #[serde(default = "def_http")]
@@ -333,6 +340,16 @@ fn def_sort() -> String {
     "name".to_string()
 }
 
+/// Now, in seconds since the epoch, as the "last used" order stores it. A clock
+/// that is wrong gives a wrong order; a clock that goes backwards gives a date
+/// in the future, which sorts first and is the honest answer to "when".
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 fn def_lang() -> crate::lang::Lang {
     crate::lang::Lang::Arabic
 }
@@ -343,6 +360,7 @@ impl Default for AppState {
             servers: Vec::new(),
             selected: 0,
             list_sort: def_sort(),
+            last_used: std::collections::BTreeMap::new(),
             tun_stack: String::new(),
             stack_runs: crate::stackcmp::Table::default(),
             socks_port: def_socks(),
@@ -386,6 +404,23 @@ impl Default for AppState {
 impl AppState {
     pub fn current(&self) -> Option<&Server> {
         self.servers.get(self.selected)
+    }
+
+    /// Remember that this server carried a connection at `at`. One entry per
+    /// server key, replaced on every connect, which is what makes "last used"
+    /// an order rather than a history.
+    pub fn note_connected(&mut self, key: &str, at: u64) {
+        if key.trim().is_empty() || at == 0 {
+            return;
+        }
+        self.last_used.insert(key.to_string(), at);
+    }
+
+    /// When this server last carried a connection, or `None` if it never has.
+    /// A server that was never used is not "used at zero": the order puts it
+    /// last instead of pretending it is older than everything.
+    pub fn last_used_at(&self, key: &str) -> Option<u64> {
+        self.last_used.get(key).copied().filter(|v| *v > 0)
     }
 
     pub fn clamp_selection(&mut self) {
@@ -825,6 +860,30 @@ pub fn backup_once(path: &Path) -> std::io::Result<Option<PathBuf>> {
 
 #[cfg(test)]
 mod tests {
+    /// "Last used" is a date per server, replaced on each connect and kept
+    /// beside the list so a subscription refresh cannot take it with it.
+    #[test]
+    fn a_connect_is_remembered_per_server_and_replaced_each_time() {
+        let mut st = AppState::default();
+        assert_eq!(st.last_used_at("k1"), None, "never used is not a date");
+        st.note_connected("k1", 100);
+        st.note_connected("k2", 200);
+        assert_eq!(st.last_used_at("k1"), Some(100));
+        st.note_connected("k1", 300);
+        assert_eq!(st.last_used_at("k1"), Some(300), "the latest use replaces the one before");
+        assert_eq!(st.last_used.len(), 2, "one entry per server, not a history");
+        st.note_connected("", 400);
+        st.note_connected("k3", 0);
+        assert_eq!(st.last_used.len(), 2, "a missing key or a missing clock records nothing");
+        // and it survives the state file
+        let text = serde_json::to_string(&st).unwrap();
+        let back: AppState = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.last_used_at("k1"), Some(300));
+        // a file written before this existed reads as no dates at all
+        let old: AppState = serde_json::from_str("{}").unwrap();
+        assert!(old.last_used.is_empty());
+    }
+
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
