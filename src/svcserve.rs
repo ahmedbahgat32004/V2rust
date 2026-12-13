@@ -55,7 +55,12 @@ pub fn serve(handler: &mut dyn FnMut(&Req) -> Rep) -> std::io::Result<()> {
         // A null SECURITY_ATTRIBUTES means the default: SYSTEM and
         // Administrators. The interactive user needs an explicit allow entry
         // before a window can reach this pipe at all - that is the next step,
-        // and until it lands this listener is only reachable elevated.
+        // and until it lands this listener is only reachable elevated. When that
+        // entry is added, the pipe has to learn who is on the other end before it
+        // is ever widened: GetNamedPipeClientProcessId, the token of that
+        // process, and the same-user check the rest of the app uses. Widening
+        // first and checking later would hand the pipe to every process on the
+        // machine for the length of the change.
         let h = unsafe {
             CreateNamedPipeW(
                 name.as_ptr(),
