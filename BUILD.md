@@ -30,6 +30,27 @@ Tests (host platform, no Windows needed):
 
     cargo test --release
 
+## The gate
+
+A claim of "all green" in this project means **three consecutive clean runs of
+the same command**, and a report that says so in those words. One run that
+happened to pass is not a gate: the library suite carried a test that failed
+about one run in three for fifteen releases, and every "all green" in that
+period rested on whichever run happened to be quoted.
+
+```
+cargo test --lib            # three times, three green
+cargo test --test core_tests --test config_golden --test migration \
+           --test transports --test crash_log --test split_rules \
+           --test hosts --test release_doc
+```
+
+A test that receives a cross-thread message and then asserts on shared state
+(a static, an atomic, a temp file) is racy by construction: the assertion can
+run before the other thread has finished the work it is asserting about. Make
+the assertion wait on that thread's own completion, or move it inside the
+thread.
+
 ## Layout
 
     src/main.rs        the window, the pages, the state machine

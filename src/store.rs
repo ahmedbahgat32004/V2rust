@@ -781,6 +781,21 @@ pub fn repair_split_rules(st: &mut AppState) {
     st.rules_upgraded = changed;
 }
 
+/// What the window says once, on the first launch after a file written by
+/// 1.136 or 1.137 was found and cleaned. Two sentences, because they answer two
+/// different questions: what happened to the file, and what to do if a copy of
+/// it left the machine - which the scrub cannot reach and this app cannot fix.
+pub fn last_used_scrub_notice(n: usize) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    Some(format!(
+        "{} {}",
+        crate::lang::tr("This file listed your server keys in clear; it has been cleaned, and the log from before is not affected."),
+        crate::lang::tr("If that file was ever copied off this machine, change the uuid on the server.")
+    ))
+}
+
 /// What to say when a load dropped "last used" entries that were written in
 /// clear. `None` when nothing was dropped, which is every load after the first.
 pub fn last_used_scrubbed_line(n: usize) -> Option<String> {
@@ -1091,6 +1106,28 @@ mod tests {
         assert!(loaded.last_used.is_empty(), "the raw-key entry is dropped");
         assert_eq!(loaded.last_used_scrubbed, 1, "the window is told, so it saves once");
         assert!(last_used_scrubbed_line(1).unwrap().contains("rotate the server's uuid"));
+        // and the sentence the window shows, in both halves: the first says what
+        // was found and cleaned, the second what to do if a copy left the
+        // machine. This test is what stops either from quietly disappearing.
+        // the language is English here so the sentence can be read in the test;
+        // in Arabic the same two strings come out shaped, which is the window's
+        // job, not this function's
+        let was = crate::lang::get();
+        crate::lang::set(crate::lang::Lang::English);
+        let notice = last_used_scrub_notice(1).expect("a file that was scrubbed is announced");
+        assert!(
+            notice.contains("listed your server keys in clear; it has been cleaned"),
+            "{notice}"
+        );
+        assert!(notice.contains("change the uuid on the server"), "{notice}");
+        assert!(last_used_scrub_notice(0).is_none(), "nothing is said when nothing happened");
+        // and the Arabic the table carries is the same two sentences, not a
+        // placeholder: a key that is missing translates to nothing
+        crate::lang::set(crate::lang::Lang::Arabic);
+        let arabic = last_used_scrub_notice(1).expect("announced in Arabic too");
+        assert!(arabic.chars().count() > 40, "{arabic}");
+        assert_ne!(arabic, notice, "the Arabic is a translation, not the English again");
+        crate::lang::set(was);
         loaded.save(&path).unwrap();
         let after = fs::read_to_string(&path).unwrap();
         assert!(!after.contains("hunter2"), "the saved file holds no password");

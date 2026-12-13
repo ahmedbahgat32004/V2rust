@@ -286,3 +286,4 @@ warning: the link could not be copied privately ({e}), so it was copied the ordi
 the picture on the clipboard is too large to read as a QR code  |  a dialog error line: the dialogs draw their errors as they are, in both languages
 {times:.1}  |  a number formatted for the comparison sentence, no words of its own
 stack-compare  |  a widget id salt, not a label
+frames drawn: {drawn}, named by a site: {named}, by egui or unnamed: {}  |  an app log line: the log is the diagnostic record and stays English

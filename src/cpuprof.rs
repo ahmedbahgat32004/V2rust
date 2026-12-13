@@ -204,8 +204,23 @@ mod tests {
         spawn_named(
             "unit-test",
             move || {
-                let _ = tx.send(name_of_this_thread());
-                unregister();
+                // the name is read while this thread is still in the registry
+                let name = name_of_this_thread();
+                // A guard, so a panicking body leaves the registry too. The
+                // parent's assertion is about a thread that has gone, and this
+                // is the only way to be sure it has: the test used to send
+                // first and unregister second, and the parent asserted on the
+                // registry between the two - a race of a few microseconds that
+                // it lost about one run in three, for fifteen releases.
+                struct Leave;
+                impl Drop for Leave {
+                    fn drop(&mut self) {
+                        unregister();
+                    }
+                }
+                drop(Leave);
+                // told only now, after the registry has been cleaned
+                let _ = tx.send(name);
             },
         );
         assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)).ok(), Some(Some("unit-test")));

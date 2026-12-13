@@ -458,6 +458,10 @@ impl App {
         // disk - so a machine that never connects again still stops holding it
         if let Some(line) = store::last_used_scrubbed_line(app.st.last_used_scrubbed) {
             app.log(line);
+            // and once in the window, for the person rather than the log: what
+            // was found and cleaned, and what to do if a copy of the file left
+            // the machine before this build ran
+            app.notice = store::last_used_scrub_notice(app.st.last_used_scrubbed);
             app.save();
         }
         if app.tray.is_none() {

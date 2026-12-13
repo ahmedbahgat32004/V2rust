@@ -32,6 +32,10 @@ static LAST_START: Mutex<Option<Instant>> = Mutex::new(None);
 /// How long this frame took to arrive, in milliseconds, measured from the
 /// previous frame's start. Zero on the first frame of a run.
 static FRAME_MS: AtomicU64 = AtomicU64::new(0);
+/// How many frames the last `take` credited to a named site, so the report can
+/// put that beside the frame counter. Counted from the rows themselves rather
+/// than parsed out of the printed line.
+static LAST_NAMED: AtomicU64 = AtomicU64::new(0);
 
 /// Can a timer set to `after_ms` have produced a frame that arrived
 /// `elapsed_ms` after the previous one? Only if the delay had already run out.
@@ -139,6 +143,16 @@ fn label(site: &'static str, after_ms: u64) -> &'static str {
     }
 }
 
+/// The counts since the last call, biggest first, and reset - and how many
+/// frames they account for, so the report can put that beside the frame counter
+/// and print the difference. A line that names fewer requests than frames were
+/// drawn is the honest state of the accounting: the rest came from egui itself,
+/// which no site of ours can claim.
+pub fn take_counted() -> (String, u64) {
+    let text = take();
+    (text, LAST_NAMED.load(Ordering::Relaxed))
+}
+
 /// The counts since the last call, biggest first, and reset.
 pub fn take() -> String {
     let mut rows: Vec<(&'static str, u64)> = match COUNTS.lock() {
@@ -149,6 +163,9 @@ pub fn take() -> String {
         }
         Err(_) => Vec::new(),
     };
+    // the frames a named site of ours accounted for, before egui's own are
+    // added: the difference against the frame counter is what egui asked for
+    LAST_NAMED.store(rows.iter().map(|(_, v)| *v).sum(), Ordering::Relaxed);
     if let Ok(mut u) = UNSOURCED.lock() {
         if *u > 0 {
             rows.push(("no-site(egui)", *u));
@@ -189,6 +206,22 @@ pub fn take() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The named total the report puts beside the frame counter: the frames a
+    /// site of ours accounted for, with egui's own left out, so the difference
+    /// printed with it is what egui asked for.
+    #[test]
+    fn the_named_total_is_the_sites_own_frames() {
+        note("unit-a", 0);
+        frame_end_after(20);
+        let (line, named) = take_counted();
+        assert_eq!(named, 1, "{line}");
+        // a frame nobody of ours asked for is not named
+        frame_end_after(20);
+        let (line, named) = take_counted();
+        assert_eq!(named, 0, "{line}");
+        assert!(line.contains("no-site(egui) 1"), "{line}");
+    }
 
     /// A timer that had run out is what woke the frame, and it gets the credit.
     #[test]

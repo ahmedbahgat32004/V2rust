@@ -993,7 +993,16 @@ impl eframe::App for App {
                 ));
                 // and who asked for the frames: if the count is high and this
                 // names one site, that site is the armer
-                let who = v2rayrust::wakes::take();
+                let (who, named) = v2rayrust::wakes::take_counted();
+                // frames and the named requests side by side, with the
+                // difference: a named total below the frame count is frames
+                // egui asked for itself, and until this line existed the report
+                // could name fewer requests than it drew without saying so
+                let drawn = self.frames_drawn;
+                self.log(format!(
+                    "frames drawn: {drawn}, named by a site: {named}, by egui or unnamed: {}",
+                    drawn as i64 - named as i64
+                ));
                 if !who.is_empty() {
                     self.log(format!("frames asked for by: {who}"));
                 }
