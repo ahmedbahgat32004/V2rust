@@ -46,6 +46,7 @@ fn everything_on() -> (RouteOpts, DnsOpts) {
         ],
         bypass_lan: false,
         ads: Some("https://example.org/ads.srs".into()),
+        stack: vpn::TunStack::Gvisor,
     };
     let dns = DnsOpts {
         udp: true,

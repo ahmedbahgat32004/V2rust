@@ -493,6 +493,7 @@ fn three_split_rules_are_three_route_rules_in_order_before_the_final_outbound() 
         ],
         bypass_lan: true,
         ads: None,
+        stack: vpn::TunStack::Gvisor,
     };
     let cfg = vpn::build_config_opts(&vless_plain(), &resolver(), false, false, &opts, &v2rayrust::dns::DnsOpts::default()).unwrap();
     let rules = cfg["route"]["rules"].as_array().unwrap();
@@ -535,6 +536,7 @@ fn a_program_name_that_is_not_a_plain_exe_can_never_become_a_rule() {
             split: vec![split(bad, SplitMode::Direct)],
             bypass_lan: true,
             ads: None,
+            stack: vpn::TunStack::Gvisor,
         };
         let cfg = vpn::build_config_opts(&vless_plain(), &resolver(), false, false, &opts, &v2rayrust::dns::DnsOpts::default()).unwrap();
         let rules = cfg["route"]["rules"].as_array().unwrap();
@@ -567,6 +569,7 @@ fn the_ads_rule_set_is_only_https_and_is_refused_before_anything_the_user_named(
         split: vec![split("chrome.exe", SplitMode::Direct)],
         bypass_lan: true,
         ads: Some("https://example.com/ads.srs".to_string()),
+        stack: vpn::TunStack::Gvisor,
     };
     let cfg = vpn::build_config_opts(&vless_plain(), &resolver(), false, false, &opts, &v2rayrust::dns::DnsOpts::default()).unwrap();
     let sets = cfg["route"]["rule_set"].as_array().unwrap();
