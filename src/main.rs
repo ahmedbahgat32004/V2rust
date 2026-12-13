@@ -240,6 +240,10 @@ struct App {
     /// lands, the record that goes into the table on the Settings page
     stack_rx: Option<Receiver<(String, v2rayrust::stackcmp::Run)>>,
     stack_busy: Option<String>,
+    /// a save that was deferred out of a frame that mattered, and when it was
+    /// deferred: written on a later frame rather than in the frame that drew
+    /// the change
+    save_due: Option<std::time::Instant>,
     /// the stack the live tunnel was built with, which is the only stack a
     /// measurement may be filed under; set at connect, cleared when it ends
     running_stack: Option<String>,

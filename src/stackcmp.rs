@@ -56,14 +56,17 @@ impl Run {
 }
 
 /// The unit the numbers in a table were recorded in. 1 is megabytes per second
-/// with a megabyte of 1024*1024 bytes. 0 - or nothing at all - is what a table
-/// written before the rate was corrected holds, and those numbers are megabits
-/// per second: eight times too large for the same download. Two runs in
-/// different units side by side read as one being eight times faster, which is
-/// exactly the wrong answer this page exists to avoid, so a table from before
-/// the stamp is dropped rather than migrated: a number recorded in a unit that
-/// cannot be recovered cannot be converted honestly, because the bytes and the
-/// seconds it came from were never stored.
+/// with a megabyte of 1024*1024 bytes, and it is what every table this build
+/// writes carries.
+///
+/// What has no stamp: 1.133 and 1.134 wrote megabits per second, eight times too
+/// large for the same download, and 1.135 and 1.136 wrote the corrected
+/// megabytes without recording that they had. Those four are indistinguishable
+/// in the file - the bytes and the seconds behind each number were never stored
+/// - so an unstamped table is dropped whole. That costs the two good builds'
+/// measurements as well as the two bad ones, which is the price of never showing
+/// one stack as eight times faster than another because it was measured by a
+/// different build. A fresh run replaces what is lost in a minute.
 pub const UNIT: u32 = 1;
 
 /// What has been measured so far, one record per stack.

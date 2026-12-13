@@ -61,8 +61,11 @@ pub fn find_exe(root: &Path) -> Option<PathBuf> {
 /// three names, with a winner printed from noise. The warning is the only place
 /// the core says so, so it is read as a refusal.
 pub fn stack_is_deprecated(check_output: &str) -> bool {
+    // the phrase itself, not two words that happen to appear in the same
+    // message: "the stack is large" and "legacy outbound deprecated" are both
+    // warnings this app must not refuse a core over
     let t = check_output.to_lowercase();
-    t.contains("deprecated") && t.contains("stack")
+    t.contains("option in tun is deprecated")
 }
 
 /// A downloaded archive, opened so that nothing can change it while it is
@@ -225,6 +228,11 @@ mod tests {
         // a warning about something else is not this warning
         assert!(!stack_is_deprecated("WARN legacy outbound deprecated"));
         assert!(!stack_is_deprecated("WARN the stack is large"));
+        // and neither is a message that merely mentions both words
+        assert!(!stack_is_deprecated("WARN stack option deprecated, see the migration page"));
+        assert!(!stack_is_deprecated("WARN the tun device is deprecated"));
+        // the exact phrase is what counts, in either case
+        assert!(stack_is_deprecated("`STACK` OPTION IN TUN IS DEPRECATED in sing-box 1.16.0"));
     }
 
     /// What is measured is the file on disk, read back through the handle that

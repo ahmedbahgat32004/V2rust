@@ -365,6 +365,7 @@ impl App {
             check_rx: None,
             stack_rx: None,
             stack_busy: None,
+            save_due: None,
             running_stack: None,
             core_update_rx: None,
             core_update: None,
@@ -448,6 +449,13 @@ impl App {
         // a rule from an older build is upgraded once, and saved back, so the
         // next launch has nothing to do
         if let Some(line) = store::rules_upgraded_line(app.st.rules_upgraded) {
+            app.log(line);
+            app.save();
+        }
+        // the same for a state file that held credentials in clear: the scrub
+        // happened in memory on load, and this is the save that takes it off the
+        // disk - so a machine that never connects again still stops holding it
+        if let Some(line) = store::last_used_scrubbed_line(app.st.last_used_scrubbed) {
             app.log(line);
             app.save();
         }
@@ -1765,9 +1773,12 @@ impl App {
         }
         self.quitting = true;
         self.stop_traffic();
-        // where the window was, before anything is torn down
-        if let Some(w) = self.win_last {
-            self.st.window = Some(w);
+        // where the window was, before anything is torn down, and anything a
+        // deferred save was still holding
+        if self.save_due.take().is_some() || self.win_last.is_some() {
+            if let Some(w) = self.win_last {
+                self.st.window = Some(w);
+            }
             self.save();
         }
         // armed before anything else can block: whatever happens below, the
@@ -2398,7 +2409,12 @@ impl App {
                         let used = self.st.current().map(|s| s.key());
                         if let Some(k) = used {
                             self.st.note_connected(&k, store::now_secs());
-                            self.save();
+                            // Not saved here. A full save clones the state and
+                            // re-seals every server's credentials, and this is
+                            // the one frame he is watching for the word
+                            // "connected": a stall now would be the hitch he
+                            // remembers. It is written on a later frame.
+                            self.save_due = Some(std::time::Instant::now());
                         }
                         // a replaced core that has just carried a connection is
                         // no longer on trial: the one it replaced is dropped

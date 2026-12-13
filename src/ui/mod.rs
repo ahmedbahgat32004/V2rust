@@ -48,6 +48,19 @@ impl App {
     /// Remember where the window is, so a relaunch opens where it was left.
     /// While the window is maximised the reported rectangle is the maximised
     /// one, so the last normal size is kept and only the flag changes.
+    /// Write a state that was deliberately not written in the frame that
+    /// changed it - the connect transition, where a stall is the one thing he
+    /// would notice. It lands a moment later, on a frame that is being built
+    /// anyway, and never in the same frame as the change.
+    pub(crate) fn write_deferred_save(&mut self) {
+        if let Some(at) = self.save_due {
+            if at.elapsed() >= Duration::from_millis(200) {
+                self.save_due = None;
+                self.save();
+            }
+        }
+    }
+
     pub(crate) fn note_window(&mut self, ctx: &egui::Context) {
         let (rect, max) = ctx.input(|i| {
             let v = i.viewport();
@@ -1076,6 +1089,7 @@ impl eframe::App for App {
             ));
         }
         self.note_window(ctx);
+        self.write_deferred_save();
         if self.fit_screen {
             // 1040x720 is a fine default on a desktop and too big on a small
             // laptop at 150%, where the whole screen is only 900 points wide

@@ -182,13 +182,25 @@ pub struct AppState {
     /// stored in, so a drag survives a restart.
     #[serde(default = "def_sort")]
     pub list_sort: String,
-    /// When each server last carried a connection, by the server's own key, in
-    /// seconds since the epoch. Kept beside the list rather than on the record:
-    /// a subscription refresh replaces the record, and the date it was last
-    /// used is a fact about the use, not about the link. A record imported from
-    /// someone else therefore cannot carry his date with it.
-    #[serde(default)]
-    pub last_used: std::collections::BTreeMap<String, u64>,
+    /// When each server last carried a connection, by a hash of the server's own
+    /// key, in seconds since the epoch. Kept beside the list rather than on the
+    /// record: a subscription refresh replaces the record, and the date it was
+    /// last used is a fact about the use, not about the link. A record imported
+    /// from someone else therefore cannot carry his date with it.
+    ///
+    /// The id is a `u64` rather than its hex text: this map is read once per
+    /// server per frame, and a number compares and copies without an allocation.
+    /// In the file the ids are written as sixteen hex characters, and an entry
+    /// whose id is not in that form is dropped on the way in - which is what
+    /// removes what 1.136 wrote there, its raw server keys with the uuid and
+    /// password in them.
+    #[serde(default, skip_deserializing, serialize_with = "last_used_to_json")]
+    pub last_used: std::collections::BTreeMap<u64, u64>,
+    /// The same field as it came off the disk, before it is read: kept raw so
+    /// the load can count what it drops instead of dropping it silently. Never
+    /// written back.
+    #[serde(default, rename = "last_used", skip_serializing)]
+    raw_last_used: Option<serde_json::Value>,
     #[serde(default = "def_socks")]
     pub socks_port: u16,
     #[serde(default = "def_http")]
@@ -265,6 +277,14 @@ pub struct AppState {
     /// the window and saved straight back so it happens once. Not saved.
     #[serde(skip)]
     pub rules_upgraded: usize,
+    /// "last used" entries this load dropped: what 1.136 wrote with the uuid
+    /// and the password in the key, and entries for servers that are gone. The
+    /// scrub is in memory, so the file keeps them until something saves; the
+    /// window saves once when this is not zero, so a machine that loads such a
+    /// file and then never connects does not keep the plaintext on disk. Not
+    /// saved.
+    #[serde(skip)]
+    pub last_used_scrubbed: usize,
     /// how tall the 7-day traffic chart is. The user drags its handle; the
     /// number is only ever set by that drag.
     #[serde(default = "def_chart_height")]
@@ -360,21 +380,39 @@ fn def_sort() -> String {
 /// FNV-1a is a few nanoseconds, and it is defined here rather than taken from
 /// the standard library's hasher, whose output is allowed to change between
 /// Rust versions - which would quietly orphan every date in the file.
-fn entry_key(key: &str) -> String {
+fn entry_key(key: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in key.trim().as_bytes() {
         h ^= *b as u64;
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    format!("{h:016x}")
+    h
 }
 
-/// Whether a stored key is one of this file's own: sixteen lowercase hex
+/// Whether a stored id is one of this file's own: sixteen lowercase hex
 /// characters. Anything else in the map was written by 1.136, which stored the
 /// server's raw key - uuid and password included - and is dropped rather than
 /// carried forward.
 fn is_entry_key(k: &str) -> bool {
     k.len() == 16 && k.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
+
+/// Write the map the same way: an id is sixteen hex characters in the file, so
+/// the file says nothing about the server and still reads back exactly.
+fn last_used_to_json<S>(
+    map: &std::collections::BTreeMap<u64, u64>,
+    s: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    use serde::ser::SerializeMap;
+    let mut m = s.serialize_map(Some(map.len()))?;
+    for (k, v) in map {
+        m.serialize_entry(&format!("{k:016x}"), v)?;
+    }
+    m.end()
 }
 
 /// Now, in seconds since the epoch, as the "last used" order stores it. A clock
@@ -398,6 +436,8 @@ impl Default for AppState {
             selected: 0,
             list_sort: def_sort(),
             last_used: std::collections::BTreeMap::new(),
+            raw_last_used: None,
+            last_used_scrubbed: 0,
             tun_stack: String::new(),
             stack_runs: crate::stackcmp::Table::default(),
             socks_port: def_socks(),
@@ -443,6 +483,30 @@ impl AppState {
         self.servers.get(self.selected)
     }
 
+    /// Read the map off the disk: an id is sixteen hex characters, and anything
+    /// else is an entry 1.136 wrote - the server's raw key, uuid and password
+    /// included - which is counted and dropped here so the window can say so and
+    /// save once, taking it off the disk.
+    pub fn adopt_raw_last_used(&mut self) {
+        let Some(raw) = self.raw_last_used.take() else {
+            return;
+        };
+        let Some(obj) = raw.as_object() else { return };
+        let mut kept = std::collections::BTreeMap::new();
+        let mut dropped = 0usize;
+        for (k, v) in obj {
+            let at = v.as_u64().unwrap_or(0);
+            match u64::from_str_radix(k, 16) {
+                Ok(id) if is_entry_key(k) && at > 0 => {
+                    kept.insert(id, at);
+                }
+                _ => dropped += 1,
+            }
+        }
+        self.last_used = kept;
+        self.last_used_scrubbed += dropped;
+    }
+
     /// Drop every "last used" entry that is not one of this file's own, and
     /// every entry that no longer names a stored server.
     ///
@@ -453,11 +517,14 @@ impl AppState {
     /// this map, so an entry for a server that was deleted stayed for the life
     /// of the install. The dates that survive are the ones for servers that are
     /// still in the list, keyed the way this build keys them.
-    pub fn scrub_last_used(&mut self) {
-        let live: std::collections::BTreeSet<String> =
+    pub fn scrub_last_used(&mut self) -> usize {
+        let live: std::collections::BTreeSet<u64> =
             self.servers.iter().map(|s| entry_key(&s.key())).collect();
-        self.last_used
-            .retain(|k, _| is_entry_key(k) && live.contains(k));
+        let before = self.last_used.len();
+        self.last_used.retain(|k, _| live.contains(k));
+        let dropped = before - self.last_used.len();
+        self.last_used_scrubbed += dropped;
+        dropped
     }
 
     /// Remember that this server carried a connection at `at`. One entry per
@@ -492,6 +559,7 @@ impl AppState {
                     AppState::repair_from_links(&mut st);
                     repair_split_rules(&mut st);
                     unseal_servers(&mut st);
+                    st.adopt_raw_last_used();
                     st.scrub_last_used();
                     st
                 }
@@ -704,6 +772,17 @@ pub fn repair_split_rules(st: &mut AppState) {
         }
     }
     st.rules_upgraded = changed;
+}
+
+/// What to say when a load dropped "last used" entries that were written in
+/// clear. `None` when nothing was dropped, which is every load after the first.
+pub fn last_used_scrubbed_line(n: usize) -> Option<String> {
+    if n == 0 {
+        return None;
+    }
+    Some(format!(
+        "warning: {n} entry(s) in the state file held a server's uuid and password in clear, written by an earlier build. They were removed and the file is being written again without them. If a copy of that file was ever shared or copied off this machine, rotate the server's uuid."
+    ))
 }
 
 /// Save everything except the servers array, which is taken from the file on
@@ -963,6 +1042,19 @@ mod tests {
         assert!(!text.contains("1111-2222"), "the uuid is not in the file");
     }
 
+    /// The hash is defined in this tree, so its output is part of the file's
+    /// format: a later edit to the constants would pass every round-trip test and
+    /// silently orphan every date on every machine. These are the published
+    /// FNV-1a 64 values.
+    #[test]
+    fn the_hash_answers_the_published_values() {
+        assert_eq!(entry_key(""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(entry_key("a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(entry_key("foobar"), 0x8594_4171_f739_67e8);
+        // and the file's form of it is sixteen hex characters
+        assert_eq!(format!("{:016x}", entry_key("foobar")), "85944171f73967e8");
+    }
+
     /// A file written by 1.136 holds the map keyed by the server's raw key, and
     /// that key carries the uuid and the password. Loading such a file drops
     /// those entries, and the next save writes it without them - which is the
@@ -981,14 +1073,17 @@ mod tests {
             password: "hunter2".into(),
             ..Default::default()
         });
-        st.last_used.insert(raw_key.to_string(), 1_700_000_000);
-        // as 1.136 would have written it
-        let text = serde_json::to_string(&st).unwrap();
+        // as 1.136 wrote it: the raw server key, in clear, as the map's key
+        let mut v = serde_json::to_value(&st).unwrap();
+        v["last_used"] = serde_json::json!({ raw_key: 1_700_000_000u64 });
+        let text = serde_json::to_string(&v).unwrap();
         assert!(text.contains("hunter2"), "the old file really did hold it");
         fs::write(&path, &text).unwrap();
 
         let loaded = AppState::load(&path);
         assert!(loaded.last_used.is_empty(), "the raw-key entry is dropped");
+        assert_eq!(loaded.last_used_scrubbed, 1, "the window is told, so it saves once");
+        assert!(last_used_scrubbed_line(1).unwrap().contains("rotate the server's uuid"));
         loaded.save(&path).unwrap();
         let after = fs::read_to_string(&path).unwrap();
         assert!(!after.contains("hunter2"), "the saved file holds no password");
@@ -1031,23 +1126,51 @@ mod tests {
     /// beside the list so a subscription refresh cannot take it with it.
     #[test]
     fn a_connect_is_remembered_per_server_and_replaced_each_time() {
+        let a = Server {
+            name: "A".into(),
+            protocol: "vless".into(),
+            address: "a.example.com".into(),
+            port: 443,
+            uuid: "uuid-a".into(),
+            ..Default::default()
+        };
+        let b = Server {
+            name: "B".into(),
+            protocol: "vmess".into(),
+            address: "b.example.com".into(),
+            port: 8443,
+            uuid: "uuid-b".into(),
+            ..Default::default()
+        };
         let mut st = AppState::default();
-        assert_eq!(st.last_used_at("k1"), None, "never used is not a date");
-        st.note_connected("k1", 100);
-        st.note_connected("k2", 200);
-        assert_eq!(st.last_used_at("k1"), Some(100));
-        st.note_connected("k1", 300);
-        assert_eq!(st.last_used_at("k1"), Some(300), "the latest use replaces the one before");
+        st.servers.push(a.clone());
+        st.servers.push(b.clone());
+        assert_eq!(st.last_used_at(&a.key()), None, "never used is not a date");
+        st.note_connected(&a.key(), 100);
+        st.note_connected(&b.key(), 200);
+        assert_eq!(st.last_used_at(&a.key()), Some(100));
+        st.note_connected(&a.key(), 300);
+        assert_eq!(
+            st.last_used_at(&a.key()),
+            Some(300),
+            "the latest use replaces the one before"
+        );
         assert_eq!(st.last_used.len(), 2, "one entry per server, not a history");
         st.note_connected("", 400);
-        st.note_connected("k3", 0);
+        st.note_connected("nothing", 0);
         assert_eq!(st.last_used.len(), 2, "a missing key or a missing clock records nothing");
-        // and it survives the state file
-        let text = serde_json::to_string(&st).unwrap();
-        let back: AppState = serde_json::from_str(&text).unwrap();
-        assert_eq!(back.last_used_at("k1"), Some(300));
+        // and it survives the state file: written, then loaded the way the app
+        // loads it (the map is read off the disk by the load, which is what
+        // counts what it drops)
+        let path = tmp("last-used-round-trip");
+        st.save(&path).unwrap();
+        let back = AppState::load(&path);
+        assert_eq!(back.last_used_at(&a.key()), Some(300));
+        assert_eq!(back.last_used_at(&b.key()), Some(200));
+        assert_eq!(back.last_used_scrubbed, 0, "a file this build wrote drops nothing");
         // a file written before this existed reads as no dates at all
-        let old: AppState = serde_json::from_str("{}").unwrap();
+        let mut old: AppState = serde_json::from_str("{}").unwrap();
+        old.adopt_raw_last_used();
         assert!(old.last_used.is_empty());
     }
 

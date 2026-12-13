@@ -266,6 +266,16 @@ const TLD: &[&str] = &[
     "hu", "lt", "lv", "ee", "is", "ie", "lu", "mc", "mt", "cy", "al", "mk", "ba",
 ];
 
+/// Endings that are file extensions here, even though one or two of them are
+/// also country codes: `BUILD.md` in a sentence is a file this repo has, and
+/// reading it as a host under Moldova is noise that would teach everyone to
+/// ignore the test.
+const NOT_A_HOST_END: &[&str] = &[
+    "md", "txt", "json", "toml", "yml", "yaml", "bat", "exe", "dll", "zip", "png", "ttf", "ico",
+    "svg", "csv", "log", "py", "js", "ts", "html", "css", "xml", "pdf", "lock", "in", "inf",
+    "sys", "mod", "bak", "tmp",
+];
+
 fn is_host(t: &str) -> bool {
     if t.len() < 4 || t.len() > 253 {
         return false;
@@ -282,7 +292,7 @@ fn is_host(t: &str) -> bool {
         return false;
     }
     let tld = labels[labels.len() - 1];
-    if !TLD.contains(&tld) {
+    if !TLD.contains(&tld) || NOT_A_HOST_END.contains(&tld) {
         return false;
     }
     // a field access, not a host: no real two-label host starts with one
@@ -426,6 +436,18 @@ mod self_tests {
         assert_eq!(hosts_in("let r = rect.top;"), Vec::<String>::new());
         assert_eq!(hosts_in_prose("a value of 0.5 and 1.2.3"), Vec::<String>::new());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file name in a sentence is not a host: `BUILD.md` ends in Moldova's
+    /// country code and `README.txt` in nothing at all, and both are files this
+    /// repo has.
+    #[test]
+    fn a_file_name_is_not_a_host() {
+        assert_eq!(hosts_in_prose("the recipe is in BUILD.md"), Vec::<String>::new());
+        assert_eq!(hosts_in_prose("see README.txt and notes.yaml"), Vec::<String>::new());
+        assert_eq!(hosts_in_prose("sing-box.exe and wintun.dll"), Vec::<String>::new());
+        // a real host under a real ending is still seen
+        assert_eq!(hosts_in_prose("server: de2.vpncorp.net is up"), vec!["de2.vpncorp.net"]);
     }
 
     /// A failure never carries the value: this is the property that makes the
