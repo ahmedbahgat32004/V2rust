@@ -5,7 +5,7 @@ on:
   pull_request:
 
 jobs:
-  # The core, built from core/RECIPE.md. The windows job below uses this binary
+  # The core, built from the recipe in core/. The windows job below uses this binary
   # for the self-test, so what is exercised is what ships - not a vendor build
   # with every component in it.
   core:

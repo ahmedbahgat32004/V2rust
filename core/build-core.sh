@@ -8,7 +8,7 @@ set -eu
 VERSION=v1.14.9
 GO_VERSION=go1.26.11
 TAGS=with_gvisor,with_utls,with_clash_api
-OUT=${1:-dist/sing-box.exe}
+OUT=${1:-$PWD/dist/sing-box.exe}
 
 have=$(go env GOVERSION 2>/dev/null || true)
 if [ "$have" != "$GO_VERSION" ]; then
@@ -17,9 +17,17 @@ if [ "$have" != "$GO_VERSION" ]; then
 fi
 
 mkdir -p "$(dirname "$OUT")"
+# `go build pkg@version` is not allowed outside a module, so the build happens in
+# a throwaway module that requires exactly this version: the version is resolved
+# once, in the go.mod, and the build reads it from there.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+go mod init corebuild >/dev/null 2>&1
+GOFLAGS=-mod=mod go get "github.com/sagernet/sing-box@$VERSION" >/dev/null
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
     go build -trimpath -buildvcs=false -tags "$TAGS" \
-    -o "$OUT" "github.com/sagernet/sing-box/cmd/sing-box@$VERSION"
+    -o "$OUT" github.com/sagernet/sing-box/cmd/sing-box
 
 echo "built $OUT"
 sha256sum "$OUT" 2>/dev/null || shasum -a 256 "$OUT"
