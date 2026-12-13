@@ -131,7 +131,9 @@ impl TunStack {
 
     /// The stored word back. Every stored value is gvisor: the two that are no
     /// longer offered map to it rather than leaving a value the window cannot
-    /// show, and anything unknown is the default for the same reason.
+    /// show, and anything unknown is the default for the same reason. Kept
+    /// because the state file still holds a word and something has to say what
+    /// it means; the config writer does not need to ask any more.
     pub fn from_stored(_s: &str) -> TunStack {
         TunStack::Gvisor
     }

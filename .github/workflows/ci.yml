@@ -5,9 +5,32 @@ on:
   pull_request:
 
 jobs:
+  # The core, built from core/RECIPE.md. The windows job below uses this binary
+  # for the self-test, so what is exercised is what ships - not a vendor build
+  # with every component in it.
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+      - name: build the core from the recipe
+        run: core/build-core.sh dist/sing-box.exe
+      - name: record what was built
+        run: |
+          size=$(wc -c < dist/sing-box.exe)
+          sha=$(sha256sum dist/sing-box.exe | cut -d' ' -f1)
+          echo "core: $size bytes, sha256 $sha" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core
+          path: dist/sing-box.exe
+
   # The full gate on the platform the app ships on.
   windows:
     runs-on: windows-latest
+    needs: core
     steps:
       - uses: actions/checkout@v4
       # Pinned to the version in rust-toolchain.toml, so the thing this job tests
@@ -67,19 +90,21 @@ jobs:
       # starts the real core on the config the app generates, reads the
       # connection table, matches a connection to a process, stops the core and
       # proves the single-instance hand-off.
+      # The core the self-test runs on is the one the recipe built, so the thing
+      # exercised here is the thing that ships. Its digest goes on the summary:
+      # the release records that number, and the app checks it before installing.
+      - uses: actions/download-artifact@v4
+        with:
+          name: core
+          path: built-core
       - name: core for the self-test
         shell: pwsh
         run: |
-          $zip = "sing-box-1.14.9-windows-amd64.zip"
-          Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/releases/download/v1.14.9/$zip" -OutFile $zip
-          $h = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          if ($h -ne "51fe912f6b357aca1863a747e9e521603c922fdc1557eecbef5f1271186c76f1") { throw "the core archive is not the one this release ships: $h" }
-          Expand-Archive $zip -DestinationPath corezip
           New-Item -ItemType Directory -Force -Path target/release/core | Out-Null
-          $exe = Get-ChildItem -Recurse -Filter sing-box.exe corezip | Select-Object -First 1
-          Copy-Item $exe.FullName target/release/core/sing-box.exe
+          Copy-Item built-core/sing-box.exe target/release/core/sing-box.exe
           $e = (Get-FileHash target/release/core/sing-box.exe -Algorithm SHA256).Hash.ToLower()
-          if ($e -ne "3b05bed4dcbfcaf2cea3de786486d8bcc0354582b104a31db67c3a7c27ff9b2c") { throw "the core binary is not the one this release ships: $e" }
+          $s = (Get-Item target/release/core/sing-box.exe).Length
+          Add-Content $env:GITHUB_STEP_SUMMARY "core: $s bytes, sha256 $e"
       - name: self-test
         run: ./target/release/V2RayRust.exe --selftest
 

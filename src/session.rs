@@ -777,7 +777,7 @@ impl App {
         let route_opts = vpn::RouteOpts {
             split: self.st.split.clone(),
             bypass_lan: self.st.bypass_lan,
-            stack: vpn::TunStack::from_stored(&self.st.tun_stack),
+            stack: vpn::TunStack::Gvisor,
             ads: if self.st.block_ads && vpn::valid_ads_url(&self.st.ads_url) {
                 Some(self.st.ads_url.trim().to_string())
             } else {
@@ -817,11 +817,9 @@ impl App {
             vpn::apply_insecure(&mut cfg);
         }
         vpn::set_log_level(&mut cfg, self.st.detailed_log);
-        // The stack this connection is actually carrying traffic with. The
-        // switch in Settings only becomes a config here, so this is the only
-        // value that can label a measurement: reading the switch instead means
-        // a run made on gvisor can be filed under mixed, and the page then
-        // says mixed is faster when nothing measured mixed at all.
+        // The stack this connection is carrying traffic with, kept so a
+        // measurement is filed under the stack that produced it rather than
+        // under whatever the settings page happens to say.
         self.running_stack = Some(route_opts.stack.key().to_string());
         // said once per connection, because both of them are per server and
         // both of them are the first thing to suspect when a connection that
@@ -1390,7 +1388,7 @@ impl App {
         let route_opts = vpn::RouteOpts {
             split: self.st.split.clone(),
             bypass_lan: self.st.bypass_lan,
-            stack: vpn::TunStack::from_stored(&self.st.tun_stack),
+            stack: vpn::TunStack::Gvisor,
             // a rule set is fetched from the network when the core starts; the
             // check is about what this build understands, so it is left out
             ads: None,
