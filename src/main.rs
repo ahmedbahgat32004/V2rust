@@ -437,6 +437,12 @@ fn main() -> eframe::Result<()> {
         "V2RayRust",
         options,
         Box::new(move |cc| {
+            // Count repaint requests for the diagnostics line. The callback is
+            // installed once and does one atomic load per request while the
+            // detailed log is off, which is the idle path this app spent twelve
+            // releases keeping quiet.
+            cc.egui_ctx
+                .set_request_repaint_callback(|_info| v2rayrust::repaint::note());
             Ok(Box::new(App::new(
                 cc,
                 listener,

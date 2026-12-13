@@ -40,6 +40,7 @@ pub mod logrows;
 pub mod mem;
 pub mod privclip;
 pub mod probe;
+pub mod repaint;
 pub mod psscript;
 pub mod programicon;
 pub mod qr;

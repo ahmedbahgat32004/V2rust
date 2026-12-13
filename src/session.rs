@@ -813,6 +813,10 @@ impl App {
             vpn::apply_insecure(&mut cfg);
         }
         vpn::set_log_level(&mut cfg, self.st.detailed_log);
+        // the repaint counter costs one atomic load per request when this is
+        // off, and nothing else; it is turned on here because this is where the
+        // setting becomes real for the session
+        v2rayrust::repaint::set_enabled(self.st.detailed_log);
         // The stack this connection is carrying traffic with, kept so a
         // measurement is filed under the stack that produced it rather than
         // under whatever the settings page happens to say.

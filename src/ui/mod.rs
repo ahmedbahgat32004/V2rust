@@ -998,11 +998,17 @@ impl eframe::App for App {
                 // egui asked for itself, and until this line existed the report
                 // could name fewer requests than it drew without saying so
                 let drawn = self.frames_drawn;
+                // both numbers on one line: what was painted and what was
+                // asked for. The delta is the interesting part - a site arming
+                // a timer asks for more frames than it draws.
+                let requested = v2rayrust::repaint::take();
                 self.log(format!(
-                    "frames drawn: {drawn}, named by a site: {named}, by egui or unnamed: {}",
-                    drawn as i64 - named as i64
+                    "{}, named by a site: {named}",
+                    v2rayrust::repaint::line(drawn, requested)
                 ));
-                if !who.is_empty() {
+                // and who asked, when the difference is big enough to be worth
+                // naming: one request in five either way
+                if !who.is_empty() && v2rayrust::repaint::worth_naming(drawn, requested) {
                     self.log(format!("frames asked for by: {who}"));
                 }
             }
