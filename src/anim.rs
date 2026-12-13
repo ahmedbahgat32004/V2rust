@@ -97,6 +97,11 @@ mod tests {
     }
 
     #[test]
+    // The assertions are the test: these are constants, and the point is that
+    // their values are in the order and the range the animations need. A const
+    // assert would fail the build instead of the test, which is the wrong place
+    // for a design rule.
+    #[allow(clippy::assertions_on_constants)]
     fn the_three_speeds_are_ordered_and_short() {
         assert!(FAST < NORMAL && NORMAL < SLOW);
         // nothing in this app should take longer than a third of a second

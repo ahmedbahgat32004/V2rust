@@ -110,7 +110,6 @@ pub fn build_redacted(
     // Last, over the finished text: a locked server's address must not reach a
     // file the user sends to somebody else, and it can arrive from the config,
     // from a core line the app did not write, or from a screen that had it.
-    let mut out = out;
     for needle in hidden {
         if needle.trim().len() < 4 {
             // a one- or two-character "address" would match everything

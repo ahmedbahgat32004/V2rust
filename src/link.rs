@@ -266,7 +266,7 @@ pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
     }
     let mut t = cleaned.replace('-', "+").replace('_', "/");
     t = t.trim_end_matches('=').to_string();
-    while t.len() % 4 != 0 {
+    while !t.len().is_multiple_of(4) {
         t.push('=');
     }
     STANDARD

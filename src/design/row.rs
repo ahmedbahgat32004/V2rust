@@ -204,11 +204,11 @@ mod tests {
                 pg.rule.top()
             );
             assert!(
-                gap_above >= -0.5 && gap_above <= 12.0,
+                (-0.5..=12.0).contains(&gap_above),
                 "at {width} px the header sits {gap_above} px under the paragraph, not on the next line"
             );
             assert!(
-                gap_below >= -0.5 && gap_below <= 12.0,
+                (-0.5..=12.0).contains(&gap_below),
                 "at {width} px the first row sits {gap_below} px under the header"
             );
             assert!(

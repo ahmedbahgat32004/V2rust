@@ -186,7 +186,7 @@ pub fn take() -> String {
         }
         return String::new();
     }
-    rows.sort_by(|a, b| b.1.cmp(&a.1));
+    rows.sort_by_key(|r| std::cmp::Reverse(r.1));
     let mut out = rows
         .iter()
         .map(|(k, v)| format!("{k} {v}"))
@@ -196,7 +196,7 @@ pub fn take() -> String {
         if !n.is_empty() {
             let mut armed: Vec<(&'static str, u64)> = n.iter().map(|(k, v)| (*k, *v)).collect();
             n.clear();
-            armed.sort_by(|a, b| b.1.cmp(&a.1));
+            armed.sort_by_key(|r| std::cmp::Reverse(r.1));
             out.push_str(" (armed, not due: ");
             out.push_str(
                 &armed

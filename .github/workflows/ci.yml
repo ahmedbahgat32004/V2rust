@@ -34,7 +34,7 @@ jobs:
         shell: pwsh
         run: |
           $baseline = 50
-          $log = (cargo clippy --all-targets -- -D warnings 2>&1 | Out-String)
+          $log = (cargo clippy --all-targets --all-features -- -D warnings 2>&1 | Out-String)
           Write-Output $log
           # one lint is an "error: ..." line followed by its location line; the
           # "could not compile" summary is not, so it is not counted

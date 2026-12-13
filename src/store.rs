@@ -123,18 +123,14 @@ fn def_update_hours() -> u16 {
 /// What a program's traffic does when split tunnelling names it. `Proxy` is the
 /// default and means "in the tunnel", which is what happens when nothing names
 /// the program at all.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SplitMode {
+    /// the default, and the one the switch means: in the tunnel
+    #[default]
     Proxy,
     Direct,
     Block,
-}
-
-impl Default for SplitMode {
-    fn default() -> Self {
-        SplitMode::Proxy
-    }
 }
 
 impl SplitMode {
@@ -1275,9 +1271,7 @@ mod tests {
     #[test]
     fn the_startup_switches_survive_a_round_trip() {
         let p = tmp("startup-switches");
-        let mut st = AppState::default();
-        st.start_with_windows = true;
-        st.connect_on_launch = true;
+        let st = AppState { start_with_windows: true, connect_on_launch: true, ..Default::default() };
         st.save(&p).expect("saved");
         let back = AppState::load(&p);
         assert!(back.start_with_windows);
@@ -1456,9 +1450,7 @@ mod tests {
     #[test]
     fn settings_and_window_position_survive_a_round_trip() {
         let p = tmp("state");
-        let mut st = AppState::default();
-        st.socks_port = 2080;
-        st.mode = "proxy".into();
+        let mut st = AppState { socks_port: 2080, mode: "proxy".into(), ..Default::default() };
         st.window = Some(WinRect {
             x: -1200.0,
             y: 40.0,
@@ -1756,12 +1748,7 @@ mod save_tests {
         let path = dir.join("state.json");
         let mut st = AppState::default();
         for i in 0..100 {
-            let mut s = crate::link::Server::default();
-            s.name = format!("Server-{i}");
-            s.address = format!("s{i}.example.com");
-            s.port = 443;
-            s.uuid = format!("00000000-0000-0000-0000-{:012}", i);
-            s.password = format!("secret-{i}");
+            let s = crate::link::Server { name: format!("Server-{i}"), address: format!("s{i}.example.com"), port: 443, uuid: format!("00000000-0000-0000-0000-{:012}", i), password: format!("secret-{i}"), ..Default::default() };
             st.servers.push(s);
         }
         st.save(&path).unwrap();

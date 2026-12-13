@@ -158,7 +158,7 @@ pub fn reset_missing() {
 /// when it has one, the string itself when it does not. The shared drawing
 /// functions use this, so a label reaches the screen in the window's language
 /// without every call site wrapping it.
-pub fn tr_any<'a>(s: &'a str) -> &'a str {
+pub fn tr_any(s: &str) -> &str {
     if get() == Lang::English {
         return s;
     }
@@ -590,6 +590,16 @@ static TABLE: &[(&str, &str)] = &[
     ("{} was shared with its address hidden, so it cannot be shown as a QR code.", "{} اتشارك معاك وعنوانه مخفي، فمينفعش يطلع كود QR."),
 ];
 
+/// A lock for tests that change the language: it is a process-global, the
+/// library tests run in parallel, and two of them flipping it under each other
+/// is a race that shows up as a test failing once in a while - the shape this
+/// release exists to remove.
+#[cfg(test)]
+pub fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    L.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -704,14 +714,4 @@ mod tests {
         assert_eq!(tr("New look"), "New look");
         set(Lang::Arabic);
     }
-}
-
-/// A lock for tests that change the language: it is a process-global, the
-/// library tests run in parallel, and two of them flipping it under each other
-/// is a race that shows up as a test failing once in a while - the shape this
-/// release exists to remove.
-#[cfg(test)]
-pub fn test_lock() -> std::sync::MutexGuard<'static, ()> {
-    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    L.lock().unwrap_or_else(|e| e.into_inner())
 }

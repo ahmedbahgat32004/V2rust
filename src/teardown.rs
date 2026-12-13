@@ -225,9 +225,8 @@ mod fail_closed_tests {
     /// change to it fails here rather than on someone's machine.
     #[test]
     fn the_filters_live_in_a_dynamic_session_so_a_crash_releases_them() {
-        assert_eq!(
+        assert!(
             v2rayrust_killswitch_session_is_dynamic(),
-            true,
             "the kill switch must arm in a dynamic WFP session, or a crash would leave the machine blocked"
         );
     }

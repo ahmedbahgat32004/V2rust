@@ -64,6 +64,10 @@ pub fn check_supported(srv: &Server, mode: Mode) -> Result<(), String> {
 /// under. Every input that changes the config the core is given is in it, and
 /// the server's own fields come from `Server::key`, so an edit to any field
 /// that changes the connection is a cache miss and the new config is checked.
+// One argument per input that changes the config, deliberately: a struct here
+// would be one more place to forget to add a field when a new option is added,
+// and a forgotten field means a stale "this config already passed" answer.
+#[allow(clippy::too_many_arguments)]
 pub fn config_check_key(
     srv: &Server,
     ipv6: bool,
@@ -1282,12 +1286,7 @@ mod ipv6_and_route_tests {
     /// every AAAA answer is empty, so no browser sees an IPv6 path at all.
     #[test]
     fn ipv6_off_answers_aaaa_with_nothing() {
-        let mut s = Server::default();
-        s.address = "203.0.113.9".into();
-        s.port = 443;
-        s.protocol = "vless".into();
-        s.uuid = "11111111-1111-1111-1111-111111111111".into();
-        s.network = "tcp".into();
+        let s = Server { address: "203.0.113.9".into(), port: 443, protocol: "vless".into(), uuid: "11111111-1111-1111-1111-111111111111".into(), network: "tcp".into(), ..Default::default() };
         let cfg = build_config(&s, &crate::dns::Resolver::Automatic, false, false).unwrap();
         assert_eq!(
             cfg["dns"]["rules"],
@@ -1302,12 +1301,7 @@ mod ipv6_and_route_tests {
     /// With IPv6 on, nothing filters AAAA and nothing rejects it.
     #[test]
     fn ipv6_on_filters_nothing() {
-        let mut s = Server::default();
-        s.address = "203.0.113.9".into();
-        s.port = 443;
-        s.protocol = "vless".into();
-        s.uuid = "11111111-1111-1111-1111-111111111111".into();
-        s.network = "tcp".into();
+        let s = Server { address: "203.0.113.9".into(), port: 443, protocol: "vless".into(), uuid: "11111111-1111-1111-1111-111111111111".into(), network: "tcp".into(), ..Default::default() };
         let cfg = build_config(&s, &crate::dns::Resolver::Automatic, true, false).unwrap();
         assert!(cfg["dns"].get("rules").is_none());
         let rules = cfg["route"]["rules"].as_array().unwrap();
@@ -1541,13 +1535,7 @@ mod stats_tests {
     /// Item 7: the log keeps the shape of the request and not the address.
     #[test]
     fn the_request_line_in_the_log_does_not_carry_the_path() {
-        let mut s = Server::default();
-        s.name = "s".into();
-        s.protocol = "vless".into();
-        s.address = "1.2.3.4".into();
-        s.port = 443;
-        s.network = "ws".into();
-        s.path = "/secret-panel-path-9f3a".into();
+        let s = Server { name: "s".into(), protocol: "vless".into(), address: "1.2.3.4".into(), port: 443, network: "ws".into(), path: "/secret-panel-path-9f3a".into(), ..Default::default() };
         let line = describe(&s);
         assert!(!line.contains("secret-panel-path"), "{line}");
         assert!(line.contains("chars"), "{line}");
@@ -1556,16 +1544,7 @@ mod stats_tests {
 
     #[test]
     fn a_fingerprinted_websocket_carries_the_headers_xray_sends() {
-        let mut s = Server::default();
-        s.protocol = "vless".into();
-        s.uuid = "11111111-2222-3333-4444-555555555555".into();
-        s.address = "a.example".into();
-        s.port = 8443;
-        s.network = "ws".into();
-        s.security = "tls".into();
-        s.host = "h.example".into();
-        s.path = "/stream".into();
-        s.fingerprint = "chrome".into();
+        let mut s = Server { protocol: "vless".into(), uuid: "11111111-2222-3333-4444-555555555555".into(), address: "a.example".into(), port: 8443, network: "ws".into(), security: "tls".into(), host: "h.example".into(), path: "/stream".into(), fingerprint: "chrome".into(), ..Default::default() };
         let ob = outbound(&s).unwrap();
         let h = &ob["transport"]["headers"];
         assert_eq!(h["Host"], json!("h.example"));
@@ -1588,15 +1567,7 @@ mod stats_tests {
 
     #[test]
     fn a_websocket_without_a_fingerprint_stays_plain() {
-        let mut s = Server::default();
-        s.protocol = "vless".into();
-        s.uuid = "11111111-2222-3333-4444-555555555555".into();
-        s.address = "a.example".into();
-        s.port = 8080;
-        s.network = "ws".into();
-        s.security = "none".into();
-        s.host = "h.example".into();
-        s.path = "/ws".into();
+        let mut s = Server { protocol: "vless".into(), uuid: "11111111-2222-3333-4444-555555555555".into(), address: "a.example".into(), port: 8080, network: "ws".into(), security: "none".into(), host: "h.example".into(), path: "/ws".into(), ..Default::default() };
         let ob = outbound(&s).unwrap();
         let h = &ob["transport"]["headers"];
         assert_eq!(h["Host"], json!("h.example"));
@@ -1609,11 +1580,7 @@ mod stats_tests {
 
     #[test]
     fn an_empty_alpn_sends_no_list_and_a_fingerprint_sends_its_own() {
-        let mut s = Server::default();
-        s.address = "a.example".into();
-        s.port = 443;
-        s.network = "tcp".into();
-        s.security = "tls".into();
+        let mut s = Server { address: "a.example".into(), port: 443, network: "tcp".into(), security: "tls".into(), ..Default::default() };
         let tls = tls_block(&s).expect("a tls block");
         assert!(tls.get("alpn").is_none(), "no list is written when none is given");
         assert!(tls.get("utls").is_none());
@@ -1628,13 +1595,7 @@ mod stats_tests {
 
     #[test]
     fn a_websocket_tls_config_keeps_what_the_link_gave_it() {
-        let mut s = Server::default();
-        s.address = "a.example".into();
-        s.port = 443;
-        s.network = "ws".into();
-        s.security = "tls".into();
-        s.fingerprint = "chrome".into();
-        s.alpn = "h2,http/1.1".into();
+        let s = Server { address: "a.example".into(), port: 443, network: "ws".into(), security: "tls".into(), fingerprint: "chrome".into(), alpn: "h2,http/1.1".into(), ..Default::default() };
         let tls = tls_block(&s).expect("a tls block");
         assert_eq!(tls["utls"]["fingerprint"], json!("chrome"));
         assert_eq!(tls["alpn"], json!(["h2", "http/1.1"]));

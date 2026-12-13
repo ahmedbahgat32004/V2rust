@@ -62,11 +62,12 @@ impl Run {
 /// What has no stamp: 1.133 and 1.134 wrote megabits per second, eight times too
 /// large for the same download, and 1.135 and 1.136 wrote the corrected
 /// megabytes without recording that they had. Those four are indistinguishable
-/// in the file - the bytes and the seconds behind each number were never stored
-/// - so an unstamped table is dropped whole. That costs the two good builds'
-/// measurements as well as the two bad ones, which is the price of never showing
-/// one stack as eight times faster than another because it was measured by a
-/// different build. A fresh run replaces what is lost in a minute.
+/// in the file - the bytes and the seconds behind each number were never
+/// stored - so an unstamped table is dropped whole. That costs the two good
+/// builds' measurements as well as the two bad ones, which is the price of
+/// never showing one stack as eight times faster than another because it was
+/// measured by a different build. A fresh run replaces what is lost in a
+/// minute.
 pub const UNIT: u32 = 1;
 
 /// What has been measured so far, one record per stack.

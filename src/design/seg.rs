@@ -121,8 +121,7 @@ mod tests {
         ctx: &egui::Context,
         click: Option<egui::Pos2>,
     ) -> (Vec<Option<usize>>, Vec<Rect>) {
-        let mut input = RawInput::default();
-        input.screen_rect = Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(720.0, 400.0)));
+        let mut input = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(720.0, 400.0))), ..Default::default() };
         if let Some(p) = click {
             input.events.push(Event::PointerMoved(p));
             input.events.push(Event::PointerButton {

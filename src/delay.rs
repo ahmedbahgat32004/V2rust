@@ -255,13 +255,15 @@ mod tests {
         let took = started.elapsed();
         assert!(r.is_err(), "a silent API must not produce a number");
         assert!(
-            took >= Duration::from_millis(ROW_WAIT_MS as u64 - 500)
-                && took <= Duration::from_millis(ROW_WAIT_MS as u64 + 3000),
+            took >= Duration::from_millis(ROW_WAIT_MS - 500)
+                && took <= Duration::from_millis(ROW_WAIT_MS + 3000),
             "the wait must end at the ceiling, took {took:?}"
         );
     }
 
     #[test]
+    // Both sides are constants, and the relationship between them is the rule.
+    #[allow(clippy::assertions_on_constants)]
     fn the_ceiling_is_above_the_cores_own_timeout_and_below_the_pass_cap() {
         assert!(ROW_WAIT_MS as u32 > TEST_TIMEOUT_MS);
         assert!(ROW_WAIT_MS <= 10_000);
@@ -318,7 +320,7 @@ mod tests {
     #[test]
     fn a_delay_parses_and_a_timeout_does_not_become_a_number() {
         assert_eq!(parse(r#"{"delay":41}"#), Ok(41));
-        assert_eq!(parse(r#"{"delay":"41"}"#).is_err(), true);
+        assert!(parse(r#"{"delay":"41"}"#).is_err());
         let e = parse(r#"{"message":"Timeout"}"#).unwrap_err();
         assert!(e.contains("timeout"), "{e}");
         let e = parse(r#"{"message":"An error occurred in the delay test"}"#).unwrap_err();

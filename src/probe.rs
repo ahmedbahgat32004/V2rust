@@ -381,7 +381,7 @@ pub fn is_burst(
 /// gives `520`.
 pub fn refusal_code(line: &str) -> Option<&str> {
     let rest = line.split("unexpected HTTP response status:").nth(1)?;
-    let code = rest.trim().split_whitespace().next()?;
+    let code = rest.split_whitespace().next()?;
     if (code.len() == 3 || code.len() == 2) && code.chars().all(|c| c.is_ascii_digit()) {
         Some(code)
     } else {

@@ -203,7 +203,7 @@ mod tests {
                 // label's height apart
                 let span = g.base - g.top;
                 let n = lines(span);
-                assert!(n >= 1 && n <= 4);
+                assert!((1..=4).contains(&n));
                 assert!(
                     span / n as f32 >= 29.0,
                     "at {w}x{h} {n} lines leave {} px between numbers",

@@ -90,6 +90,7 @@ impl Resolver {
 /// The shapes the DNS section can take, as settings. Every one of them keeps
 /// today's behaviour at its default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Default)]
 pub struct DnsOpts {
     /// plain resolvers: tcp (this app's default) or udp
     pub udp: bool,
@@ -99,15 +100,6 @@ pub struct DnsOpts {
     pub fakeip: bool,
 }
 
-impl Default for DnsOpts {
-    fn default() -> Self {
-        DnsOpts {
-            udp: false,
-            h3: false,
-            fakeip: false,
-        }
-    }
-}
 
 impl Resolver {
     /// The `remote` entry with the options applied. An option that does not fit

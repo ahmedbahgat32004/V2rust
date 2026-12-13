@@ -78,28 +78,6 @@ pub fn fmt_duration(secs: u64) -> String {
     format!("{h:02}:{m:02}:{s:02}")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bytes_read_sensibly() {
-        assert_eq!(fmt_bytes(0), "0 B");
-        assert_eq!(fmt_bytes(999), "999 B");
-        assert_eq!(fmt_bytes(1024), "1.0 KB");
-        assert_eq!(fmt_bytes(1024 * 1024), "1.0 MB");
-        assert_eq!(fmt_bytes(3 * 1024 * 1024 * 1024), "3.00 GB");
-    }
-
-    #[test]
-    fn duration_is_clock_shaped() {
-        assert_eq!(fmt_duration(0), "00:00:00");
-        assert_eq!(fmt_duration(61), "00:01:01");
-        assert_eq!(fmt_duration(3661), "01:01:01");
-        assert_eq!(fmt_duration(360000), "100:00:00");
-    }
-}
-
 /// Does the tunnel adapter own the default route right now?
 ///
 /// This is the moment the tunnel is actually carrying traffic: Windows will
@@ -144,4 +122,26 @@ pub fn tunnel_owns_default_route(tun: &str) -> bool {
 #[cfg(not(windows))]
 pub fn tunnel_owns_default_route(_tun: &str) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bytes_read_sensibly() {
+        assert_eq!(fmt_bytes(0), "0 B");
+        assert_eq!(fmt_bytes(999), "999 B");
+        assert_eq!(fmt_bytes(1024), "1.0 KB");
+        assert_eq!(fmt_bytes(1024 * 1024), "1.0 MB");
+        assert_eq!(fmt_bytes(3 * 1024 * 1024 * 1024), "3.00 GB");
+    }
+
+    #[test]
+    fn duration_is_clock_shaped() {
+        assert_eq!(fmt_duration(0), "00:00:00");
+        assert_eq!(fmt_duration(61), "00:01:01");
+        assert_eq!(fmt_duration(3661), "01:01:01");
+        assert_eq!(fmt_duration(360000), "100:00:00");
+    }
 }

@@ -196,8 +196,7 @@ pub fn parse(body: &str) -> Result<Parsed, String> {
 pub fn dechunk(body: &str) -> String {
     let mut out = String::new();
     let mut rest = body;
-    loop {
-        let Some((line, tail)) = rest.split_once("\r\n") else { break };
+    while let Some((line, tail)) = rest.split_once("\r\n") {
         let size_txt = line.split(';').next().unwrap_or("").trim();
         let Ok(size) = usize::from_str_radix(size_txt, 16) else { break };
         if size == 0 {

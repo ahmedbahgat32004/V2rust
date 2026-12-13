@@ -14,12 +14,12 @@
 /// picture would draw as a completely transparent square, so it is made opaque
 /// instead: a solid icon is better than an empty space.
 pub fn bgra_to_rgba(bits: &[u8]) -> Option<Vec<u8>> {
-    if bits.len() < 4 || bits.len() % 4 != 0 {
+    if bits.len() < 4 || !bits.len().is_multiple_of(4) {
         return None;
     }
     let mut px = Vec::with_capacity(bits.len());
     let mut any_alpha = false;
-    for c in bits.chunks_exact(4) {
+    for c in bits.as_chunks::<4>().0 {
         px.push(c[2]);
         px.push(c[1]);
         px.push(c[0]);
@@ -29,7 +29,7 @@ pub fn bgra_to_rgba(bits: &[u8]) -> Option<Vec<u8>> {
         }
     }
     if !any_alpha {
-        for p in px.chunks_exact_mut(4) {
+        for p in px.as_chunks_mut::<4>().0 {
             p[3] = 255;
         }
     }
