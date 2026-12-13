@@ -12,6 +12,16 @@
 //! failure names the file and line and the *shape* of the token - never the
 //! token, because a failing test's output is a public CI log and the whole point
 //! is that this value is not public.
+//!
+//! What this is, exactly: a guard against the common shape, not a proof. It
+//! finds a host by its last label, and the list of last labels is the ones this
+//! project has used or could plausibly use - not the public suffix list. A host
+//! under a country code or a suffix not on it passes, a host written without a
+//! dot at all passes, and an address written as four numbers passes. It also
+//! only reads what a person writes: a host split across two string literals, or
+//! encoded, is not seen. Its job is to catch the mistake that already happened
+//! twice - a working config pasted into a fixture - and it does catch that. It
+//! is not a reason to relax about what goes into a file.
 
 use std::path::{Path, PathBuf};
 
@@ -122,7 +132,7 @@ fn covered(dir: &Path, out: &mut Vec<PathBuf>) {
             continue;
         }
         let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
-        if FILE_EXT.contains(&ext.as_str()) && ext != "json" || matches!(ext.as_str(), "yml" | "yaml" | "toml") {
+        if FILE_EXT.contains(&ext.as_str()) || matches!(ext.as_str(), "yml" | "yaml" | "toml") {
             out.push(p);
         }
     }

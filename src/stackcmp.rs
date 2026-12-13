@@ -144,6 +144,65 @@ pub fn speed_text(v: Option<f32>) -> String {
     }
 }
 
+/// The download rate a run measured, in megabytes per second, with a megabyte
+/// being 1024*1024 bytes - the same megabyte the traffic page shows.
+///
+/// The rate used to be computed as `bytes * 8 / seconds`, which is megabits,
+/// and then printed as "MB/s". On a page whose only job is to compare two
+/// numbers, eight times the real rate is not a rounding difference: it is the
+/// wrong number in both rows, and the faster-stack sentence was built on it.
+pub fn speed_mbps(bytes: u64, secs: f64) -> Option<f32> {
+    if bytes == 0 || !secs.is_finite() || secs <= 0.0 {
+        return None;
+    }
+    Some((bytes as f64 / (1024.0 * 1024.0) / secs) as f32)
+}
+
+/// What the table can say about the runs it holds. The sentence a person acts
+/// on lives here rather than in the draw function, so the rule that decides it
+/// is the rule that is tested.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Verdict {
+    /// nothing measured, or only one stack: there is nothing to compare yet
+    Nothing,
+    /// runs that are not a comparison: a different server, or a download that
+    /// moved a different number of bytes
+    NotComparable,
+    /// this stack measured faster than that one on the same server and download
+    Faster {
+        win: &'static str,
+        times: f32,
+        loser: &'static str,
+    },
+}
+
+/// Which stack is faster, if any two runs are comparable.
+pub fn verdict(t: &Table) -> Verdict {
+    if t.runs.is_empty() {
+        return Verdict::Nothing;
+    }
+    if t.one_server().is_none() {
+        return Verdict::NotComparable;
+    }
+    let mut best: Option<(&'static str, f32, &'static str)> = None;
+    for a in STACKS {
+        for b in STACKS {
+            if a >= b {
+                continue;
+            }
+            if let Some((win, times)) = t.faster(a, b) {
+                if best.map(|(_, t, _)| times > t).unwrap_or(true) {
+                    best = Some((win, times, if win == a { b } else { a }));
+                }
+            }
+        }
+    }
+    match best {
+        Some((win, times, loser)) => Verdict::Faster { win, times, loser },
+        None => Verdict::Nothing,
+    }
+}
+
 /// When a run happened, as an age rather than a date: a comparison is about
 /// which number is newer, and "3 min ago" answers that without a calendar.
 pub fn when_text(at: i64, now: i64) -> String {
@@ -264,5 +323,50 @@ mod tests {
         // and an older state file with no table at all reads as an empty one
         let empty: Table = serde_json::from_str("{}").unwrap();
         assert!(empty.runs.is_empty());
+    }
+
+    /// The rate is megabytes, not megabits: 8 MB in 4 s is 2.0 MB/s, and the
+    /// number the app used to store was 16.0 - eight times too high.
+    #[test]
+    fn the_rate_is_megabytes_per_second() {
+        assert_eq!(speed_mbps(8 * 1024 * 1024, 4.0), Some(2.0));
+        assert_eq!(speed_mbps(1024 * 1024, 1.0), Some(1.0));
+        assert_eq!(speed_mbps(0, 1.0), None);
+        assert_eq!(speed_mbps(1024, 0.0), None);
+        assert_eq!(speed_mbps(1024, f64::NAN), None);
+        // and it is the figure the table prints
+        assert_eq!(speed_text(speed_mbps(8 * 1024 * 1024, 2.0)), "4.0 MB/s");
+    }
+
+    /// The sentence the reader acts on: it needs two comparable runs, and it
+    /// names the faster stack. One run, or runs on different servers, say
+    /// nothing.
+    #[test]
+    fn the_verdict_names_the_faster_stack_only_when_the_runs_compare() {
+        let mut t = Table::default();
+        assert_eq!(verdict(&t), Verdict::Nothing);
+        t.record("gvisor", run("Berlin", 40.0, 10.0, 8 << 20));
+        assert_eq!(verdict(&t), Verdict::Nothing, "one stack is not a comparison");
+        t.record("mixed", run("Berlin", 35.0, 15.0, 8 << 20));
+        assert_eq!(
+            verdict(&t),
+            Verdict::Faster { win: "mixed", times: 1.5, loser: "gvisor" }
+        );
+        t.record("system", run("Cairo", 30.0, 30.0, 8 << 20));
+        assert_eq!(verdict(&t), Verdict::NotComparable, "another server");
+    }
+
+    /// Three comparable runs: the winner is the fastest of them, against the
+    /// slowest, which is the widest gap the table can honestly state.
+    #[test]
+    fn the_verdict_takes_the_fastest_against_the_slowest() {
+        let mut t = Table::default();
+        t.record("gvisor", run("Berlin", 40.0, 10.0, 8 << 20));
+        t.record("mixed", run("Berlin", 35.0, 15.0, 8 << 20));
+        t.record("system", run("Berlin", 38.0, 20.0, 8 << 20));
+        assert_eq!(
+            verdict(&t),
+            Verdict::Faster { win: "system", times: 2.0, loser: "gvisor" }
+        );
     }
 }

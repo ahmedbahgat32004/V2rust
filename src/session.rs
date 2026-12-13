@@ -365,6 +365,7 @@ impl App {
             check_rx: None,
             stack_rx: None,
             stack_busy: None,
+            running_stack: None,
             core_update_rx: None,
             core_update: None,
             core_dl: None,
@@ -579,6 +580,7 @@ impl App {
         }
         self.phase = Phase::Idle;
         self.deadline = None;
+        self.running_stack = None;
     }
 
     pub(crate) fn rollback(&mut self, reason: String) {
@@ -770,6 +772,12 @@ impl App {
             vpn::apply_insecure(&mut cfg);
         }
         vpn::set_log_level(&mut cfg, self.st.detailed_log);
+        // The stack this connection is actually carrying traffic with. The
+        // switch in Settings only becomes a config here, so this is the only
+        // value that can label a measurement: reading the switch instead means
+        // a run made on gvisor can be filed under mixed, and the page then
+        // says mixed is faster when nothing measured mixed at all.
+        self.running_stack = Some(route_opts.stack.key().to_string());
         // said once per connection, because both of them are per server and
         // both of them are the first thing to suspect when a connection that
         // used to work starts dying
@@ -1393,6 +1401,7 @@ impl App {
         self.disarm_kill_switch();
         self.phase = Phase::Idle;
         self.deadline = None;
+        self.running_stack = None;
         self.probed = false;
         self.rx_probe = None;
         // a cancel is not a failure: no red text, no retry, no error line
@@ -1441,7 +1450,15 @@ impl App {
         let Some(srv) = self.st.current().cloned() else {
             return;
         };
-        let stack = v2rayrust::vpn::TunStack::from_stored(&self.st.tun_stack).key().to_string();
+        // the stack the tunnel is running, which is the only one a measurement
+        // can be attributed to; guessing from the switch is what filed a run
+        // under a stack that was not carrying the traffic
+        let Some(stack) = self.running_stack.clone() else {
+            self.log(
+                "warning: the running stack is not known, so there is nothing this measurement could be filed under.",
+            );
+            return;
+        };
         let port = self.stat_port;
         let secret = self.stat_secret.clone();
         let proxy = if self.mode == Mode::Proxy {
@@ -1461,15 +1478,17 @@ impl App {
             let ping = v2rayrust::delay::query(port, &secret, &tag, 5000).ok().map(|ms| ms as f32);
             let known = 8usize * 1024 * 1024;
             let urls = [
-                format!("http://speed.cloudflare.com/__down?bytes={known}"),
-                "http://cachefly.cachefly.net/10mb.test".to_string(),
+                format!("https://speed.cloudflare.com/__down?bytes={known}"),
+                "https://cachefly.cachefly.net/10mb.test".to_string(),
             ];
             for u in &urls {
                 let t0 = std::time::Instant::now();
                 match net::count_download(u, proxy.as_deref(), 12 * 1024 * 1024) {
                     Ok(n) if n > 0 => {
                         let secs = t0.elapsed().as_secs_f64().max(0.001);
-                        let mbps = (n as f64 * 8.0 / secs / 1_000_000.0) as f32;
+                        let Some(mbps) = v2rayrust::stackcmp::speed_mbps(n as u64, secs) else {
+                            continue;
+                        };
                         let at = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .map(|d| d.as_secs() as i64)
@@ -1534,8 +1553,8 @@ impl App {
         std::thread::spawn(move || {
             let known = 8usize * 1024 * 1024;
             let urls = [
-                format!("http://speed.cloudflare.com/__down?bytes={known}"),
-                "http://cachefly.cachefly.net/10mb.test".to_string(),
+                format!("https://speed.cloudflare.com/__down?bytes={known}"),
+                "https://cachefly.cachefly.net/10mb.test".to_string(),
             ];
             let read_totals = |p: u16, sec: &str| v2rayrust::stats::totals(p, sec).ok();
             // a settled reading before the download, so the baseline is not

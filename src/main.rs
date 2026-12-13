@@ -240,6 +240,9 @@ struct App {
     /// lands, the record that goes into the table on the Settings page
     stack_rx: Option<Receiver<(String, v2rayrust::stackcmp::Run)>>,
     stack_busy: Option<String>,
+    /// the stack the live tunnel was built with, which is the only stack a
+    /// measurement may be filed under; set at connect, cleared when it ends
+    running_stack: Option<String>,
     /// the running core update: the new binary and its version when it has been
     /// downloaded, checked and asked its own version, or the reason it stopped
     core_update_rx: Option<Receiver<CoreUpdate>>,

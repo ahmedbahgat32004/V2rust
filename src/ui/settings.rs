@@ -243,7 +243,7 @@ impl App {
                                     .min_size(egui::vec2(0.0, 20.0)),
                                 )
                                 .on_hover_text(tr(
-                                    "Measures the ping and a fixed 8 MB download through the tunnel on the stack picked above, and keeps the result so two stacks can be compared.",
+                                    "Measures the ping and a fixed 8 MB download through the tunnel on the stack the tunnel is running, and keeps the result so two stacks can be compared. The download goes through your server to a speed host, so the figure is a rough measure of that path rather than a precise speed test.",
                                 ))
                                 .clicked()
                             {
@@ -270,6 +270,37 @@ impl App {
                             (None, true) => {}
                         }
                     });
+                    // What a press costs him: 8 MB through his own server,
+                    // and a metered host counts every one of them.
+                    ui.label(
+                        RichText::new(tr(
+                            "Each press moves 8 MB through your own server, which counts against its quota.",
+                        ))
+                        .size(9.5)
+                        .color(p.muted),
+                    );
+                    // Which stack a press measures. The switch above only
+                    // becomes a config at connect, so a run is filed under the
+                    // stack the tunnel is running - and when that is not the
+                    // one picked above, the page says so rather than letting
+                    // the number land under a name that did not carry it.
+                    if let Some(live) = self.running_stack.clone() {
+                        if live != picked.key() {
+                            ui.label(
+                                RichText::new(trf(
+                                    "The tunnel is running {}, so a measurement now is filed under {} and not {}. Disconnect and connect again to measure {}.",
+                                    &[
+                                        &v2rayrust::lang::tr_any_shaped(&live),
+                                        &v2rayrust::lang::tr_any_shaped(&live),
+                                        &v2rayrust::lang::tr_any_shaped(picked.key()),
+                                        &v2rayrust::lang::tr_any_shaped(picked.key()),
+                                    ],
+                                ))
+                                .size(9.5)
+                                .color(p.warn),
+                            );
+                        }
+                    }
                     let rows = self.st.stack_runs.rows();
                     let any = rows.iter().any(|(_, r)| r.is_some());
                     if any {
@@ -280,9 +311,14 @@ impl App {
                             .spacing([14.0, 3.0])
                             .show(ui, |ui| {
                                 for h in ["Stack", "Ping", "Download", "When"] {
-                                    ui.label(
+                                    let head = ui.label(
                                         RichText::new(t(h)).size(9.5).color(p.muted),
                                     );
+                                    if h == "Ping" {
+                                        head.on_hover_text(tr(
+                                            "The delay test asks the core for this server's round trip directly, so it never crosses the tunnel: all three stacks show the same ping. It is a control, not a stack effect - if it moves between runs, the server or the line moved.",
+                                        ));
+                                    }
                                 }
                                 ui.end_row();
                                 for (key, run) in rows.iter() {
@@ -308,30 +344,20 @@ impl App {
                                 }
                             });
                         // the one sentence a table cannot say: which is faster,
-                        // and only when the two runs really are comparable
-                        if self.st.stack_runs.one_server().is_none() {
-                            ui.label(
-                                RichText::new(tr(
-                                    "These runs are not comparable: they were not on the same server, or the download moved a different number of bytes.",
-                                ))
-                                .size(9.5)
-                                .color(p.warn),
-                            );
-                        } else {
-                            let mut best: Option<(&str, f32, &str)> = None;
-                            for a in v2rayrust::stackcmp::STACKS {
-                                for b in v2rayrust::stackcmp::STACKS {
-                                    if a >= b {
-                                        continue;
-                                    }
-                                    if let Some((win, times)) = self.st.stack_runs.faster(a, b) {
-                                        if best.map(|(_, t, _)| times > t).unwrap_or(true) {
-                                            best = Some((win, times, if win == a { b } else { a }));
-                                        }
-                                    }
-                                }
+                        // and only when the two runs really are comparable.
+                        // The rule lives in the library with a test, because
+                        // this is the sentence he acts on.
+                        match v2rayrust::stackcmp::verdict(&self.st.stack_runs) {
+                            v2rayrust::stackcmp::Verdict::NotComparable => {
+                                ui.label(
+                                    RichText::new(tr(
+                                        "These runs are not comparable: they were not on the same server, or the download moved a different number of bytes.",
+                                    ))
+                                    .size(9.5)
+                                    .color(p.warn),
+                                );
                             }
-                            if let Some((win, times, loser)) = best {
+                            v2rayrust::stackcmp::Verdict::Faster { win, times, loser } => {
                                 ui.label(
                                     RichText::new(trf(
                                         "{} is {} times faster than {} on this server.",
@@ -345,6 +371,7 @@ impl App {
                                     .color(p.ok),
                                 );
                             }
+                            v2rayrust::stackcmp::Verdict::Nothing => {}
                         }
                     }
                 }
