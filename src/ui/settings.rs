@@ -203,6 +203,9 @@ impl App {
                     ui.add_space(8.0);
                     ui.label(RichText::new("gvisor").size(10.5).color(p.muted));
                 });
+                // the one stack there is, so the measurement below always files
+                // under it and the table has one row
+                let picked = v2rayrust::vpn::TunStack::Gvisor;
                 ui.add_space(6.0);
                 {
                     // The comparison: one button that measures the stack that
