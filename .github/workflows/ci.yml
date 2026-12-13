@@ -39,6 +39,10 @@ jobs:
           # "could not compile" summary is not, so it is not counted
           $n = ([regex]::Matches($log, '(?m)^error: [^\r\n]+\r?\n\s*-->')).Count
           Write-Output "clippy findings: $n (baseline $baseline)"
+          # on the run page, not only in a log that needs repo admin to read: a
+          # green ratchet otherwise says "at or below the baseline" and nobody
+          # outside the job can tell which number that was
+          Add-Content $env:GITHUB_STEP_SUMMARY "clippy findings: $n (baseline $baseline)"
           if ($n -gt $baseline) {
             Write-Output "::error::clippy findings grew to $n from $baseline"
             exit 1
