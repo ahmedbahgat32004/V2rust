@@ -843,6 +843,25 @@ impl eframe::App for App {
         // one where the kernel time is.
         v2rayrust::cpuprof::register_here("ui");
         v2rayrust::wakes::frame_start();
+        // A frame is presented at most thirty times a second while the pointer is
+        // moving. egui repaints on every pointer move, and a frame of this window
+        // costs about 7.6 ms of processor time on his machine, 6.0 ms of it
+        // kernel time in the driver - at the rate his mouse reports, that is more
+        // than a third of a core spent redrawing a hover highlight. The wait is
+        // taken before the frame is built, so the frame that is drawn is the
+        // newest one, and it is subtracted from the figure below so that number
+        // still measures the driver rather than this.
+        let moving = ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
+        let animating = self.page_anim.is_some() || self.dialog != Dialog::None;
+        let gated = v2rayrust::framegate::wait(
+            self.last_frame_end,
+            std::time::Instant::now(),
+            moving,
+            animating,
+        );
+        if let Some(d) = gated {
+            std::thread::sleep(d);
+        }
         let build_t0 = std::time::Instant::now();
         // The wall clock from our last frame ending to this one starting: with
         // eframe, that is the previous frame's tessellation, its GL submit and
@@ -851,7 +870,10 @@ impl eframe::App for App {
         // cost of a repaint.
         if let (Some(end), Some(start)) = (self.last_frame_end, self.last_frame_start) {
             if build_t0.duration_since(start) < Duration::from_millis(50) {
-                self.frame_after_ms += build_t0.duration_since(end).as_secs_f64() * 1000.0;
+                let after = build_t0
+                    .duration_since(end)
+                    .saturating_sub(gated.unwrap_or_default());
+                self.frame_after_ms += after.as_secs_f64() * 1000.0;
                 self.frame_after_n += 1;
             }
         }
