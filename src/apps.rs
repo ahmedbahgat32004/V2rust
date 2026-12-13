@@ -16,7 +16,11 @@ use v2rayrust::stats::{fetch, parse};
 use std::time::{Duration, Instant};
 
 /// One app's rate, in bytes per second.
-#[derive(Clone)]
+///
+/// `Debug` because a test prints the whole list when it is wrong, and the bins
+/// target - the only target that compiles this file - had never been built in
+/// CI, so nothing had ever asked.
+#[derive(Clone, Debug)]
 pub struct Row {
     pub name: String,
     pub down: f64,
