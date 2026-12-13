@@ -24,6 +24,7 @@ use crate::*;
 
 use eframe::egui;
 use egui::{Align, Align2, Color32, FontFamily, FontId, RichText, Rounding, Stroke, TextStyle};
+use std::f32::consts::FRAC_1_SQRT_2;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use v2rayrust::admin;
@@ -1490,8 +1491,8 @@ pub(crate) fn draw_glyph(painter: &egui::Painter, tile: egui::Rect, which: u8, c
         }
         // edit: a pencil with a real tip, not a single diagonal line
         1 => {
-            let dir = (0.7071, -0.7071);
-            let perp = (0.7071 * 1.45, 0.7071 * 1.45);
+            let dir = (FRAC_1_SQRT_2, -FRAC_1_SQRT_2);
+            let perp = (FRAC_1_SQRT_2 * 1.45, FRAC_1_SQRT_2 * 1.45);
             let base = (6.6, 14.4);
             let tip_top = (14.2, 6.8);
             let t1 = pt(tip_top.0 + perp.0, tip_top.1 + perp.1);

@@ -54,10 +54,14 @@ jobs:
       # summary so anyone can read it without the job log, all but two of them
       # empty_line_after_doc_comments in the window code. The count may only go
       # down, and a run that adds a lint fails this step.
-      - name: clippy (baseline 52, may only go down)
+      - name: clippy (baseline 47, may only go down)
         shell: pwsh
         run: |
-          $baseline = 52
+          # 47 is the count on the commit that pinned it. It was 52 while the
+          # window code did not compile in this step: the four errors below
+          # stopped the build before the last five findings were printed, and a
+          # count taken from a build that stopped early is not a count.
+          $baseline = 47
           # Warning mode, not -D warnings: with warnings denied the compiler
           # stops at the first error and the count collapses to 1, so a run that
           # added a lint looked like a run with almost none. The count has to be
@@ -67,8 +71,17 @@ jobs:
           $n = ([regex]::Matches($log, '(?m)^[^\r\n:]+:\d+:\d+: warning: ')).Count
           Write-Output "clippy findings: $n (baseline $baseline)"
           Add-Content $env:GITHUB_STEP_SUMMARY "clippy findings: $n (baseline $baseline)"
+          # lints that are errors by default never appear in the warning count,
+          # so a denial is reported on its own line instead of hiding behind it
+          $e = ([regex]::Matches($log, '(?m)^[^\r\n:]+:\d+:\d+: error: ')).Count
+          Write-Output "clippy errors: $e"
+          Add-Content $env:GITHUB_STEP_SUMMARY "clippy errors: $e"
           if ($n -gt $baseline) {
             Write-Output "::error::clippy findings grew to $n from $baseline"
+            exit 1
+          }
+          if ($e -gt 0) {
+            Write-Output "::error::clippy denied $e lint(s) that are errors by default"
             exit 1
           }
           if ($LASTEXITCODE -ne 0) {
