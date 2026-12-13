@@ -177,10 +177,15 @@ pub fn run() -> i32 {
         None => "\n\nThe report could not be saved to a file.".to_string(),
     };
     println!("\n{verdict}{where_to}");
-    crate::win::message_box(
-        "V2RayRust self-test",
-        &format!("{verdict}{where_to}"),
-    );
+    // The box is for a person who double-clicked the exe: it waits for a click,
+    // and in CI there is nobody to click it, so the run hangs instead of
+    // finishing. The printed report above is the same text.
+    if std::env::var_os("CI").is_none() {
+        crate::win::message_box(
+            "V2RayRust self-test",
+            &format!("{verdict}{where_to}"),
+        );
+    }
     if passed == results.len() {
         0
     } else {
