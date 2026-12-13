@@ -235,7 +235,9 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
                                 ui.label(
-                                    RichText::new(e.clone()).size(12.0).color(p.text),
+                                    RichText::new(v2rayrust::lang::tr_any_shaped(&e).to_string())
+                                        .size(12.0)
+                                        .color(p.text),
                                 );
                                 if self.config_error {
                                     ui.label(

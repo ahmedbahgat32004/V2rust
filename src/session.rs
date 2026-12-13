@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use v2rayrust::admin;
 use v2rayrust::diag;
 use v2rayrust::core_proc::{self};
+use v2rayrust::folder_guard;
+use v2rayrust::lockdir;
 use v2rayrust::crash;
 use v2rayrust::instance;
 use v2rayrust::link::Server;
@@ -546,8 +548,12 @@ impl App {
         }
         // The config the core was running is the server's credentials in clear.
         // It is not needed once the core is gone, so it does not stay in a
-        // folder any process running as this user can read.
-        let _ = std::fs::remove_file(store::running_config_path());
+        // folder any process running as this user can read. Both modes' files:
+        // a run that connected in VPN mode and then in Proxy mode would leave
+        // the first one behind.
+        for mode in [lockdir::Mode::Vpn, lockdir::Mode::Proxy] {
+            let _ = std::fs::remove_file(lockdir::config_path(&store::data_dir(), mode));
+        }
         if s.disarm {
             self.disarm_kill_switch();
             self.holding = false;
@@ -760,9 +766,37 @@ impl App {
             self.log("the TLS handshake is fragmented for this server");
         }
 
-        let path = store::running_config_path();
+        // Where the config goes, and what has to be true of the folder before it
+        // is written. In VPN mode the core that reads this file runs with
+        // administrator rights, so the folder is asked to be administrator-only
+        // first, and a folder that cannot be made so stops the connection: the
+        // digest check below catches a file swapped while it is being written,
+        // and the DACL is what stops one being swapped after the check. In Proxy
+        // mode the core runs as the user, a folder the user can write is no step
+        // up, and nothing is asked of Windows.
+        let cfg_mode = if self.mode == Mode::Vpn {
+            lockdir::Mode::Vpn
+        } else {
+            lockdir::Mode::Proxy
+        };
+        let path = lockdir::config_path(&store::data_dir(), cfg_mode);
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
+        }
+        if lockdir::needs_lock(cfg_mode) {
+            let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            if let Err(e) = folder_guard::lock(&dir) {
+                // the detail in the log, the sentence in the window: what went
+                // wrong is a Windows error code, and what to do about it is not
+                self.log(format!("warning: {e}"));
+                // the sentence stays English here and the window draws it in the
+                // window's language: the log is the diagnostic record, and the
+                // Home card translates what it shows
+                return self.fail_connect(lockdir::REFUSED.to_string());
+            }
+            // a config left by an older build was created before the lock and
+            // keeps the entries it inherited then, so it is written fresh
+            let _ = std::fs::remove_file(&path);
         }
         // the per-app view needs the core's connection table on loopback
         let stats_port = free_loopback_port();

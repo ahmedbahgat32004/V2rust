@@ -950,8 +950,8 @@ impl App {
         let dir = store::data_dir();
         let crash = std::fs::read_to_string(v2rayrust::crash::path()).unwrap_or_default();
         let previous = std::fs::read_to_string(dir.join("log-previous.txt")).unwrap_or_default();
-        let config: serde_json::Value = std::fs::read_to_string(store::running_config_path())
-            .ok()
+        let config: serde_json::Value = v2rayrust::lockdir::last_config(&dir)
+            .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or(serde_json::Value::Null);
         let head: Vec<(&str, String)> = vec![
@@ -987,7 +987,9 @@ impl App {
         // credentials in clear. The bundle is what the user chose to write; the
         // running config is not needed now that it is inside it, so it does not
         // stay behind in the data folder.
-        let _ = std::fs::remove_file(store::running_config_path());
+        for mode in [v2rayrust::lockdir::Mode::Vpn, v2rayrust::lockdir::Mode::Proxy] {
+            let _ = std::fs::remove_file(v2rayrust::lockdir::config_path(&dir, mode));
+        }
         Ok(path)
     }
 

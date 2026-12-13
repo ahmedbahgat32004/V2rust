@@ -1,0 +1,143 @@
+//! The Win32 half of `lockdir`: a folder only an administrator can write, and
+//! the check that it took.
+//!
+//! The descriptor is built from one SDDL string, so the entries that go on the
+//! folder are readable here rather than assembled a field at a time:
+//!
+//! `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`
+//!
+//! `D:P` is a DACL marked protected, so the folder keeps exactly these entries
+//! and inherits nothing from the folder above it - which is the point, because
+//! the folder above it is the data folder, where the user's own settings live
+//! and the user can write. `OICI` carries the two entries onto everything
+//! created inside, so the config written after the lock is covered by it.
+//! `SY` is SYSTEM and `BA` is the built-in Administrators group, both with `FA`,
+//! file all access. Nobody else is named, so nobody else is allowed.
+//!
+//! Setting it and believing the return code is not enough for a control that
+//! the connection depends on, so the folder is read back and the DACL is
+//! checked to be present, protected, and carrying exactly the two entries that
+//! were set.
+//!
+//! This file is the Windows part and it has never run in a test: a Linux build
+//! cannot make this call, and the machine that runs it is his. What is tested
+//! off Windows is the decision in `lockdir` - which mode needs the lock, and
+//! what the user is told when it cannot be applied.
+
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
+
+use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW,
+    SetNamedSecurityInfoW, SE_FILE_OBJECT,
+};
+use windows_sys::Win32::Security::{
+    GetSecurityDescriptorControl, GetSecurityDescriptorDacl, ACL, DACL_SECURITY_INFORMATION,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SE_DACL_PROTECTED,
+};
+
+const SDDL_REVISION_1: u32 = 1;
+
+/// Administrators and SYSTEM, full control, nothing inherited and nobody else.
+const SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+
+/// How many entries the SDDL above names. The readback counts them.
+const ENTRIES: u16 = 2;
+
+fn wide(s: &Path) -> Vec<u16> {
+    s.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// Make `dir` writable by administrators and SYSTEM only, then check that it
+/// is. An error is the sentence the log gets; the caller turns it into the
+/// refusal the window shows.
+pub fn lock(dir: &Path) -> Result<(), String> {
+    if !dir.is_dir() {
+        return Err(format!("{} is not there to lock", dir.display()));
+    }
+    let sddl: Vec<u16> = SDDL.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut name = wide(dir);
+    unsafe {
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            std::ptr::null_mut(),
+        ) == 0
+        {
+            return Err("could not build the folder's security descriptor".to_string());
+        }
+        let mut present: i32 = 0;
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut defaulted: i32 = 0;
+        let ok = GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted);
+        if ok == 0 || present == 0 || dacl.is_null() {
+            LocalFree(sd as *mut std::ffi::c_void);
+            return Err("the security descriptor came back without a DACL".to_string());
+        }
+        let rc = SetNamedSecurityInfoW(
+            name.as_mut_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null_mut(),
+        );
+        LocalFree(sd as *mut std::ffi::c_void);
+        if rc != ERROR_SUCCESS {
+            return Err(format!(
+                "Windows refused to change the access to {} (error {rc})",
+                dir.display()
+            ));
+        }
+    }
+    check(dir)
+}
+
+/// Read the folder's DACL back and confirm it is the one that was set. A call
+/// that returned success and did not take is a refusal, not a pass.
+fn check(dir: &Path) -> Result<(), String> {
+    let name = wide(dir);
+    unsafe {
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        let rc = GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut sd,
+        );
+        if rc != ERROR_SUCCESS {
+            return Err(format!(
+                "the access to {} could not be read back (error {rc})",
+                dir.display()
+            ));
+        }
+        let mut control: u16 = 0;
+        let mut revision: u32 = 0;
+        let ctl_ok = GetSecurityDescriptorControl(sd, &mut control, &mut revision);
+        let protected = ctl_ok != 0 && (control & SE_DACL_PROTECTED as u16) != 0;
+        let entries = if dacl.is_null() { 0 } else { (*dacl).AceCount };
+        LocalFree(sd as *mut std::ffi::c_void);
+        if !protected {
+            return Err(format!(
+                "{} still inherits the access of the folder above it",
+                dir.display()
+            ));
+        }
+        if entries != ENTRIES {
+            return Err(format!(
+                "{} has {entries} access entries instead of {ENTRIES}",
+                dir.display()
+            ));
+        }
+    }
+    Ok(())
+}

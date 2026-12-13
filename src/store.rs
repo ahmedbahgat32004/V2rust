@@ -647,10 +647,6 @@ pub fn state_path() -> PathBuf {
     data_dir().join("servers.json")
 }
 
-pub fn running_config_path() -> PathBuf {
-    data_dir().join("running-config.json")
-}
-
 /// The copy of the state file taken before a build that can reshape it writes
 /// over it. One name, one copy: an existing backup is never replaced, because
 /// the whole point is that it is the file an older build could read.

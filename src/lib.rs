@@ -32,6 +32,7 @@ pub mod instance;
 pub mod killswitch;
 pub mod lang;
 pub mod link;
+pub mod lockdir;
 pub mod locked;
 pub mod logrows;
 pub mod mem;
@@ -57,6 +58,8 @@ pub mod net;
 pub mod admin;
 #[cfg(windows)]
 pub mod core_proc;
+#[cfg(windows)]
+pub mod folder_guard;
 #[cfg(windows)]
 pub mod netfix;
 pub mod netwait;

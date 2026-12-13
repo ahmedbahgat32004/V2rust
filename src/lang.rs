@@ -473,6 +473,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Warnings", "تحذيرات"),
     ("Week", "الأسبوع"),
     ("While a VPN session is up, nothing leaves except the tunnel, the local network and DHCP.", "طول ما جلسة الـ VPN شغالة، مفيش حاجة بتخرج غير من النفق، والشبكة المحلية، والـ DHCP."),
+    ("Windows would not make the folder that holds the core's config writable only by administrators, so nothing was connected: the config the core runs with administrator rights has to be out of reach of other programs on this PC. Proxy mode still connects.", "ويندوز مرضياش تقفل الفولدر اللي فيه إعدادات الـ core على الأدمن بس، فمفيش اتصال حصل: الإعدادات اللي الـ core بيشغّلها بصلاحيات أدمن لازم تبقى بعيدة عن أي برنامج تاني على الجهاز. وضع البروكسي بيفضل يوصل."),
     ("With a fingerprint set, the WebSocket request carries the browser headers Xray sends, so the server sees the same request v2rayN sends.", "لما تحدد بصمة، طلب الـ WebSocket بيشيل هيدرز المتصفح اللي Xray بيبعتها، فالسيرفر بيشوف نفس الطلب اللي v2rayN بيبعته."),
     ("With this off, a subscription is downloaded only when you press Refresh in the Subscriptions window. Nothing is ever downloaded from an address you did not add.", "لما تقفله، الاشتراك بيتنزّل بس لما تدوس Refresh في نافذة الاشتراكات. مفيش حاجة بتتنزّل من عنوان انت مضفتهوش."),
     ("a label for the list", "اسم يبان في القائمة"),

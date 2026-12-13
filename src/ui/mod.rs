@@ -922,7 +922,8 @@ impl eframe::App for App {
                         rows * 96 + names
                     })
                     .unwrap_or(0);
-                let config_now = std::fs::metadata(v2rayrust::store::running_config_path())
+                let config_now = v2rayrust::lockdir::last_config(&v2rayrust::store::data_dir())
+                    .and_then(|p| std::fs::metadata(p).ok())
                     .map(|m| m.len() as usize)
                     .unwrap_or(0);
                 let buffers = v2rayrust::mem::Buffers {

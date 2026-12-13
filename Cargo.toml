@@ -53,6 +53,8 @@ windows-sys = { version = "0.52", features = [
     "Win32_System_ProcessStatus",
     "Win32_NetworkManagement_WindowsFilteringPlatform",
     "Win32_Security",
+    # the DACL on the folder the core's config lives in
+    "Win32_Security_Authorization",
     # DPAPI, for sealing the two secrets in the state file
     "Win32_Security_Cryptography",
     "Win32_System_Rpc",
