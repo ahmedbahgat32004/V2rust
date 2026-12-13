@@ -21,6 +21,17 @@ impl App {
             .size(11.5)
             .color(p.muted),
         );
+        ui.add_space(4.0);
+        // Audit 6: a rule matches a program's file name, so a program can take a
+        // bypassed name for itself. Said here rather than left for the user to
+        // discover, and said in the page's own voice.
+        ui.label(
+            RichText::new(
+                tr("Rules match the program's file name, so a program that renames itself to a name on this list goes direct too. The list is a shortcut, not a lock."),
+            )
+            .size(11.5)
+            .color(p.muted),
+        );
         // The header counts the rules that will really be in the config, not the
         // length of the stored list. Where the two differ, the difference is
         // shown: a stored rule the core would refuse is a defect the user should
