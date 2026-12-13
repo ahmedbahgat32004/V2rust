@@ -298,7 +298,55 @@ fn clash_one(v: &serde_yaml::Value) -> Result<Server, String> {
 }
 
 /// A Clash / ClashMeta config into servers, with every skip counted by reason.
+/// The deepest nesting this app will hand to the YAML parser.
+///
+/// A Clash config nests a handful of levels. serde_yaml 0.9 is a
+/// recursive-descent parser in a crate nobody maintains any more, so a body
+/// that is nothing but opening brackets is a stack overflow in a process the
+/// app cannot catch, not an error it can report. The 8 MB body cap makes the
+/// attack cheap but not free, and this makes it a sentence instead of an abort.
+pub const MAX_YAML_DEPTH: usize = 64;
+
+/// How deep this text nests: the longest run of open brackets in flow style, or
+/// the deepest indent in block style, whichever is deeper. Quoted text does not
+/// count, so a server name with a bracket in it is not a level.
+pub fn yaml_depth(text: &str) -> usize {
+    let mut flow: usize = 0;
+    let mut deepest_flow: usize = 0;
+    let mut deepest_indent: usize = 0;
+    let mut quote: Option<char> = None;
+    for line in text.lines() {
+        let indent = line.len() - line.trim_start().len();
+        deepest_indent = deepest_indent.max(indent / 2 + 1);
+        for c in line.chars() {
+            match quote {
+                Some(q) => {
+                    if c == q {
+                        quote = None;
+                    }
+                }
+                None => match c {
+                    '"' | '\'' => quote = Some(c),
+                    '[' | '{' => {
+                        flow += 1;
+                        deepest_flow = deepest_flow.max(flow);
+                    }
+                    ']' | '}' => flow = flow.saturating_sub(1),
+                    _ => {}
+                },
+            }
+        }
+    }
+    deepest_flow.max(deepest_indent)
+}
+
 pub fn clash_servers(text: &str) -> Result<(Vec<Server>, Vec<String>), String> {
+    let depth = yaml_depth(text);
+    if depth > MAX_YAML_DEPTH {
+        return Err(format!(
+            "that YAML is nested {depth} levels deep, and this app reads {MAX_YAML_DEPTH}, so nothing was imported"
+        ));
+    }
     let doc: serde_yaml::Value =
         serde_yaml::from_str(text).map_err(|e| format!("that YAML could not be read: {e}"))?;
     let list = doc
@@ -381,6 +429,40 @@ mod tests {
         .unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].port, 8443);
+    }
+}
+
+#[cfg(test)]
+mod depth_tests {
+    use super::*;
+
+    /// The finding this closes: a subscription body is somebody else's text, and
+    /// a body that is nothing but brackets is a stack overflow in a parser this
+    /// app cannot catch. It is refused before it is parsed.
+    #[test]
+    fn a_body_nested_past_the_cap_is_refused_and_a_real_one_is_not() {
+        let deep = format!("proxies: {}{}", "[".repeat(5000), "]".repeat(5000));
+        assert!(yaml_depth(&deep) > MAX_YAML_DEPTH);
+        let e = clash_servers(&deep).expect_err("too deep to read");
+        assert!(e.contains("nested"), "{e}");
+        assert!(e.contains("nothing was imported"), "{e}");
+
+        let deep_block = (0..200)
+            .map(|i| format!("{}key{i}: 1", " ".repeat(i * 2)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(yaml_depth(&deep_block) > MAX_YAML_DEPTH, "indent counts too");
+
+        let real = "proxies:\n  - name: Berlin\n    type: ss\n    server: b.example.com\n    port: 8388\n    cipher: aes-256-gcm\n    password: pw\n";
+        assert!(yaml_depth(real) < MAX_YAML_DEPTH, "a real config is nowhere near it");
+        assert!(clash_servers(real).is_ok());
+    }
+
+    /// A bracket inside a server's name is not a level of nesting.
+    #[test]
+    fn a_bracket_in_a_quoted_name_does_not_count() {
+        let body = "proxies:\n  - name: \"[fast] Berlin\"\n    type: ss\n    server: b.example.com\n    port: 8388\n    cipher: aes-256-gcm\n    password: pw\n";
+        assert_eq!(yaml_depth(body), 3, "the deepest indent, nothing from the name");
     }
 }
 
