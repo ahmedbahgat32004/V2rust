@@ -82,7 +82,10 @@ jobs:
               $median = $sorted[[int][math]::Floor($sorted.Count / 2)]
             }
             $line = "$label : startup $([math]::Round($startup,0)) ms, idle CPU $([math]::Round($idle,2)) ms/s, throughput $([math]::Round($median/1048576,2)) MB/s ($($speeds.Count) runs)"
-            Write-Output $line
+            # Write-Host, not Write-Output: a function's output stream is what
+            # the caller captures, so the line would be swallowed by the
+            # assignment and only the verdict would be left in the log
+            Write-Host $line
             Add-Content $env:GITHUB_STEP_SUMMARY $line
             return @{ startup = $startup; idle = $idle; speed = $median }
           }
