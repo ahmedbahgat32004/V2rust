@@ -58,32 +58,23 @@ jobs:
         shell: pwsh
         run: |
           $baseline = 52
-          $log = (cargo clippy --all-targets --all-features -- -D warnings 2>&1 | Out-String)
+          # Warning mode, not -D warnings: with warnings denied the compiler
+          # stops at the first error and the count collapses to 1, so a run that
+          # added a lint looked like a run with almost none. The count has to be
+          # the same quantity every time for a ceiling to mean anything.
+          $log = (cargo clippy --all-targets --all-features --message-format short 2>&1 | Out-String)
           Write-Output $log
-          # one lint is an "error: ..." line followed by its location line; the
-          # "could not compile" summary is not, so it is not counted
-          $n = ([regex]::Matches($log, '(?m)^error: [^\r\n]+\r?\n\s*-->')).Count
+          $n = ([regex]::Matches($log, '(?m)^[^\r\n:]+:\d+:\d+: warning: ')).Count
           Write-Output "clippy findings: $n (baseline $baseline)"
-          # on the run page, not only in a log that needs repo admin to read: a
-          # green ratchet otherwise says "at or below the baseline" and nobody
-          # outside the job can tell which number that was
           Add-Content $env:GITHUB_STEP_SUMMARY "clippy findings: $n (baseline $baseline)"
           if ($n -gt $baseline) {
             Write-Output "::error::clippy findings grew to $n from $baseline"
             exit 1
           }
-          # A compile error is not a lint: it prints `error[E0308]:`, which the
-          # count above does not match, so the step would report zero findings
-          # and exit 0 while the build was broken. If cargo failed and nothing
-          # was counted, that is a failure here too.
-          if ($LASTEXITCODE -ne 0 -and $n -eq 0) {
-            Write-Output "::error::clippy failed without a counted finding (exit $LASTEXITCODE)"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::error::clippy did not finish (exit $LASTEXITCODE)"
             exit 1
           }
-          # cargo exits non-zero because of -D warnings, and that is the state
-          # this step tolerates up to the baseline: the exit code of the last
-          # native command would otherwise fail the step at exactly 50
-          exit 0
       - run: cargo build --release --features gui
       # The closest thing to running the app that a runner can do: no window, no
       # administrator rights, no network, a made-up server at 127.0.0.1:1. It
