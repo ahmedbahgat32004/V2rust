@@ -8,6 +8,11 @@ name: core bench
 # for each. It runs by hand, not on every push: it is a measurement, not a gate.
 on:
   workflow_dispatch:
+  # a change to this file is a change to the measurement, so it runs then too;
+  # nothing else triggers it
+  push:
+    paths:
+      - ".github/workflows/core-bench.yml"
 
 permissions:
   contents: read
