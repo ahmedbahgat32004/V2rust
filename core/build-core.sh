@@ -24,8 +24,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 go mod init corebuild >/dev/null 2>&1
-GOFLAGS=-mod=mod go get "github.com/sagernet/sing-box@$VERSION" >/dev/null
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
+# -mod=mod on both, so the module graph and the checksums it needs are written
+# while the build resolves them; without it the build refuses for a go.sum entry
+# it was never allowed to add
+GOFLAGS=-mod=mod go get "github.com/sagernet/sing-box/cmd/sing-box@$VERSION" >/dev/null
+GOFLAGS=-mod=mod GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
     go build -trimpath -buildvcs=false -tags "$TAGS" \
     -o "$OUT" github.com/sagernet/sing-box/cmd/sing-box
 
