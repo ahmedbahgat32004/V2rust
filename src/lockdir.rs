@@ -66,7 +66,7 @@ pub fn last_config(base: &Path) -> Option<PathBuf> {
 /// The sentence the window gets when the folder could not be made
 /// administrator-only. Kept here rather than at the call site so the same words
 /// are what the log line and the window both carry.
-pub const REFUSED: &str = "Windows would not make the folder that holds the core's config writable only by administrators, so nothing was connected: the config the core runs with administrator rights has to be out of reach of other programs on this PC. Proxy mode still connects.";
+pub const REFUSED: &str = "Windows would not make the folder that holds the core's config writable only by administrators, so nothing was connected. The config the core runs with administrator rights has to be out of reach of other programs on this PC. Proxy mode still connects.";
 
 #[cfg(test)]
 mod tests {
