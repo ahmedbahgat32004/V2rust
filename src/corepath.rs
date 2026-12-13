@@ -31,12 +31,29 @@ pub fn roots(exe_dir: &Path, current_exe: Option<&Path>) -> Vec<PathBuf> {
     out
 }
 
+/// A path in one spelling, for comparing two of them.
+///
+/// `canonicalize` on Windows answers in the verbatim form, `\\?\C:\...`, and
+/// a path that cannot be resolved is compared as it is written, `C:\...`. The
+/// two are the same folder written two ways, and `starts_with` on the two
+/// spellings says no - so a child that does not exist yet would read as outside
+/// its own root on Windows and nowhere else. Stripping the prefix is what makes
+/// the comparison mean what the sentence above says it means.
+fn normalise(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) => PathBuf::from(rest),
+        None => p.to_path_buf(),
+    }
+}
+
 /// Whether `p` is really inside `root`, judged after both are resolved so a
 /// symlink or a `..` in the way cannot make a path outside look like a path
-/// inside. A path that cannot be resolved is compared as it is written.
+/// inside. A path that cannot be resolved is compared as it is written, in the
+/// same spelling as the resolved one.
 pub fn inside(root: &Path, p: &Path) -> bool {
-    let r = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let c = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let r = normalise(&root.canonicalize().unwrap_or_else(|_| root.to_path_buf()));
+    let c = normalise(&p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
     c != r && c.starts_with(&r)
 }
 
@@ -183,7 +200,15 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(out.join("sing-box.exe"), b"x").unwrap();
         assert!(!inside(&d, &d.join("..").join("elsewhere").join("sing-box.exe")));
+        // a child that exists, and one that does not yet: both are inside. The
+        // second is the case Windows got wrong, because a path that cannot be
+        // resolved is compared as it is written and the resolved one carries the
+        // verbatim prefix there.
         assert!(inside(&d, &d.join("core").join("sing-box.exe")));
+        assert!(
+            inside(&d, &d.join("core").join("not-written-yet.exe")),
+            "a child that does not exist yet is still inside its root"
+        );
         // and the folder itself is not "inside" itself
         assert!(!inside(&d, &d));
     }
