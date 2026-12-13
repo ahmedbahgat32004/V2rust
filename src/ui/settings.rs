@@ -22,7 +22,10 @@ impl App {
         title: &str,
         chips: &[(&str, ChipTone)],
     ) {
-        ui.horizontal(|ui| {
+        // The heading starts at the leading edge: on the right in Arabic, the
+        // way the rows below it do. A heading pinned to the left in a right to
+        // left page reads as a label on the wrong side of its own card.
+        Self::lead_row(ui, 22.0, |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             Self::neon_chip(ui, p, title);
             for (t, tone) in chips {
@@ -71,6 +74,294 @@ impl App {
         v2rayrust::settings_search::section_on(q, name)
     }
 
+    // ---------------------------------------------------------------------
+    // The page's shapes: one card per group, one line per setting.
+    // ---------------------------------------------------------------------
+
+    /// A line across the card: the seam under a heading, and between rows.
+    pub(crate) fn hairline(ui: &mut egui::Ui, p: &Pal) {
+        let w = ui.available_width();
+        let (r, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), egui::Sense::hover());
+        ui.painter().rect_filled(r, Rounding::same(0.5), p.border);
+    }
+
+    /// The direction the words read in, for the blocks that place widgets
+    /// rather than paint them: Arabic starts at the right edge.
+    pub(crate) fn lead_layout() -> egui::Layout {
+        match v2rayrust::lang::get() {
+            v2rayrust::lang::Lang::Arabic => egui::Layout::right_to_left(Align::Center),
+            v2rayrust::lang::Lang::English => egui::Layout::left_to_right(Align::Center),
+        }
+    }
+
+    /// One line laid out in the reading direction, with a height of its own.
+    /// `with_layout` claims every pixel left on the page, which would push the
+    /// rest of the card off the bottom: this asks for exactly one line.
+    pub(crate) fn lead_row(ui: &mut egui::Ui, h: f32, add: impl FnOnce(&mut egui::Ui)) {
+        let w = ui.available_width();
+        ui.allocate_ui_with_layout(egui::vec2(w, h), Self::lead_layout(), |ui| {
+            add(ui);
+        });
+    }
+
+    /// One group of settings: a card with its heading inside it, and its rows
+    /// separated by a hairline instead of by a card each. The heading starts at
+    /// the leading edge and carries the group's own state, so a glance at the
+    /// top of the card answers what is in force without reading a row.
+    pub(crate) fn group<R>(
+        ui: &mut egui::Ui,
+        p: &Pal,
+        title: &str,
+        chips: &[(&str, ChipTone)],
+        body: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> R {
+        let mut out: Option<R> = None;
+        egui::Frame::none()
+            .fill(p.card)
+            .stroke(Stroke::new(1.0_f32, p.border))
+            .rounding(Rounding::same(12.0))
+            .inner_margin(egui::Margin::symmetric(18.0, 14.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                Self::section(ui, p, title, chips);
+                ui.add_space(11.0);
+                Self::hairline(ui, p);
+                ui.add_space(3.0);
+                out = Some(body(ui));
+            });
+        out.expect("a group always draws its body")
+    }
+
+    /// Whether this row answers the page's search, in either language: the
+    /// words it was written with and the words the table has for them.
+    pub(crate) fn row_on(q: &str, label: &str, hint: Option<&str>, tip: &str) -> bool {
+        let hint = hint.unwrap_or("");
+        let other = format!(
+            "{} {} {}",
+            v2rayrust::lang::ar(label),
+            v2rayrust::lang::ar(hint),
+            v2rayrust::lang::ar(tip)
+        );
+        Self::settings_hit(q, &format!("{label} {hint} {tip} {other}"))
+    }
+
+    /// One setting: its words at the leading edge, its control at the trailing
+    /// one, and the explanation behind the mark beside the words rather than in
+    /// a paragraph under them. Returns whether the control changed anything.
+    pub(crate) fn row(
+        ui: &mut egui::Ui,
+        p: &Pal,
+        label: &str,
+        hint: Option<&str>,
+        tip: &str,
+        control_w: f32,
+        control: impl FnOnce(&mut egui::Ui, egui::Rect) -> bool,
+    ) -> bool {
+        let q: String = ui
+            .data(|d| d.get_temp(egui::Id::new("settings_query")))
+            .unwrap_or_default();
+        if !Self::row_on(&q, label, hint, tip) {
+            return false;
+        }
+        let h = if hint.is_some() { 56.0 } else { 46.0 };
+        let w = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+        let rtl = Self::lead_right();
+        // the control's own rect, on the trailing edge and centred in the row
+        let cr = egui::Rect::from_min_size(
+            egui::pos2(
+                if rtl { rect.left() } else { rect.right() - control_w },
+                rect.center().y - 13.0,
+            ),
+            egui::vec2(control_w, 26.0),
+        );
+        let words = v2rayrust::lang::tr_any_shaped(label);
+        let font = FontId::proportional(13.5);
+        let tw = ui
+            .painter()
+            .layout_no_wrap(words.to_string(), font.clone(), p.text)
+            .size()
+            .x;
+        let (x, anchor) = if rtl {
+            (rect.right(), Align2::RIGHT_TOP)
+        } else {
+            (rect.left(), Align2::LEFT_TOP)
+        };
+        let ty = if hint.is_some() { rect.top() + 11.0 } else { rect.top() + 16.0 };
+        ui.painter()
+            .text(egui::pos2(x, ty), anchor, words.as_ref(), font, p.text);
+        if let Some(hs) = hint {
+            ui.painter().text(
+                egui::pos2(x, rect.top() + 30.0),
+                anchor,
+                v2rayrust::lang::tr_any_shaped(hs).as_ref(),
+                FontId::proportional(10.5),
+                p.muted,
+            );
+        }
+        // the mark: the long explanation, one hover away, so it is kept rather
+        // than deleted and it costs the page no line
+        let cx = if rtl { x - tw - 12.0 } else { x + tw + 12.0 };
+        let centre = egui::pos2(cx, ty + 7.0);
+        let mark = ui.interact(
+            egui::Rect::from_center_size(centre, egui::vec2(16.0, 16.0)),
+            ui.id().with(("info", label)),
+            egui::Sense::hover(),
+        );
+        ui.painter()
+            .circle_stroke(centre, 5.5, Stroke::new(1.0_f32, p.overlay0));
+        ui.painter().text(
+            centre,
+            Align2::CENTER_CENTER,
+            "i",
+            FontId::proportional(8.5),
+            p.muted,
+        );
+        mark.on_hover_text(v2rayrust::lang::tr_any_shaped(tip).to_string());
+        // `new_child` and not `allocate_new_ui`: the latter advances the page's
+        // cursor to the child's own rect, which is shorter than the row and
+        // lands inside it, so every row overlapped the one after it.
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(cr)
+                .layout(egui::Layout::left_to_right(Align::Center)),
+        );
+        control(&mut child, cr)
+    }
+
+    /// A row that turns one setting on or off.
+    pub(crate) fn toggle_row(
+        ui: &mut egui::Ui,
+        p: &Pal,
+        label: &str,
+        hint: Option<&str>,
+        tip: &str,
+        v: &mut bool,
+    ) -> bool {
+        let id = ui.id().with(("pill", label));
+        let mut now = *v;
+        let changed = Self::row(ui, p, label, hint, tip, 44.0, |ui, cr| {
+            let pill = egui::Rect::from_center_size(cr.center(), egui::vec2(40.0, 20.0));
+            if Self::pill(ui, pill, p, now, id) {
+                now = !now;
+                true
+            } else {
+                false
+            }
+        });
+        if changed {
+            *v = now;
+        }
+        changed
+    }
+
+    /// A row whose control is a choice of a few words: the language, the theme,
+    /// the resolver, how often the per-app numbers are read.
+    // One argument per thing the row draws, deliberately: a struct here would be
+    // one more place to forget a field when a setting gains a part, and every
+    // caller would carry it for the two rows that use it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn choice_row(
+        ui: &mut egui::Ui,
+        p: &Pal,
+        label: &str,
+        tip: &str,
+        salt: &str,
+        labels: &[&str],
+        active: usize,
+        w: f32,
+    ) -> Option<usize> {
+        let mut pick = None;
+        Self::row(ui, p, label, None, tip, w + 10.0, |ui, cr| {
+            let track = egui::Rect::from_center_size(cr.center(), egui::vec2(w, 26.0));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(track));
+            pick = Self::segmented(&mut child, salt, labels, active, w, 26.0);
+            false
+        });
+        pick
+    }
+
+    /// A field under the row it belongs to: no words of its own, so it reads as
+    /// part of the setting above it rather than as another setting.
+    pub(crate) fn field_row<R>(
+        ui: &mut egui::Ui,
+        h: f32,
+        add: impl FnOnce(&mut egui::Ui, egui::Rect) -> R,
+    ) -> R {
+        let w = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(egui::vec2(0.0, 5.0)))
+                .layout(Self::lead_layout()),
+        );
+        add(&mut child, rect)
+    }
+
+    /// A line of fact: what something is, and what it says right now. No
+    /// control, no switch, and no mark: nothing here can be changed.
+    pub(crate) fn fact_row(ui: &mut egui::Ui, p: &Pal, label: &str, value: &str) {
+        let w = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::hover());
+        let rtl = Self::lead_right();
+        let (x, anchor) = if rtl {
+            (rect.right(), Align2::RIGHT_CENTER)
+        } else {
+            (rect.left(), Align2::LEFT_CENTER)
+        };
+        ui.painter().text(
+            egui::pos2(x, rect.center().y),
+            anchor,
+            v2rayrust::lang::tr_any_shaped(label).as_ref(),
+            FontId::proportional(11.5),
+            p.muted,
+        );
+        let (vx, vanchor) = if rtl {
+            (rect.left(), Align2::LEFT_CENTER)
+        } else {
+            (rect.right(), Align2::RIGHT_CENTER)
+        };
+        ui.painter().text(
+            egui::pos2(vx, rect.center().y),
+            vanchor,
+            value,
+            FontId::monospace(11.5),
+            p.text,
+        );
+    }
+
+    /// The page's search: a field that reads as part of the page rather than a
+    /// hole cut in it, at the leading edge.
+    pub(crate) fn settings_search(&mut self, ui: &mut egui::Ui, p: &Pal) {
+        Self::lead_row(ui, 36.0, |ui| {
+            egui::Frame::none()
+                .fill(p.card)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .rounding(Rounding::same(9.0))
+                .inner_margin(egui::Margin::symmetric(12.0, 7.0))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.settings_query)
+                            .desired_width(250.0)
+                            .frame(false)
+                            .hint_text(t("Search settings"))
+                            .font(TextStyle::Body),
+                    );
+                });
+            if !self.settings_query.trim().is_empty()
+                && ui
+                    .add(
+                        egui::Button::new(RichText::new(t("Clear")).size(10.5).color(p.muted))
+                            .fill(p.card_hi)
+                            .rounding(Rounding::same(6.0)),
+                    )
+                    .clicked()
+            {
+                self.settings_query.clear();
+            }
+        });
+    }
+
     pub(crate) fn draw_settings(&mut self, ui: &mut egui::Ui) {
         let ads_before = self.st.ads_url.clone();
         let p = self.pal;
@@ -79,342 +370,85 @@ impl App {
         ui.data_mut(|d| d.insert_temp(egui::Id::new("settings_query"), q.clone()));
         // The page above this one already scrolls it: Settings is a column of
         // cards like every other page, so it must not open a second scroll area
-        // inside the page's - that is two bars on one edge and one thumb each.
+        // inside the page's.
         let _ = ui.scope(|ui| {
-                ui.add_space(4.0);
-                // The box searches the whole page: every row's own words, and a
-                // section only stays if one of its rows answers. A search that
-                // finds nothing says so rather than showing an empty page.
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.settings_query)
-                            .desired_width(260.0)
-                            .hint_text(t("Search settings"))
-                            .font(TextStyle::Body),
-                    );
-                    if !self.settings_query.trim().is_empty()
-                        && ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(t("Clear")).size(10.5).color(p.muted),
-                                )
-                                .fill(p.card_hi)
-                                .rounding(Rounding::same(6.0)),
-                            )
-                            .clicked()
-                    {
-                        self.settings_query.clear();
-                    }
-                });
-                ui.add_space(8.0);
-                // The mode chip is on the Startup heading in both builds, so it
-                // is read here rather than inside the block below.
-                let mode_chip = if self.mode == Mode::Vpn {
-                    "VPN mode only"
-                } else {
-                    "proxy mode"
-                };
-                // The design build has no look switch: there is nothing to switch to.
-                if Self::section_on(&q, "NETWORK") {
-                Self::section(ui, &p, "NETWORK", &[]);
-                ui.add_space(6.0);
-                let was_fail_closed = self.st.fail_closed;
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "Fail closed (keep blocking if the core dies)",
-                    "On: a tunnel that dies leaves the kill switch blocking until you retry or disconnect. Off: the filters come off with the tunnel.",
-                    &mut self.st.fail_closed,
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(
-                        tr("Off is the normal setting, and it is what the app has always done: a dead tunnel releases the filters, so the machine goes back to its ordinary network. On is for someone who would rather have no network than an unguarded one: the window then says traffic is blocked and offers Retry and Disconnect. Quitting, exiting, disconnecting and a crash all still release the filters - the crash case because the filters live in a session Windows tears down with the process."),
-                    )
-                    .size(11.0)
-                    .color(p.muted),
-                );
-                if self.st.fail_closed != was_fail_closed {
-                    self.log(if self.st.fail_closed {
-                        "Fail closed is on: a tunnel that dies keeps the kill switch blocking."
-                    } else {
-                        "Fail closed is off: the filters come off with the tunnel, as before."
-                    });
-                }
-                ui.add_space(8.0);
-                let was_kill = self.st.kill_switch;
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "Kill switch (block traffic if the tunnel drops)",
-                    "While a VPN session is up, nothing leaves except the tunnel, the local network and DHCP.",
-                    &mut self.st.kill_switch,
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(
-                        tr("Off is the normal setting. With it on, a tunnel that drops takes the machine offline instead of letting traffic out unguarded, and a failed reconnect leaves you offline until you press Disconnect. The block belongs to this program: close the app and it is gone."),
-                    )
-                    .size(11.0)
-                    .color(p.muted),
-                );
-                if self.st.kill_switch != was_kill {
-                    if self.st.kill_switch {
-                        if self.phase != Phase::Idle {
-                            if let Some(srv) = self.st.current().cloned() {
-                                self.arm_kill_switch(&srv);
-                            }
-                        }
-                    } else {
-                        // the switch takes the filters off at once, not at the
-                        // next connect
-                        self.disarm_kill_switch();
-                    }
-                }
-                ui.add_space(6.0);
-                // Whether the list sorts itself when a ping pass finishes. Off by
-                // default: a list that moves on its own is the kind of thing
-                // people either want or hate, and it is his list.
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "Sort the list by ping after a ping pass",
-                    "On: the server list switches to ping order by itself when a ping pass finishes. Off: it stays in the order you chose and the page offers the switch instead. Neither ever moves a row you are dragging.",
-                    &mut self.st.auto_sort_ping,
-                );
-                ui.add_space(6.0);
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "Bypass the local network",
-                    "Send the local network straight out instead of through the tunnel.",
-                    &mut self.st.bypass_lan,
-                );
-                ui.add_space(6.0);
-                // One stack, said as a fact rather than offered as a choice.
-                // system and mixed were offered in 1.142 and 1.143 and carried
-                // no TCP connection at all on his machine; a control that can
-                // break the connection does not belong on this page.
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(t("Tunnel stack")).size(11.5).color(p.text))
-                        .on_hover_text(tr(
-                            "How the core moves packets through the tunnel adapter: gvisor, the stack that runs inside the app. The system and mixed stacks were offered in 1.142 and 1.143 and are gone, because on Windows they never carried a TCP connection.",
-                        ));
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("gvisor").size(10.5).color(p.muted));
-                });
-                ui.add_space(6.0);
-                let udp = self.st.dns_proto == "udp";
-                let mut udp_now = udp;
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "Plain DNS over UDP",
-                    "Ask plain resolvers over UDP instead of TCP inside the tunnel.",
-                    &mut udp_now,
-                );
-                if udp_now != udp {
-                    self.st.dns_proto = if udp_now { "udp".to_string() } else { "tcp".to_string() };
-                }
-                ui.add_space(6.0);
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "DNS over HTTP/3",
-                    "Use HTTP/3 for an https resolver. Ignored for a plain address.",
-                    &mut self.st.dns_h3,
-                );
-                ui.add_space(6.0);
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "Fake IP for names",
-                    "Answer names with a placeholder address so the tunnel carries the name itself.",
-                    &mut self.st.dns_fakeip,
-                );
-                ui.add_space(10.0);
-                let was_ads = self.st.block_ads;
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "Block known ad domains",
-                    "Reject the domains in a rule set you paste below. Nothing is shipped with the app.",
-                    &mut self.st.block_ads,
-                );
-                ui.add_space(4.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.st.ads_url)
-                        .desired_width(f32::INFINITY)
-                        .hint_text(t("https://… the address of a rule set (.srs)"))
-                        .font(TextStyle::Monospace),
-                );
-                if self.st.ads_url != ads_before {
-                    dirty = true;
-                }
-                if self.st.block_ads && !v2rayrust::vpn::valid_ads_url(&self.st.ads_url) {
-                    ui.label(
-                        RichText::new(t("Paste an https address for the rule set, or turn the switch off. A rule set is downloaded and parsed, so it never comes over plain http."))
-                            .size(10.5)
-                            .color(p.err),
-                    );
-                }
-                if self.st.block_ads != was_ads {
-                    self.log(if self.st.block_ads {
-                        "The ad list takes effect on the next connection."
-                    } else {
-                        "The ad list is off from the next connection."
-                    });
-                }
+            ui.add_space(6.0);
+            self.settings_search(ui, &p);
+            ui.add_space(18.0);
 
-                ui.add_space(18.0);
-                }
-                if Self::section_on(&q, "DNS") {
-                Self::section(ui, &p, "DNS", &[]);
-                ui.add_space(6.0);
-                // The design build keeps the hostname lookup here rather than
-                // on a page of its own: it is a thing you do when a DNS setting
-                // is not behaving, so it belongs next to the setting. The
-                // address lookups stay where they were.
-                                {
-                    ui.label(
-                        RichText::new(
-                            tr("Look up a name with this PC's resolver, to see what it answers before you change anything here."),
-                        )
-                        .size(11.0)
-                        .color(p.muted),
-                    );
-                    ui.add_space(4.0);
-                    self.draw_lookup(ui);
-                    ui.add_space(16.0);
-                }
-                let r = v2rayrust::dns::Resolver::from_stored(&self.st.dns);
-                let active = match r {
-                    v2rayrust::dns::Resolver::Automatic => 0,
-                    v2rayrust::dns::Resolver::Google => 1,
-                    v2rayrust::dns::Resolver::Cloudflare => 2,
-                    v2rayrust::dns::Resolver::Custom(_) => 3,
-                };
-                let mut pick = None;
-                if let Some(i) = Self::segmented(
-                    ui,
-                    "seg:dns",
-                    &["Automatic", "Google", "Cloudflare", "Custom"],
-                    active,
-                    380.0,
-                    30.0,
-                ) {
-                    pick = Some(i);
-                }
-                if let Some(i) = pick {
-                    self.st.dns = match i {
-                        0 => "auto".into(),
-                        1 => "google".into(),
-                        2 => "cloudflare".into(),
-                        _ => {
-                            let v = if self.dns_custom.trim().is_empty() {
-                                "1.1.1.1".to_string()
-                            } else {
-                                self.dns_custom.trim().to_string()
-                            };
-                            format!("custom:{v}")
-                        }
+            // ---- Interface: the three things he changes without thinking.
+            if Self::section_on(&q, "Interface") {
+                Self::group(ui, &p, "Interface", &[], |ui| {
+                    let cur = match self.st.lang {
+                        v2rayrust::lang::Lang::Arabic => 0,
+                        v2rayrust::lang::Lang::English => 1,
                     };
-                    self.dns_error = None;
-                    dirty = true;
-                }
-                if active == 3 {
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.dns_custom)
-                                .desired_width(300.0)
-                                .hint_text(t("1.1.1.1 or https://dns.google/dns-query"))
-                                .font(TextStyle::Monospace),
-                        );
-                        ui.add_space(8.0);
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new(t("Save")).size(11.5).color(p.on_accent))
-                                    .fill(p.accent)
-                                    .rounding(Rounding::same(7.0))
-                                    .min_size(egui::vec2(60.0, 28.0)),
-                            )
-                            .clicked()
-                        {
-                            match v2rayrust::dns::validate_input(&self.dns_custom) {
-                                Ok(v) => {
-                                    self.dns_custom = v.clone();
-                                    self.st.dns = format!("custom:{v}");
-                                    self.dns_error = None;
-                                    dirty = true;
-                                }
-                                Err(e) => self.dns_error = Some(e),
-                            }
+                    if let Some(i) = Self::choice_row(
+                        ui,
+                        &p,
+                        "Language",
+                        "Arabic is the default. English changes the words, not the design: the same rows, the same order, the same colours.",
+                        "seg:lang",
+                        &["العربية", "English"],
+                        cur,
+                        200.0,
+                    ) {
+                        self.set_lang(if i == 0 {
+                            v2rayrust::lang::Lang::Arabic
+                        } else {
+                            v2rayrust::lang::Lang::English
+                        });
+                    }
+                    Self::hairline(ui, &p);
+                    let cur = if self.st.theme == "light" { 1 } else { 0 };
+                    if let Some(i) = Self::choice_row(
+                        ui,
+                        &p,
+                        "Theme",
+                        "The switch is instant: the colours change in one frame.",
+                        "seg:theme",
+                        &["Dark", "Light"],
+                        cur,
+                        200.0,
+                    ) {
+                        self.set_theme(if i == 0 { "dark" } else { "light" });
+                    }
+                    Self::hairline(ui, &p);
+                    let cur = match self.st.traffic_period_ms {
+                        500 => 0,
+                        2000 => 2,
+                        _ => 1,
+                    };
+                    if let Some(i) = Self::choice_row(
+                        ui,
+                        &p,
+                        "Per-app refresh",
+                        "How often the per-app numbers are read from the core. The day file is still written every 5 s.",
+                        "seg:period",
+                        &["0.5 s", "1 s", "2 s"],
+                        cur,
+                        210.0,
+                    ) {
+                        self.st.traffic_period_ms = match i {
+                            0 => 500,
+                            2 => 2000,
+                            _ => 1000,
+                        };
+                        dirty = true;
+                        // the running sampler keeps its old pace until the next
+                        // connection, so say that instead of pretending otherwise
+                        if self.phase != Phase::Idle {
+                            self.log("Per-app refresh changed. It takes effect on the next connection.");
                         }
-                        if let Some(e) = &self.dns_error {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new(e.clone()).size(11.0).color(p.err));
-                        }
-                    });
-                }
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(t("Every lookup the tunnel makes goes to this resolver, in both modes."))
-                        .size(11.0)
-                        .color(p.muted),
-                );
-
+                    }
+                });
                 ui.add_space(18.0);
-                }
-                if Self::section_on(&q, "SUBSCRIPTIONS") {
-                Self::section(ui, &p, "SUBSCRIPTIONS", &[]);
-                ui.add_space(6.0);
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "Update subscriptions automatically",
-                    "Refresh each subscription on the interval its server asks for, and once after start.",
-                    &mut self.st.auto_update_subs,
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(
-                        tr("With this off, a subscription is downloaded only when you press Refresh in the Subscriptions window. Nothing is ever downloaded from an address you did not add."),
-                    )
-                    .size(11.0)
-                    .color(p.muted),
-                );
+            }
 
-                ui.add_space(18.0);
-                }
-                if Self::section_on(&q, "TLS") {
-                Self::section(ui, &p, "TLS", &[]);
-                ui.add_space(6.0);
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "Allow Insecure (TLS)",
-                    "Connect even when the server's certificate cannot be verified.",
-                    &mut self.st.allow_insecure,
-                );
-                ui.add_space(8.0);
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "Allow Insecure Ciphers (TLS)",
-                    "Also offer the static-RSA key exchange that Go turns off by default.",
-                    &mut self.st.allow_insecure_ciphers,
-                );
-
-                ui.add_space(18.0);
-                let rules_chip = trf("rules {}", &[&self.st.split.len()]);
-                let dns_chip = trf(
-                    "auto · Fake-IP {}",
-                    &[&tr(if self.st.dns_fakeip { "on" } else { "off" })],
-                );
-                // the kill switch only arms in VPN mode, so a switch that is on
-                // in proxy mode is a state worth seeing in red before the row is
-                // opened: it is the one combination that cannot do what it says
+            // ---- Connection: what the tunnel does with traffic, in the order
+            // he is most likely to want it: the block first, then what it does
+            // when the tunnel dies, then the protocols, then the risky two.
+            if Self::section_on(&q, "Connection") {
                 let ks_chip = if !self.st.kill_switch {
                     ("kill switch off", ChipTone::Neutral)
                 } else if self.mode == Mode::Vpn {
@@ -422,378 +456,552 @@ impl App {
                 } else {
                     ("armed · VPN mode only", ChipTone::Err)
                 };
-                Self::section(
-                    ui,
-                    &p,
-                    "NETWORK",
-                    &[(&rules_chip, ChipTone::Neutral), (&dns_chip, ChipTone::Neutral), ks_chip],
-                );
-                ui.add_space(6.0);
-                let was_ipv6 = self.st.ipv6;
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "IPv6 through the tunnel",
-                    "Off blocks IPv6 outright. On carries it through the server.",
-                    &mut self.st.ipv6,
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(
-                        tr("Off is the safe setting: with it off, no IPv6 traffic leaves this machine on a path the server does not carry. On means IPv6 addresses travel inside the connection to the server, which is fine for a server that only has IPv4, and slower than IPv4. Turn it on only if something you use needs IPv6. Either way it takes effect on the next connection."),
-                    )
-                    .size(11.0)
-                    .color(p.muted),
-                );
-                if self.st.ipv6 != was_ipv6 && self.phase != Phase::Idle {
-                    self.log("The IPv6 setting takes effect on the next connection.");
+                let insecure = self.st.allow_insecure || self.st.allow_insecure_ciphers;
+                let mut chips: Vec<(&str, ChipTone)> = vec![ks_chip, ("gvisor", ChipTone::Neutral)];
+                if insecure {
+                    chips.push(("insecure allowed", ChipTone::Warn));
                 }
-
-                ui.add_space(12.0);
-                let was_quic = self.st.allow_quic;
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "Allow QUIC (UDP 443)",
-                    "Off refuses QUIC, so browsers use TCP. On lets them use it.",
-                    &mut self.st.allow_quic,
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(
-                        tr("Off is the safe setting: a QUIC connection is refused with an immediate error and the browser retries the same request over TCP without any wait, so pages load the same and only the UDP path is gone. Turn it on if an app or a game that uses UDP 443 stops working. Either way it takes effect on the next connection."),
-                    )
-                    .size(11.0)
-                    .color(p.muted),
-                );
-                if self.st.allow_quic != was_quic && self.phase != Phase::Idle {
-                    self.log("The QUIC setting takes effect on the next connection.");
-                }
-
+                Self::group(ui, &p, "Connection", &chips, |ui| {
+                    let was_kill = self.st.kill_switch;
+                    dirty |= Self::toggle_row(
+                        ui,
+                        &p,
+                        "Kill switch",
+                        Some("Block traffic if the tunnel drops."),
+                        "Off is the normal setting. With it on, a tunnel that drops takes the machine offline instead of letting traffic out unguarded, and a failed reconnect leaves you offline until you press Disconnect. The block belongs to this program: close the app and it is gone.",
+                        &mut self.st.kill_switch,
+                    );
+                    if self.st.kill_switch != was_kill {
+                        if self.st.kill_switch {
+                            if self.phase != Phase::Idle {
+                                if let Some(srv) = self.st.current().cloned() {
+                                    self.arm_kill_switch(&srv);
+                                }
+                            }
+                        } else {
+                            // the switch takes the filters off at once, not at
+                            // the next connect
+                            self.disarm_kill_switch();
+                        }
+                    }
+                    Self::hairline(ui, &p);
+                    let was_fail_closed = self.st.fail_closed;
+                    dirty |= Self::toggle_row(
+                        ui,
+                        &p,
+                        "Fail closed",
+                        Some("Keep blocking if the core dies."),
+                        "Off is the normal setting, and it is what the app has always done: a dead tunnel releases the filters, so the machine goes back to its ordinary network. On is for someone who would rather have no network than an unguarded one: the window then says traffic is blocked and offers Retry and Disconnect. Quitting, exiting, disconnecting and a crash all still release the filters - the crash case because the filters live in a session Windows tears down with the process.",
+                        &mut self.st.fail_closed,
+                    );
+                    if self.st.fail_closed != was_fail_closed {
+                        self.log(if self.st.fail_closed {
+                            "Fail closed is on: a tunnel that dies keeps the kill switch blocking."
+                        } else {
+                            "Fail closed is off: the filters come off with the tunnel, as before."
+                        });
+                    }
+                    Self::hairline(ui, &p);
+                    let was_ipv6 = self.st.ipv6;
+                    dirty |= Self::toggle_row(
+                        ui,
+                        &p,
+                        "IPv6 through the tunnel",
+                        Some("Off blocks IPv6 outright. On carries it through the server."),
+                        "Off is the safe setting: with it off, no IPv6 traffic leaves this machine on a path the server does not carry. On means IPv6 addresses travel inside the connection to the server, which is fine for a server that only has IPv4, and slower than IPv4. Turn it on only if something you use needs IPv6. Either way it takes effect on the next connection.",
+                        &mut self.st.ipv6,
+                    );
+                    if self.st.ipv6 != was_ipv6 && self.phase != Phase::Idle {
+                        self.log("The IPv6 setting takes effect on the next connection.");
+                    }
+                    Self::hairline(ui, &p);
+                    let was_quic = self.st.allow_quic;
+                    dirty |= Self::toggle_row(
+                        ui,
+                        &p,
+                        "Allow QUIC (UDP 443)",
+                        Some("Off refuses UDP 443, so browsers use TCP."),
+                        "Off is the safe setting: a QUIC connection is refused with an immediate error and the browser retries the same request over TCP without any wait, so pages load the same and only the UDP path is gone. Turn it on if an app or a game that uses UDP 443 stops working. Either way it takes effect on the next connection.",
+                        &mut self.st.allow_quic,
+                    );
+                    if self.st.allow_quic != was_quic && self.phase != Phase::Idle {
+                        self.log("The QUIC setting takes effect on the next connection.");
+                    }
+                    Self::hairline(ui, &p);
+                    dirty |= Self::toggle_row(
+                        ui,
+                        &p,
+                        "Bypass the local network",
+                        Some("Send the local network straight out instead of through the tunnel."),
+                        "Send the local network straight out instead of through the tunnel.",
+                        &mut self.st.bypass_lan,
+                    );
+                    Self::hairline(ui, &p);
+                    dirty |= Self::toggle_row(
+                        ui,
+                        &p,
+                        "Allow Insecure (TLS)",
+                        Some("Connect even when the server's certificate cannot be verified."),
+                        "Connect even when the server's certificate cannot be verified. Only a server you set up yourself should ever need this.",
+                        &mut self.st.allow_insecure,
+                    );
+                    Self::hairline(ui, &p);
+                    dirty |= Self::toggle_row(
+                        ui,
+                        &p,
+                        "Allow Insecure Ciphers (TLS)",
+                        Some("Also offer the static-RSA key exchange Go turns off by default."),
+                        "Also offer the static-RSA key exchange that Go turns off by default.",
+                        &mut self.st.allow_insecure_ciphers,
+                    );
+                });
                 ui.add_space(18.0);
-                }
+            }
+
+            // ---- DNS: one place for every name question the tunnel asks.
+            if Self::section_on(&q, "DNS") {
+                let r = v2rayrust::dns::Resolver::from_stored(&self.st.dns);
+                let (active, name) = match r {
+                    v2rayrust::dns::Resolver::Automatic => (0, "Automatic"),
+                    v2rayrust::dns::Resolver::Google => (1, "Google"),
+                    v2rayrust::dns::Resolver::Cloudflare => (2, "Cloudflare"),
+                    v2rayrust::dns::Resolver::Custom(_) => (3, "Custom"),
+                };
+                Self::group(
+                    ui,
+                    &p,
+                    "DNS",
+                    &[(name, ChipTone::Neutral)],
+                    |ui| {
+                        if let Some(i) = Self::choice_row(
+                            ui,
+                            &p,
+                            "Resolver",
+                            "Every lookup the tunnel makes goes to this resolver, in both modes.",
+                            "seg:dns",
+                            &["Automatic", "Google", "Cloudflare", "Custom"],
+                            active,
+                            380.0,
+                        ) {
+                            self.st.dns = match i {
+                                0 => "auto".into(),
+                                1 => "google".into(),
+                                2 => "cloudflare".into(),
+                                _ => {
+                                    let v = if self.dns_custom.trim().is_empty() {
+                                        "1.1.1.1".to_string()
+                                    } else {
+                                        self.dns_custom.trim().to_string()
+                                    };
+                                    format!("custom:{v}")
+                                }
+                            };
+                            self.dns_error = None;
+                            dirty = true;
+                        }
+                        if active == 3 {
+                            Self::field_row(ui, 44.0, |ui, _| {
+                                let field = ui.add(
+                                    egui::TextEdit::singleline(&mut self.dns_custom)
+                                        .desired_width(300.0)
+                                        .hint_text(t("1.1.1.1 or https://dns.google/dns-query"))
+                                        .font(TextStyle::Monospace),
+                                );
+                                let _ = field;
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(t("Save")).size(11.5).color(p.on_accent),
+                                        )
+                                        .fill(p.accent)
+                                        .rounding(Rounding::same(7.0))
+                                        .min_size(egui::vec2(64.0, 26.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    match v2rayrust::dns::validate_input(&self.dns_custom) {
+                                        Ok(v) => {
+                                            self.dns_custom = v.clone();
+                                            self.st.dns = format!("custom:{v}");
+                                            self.dns_error = None;
+                                            dirty = true;
+                                        }
+                                        Err(e) => self.dns_error = Some(e),
+                                    }
+                                }
+                                if let Some(e) = &self.dns_error {
+                                    ui.label(RichText::new(e.clone()).size(11.0).color(p.err));
+                                }
+                            });
+                        }
+                        Self::hairline(ui, &p);
+                        let udp = self.st.dns_proto == "udp";
+                        let mut udp_now = udp;
+                        if Self::toggle_row(
+                            ui,
+                            &p,
+                            "Plain DNS over UDP",
+                            Some("Ask plain resolvers over UDP instead of TCP inside the tunnel."),
+                            "Ask plain resolvers over UDP instead of TCP inside the tunnel.",
+                            &mut udp_now,
+                        ) {
+                            self.st.dns_proto =
+                                if udp_now { "udp".to_string() } else { "tcp".to_string() };
+                            dirty = true;
+                        }
+                        Self::hairline(ui, &p);
+                        dirty |= Self::toggle_row(
+                            ui,
+                            &p,
+                            "DNS over HTTP/3",
+                            Some("Use HTTP/3 for an https resolver. Ignored for a plain address."),
+                            "Use HTTP/3 for an https resolver. Ignored for a plain address.",
+                            &mut self.st.dns_h3,
+                        );
+                        Self::hairline(ui, &p);
+                        dirty |= Self::toggle_row(
+                            ui,
+                            &p,
+                            "Fake IP for names",
+                            Some("Answer names with a placeholder address so the tunnel carries the name itself."),
+                            "Answer names with a placeholder address so the tunnel carries the name itself.",
+                            &mut self.st.dns_fakeip,
+                        );
+                        Self::hairline(ui, &p);
+                        let was_ads = self.st.block_ads;
+                        dirty |= Self::toggle_row(
+                            ui,
+                            &p,
+                            "Block known ad domains",
+                            Some("Reject the domains in a rule set you paste below."),
+                            "Reject the domains in a rule set you paste below. Nothing is shipped with the app.",
+                            &mut self.st.block_ads,
+                        );
+                        Self::field_row(ui, 40.0, |ui, _| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.st.ads_url)
+                                    .desired_width(ui.available_width() - 8.0)
+                                    .hint_text(t("https://… the address of a rule set (.srs)"))
+                                    .font(TextStyle::Monospace),
+                            );
+                        });
+                        if self.st.block_ads && !v2rayrust::vpn::valid_ads_url(&self.st.ads_url) {
+                            ui.label(
+                                RichText::new(t("Paste an https address for the rule set, or turn the switch off. A rule set is downloaded and parsed, so it never comes over plain http."))
+                                    .size(10.5)
+                                    .color(p.err),
+                            );
+                        }
+                        if self.st.ads_url != ads_before {
+                            dirty = true;
+                        }
+                        if self.st.block_ads != was_ads {
+                            self.log(if self.st.block_ads {
+                                "The ad list takes effect on the next connection."
+                            } else {
+                                "The ad list is off from the next connection."
+                            });
+                        }
+                        // the lookup: a thing you do when a DNS setting is not
+                        // behaving, so it lives here, under the settings
+                        Self::hairline(ui, &p);
+                        let go = Self::row(
+                            ui,
+                            &p,
+                            "Look up a name",
+                            Some("Ask this PC's resolver what it answers before you change anything here."),
+                            "Look up a name with this PC's resolver, to see what it answers before you change anything here.",
+                            96.0,
+                            |ui, _cr| {
+                                let busy = self.resolver_rx.is_some();
+                                let label = if busy { tr("Resolving…") } else { tr("Resolve") };
+                                ui.add_enabled(
+                                    !busy,
+                                    egui::Button::new(
+                                        RichText::new(label).size(11.5).color(p.on_accent),
+                                    )
+                                    .fill(p.accent)
+                                    .rounding(Rounding::same(7.0))
+                                    .min_size(egui::vec2(88.0, 26.0)),
+                                )
+                                .clicked()
+                            }
+                        );
+                        if go {
+                            self.start_resolver_lookup();
+                        }
+                        self.draw_lookup(ui);
+                    },
+                );
+                ui.add_space(18.0);
+            }
+
+            // ---- Servers: how the list keeps itself up to date.
+            if Self::section_on(&q, "Servers") {
+                Self::group(ui, &p, "Servers", &[], |ui| {
+                    dirty |= Self::toggle_row(
+                        ui,
+                        &p,
+                        "Update subscriptions automatically",
+                        Some("Refresh each subscription on the interval its server asks for."),
+                        "With this off, a subscription is downloaded only when you press Refresh in the Subscriptions window. Nothing is ever downloaded from an address you did not add.",
+                        &mut self.st.auto_update_subs,
+                    );
+                    Self::hairline(ui, &p);
+                    // Whether the list sorts itself when a ping pass finishes.
+                    // Off by default: a list that moves on its own is the kind
+                    // of thing people either want or hate, and it is his list.
+                    dirty |= Self::toggle_row(
+                        ui,
+                        &p,
+                        "Sort the list by ping after a ping pass",
+                        Some("On: the list switches to ping order by itself when a pass ends."),
+                        "On: the server list switches to ping order by itself when a ping pass finishes. Off: it stays in the order you chose and the page offers the switch instead. Neither ever moves a row you are dragging.",
+                        &mut self.st.auto_sort_ping,
+                    );
+                });
+                ui.add_space(18.0);
+            }
+
+            // ---- Startup: what happens when Windows starts.
+            if Self::section_on(&q, "Startup") {
+                let mode_chip = if self.mode == Mode::Vpn {
+                    "VPN mode only"
+                } else {
+                    "proxy mode"
+                };
+                Self::group(ui, &p, "Startup", &[(mode_chip, ChipTone::Neutral)], |ui| {
+                    let was_start = self.st.start_with_windows;
+                    dirty |= Self::toggle_row(
+                        ui,
+                        &p,
+                        "Start with Windows",
+                        None,
+                        "Launch V2RayRust when you sign in to Windows.",
+                        &mut self.st.start_with_windows,
+                    );
+                    if self.st.start_with_windows != was_start {
+                        self.apply_autostart();
+                    }
+                    // what was registered, and what it means when Windows starts
+                    // the app without anybody there to answer a prompt. The
+                    // sentence does not depend on the path, and this runs on
+                    // every frame the page is open, so it is not read here.
+                    let plan =
+                        v2rayrust::autostart::plan(self.mode == Mode::Vpn, self.elevated, "");
+                    let note = if self.st.start_with_windows {
+                        v2rayrust::autostart::note(self.mode == Mode::Vpn, &plan).to_string()
+                    } else {
+                        v2rayrust::lang::tr_any_shaped(
+                            "Off. Nothing is added to Windows, and nothing starts on its own.",
+                        )
+                        .to_string()
+                    };
+                    // what was registered is a sentence, not a value: it sits
+                    // under the switch at the size of a hint
+                    Self::lead_row(ui, 18.0, |ui| {
+                        ui.label(RichText::new(note).size(10.5).color(p.muted));
+                    });
+                    Self::hairline(ui, &p);
+                    dirty |= Self::toggle_row(
+                        ui,
+                        &p,
+                        "Connect on launch",
+                        Some("Connect to the selected server as soon as the app starts."),
+                        "Connect to the selected server as soon as the app starts.",
+                        &mut self.st.connect_on_launch,
+                    );
+                });
+                ui.add_space(18.0);
+            }
+
+            // ---- Diagnostics: the log, the repair, and the core.
+            if Self::section_on(&q, "Diagnostics") {
                 let log_chip = if self.st.detailed_log {
                     ("verbose · two lines per connection", ChipTone::Warn)
                 } else {
                     ("errors only", ChipTone::Neutral)
                 };
-                if Self::section_on(&q, "STARTUP") {
-                Self::section(ui, &p, "STARTUP", &[(mode_chip, ChipTone::Neutral)]);
-                ui.add_space(6.0);
-                let was_start = self.st.start_with_windows;
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "Start with Windows",
-                    "Launch V2RayRust when you sign in to Windows.",
-                    &mut self.st.start_with_windows,
-                );
-                if self.st.start_with_windows != was_start {
-                    self.apply_autostart();
-                }
-                // what was registered, and what it means when Windows starts
-                // the app without anybody there to answer a prompt
-                // the sentence does not depend on the path, and this runs on
-                // every frame the page is open, so it is not read here
-                let plan = v2rayrust::autostart::plan(self.mode == Mode::Vpn, self.elevated, "");
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(if self.st.start_with_windows {
-                        v2rayrust::autostart::note(self.mode == Mode::Vpn, &plan)
-                    } else {
-                        "Off. Nothing is added to Windows, and nothing starts on its own."
-                    })
-                    .size(11.0)
-                    .color(p.muted),
-                );
-                ui.add_space(8.0);
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "Connect on launch",
-                    "Connect to the selected server as soon as the app starts.",
-                    &mut self.st.connect_on_launch,
-                );
-
-                ui.add_space(18.0);
-                }
-                if Self::section_on(&q, "LOG") {
-                Self::section(ui, &p, "LOG", &[log_chip]);
-                ui.add_space(6.0);
-                let was_detailed = self.st.detailed_log;
-                dirty |= Self::check_row(
-                    ui,
-                    &p,
-                    "Detailed log (troubleshooting)",
-                    "Also write the core's per-connection lines. Only needed when something has to be diagnosed.",
-                    &mut self.st.detailed_log,
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(
-                        tr("Off is the normal setting, and it is what keeps the app light: with it on, the core writes two lines for every connection a program opens, which is hundreds a second while a browser is busy. Errors and warnings are written either way, so a failure is never hidden. Turn it on only when you are asked for a log."),
-                    )
-                    .size(11.0)
-                    .color(p.muted),
-                );
-                if self.st.detailed_log != was_detailed && self.phase != Phase::Idle {
-                    self.log("The log setting takes effect on the next connection.");
-                }
-
-                ui.add_space(18.0);
-                }
-                if Self::section_on(&q, "APPEARANCE") {
-                Self::section(ui, &p, "APPEARANCE", &[]);
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    let cur = if self.st.theme == "light" { 1 } else { 0 };
-                    if let Some(i) = Self::segmented(ui, "seg:theme", &["Dark", "Light"], cur, 200.0, 30.0) {
-                        self.set_theme(if i == 0 { "dark" } else { "light" });
+                Self::group(ui, &p, "Diagnostics", &[log_chip], |ui| {
+                    let was_detailed = self.st.detailed_log;
+                    dirty |= Self::toggle_row(
+                        ui,
+                        &p,
+                        "Detailed log (troubleshooting)",
+                        Some("Also write the core's per-connection lines."),
+                        "Off is the normal setting, and it is what keeps the app light: with it on, the core writes two lines for every connection a program opens, which is hundreds a second while a browser is busy. Errors and warnings are written either way, so a failure is never hidden. Turn it on only when you are asked for a log.",
+                        &mut self.st.detailed_log,
+                    );
+                    if self.st.detailed_log != was_detailed && self.phase != Phase::Idle {
+                        self.log("The log setting takes effect on the next connection.");
                     }
-                });
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(t("The switch is instant: the colours change in one frame."))
-                        .size(11.0)
-                        .color(p.muted),
-                );
-
-                ui.add_space(18.0);
-                ui.label(
-                    RichText::new(t("LANGUAGE"))
-                        .size(11.0)
-                        .strong()
-                        .color(p.muted),
-                );
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    let cur = match self.st.lang {
-                        v2rayrust::lang::Lang::Arabic => 0,
-                        v2rayrust::lang::Lang::English => 1,
-                    };
-                    if let Some(i) = Self::segmented(ui, "seg:lang", &["العربية", "English"], cur, 200.0, 30.0) {
-                        self.set_lang(if i == 0 {
-                            v2rayrust::lang::Lang::Arabic
-                        } else {
-                            v2rayrust::lang::Lang::English
-                        });
-                    }
-                });
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(
-                        tr("Arabic is the default. English changes the words, not the design: the same rows, the same order, the same colours."),
-                    )
-                    .size(11.0)
-                    .color(p.muted),
-                );
-
-                ui.add_space(18.0);
-                ui.label(RichText::new(t("PER-APP PANEL")).size(11.0).strong().color(p.muted));
-                ui.add_space(6.0);
-                let cur = match self.st.traffic_period_ms {
-                    500 => 0,
-                    2000 => 2,
-                    _ => 1,
-                };
-                if let Some(i) = Self::segmented(ui, "seg:period", &["0.5 s", "1 s", "2 s"], cur, 210.0, 28.0) {
-                    self.st.traffic_period_ms = match i {
-                        0 => 500,
-                        2 => 2000,
-                        _ => 1000,
-                    };
-                    dirty = true;
-                    // the running sampler keeps its old pace until the next
-                    // connection, so say that instead of pretending otherwise
-                    if self.phase != Phase::Idle {
-                        self.log("Per-app refresh changed. It takes effect on the next connection.");
-                    }
-                }
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(t("How often the per-app numbers are read from the core. The day file is still written every 5 s."))
-                        .size(11.0)
-                        .color(p.muted),
-                );
-
-                ui.add_space(18.0);
-                }
-                if Self::section_on(&q, "RECOVERY") {
-                Self::section(ui, &p, "RECOVERY", &[]);
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new(t("Restore network")).size(11.5).color(p.alert_text()))
+                    Self::hairline(ui, &p);
+                    let restore = Self::row(
+                        ui,
+                        &p,
+                        "Restore network",
+                        Some("Put the machine's routes back the way they were."),
+                        "Fix-Network.bat in the app folder does the same thing.",
+                        120.0,
+                        |ui, _| {
+                            ui.add(
+                                egui::Button::new(
+                                    RichText::new(t("Restore network"))
+                                        .size(11.5)
+                                        .color(p.alert_text()),
+                                )
                                 .fill(p.card_hi)
                                 .rounding(Rounding::same(7.0))
-                                .min_size(egui::vec2(0.0, 28.0)),
-                        )
-                        .clicked()
-                    {
+                                .min_size(egui::vec2(112.0, 26.0)),
+                            )
+                            .clicked()
+                        },
+                    );
+                    if restore {
                         self.restore_network();
                     }
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(t("Fix-Network.bat in the app folder does the same thing."))
-                            .size(11.0)
-                            .color(p.muted),
-                    );
-                });
-
-                ui.add_space(18.0);
-                }
-                if Self::section_on(&q, "ABOUT") {
-                Self::section(ui, &p, "ABOUT", &[]);
-                ui.add_space(6.0);
-                // The core ships inside this folder, so a stale one stays stale
-                // until somebody looks. This looks, and says which version is
-                // which. It never downloads or replaces anything, and it asks no
-                // server: the version this build expects is in the binary.
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            true,
-                            egui::Button::new(
-                                RichText::new(tr("Check the core"))
-                                    .size(11.5)
-                                    .color(p.text),
+                    Self::hairline(ui, &p);
+                    let check = Self::row(
+                        ui,
+                        &p,
+                        "Check the core",
+                        Some("Compare the core in this folder with the one this build expects."),
+                        "Compares the core in this folder with the core this build expects, and says which is which. Nothing is downloaded, nothing is replaced, and nothing is sent anywhere.",
+                        120.0,
+                        |ui, _| {
+                            ui.add(
+                                egui::Button::new(
+                                    RichText::new(tr("Check the core")).size(11.5).color(p.text),
+                                )
+                                .fill(p.card_hi)
+                                .rounding(Rounding::same(7.0))
+                                .min_size(egui::vec2(112.0, 26.0)),
                             )
-                            .fill(p.card_hi)
-                            .rounding(Rounding::same(7.0))
-                            .min_size(egui::vec2(0.0, 26.0)),
-                        )
-                        .on_hover_text(tr(
-                            "Compares the core in this folder with the core this build expects, and says which is which. Nothing is downloaded, nothing is replaced, and nothing is sent anywhere.",
-                        ))
-                        .clicked()
-                    {
+                            .clicked()
+                        },
+                    );
+                    if check {
                         self.check_core_update();
                     }
                     if let Some(v) = &self.core_version {
-                        ui.label(
-                            RichText::new(trf("this folder: {}", &[&v.trim()]))
-                                .size(10.5)
-                                .color(p.muted),
-                        );
+                        let line = trf("this folder: {}", &[&v.trim()]);
+                        Self::fact_row(ui, &p, "", &line);
                     }
-                });
-                // Replace it from here, so getting a new core is a button rather
-                // than unpacking a zip. Same path a config swap takes: download,
-                // check the digest the release published, ask the new binary for
-                // its own version, and only then touch anything the app runs.
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let busy = self.core_update_rx.is_some();
-                    let running = self.phase != Phase::Idle;
-                    if ui
-                        .add_enabled(
-                            !busy && !running,
-                            egui::Button::new(
-                                RichText::new(if busy {
-                                    tr("Updating the core…")
-                                } else {
-                                    tr("Update the core")
-                                })
-                                .size(11.5)
-                                .color(p.on_accent),
+                    Self::hairline(ui, &p);
+                    let update = Self::row(
+                        ui,
+                        &p,
+                        "Update the core",
+                        Some("Download the core built for this release and put it in place."),
+                        "Downloads the core built for this release, checks it against the digest built into this copy, asks it for its own version and for the config this app writes, and only then puts it in place. Nothing is replaced while a connection is running.",
+                        120.0,
+                        |ui, _| {
+                            let busy = self.core_update_rx.is_some();
+                            let running = self.phase != Phase::Idle;
+                            ui.add_enabled(
+                                !busy && !running,
+                                egui::Button::new(
+                                    RichText::new(if busy {
+                                        tr("Updating the core…")
+                                    } else {
+                                        tr("Update the core")
+                                    })
+                                    .size(11.5)
+                                    .color(p.on_accent),
+                                )
+                                .fill(p.accent)
+                                .rounding(Rounding::same(7.0))
+                                .min_size(egui::vec2(112.0, 26.0)),
                             )
-                            .fill(p.accent)
-                            .rounding(Rounding::same(7.0))
-                            .min_size(egui::vec2(0.0, 26.0)),
-                        )
-                        .on_hover_text(tr(
-                            "Downloads the core built for this release, checks it against the digest built into this copy, asks it for its own version and for the config this app writes, and only then puts it in place. Nothing is replaced while a connection is running.",
-                        ))
-                        .clicked()
-                    {
+                            .clicked()
+                        },
+                    );
+                    if update {
                         self.update_core();
                     }
                     match (&self.core_dl, &self.core_update) {
                         (Some((got, total)), _) if *total > 0 => {
-                            ui.label(
-                                RichText::new(trf(
-                                    "Downloading the core: {} of {} MB…",
-                                    &[
-                                        &format!("{:.1}", *got as f64 / 1_000_000.0),
-                                        &format!("{:.1}", *total as f64 / 1_000_000.0),
-                                    ],
-                                ))
-                                .size(10.5)
-                                .color(p.muted),
+                            let line = trf(
+                                "Downloading the core: {} of {} MB…",
+                                &[
+                                    &format!("{:.1}", *got as f64 / 1_000_000.0),
+                                    &format!("{:.1}", *total as f64 / 1_000_000.0),
+                                ],
                             );
+                            Self::fact_row(ui, &p, "", &line);
                         }
                         (_, Some(m)) => {
-                            ui.label(
-                                RichText::new(v2rayrust::lang::tr_any_shaped(m))
-                                    .size(10.5)
-                                    .color(p.muted),
-                            );
+                            let line = v2rayrust::lang::tr_any_shaped(m).to_string();
+                            Self::fact_row(ui, &p, "", &line);
                         }
                         _ => {}
                     }
-                });
-                // The rule set is fetched by the core, so this app never holds
-                // the file. It can ask the address whether it changed, and that
-                // is all: nothing is downloaded, replaced or re-addressed.
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    let busy = self.rx_ruleset.is_some();
-                    if ui
-                        .add_enabled(
-                            !busy,
-                            egui::Button::new(
-                                RichText::new(if busy {
-                                    tr("Checking…")
-                                } else {
-                                    tr("Check the rule set for updates")
-                                })
-                                .size(11.5)
-                                .color(p.text),
+                    Self::hairline(ui, &p);
+                    let rules = Self::row(
+                        ui,
+                        &p,
+                        "Check the rule set for updates",
+                        Some("Ask the rule set's address whether it changed."),
+                        "Asks the address the rule set comes from whether it changed, and compares the answer with the last one it saw. Nothing is downloaded or replaced.",
+                        200.0,
+                        |ui, _| {
+                            let busy = self.rx_ruleset.is_some();
+                            ui.add_enabled(
+                                !busy,
+                                egui::Button::new(
+                                    RichText::new(if busy {
+                                        tr("Checking…")
+                                    } else {
+                                        tr("Check the rule set for updates")
+                                    })
+                                    .size(11.5)
+                                    .color(p.text),
+                                )
+                                .fill(p.card_hi)
+                                .rounding(Rounding::same(7.0))
+                                .min_size(egui::vec2(190.0, 26.0)),
                             )
-                            .fill(p.card_hi)
-                            .rounding(Rounding::same(7.0))
-                            .min_size(egui::vec2(0.0, 26.0)),
-                        )
-                        .on_hover_text(tr(
-                            "Asks the address the rule set comes from whether it changed, and compares the answer with the last one it saw. Nothing is downloaded or replaced.",
-                        ))
-                        .clicked()
-                    {
+                            .clicked()
+                        },
+                    );
+                    if rules {
                         self.check_ruleset_update();
                     }
                     if let Some(m) = &self.ruleset_msg {
-                        ui.label(RichText::new(m).size(10.5).color(p.muted));
+                        let line = m.clone();
+                        Self::fact_row(ui, &p, "", &line);
+                    }
+                    Self::hairline(ui, &p);
+                    let core = match &self.core_version {
+                        Some(v) => format!("sing-box {v}"),
+                        None => "sing-box".to_string(),
+                    };
+                    for (k, v) in [
+                        ("App", format!("V2RayRust {}", env!("CARGO_PKG_VERSION"))),
+                        ("Core", core),
+                        ("Adapter", vpn::TUN_NAME.to_string()),
+                        ("Data folder", store::data_dir().display().to_string()),
+                        ("Self-test", "V2RayRust.exe --selftest".to_string()),
+                    ] {
+                        Self::fact_row(ui, &p, k, &v);
                     }
                 });
-                ui.add_space(8.0);
-                ui.add_space(6.0);
-                let core = match &self.core_version {
-                    Some(v) => format!("sing-box {v}"),
-                    None => "sing-box".to_string(),
-                };
-                for (k, v) in [
-                    ("App", format!("V2RayRust {}", env!("CARGO_PKG_VERSION"))),
-                    ("Core", core),
-                    ("Adapter", trf("{} (VPN mode only)", &[&vpn::TUN_NAME])),
-                    ("Data folder", store::data_dir().display().to_string()),
-                    ("Self-test", "V2RayRust.exe --selftest".to_string()),
-                ] {
-                    ui.horizontal(|ui| {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(96.0, 18.0),
-                            egui::Layout::left_to_right(Align::Center),
-                            |ui| {
-                                ui.label(RichText::new(k).size(11.0).color(p.muted));
-                            },
-                        );
-                        ui.label(RichText::new(v).size(11.0).color(p.text));
-                    });
-                    ui.add_space(2.0);
-                }
-                ui.add_space(30.0);
-                }
-            });
+                ui.add_space(18.0);
+            }
+
+            // A search that finds nothing says so, rather than showing a page
+            // with nothing on it and leaving the reason to be guessed.
+            if !v2rayrust::settings_search::anything(&q) {
+                Self::lead_row(ui, 20.0, |ui| {
+                    ui.label(
+                        RichText::new(tr("Nothing matches that search."))
+                            .size(12.0)
+                            .color(p.muted),
+                    );
+                });
+                ui.add_space(18.0);
+            }
+        });
         if dirty {
             self.save();
         }
@@ -861,105 +1069,6 @@ impl App {
                 self.st.start_with_windows = !wanted;
             }
         }
-    }
-
-    /// The quiet rail down the leading edge of a Settings row. One place, so
-    /// every row of every section carries the same mark at the same inset.
-    /// The quiet rail down a switch row's leading edge.
-    ///
-    /// It used to be the neutral grey, which said nothing and belonged to
-    /// nothing. It is the heading's purple now, at a strength that sits under the
-    /// heading instead of competing with it: the heading is the lit one, the rail
-    /// is the same light seen from further away. It follows the leading edge, so
-    /// in Arabic it is on the right with the words.
-    pub(crate) fn row_strip(ui: &egui::Ui, p: &Pal, rect: egui::Rect) {
-        let x = if Self::lead_right() {
-            rect.right() - 9.0
-        } else {
-            rect.left() + 6.0
-        };
-        let rail = egui::Rect::from_min_size(
-            egui::pos2(x, rect.top() + 10.0),
-            egui::vec2(3.0, rect.height() - 20.0),
-        );
-        ui.painter().rect_filled(
-            rail,
-            Rounding::same(1.5),
-            v2rayrust::theme::tint(p.neon, p.card, 0.55),
-        );
-    }
-
-    pub(crate) fn check_row(
-        ui: &mut egui::Ui,
-        p: &Pal,
-        title: &str,
-        desc: &str,
-        v: &mut bool,
-    ) -> bool {
-        // the page's search, read from the frame's memory the way the palette is
-        let q: String = ui
-            .data(|d| d.get_temp(egui::Id::new("settings_query")))
-            .unwrap_or_default();
-        // The row answers in both languages: the words it was written with and
-        // the words the table has for them. A window in Arabic with an
-        // English-only row is a row you cannot find by typing Arabic.
-        let other = format!(
-            "{} {}",
-            v2rayrust::lang::ar(title),
-            v2rayrust::lang::ar(desc)
-        );
-        if !Self::settings_hit(&q, &format!("{title} {desc} {other}")) {
-            return false;
-        }
-        let title = v2rayrust::lang::tr_any_shaped(title);
-        let desc = v2rayrust::lang::tr_any_shaped(desc);
-        let before = *v;
-        let w = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 58.0), egui::Sense::hover());
-        ui.painter()
-            .rect(rect, Rounding::same(9.0), p.card, Stroke::new(1.0_f32, p.border));
-        // The row's edge strip: one quiet rail down the leading edge of every
-        // switch, so a page of rows reads as a list of things you can change
-        // rather than as a stack of boxes. It carries no meaning of its own -
-        // colour here would have to be invented, and a colour that means nothing
-        // is worse than a shape that does.
-        Self::row_strip(ui, p, rect);
-        // The row reads from the leading edge and the control sits on the
-        // trailing one, so in Arabic the words start on the right and the pill
-        // is on the left. One answer, from `lead_right`.
-        let rtl = Self::lead_right();
-        let (words_x, anchor) = if rtl {
-            (rect.right() - 20.0, Align2::RIGHT_CENTER)
-        } else {
-            (rect.left() + 20.0, Align2::LEFT_CENTER)
-        };
-        ui.painter().text(
-            egui::pos2(words_x, rect.top() + 20.0),
-            anchor,
-            title.as_ref(),
-            FontId::proportional(12.5),
-            p.text,
-        );
-        ui.painter().text(
-            egui::pos2(words_x, rect.top() + 39.0),
-            anchor,
-            desc.as_ref(),
-            FontId::proportional(10.5),
-            p.muted,
-        );
-        // the pill is wider than the box was, and it carries the word, so
-        // the state does not rest on the colour alone
-        let cr = egui::Rect::from_min_size(
-            egui::pos2(
-                if rtl { rect.left() + 16.0 } else { rect.right() - 56.0 },
-                rect.center().y - 10.0,
-            ),
-            egui::vec2(40.0, 20.0),
-        );
-        if Self::pill(ui, cr, p, *v, ui.id().with(("chk", title.as_ref()))) {
-            *v = !*v;
-        }
-        *v != before
     }
 
     /// Per-app traffic: what is moving right now, what this session used, and

@@ -7,21 +7,31 @@
 /// whether a section has anything to show.
 pub const SECTION_WORDS: &[(&str, &str)] = &[
     (
-        "NETWORK",
-        "fail closed kill switch bypass local network plain dns udp http/3 fake ip block ad domains \
-         اقفال قفل تام كيل سويتش تجاوز الشبكة المحلية دنس udp اعلانات دومينات",
+        "Interface",
+        "language theme dark light per-app refresh arabic english appearance \
+         لغة ثيم شكل عربي انجليزي تحديث البرامج",
     ),
-    ("DNS", "dns resolver protocol address custom دنس ريسولفر بروتوكول عنوان"),
     (
-        "SUBSCRIPTIONS",
-        "subscriptions update automatically refresh interval اشتراكات تحديث تلقائي",
+        "Connection",
+        "kill switch fail closed ipv6 quic bypass local network tls insecure ciphers certificate \
+         اقفال قفل تام كيل سويتش تجاوز الشبكة المحلية شهادة شفرات",
     ),
-    ("TLS", "allow insecure tls ciphers ipv6 quic udp 443 certificate شهادة شفرات"),
-    ("STARTUP", "start with windows connect on launch autostart يبدأ مع ويندوز اتصال تلقائي"),
-    ("LOG", "detailed log troubleshooting core per-connection لوج سجل مفصّل"),
-    ("APPEARANCE", "appearance theme dark light language arabic english مظهر ثيم لغة عربي انجليزي"),
-    ("RECOVERY", "recovery restore network diagnostics bundle استرجاع رجّع الشبكة تشخيص"),
-    ("ABOUT", "about version core adapter data folder self-test files عن الإصدار النسخة"),
+    (
+        "DNS",
+        "dns resolver protocol address custom lookup name fake ip ad domains block \
+         دنس ريسولفر بروتوكول عنوان اعلانات دومينات اسم",
+    ),
+    (
+        "Servers",
+        "servers subscriptions update automatically refresh interval sort ping \
+         سيرفرات اشتراكات تحديث تلقائي بنج ترتيب",
+    ),
+    ("Startup", "start with windows connect on launch autostart يبدأ مع ويندوز اتصال تلقائي"),
+    (
+        "Diagnostics",
+        "diagnostics detailed log troubleshooting restore network core rule set version about \
+         data folder self-test تشخيص لوج سجل مفصّل رجّع الشبكة كور قواعد اصدار",
+    ),
 ];
 
 /// Does this text answer the search? An empty search matches everything, so an
@@ -74,9 +84,9 @@ mod tests {
 
     #[test]
     fn a_section_with_nothing_matching_is_hidden() {
-        assert!(section_on("kill switch", "NETWORK"));
-        assert!(!section_on("kill switch", "ABOUT"));
-        assert!(section_on("theme", "APPEARANCE"));
+        assert!(section_on("kill switch", "Connection"));
+        assert!(!section_on("kill switch", "Diagnostics"));
+        assert!(section_on("theme", "Interface"));
         assert!(!section_on("theme", "DNS"));
     }
 
@@ -84,9 +94,9 @@ mod tests {
     fn an_arabic_word_finds_the_section_it_belongs_to() {
         // the window is Arabic, so the box is typed in Arabic: a section whose
         // words are only English is a section that cannot be found
-        assert!(section_on("\u{0634}\u{0628}\u{0643}\u{0629}", "NETWORK"));
-        assert!(section_on("\u{0644}\u{063a}\u{0629}", "APPEARANCE"));
-        assert!(!section_on("\u{0644}\u{063a}\u{0629}", "NETWORK"));
+        assert!(section_on("\u{0634}\u{0628}\u{0643}\u{0629}", "Connection"));
+        assert!(section_on("\u{0644}\u{063a}\u{0629}", "Interface"));
+        assert!(!section_on("\u{0644}\u{063a}\u{0629}", "Connection"));
         assert!(anything("\u{062f}\u{0646}\u{0633}"));
     }
 
@@ -95,6 +105,6 @@ mod tests {
         assert!(!anything("zzzz"));
         assert!(anything("dns"));
         // the section's own name counts, so a search for a heading finds it
-        assert!(section_on("recovery", "RECOVERY"));
+        assert!(section_on("restore", "Diagnostics"));
     }
 }

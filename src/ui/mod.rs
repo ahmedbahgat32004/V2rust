@@ -532,13 +532,15 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
     pub(crate) fn draw_top(&mut self, ui: &mut egui::Ui) {
         let p = self.pal;
         ui.horizontal_centered(|ui| {
+            // The page's name comes from the table like every other word: a
+            // window in Arabic with an English heading is the first thing he
+            // sees and the wrongest.
             let title = match self.page {
-                Page::Home => "Home",
-                Page::Log => "Log",
-                Page::Traffic => "Traffic",
-                Page::Apps => "Apps",
-                Page::Settings => "Settings",
-                
+                Page::Home => t("Home"),
+                Page::Log => t("Log"),
+                Page::Traffic => t("Traffic"),
+                Page::Apps => t("Apps"),
+                Page::Settings => t("Settings"),
             };
             ui.label(RichText::new(title).size(20.0).strong().color(p.text));
             ui.add_space(14.0);
@@ -779,6 +781,16 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             on: p.on_accent,
             ink: p.muted,
         };
+        // The first choice sits at the leading edge, which is the right in
+        // Arabic. The library draws left to right, so the list is handed to it
+        // reversed and the answer is turned back: the choice a press lands on
+        // is the one under the pointer, not the one its index happens to be.
+        if Self::lead_right() {
+            let n = labels.len();
+            let rev: Vec<&str> = labels.iter().rev().copied().collect();
+            return v2rayrust::design::seg::segmented(ui, salt, &rev, n - 1 - active, w, h, &pal)
+                .map(|i| n - 1 - i);
+        }
         v2rayrust::design::seg::segmented(ui, salt, labels, active, w, h, &pal)
     }
 

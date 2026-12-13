@@ -287,3 +287,9 @@ the picture on the clipboard is too large to read as a QR code  |  a dialog erro
 {times:.1}  |  a number formatted for the comparison sentence, no words of its own
 stack-compare  |  a widget id salt, not a label
 {}, named by a site: {named}  |  an app log line: the log is the diagnostic record and stays English, and the first argument is the frame and request line it starts with
+i  |  the info mark: one letter in a drawn circle, the same in both languages
+{label} {hint} {tip} {other}  |  a search index string, not a label
+info  |  a widget id salt for the info mark, never drawn
+pill  |  a widget id salt for a switch, never drawn
+a group always draws its body  |  a panic message, never drawn
+a field row always draws  |  a panic message, never drawn

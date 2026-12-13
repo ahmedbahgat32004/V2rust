@@ -2,8 +2,9 @@
 
 use crate::*;
 use crate::ui::{tr, trf};
+use v2rayrust::lang::tr_any;
 use eframe::egui;
-use egui::{FontId, RichText, Rounding, TextStyle};
+use egui::{FontId, RichText, TextStyle};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 use v2rayrust::vpn::Mode;
@@ -155,104 +156,77 @@ impl App {
     /// callers can use it without nesting one scroll area inside another.
     pub(crate) fn draw_lookup(&mut self, ui: &mut egui::Ui) {
         let p = self.pal;
-        {
-            {
-                ui.add_space(4.0);
-                ui.label(RichText::new(t("HOSTNAME")).size(11.0).strong().color(p.muted));
-                ui.add_space(6.0);
-                let mut go = false;
-                ui.horizontal(|ui| {
-                    let field = ui.add(
-                        egui::TextEdit::singleline(&mut self.resolver_input)
-                            .desired_width(320.0)
-                            .hint_text(t("www.example.com"))
-                            .font(TextStyle::Monospace),
-                    );
-                    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        go = true;
-                    }
-                    ui.add_space(8.0);
-                    let busy = self.resolver_rx.is_some();
-                    let label = if busy { tr("Resolving…") } else { tr("Resolve") };
-                    if ui
-                        .add_enabled(
-                            !busy,
-                            egui::Button::new(
-                                RichText::new(label).size(11.5).color(p.on_accent),
-                            )
-                            .fill(p.accent)
-                            .rounding(Rounding::same(7.0))
-                            .min_size(egui::vec2(88.0, 28.0)),
+        // The name, under the row that names it. Enter does what the row's
+        // button does, because a field that only answers a mouse is a field
+        // that gets typed into twice.
+        Self::field_row(ui, 40.0, |ui, _| {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.resolver_input)
+                    .desired_width(320.0)
+                    .hint_text(t("www.example.com"))
+                    .font(TextStyle::Monospace),
+            );
+            if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                self.start_resolver_lookup();
+            }
+        });
+        // saying which resolver answered matters: with a tunnel up the system
+        // resolver is the tunnel's, and the answer comes from there, not from
+        // the connection this PC would use otherwise
+        let who = if self.phase == Phase::Connected {
+            "Answered by this PC's resolver, which is the tunnel's resolver right now."
+        } else {
+            "Answered by this PC's own resolver, with no tunnel up."
+        };
+        Self::lead_row(ui, 16.0, |ui| {
+            ui.label(RichText::new(tr_any(who)).size(10.5).color(p.muted));
+        });
+        ui.add_space(4.0);
+        match &self.resolver_answers {
+            None => {
+                Self::lead_row(ui, 16.0, |ui| {
+                    ui.label(
+                        RichText::new(
+                            tr("Type a name and press Resolve. Every address it answers with is listed, IPv4 and IPv6 apart."),
                         )
-                        .clicked()
-                    {
-                        go = true;
-                    }
+                        .size(10.5)
+                        .color(p.muted),
+                    );
                 });
-                if go {
-                    self.start_resolver_lookup();
-                }
-                ui.add_space(6.0);
-                // saying which resolver answered matters: with a tunnel up the
-                // system resolver is the tunnel's, and the answer comes from
-                // there, not from the connection this PC would use otherwise
-                let who = if self.phase == Phase::Connected {
-                    "Answered by this PC's resolver, which is the tunnel's resolver right now."
-                } else {
-                    "Answered by this PC's own resolver, with no tunnel up."
-                };
-                ui.label(RichText::new(who).size(11.0).color(p.muted));
-                ui.add_space(16.0);
-
-                match &self.resolver_answers {
-                    None => {
-                        ui.label(
-                            RichText::new(
-                                tr("Type a name and press Resolve. Every address it answers with is listed, IPv4 and IPv6 apart."),
-                            )
-                            .size(12.0)
-                            .color(p.muted),
-                        );
-                    }
-                    Some(Err(e)) => {
-                        ui.label(RichText::new(e).size(12.0).color(p.err));
-                    }
-                    Some(Ok(list)) if list.is_empty() => {
-                        ui.label(
-                            RichText::new(t("The name came back with no addresses at all."))
-                                .size(12.0)
-                                .color(p.warn),
-                        );
-                    }
-                    Some(Ok(list)) => {
-                        let v4 = list.iter().filter(|a| a.is_ipv4()).count();
-                        let v6 = list.len() - v4;
-                        ui.label(
-                            RichText::new(if list.len() == 1 {
-                                trf("1 address: {} IPv4, {} IPv6", &[&v4, &v6])
-                            } else {
-                                trf("{} addresses: {} IPv4, {} IPv6", &[&list.len(), &v4, &v6])
-                            })
+            }
+            Some(Err(e)) => {
+                Self::lead_row(ui, 16.0, |ui| {
+                    ui.label(RichText::new(e).size(11.0).color(p.err));
+                });
+            }
+            Some(Ok(list)) if list.is_empty() => {
+                Self::lead_row(ui, 16.0, |ui| {
+                    ui.label(
+                        RichText::new(t("The name came back with no addresses at all."))
                             .size(11.0)
-                            .color(p.muted),
-                        );
-                        ui.add_space(10.0);
-                        for ip in list {
-                            let fam = if ip.is_ipv4() { "IPv4" } else { "IPv6" };
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(fam).size(10.5).strong().color(p.muted),
-                                );
-                                ui.add_space(10.0);
-                                ui.label(
-                                    RichText::new(ip.to_string())
-                                        .font(FontId::monospace(13.5))
-                                        .color(p.text),
-                                );
-                            });
-                            ui.add_space(6.0);
-                        }
-                    }
+                            .color(p.warn),
+                    );
+                });
+            }
+            Some(Ok(list)) => {
+                let v4 = list.iter().filter(|a| a.is_ipv4()).count();
+                let v6 = list.len() - v4;
+                let line = if list.len() == 1 {
+                    trf("1 address: {} IPv4, {} IPv6", &[&v4, &v6])
+                } else {
+                    trf("{} addresses: {} IPv4, {} IPv6", &[&list.len(), &v4, &v6])
+                };
+                Self::lead_row(ui, 16.0, |ui| {
+                    ui.label(RichText::new(line).size(11.0).color(p.muted));
+                });
+                for ip in list {
+                    let fam = if ip.is_ipv4() { "IPv4" } else { "IPv6" };
+                    let addr = ip.to_string();
+                    Self::lead_row(ui, 20.0, |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.label(RichText::new(addr).font(FontId::monospace(12.5)).color(p.text));
+                        ui.label(RichText::new(fam).size(10.0).color(p.muted));
+                    });
                 }
             }
         }
