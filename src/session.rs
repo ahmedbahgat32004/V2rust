@@ -1226,6 +1226,7 @@ impl App {
             );
         }
         let local = self.core_version.clone();
+        let current = self.core_path.clone();
         // The config this app builds for the server it would connect to. The
         // candidate core is asked to take it before it is allowed near the app's
         // folder: a release can publish a digest, answer its own version, and
@@ -1237,7 +1238,7 @@ impl App {
         let (tx, rx) = channel();
         self.core_update_rx = Some(rx);
         self.core_dl = None;
-        self.core_update = Some("Checking the release feed…".to_string());
+        self.core_update = Some("Checking the core in this folder…".to_string());
         self.log("Core update: checking the release feed.");
         std::thread::spawn(move || {
             let step = || -> Result<(PathBuf, String), String> {
@@ -1247,12 +1248,24 @@ impl App {
                 // binary and the proof of it at the same time, so a core built
                 // without the options this app writes into its config arrived
                 // looking perfect.
-                if let Some(v) = local.as_deref().and_then(v2rayrust::update::version_of) {
-                    if v == v2rayrust::coresrc::VERSION {
-                        return Err(format!(
-                            "the core in this folder is already {}, which is the one this build expects",
-                            v2rayrust::coresrc::VERSION
-                        ));
+                // Whether the core in the folder is already ours is decided by
+                // its digest, not by the version it prints. Every 1.14.9 core
+                // answers 1.14.9, and a version string is a claim the binary
+                // makes about itself: the vendor's build of the same version is
+                // a different file, and replacing it is the whole point of
+                // pinning one.
+                if let Some(p) = current.as_deref() {
+                    if let Ok(mut pinned) = v2rayrust::coreinstall::Pinned::open(p) {
+                        if let Ok((size, digest)) = pinned.measure() {
+                            if v2rayrust::coresrc::check(size, &digest).is_ok() {
+                                let said = local
+                                    .clone()
+                                    .unwrap_or_else(|| v2rayrust::coresrc::VERSION.to_string());
+                                return Err(format!(
+                                    "the core in this folder is already the one this build installs ({said}), so nothing was downloaded"
+                                ));
+                            }
+                        }
                     }
                 }
                 let _ = std::fs::remove_dir_all(&dir);
