@@ -115,6 +115,11 @@ impl App {
         v2rayrust::cpuprof::spawn_named("tick", move || loop {
             let ms = tick_read.load(Ordering::Relaxed).max(100);
             std::thread::sleep(Duration::from_millis(ms));
+            // The tick is the app's state machine while the window is hidden:
+            // a dead core, a reconnect timer, a download finishing. It keeps its
+            // one frame a second, hidden or not. What it must NOT do is leave a
+            // *delayed* repaint armed behind it - see wakes::paced, which is why
+            // the frame body arms nothing while the window is hidden.
             ctx_tick.request_repaint();
         });
         let (st, load_warning) = store::load_checked(&store::state_path());

@@ -160,10 +160,10 @@ impl App {
                 );
             }
             if self.check_rx.is_some() && !self.hidden {
-                let ms = v2rayrust::wakes::paced(self.hidden, 250);
-                v2rayrust::wakes::note("traffic", ms);
-                ui.ctx()
-                    .request_repaint_after(Duration::from_millis(ms));
+                if let Some(ms) = v2rayrust::wakes::paced(self.hidden, 250) {
+                    v2rayrust::wakes::note("traffic", ms);
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(ms));
+                }
             }
             ui.add_space(10.0);
         }

@@ -20,27 +20,47 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
-/// The slowest a hidden window may be drawn at.
+/// Whether the window is on screen, as the frame body last saw it.
+///
+/// The threads that wake the event loop read this instead of a field they cannot
+/// reach. While it is false nothing of ours asks for a frame at all, and the loop
+/// has no deadline to wake to - which is the difference between a tray app and a
+/// process burning a core.
+static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Record whether the window is on screen. Called once per frame by the frame
+/// body, from the one place that knows.
+pub fn set_shown(shown: bool) {
+    SHOWN.store(shown, Ordering::Relaxed);
+}
+
+/// Is the window on screen?
+pub fn shown() -> bool {
+    SHOWN.load(Ordering::Relaxed)
+}
+
+/// What a site's request for a frame becomes: the delay it asked for, or nothing
+/// at all when the window is hidden.
 ///
 /// A window in the tray has nobody looking at it. The tunnel, the counters, the
 /// tray menu and the single-instance hand-off all live on their own threads, so
-/// a frame is only ever needed to put something on a screen that is not there.
-/// While the window is hidden every site that asks for a frame is held to this
-/// floor, and the frame body leaves one request armed at it, which is what keeps
-/// the event loop asleep between them instead of spinning on a deadline that has
-/// already passed.
-pub const HIDDEN_FLOOR_MS: u64 = 1000;
-
-/// What a site's request becomes once the window is hidden: never sooner than
-/// the floor, and unchanged while the window is on screen.
+/// no frame is needed to keep any of them working.
 ///
-/// This is the whole rule in one place so it can be tested without a window, and
-/// so the next site that asks for a frame cannot forget it.
-pub fn paced(hidden: bool, ms: u64) -> u64 {
+/// `None` rather than a long delay is the point, and it was measured: a hidden
+/// window that arms even a one-second repaint costs about a whole core. eframe
+/// 0.29 keeps one repaint time per window; when it comes due the loop is put in
+/// `ControlFlow::Poll`, the window is asked for a redraw, and the time is
+/// dropped. A hidden window does not paint on that request, so the frame that
+/// would have armed the next time never runs, nothing sets `WaitUntil` again,
+/// and the loop spins on wakeups until some other thread asks for a frame. With
+/// nothing armed there is nothing to come due, and the loop sleeps in `Wait`
+/// until the operating system hands it an event - a tray click, a second
+/// instance, a quit.
+pub fn paced(hidden: bool, ms: u64) -> Option<u64> {
     if hidden {
-        ms.max(HIDDEN_FLOOR_MS)
+        None
     } else {
-        ms
+        Some(ms)
     }
 }
 
@@ -238,17 +258,23 @@ pub fn take() -> String {
 #[cfg(test)]
 mod tests {
 
-    /// A hidden window is drawn at the floor whatever a site asks for, and a
-    /// window on screen at exactly what the site asked for. This is the rule
-    /// that keeps the tray from costing frames.
+    /// A hidden window is asked for no frame at all, whatever a site wants; a
+    /// window on screen gets exactly what the site asked for.
     #[test]
-    fn a_hidden_window_is_drawn_at_the_floor_and_nothing_faster() {
-        for ms in [0u64, 16, 33, 50, 100, 200, 250, 999, 1000, 5000] {
-            assert_eq!(paced(false, ms), ms, "visible, asking {ms}");
-            assert_eq!(paced(true, ms), ms.max(HIDDEN_FLOOR_MS), "hidden, asking {ms}");
+    fn a_hidden_window_is_asked_for_no_frames() {
+        for ms in [0u64, 16, 33, 50, 100, 200, 250, 1000, 5000] {
+            assert_eq!(paced(false, ms), Some(ms), "visible, asking {ms}");
+            assert_eq!(paced(true, ms), None, "hidden, asking {ms}");
         }
-        assert_eq!(paced(true, 16), 1000);
-        assert_eq!(paced(true, 0), HIDDEN_FLOOR_MS);
+    }
+
+    /// The flag the other threads read is the one the frame body writes.
+    #[test]
+    fn the_shown_flag_is_shared_and_starts_shown() {
+        set_shown(false);
+        assert!(!shown());
+        set_shown(true);
+        assert!(shown());
     }
     use super::*;
 

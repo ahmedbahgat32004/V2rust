@@ -1083,9 +1083,10 @@ impl eframe::App for App {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     // while the wait is running the window stays alive and quiet
-                    let ms = v2rayrust::wakes::paced(self.hidden, 200);
-                    v2rayrust::wakes::note("mod:852", ms);
-                    ctx.request_repaint_after(std::time::Duration::from_millis(ms));
+                    if let Some(ms) = v2rayrust::wakes::paced(self.hidden, 200) {
+                        v2rayrust::wakes::note("mod:852", ms);
+                        ctx.request_repaint_after(std::time::Duration::from_millis(ms));
+                    }
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.launch_wait = None;
@@ -1168,9 +1169,10 @@ impl eframe::App for App {
             }
         }
         if moving {
-            let ms = v2rayrust::wakes::paced(self.hidden, 50);
-            v2rayrust::wakes::note("mod:930", ms);
-            ctx.request_repaint_after(std::time::Duration::from_millis(ms));
+            if let Some(ms) = v2rayrust::wakes::paced(self.hidden, 50) {
+                v2rayrust::wakes::note("mod:930", ms);
+                ctx.request_repaint_after(std::time::Duration::from_millis(ms));
+            }
         }
 
 
@@ -1219,6 +1221,10 @@ impl eframe::App for App {
                 self.hard_quit(ctx);
             }
         }
+        // What the other threads read: whether a frame is worth asking for. It is
+        // written here, once per frame, because this is the only place that knows
+        // - and the tick thread stops waking the loop while it is false.
+        v2rayrust::wakes::set_shown(!self.hidden);
 
         // the palette: the saved theme, straight through
         self.pal = Pal::from_name(&self.st.theme);
@@ -1324,9 +1330,10 @@ impl eframe::App for App {
             None => 1.0,
         };
         if page_t < 1.0 {
-            let ms = v2rayrust::wakes::paced(self.hidden, 16);
-            v2rayrust::wakes::note("mod:1084", ms);
-            ctx.request_repaint_after(std::time::Duration::from_millis(ms));
+            if let Some(ms) = v2rayrust::wakes::paced(self.hidden, 16) {
+                v2rayrust::wakes::note("mod:1084", ms);
+                ctx.request_repaint_after(std::time::Duration::from_millis(ms));
+            }
         } else if self.page_anim.is_some() {
             // the page has arrived: clearing it here is what stops the flag from
             // keeping the tick at its fast rate for the rest of the session
@@ -1384,9 +1391,13 @@ impl eframe::App for App {
         }
 
         // one frame a second for the session clock; the breath, the easing
-        // numbers and the sampler each ask for their own frames
-        v2rayrust::wakes::note("mod:1143", 1000);
-        ctx.request_repaint_after(Duration::from_millis(1000));
+        // numbers and the sampler each ask for their own frames. A hidden window
+        // asks for none of them: the clock is not being read by anyone, and a
+        // deadline armed while hidden is what the event loop spins on.
+        if let Some(ms) = v2rayrust::wakes::paced(self.hidden, 1000) {
+            v2rayrust::wakes::note("mod:1143", ms);
+            ctx.request_repaint_after(Duration::from_millis(ms));
+        }
         // and the tick thread's own period: a quarter of a second while there
         // is something to watch, a full second when the app is idle, which is
         // where most of the app's life is spent
