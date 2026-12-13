@@ -1655,21 +1655,6 @@ impl App {
     /// back to the log and to the panel, so a wrong number is reported instead
     /// of described.
 
-    /// Measure the accounting instead of trusting it: pull a file of known size
-    /// through the tunnel, then compare what arrived with what the core counted
-    /// and with what the per-program rows add up to. One line of numbers comes
-    /// back to the log and to the panel, so a wrong number is reported instead
-    /// of described.
-    /// Measure the stack the app is running on, so the two runs can be put
-    /// side by side on the page where the switch lives.
-    ///
-    /// One measurement is the same work every time: the ping the core's own
-    /// delay test gives for the server this tunnel is on, then a fixed eight
-    /// megabytes pulled through the tunnel and timed. Same server, same size,
-    /// same order - which is what makes two runs a comparison rather than two
-    /// numbers. The record replaces whatever that stack had, so the table is
-    /// always the latest state of each stack and never a history to read
-    /// through.
     pub(crate) fn start_accounting_check(&mut self) {
         if self.phase != Phase::Connected || self.check_rx.is_some() {
             return;
