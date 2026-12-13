@@ -197,6 +197,11 @@ pub struct AppState {
     /// dark | light
     #[serde(default = "def_theme")]
     pub theme: String,
+    /// gvisor | mixed | system: which way the core carries packets through the
+    /// tunnel adapter. Empty or unknown is gvisor, which is what every build
+    /// before this one did.
+    #[serde(default)]
+    pub tun_stack: String,
     #[serde(default)]
     pub allow_insecure: bool,
     #[serde(default)]
@@ -333,6 +338,7 @@ impl Default for AppState {
             servers: Vec::new(),
             selected: 0,
             list_sort: def_sort(),
+            tun_stack: String::new(),
             socks_port: def_socks(),
             http_port: def_http(),
             set_system_proxy: true,

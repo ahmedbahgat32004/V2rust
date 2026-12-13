@@ -180,6 +180,49 @@ impl App {
                     &mut self.st.bypass_lan,
                 );
                 ui.add_space(6.0);
+                // The one choice on this page that changes how the tunnel
+                // carries packets rather than what it lets through. gvisor is
+                // what every build before this one used; mixed is faster on some
+                // machines and slower on others, so it is a switch to try on his
+                // own server, not a new default.
+                {
+                    let now = v2rayrust::vpn::TunStack::from_stored(&self.st.tun_stack);
+                    let mut picked = now;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(t("Tunnel stack")).size(11.5).color(p.text))
+                            .on_hover_text(tr(
+                                "How the core moves packets through the tunnel adapter. gvisor is what every build before this one used; mixed runs the system stack for TCP and gvisor for UDP. Try both on your own server and keep whichever measures faster.",
+                            ));
+                        ui.add_space(8.0);
+                        for (stack, name) in [
+                            (v2rayrust::vpn::TunStack::Gvisor, "gvisor"),
+                            (v2rayrust::vpn::TunStack::Mixed, "mixed"),
+                            (v2rayrust::vpn::TunStack::System, "system"),
+                        ] {
+                            let on = picked == stack;
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(name)
+                                            .size(10.5)
+                                            .color(if on { p.on_accent } else { p.muted }),
+                                    )
+                                    .fill(if on { p.accent } else { p.card_hi })
+                                    .rounding(Rounding::same(6.0))
+                                    .min_size(egui::vec2(0.0, 20.0)),
+                                )
+                                .clicked()
+                            {
+                                picked = stack;
+                            }
+                        }
+                    });
+                    if picked != now {
+                        self.st.tun_stack = picked.key().to_string();
+                        dirty = true;
+                    }
+                }
+                ui.add_space(6.0);
                 let udp = self.st.dns_proto == "udp";
                 let mut udp_now = udp;
                 dirty |= Self::check_row(

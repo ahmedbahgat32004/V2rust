@@ -98,6 +98,42 @@ pub struct RouteOpts {
     pub bypass_lan: bool,
     /// the rule-set address, already accepted by `valid_ads_url`
     pub ads: Option<String>,
+    /// which way the core carries packets through the tunnel adapter
+    pub stack: TunStack,
+}
+
+/// How sing-box moves packets between the tunnel adapter and its own network
+/// stack. `Gvisor` is the pure userspace stack this app has always used;
+/// `Mixed` runs the system stack for TCP and gvisor for UDP, which on some
+/// machines is faster and on others is not - which is why it is a switch the
+/// user can try on his own server rather than a change of default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TunStack {
+    Gvisor,
+    Mixed,
+    System,
+}
+
+impl TunStack {
+    /// The word the core's config takes.
+    pub fn key(self) -> &'static str {
+        match self {
+            TunStack::Gvisor => "gvisor",
+            TunStack::Mixed => "mixed",
+            TunStack::System => "system",
+        }
+    }
+
+    /// The stored word back. Anything unknown is the default, because a state
+    /// file edited by hand must not be able to hand the core a stack it does
+    /// not know.
+    pub fn from_stored(s: &str) -> TunStack {
+        match s.trim() {
+            "mixed" => TunStack::Mixed,
+            "system" => TunStack::System,
+            _ => TunStack::Gvisor,
+        }
+    }
 }
 
 impl Default for RouteOpts {
@@ -113,6 +149,7 @@ impl RouteOpts {
             split: Vec::new(),
             bypass_lan: true,
             ads: None,
+            stack: TunStack::Gvisor,
         }
     }
 }
@@ -1022,7 +1059,7 @@ pub fn build_config_opts(
         "mtu": 1500,
         "auto_route": true,
         "strict_route": true,
-        "stack": "gvisor"
+        "stack": opts.stack.key()
     });
     if let Some(cidr) = &server_cidr {
         // kept out of the routes the tunnel installs, as well as out of its
@@ -1445,6 +1482,7 @@ mod stats_tests {
             plain["route"]
         );
         let opts = RouteOpts {
+            stack: TunStack::Gvisor,
             split: vec![],
             bypass_lan: true,
             ads: Some("https://example.com/ads.srs".to_string()),
@@ -1459,6 +1497,53 @@ mod stats_tests {
         )
         .unwrap();
         assert!(with["route"]["rule_set"].is_array(), "{}", with["route"]);
+    }
+
+    /// The tunnel stack is a choice now, and the choice has to reach the config:
+    /// the default is what every build before this one wrote, and the other two
+    /// are the ones he can try on his own server.
+    #[test]
+    fn the_chosen_tunnel_stack_reaches_the_config() {
+        let srv = Server {
+            name: "s".into(),
+            protocol: "vless".into(),
+            address: "1.2.3.4".into(),
+            port: 443,
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            security: "tls".into(),
+            ..Default::default()
+        };
+        for (stack, word) in [
+            (TunStack::Gvisor, "gvisor"),
+            (TunStack::Mixed, "mixed"),
+            (TunStack::System, "system"),
+        ] {
+            let opts = RouteOpts {
+                stack,
+                split: vec![],
+                bypass_lan: true,
+                ads: None,
+            };
+            let cfg = build_config_opts(
+                &srv,
+                &crate::dns::Resolver::Automatic,
+                false,
+                false,
+                &opts,
+                &crate::dns::DnsOpts::default(),
+            )
+            .unwrap();
+            let tun = cfg["inbounds"]
+                .as_array()
+                .and_then(|a| a.iter().find(|i| i["type"] == json!("tun")))
+                .expect("a tun inbound");
+            assert_eq!(tun["stack"], json!(word));
+        }
+        // and the stored word back: unknown is the default, never a stack the
+        // core does not know
+        assert_eq!(TunStack::from_stored(""), TunStack::Gvisor);
+        assert_eq!(TunStack::from_stored("mixed"), TunStack::Mixed);
+        assert_eq!(TunStack::from_stored(" nonsense "), TunStack::Gvisor);
     }
 
     /// Item 7: the log keeps the shape of the request and not the address.

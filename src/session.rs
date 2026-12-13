@@ -705,6 +705,7 @@ impl App {
         let route_opts = vpn::RouteOpts {
             split: self.st.split.clone(),
             bypass_lan: self.st.bypass_lan,
+            stack: vpn::TunStack::from_stored(&self.st.tun_stack),
             ads: if self.st.block_ads && vpn::valid_ads_url(&self.st.ads_url) {
                 Some(self.st.ads_url.trim().to_string())
             } else {
@@ -747,6 +748,11 @@ impl App {
         // said once per connection, because both of them are per server and
         // both of them are the first thing to suspect when a connection that
         // used to work starts dying
+        // Said only when it is not the default: a comparison is only a
+        // comparison if the log says which stack built the config.
+        if route_opts.stack != vpn::TunStack::Gvisor {
+            self.log(format!("tunnel stack: {}", route_opts.stack.key()));
+        }
         if srv.mux {
             self.log("multiplexing is on for this server (smux, 8 streams)");
         }

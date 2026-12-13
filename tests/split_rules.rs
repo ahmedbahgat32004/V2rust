@@ -29,6 +29,7 @@ fn server() -> Server {
 
 fn config_with(split: Vec<SplitRule>) -> serde_json::Value {
     let opts = RouteOpts {
+        stack: v2rayrust::vpn::TunStack::Gvisor,
         split,
         bypass_lan: true,
         ads: None,
