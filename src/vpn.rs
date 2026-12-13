@@ -51,6 +51,17 @@ pub fn check_supported(srv: &Server, mode: Mode) -> Result<(), String> {
             }
         ));
     }
+    // A shadowsocks outbound in sing-box has no TLS settings at all: the field
+    // is not part of the outbound, so a config that carries one is refused
+    // outright ("outbounds[0].tls: json: unknown field \"tls\""). Refused here,
+    // before a config is built, so the sentence names the reason instead of
+    // arriving as a core error after a connection attempt.
+    let security = srv.security.trim().to_ascii_lowercase();
+    if srv.protocol == "shadowsocks" && (security == "tls" || security == "reality") {
+        return Err(format!(
+            "a shadowsocks server cannot carry {security} in the bundled core: shadowsocks has no TLS settings there, so this combination does not exist. Use a vless, vmess or trojan server when the server asks for it."
+        ));
+    }
     if srv.mux && !matches!(srv.protocol.as_str(), "vless" | "vmess" | "trojan" | "shadowsocks") {
         return Err(format!(
             "multiplexing is not available for {} servers. Turn it off for this server.",
@@ -1199,6 +1210,48 @@ mod ipv6_and_route_tests {
             "vless://11111111-2222-3333-4444-555555555555@example.com:443?type=ws&path=%2Fws&security=tls#t",
         )
         .expect("a server")
+    }
+
+    /// A shadowsocks server that asks for TLS is refused before a config is
+    /// built. The core has no `tls` field on a shadowsocks outbound at all, so
+    /// the config it would get is refused outright - the sentence here names the
+    /// reason instead of the core error arriving after a connection attempt.
+    /// Found by the maximal-config check, which built the combination and had it
+    /// refused by the core's own `check`.
+    #[test]
+    fn shadowsocks_with_tls_is_refused_with_a_sentence() {
+        let ss = |security: &str| Server {
+            protocol: "shadowsocks".to_string(),
+            address: "example.com".to_string(),
+            port: 443,
+            method: "2022-blake3-aes-128-gcm".to_string(),
+            password: "a-password".to_string(),
+            security: security.to_string(),
+            ..Default::default()
+        };
+        for security in ["tls", "reality", "TLS", " Reality "] {
+            let e = check_supported(&ss(security), Mode::Vpn)
+                .expect_err("a shadowsocks server with TLS has to be refused");
+            assert!(e.contains("shadowsocks"), "{e}");
+            assert!(e.contains("TLS settings"), "{e}");
+        }
+        // and the same server without TLS is accepted, which is the shape a real
+        // shadowsocks link has
+        assert!(check_supported(&ss("none"), Mode::Vpn).is_ok());
+        assert!(check_supported(&ss(""), Mode::Vpn).is_ok());
+        // every other protocol still carries TLS
+        for protocol in ["vless", "vmess", "trojan"] {
+            let s = Server {
+                protocol: protocol.to_string(),
+                address: "example.com".to_string(),
+                port: 443,
+                uuid: "11111111-2222-3333-4444-555555555555".to_string(),
+                password: "a-password".to_string(),
+                security: "tls".to_string(),
+                ..Default::default()
+            };
+            assert!(check_supported(&s, Mode::Vpn).is_ok(), "{protocol}");
+        }
     }
 
     #[test]

@@ -13,6 +13,7 @@
 use v2rayrust::dns::{DnsOpts, Resolver};
 use v2rayrust::link::Server;
 use v2rayrust::store::{SplitMode, SplitRule};
+use v2rayrust::vpn::Mode;
 use v2rayrust::vpn::{self, RouteOpts, TunStack};
 
 fn server(protocol: &str, network: &str, security: &str) -> Server {
@@ -28,6 +29,12 @@ fn server(protocol: &str, network: &str, security: &str) -> Server {
         security: security.to_string(),
         network: network.to_string(),
         path: "/a-path".to_string(),
+        sni: "example.com".to_string(),
+        fingerprint: "chrome".to_string(),
+        // a public key in the shape reality takes: 32 bytes, base64, no padding
+        pbk: "jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0".to_string(),
+        sid: "0123abcd".to_string(),
+        service_name: "grpc-service".to_string(),
         ..Default::default()
     };
     if protocol == "vmess" {
@@ -71,6 +78,13 @@ fn every_protocol_over_every_transport_builds_a_config_that_names_its_parts() {
             if srv.validate().is_err() {
                 continue;
             }
+            // the app's own answer decides what is in the matrix: a combination
+            // it refuses is one it never writes a config for, and generating it
+            // here would be testing a config no user can produce
+            if let Err(e) = vpn::check_supported(&srv, Mode::Vpn) {
+                println!("skipped {protocol}/{network}/{security}: {e}");
+                continue;
+            }
             let resolver = Resolver::from_stored("auto");
             let mut cfg = vpn::build_config_opts(&srv, &resolver, true, true, &opts(), &dns_opts())
                 .unwrap_or_else(|e| panic!("{protocol}/{network}/{security}: {e}"));
@@ -80,7 +94,16 @@ fn every_protocol_over_every_transport_builds_a_config_that_names_its_parts() {
             built.push((format!("{protocol}-{network}-{security}"), cfg));
         }
     }
-    assert!(built.len() >= 20, "the matrix shrank: {} configs", built.len());
+    // 4 protocols x 6 transports is 24; the six shadowsocks entries that ask for
+    // TLS are refused by the app itself, because a shadowsocks outbound in this
+    // core has no TLS settings at all. The number is exact so a combination
+    // disappearing is a failure here rather than a quieter matrix.
+    assert_eq!(
+        built.len(),
+        18,
+        "the matrix changed size: {} configs",
+        built.len()
+    );
 
     for (name, cfg) in &built {
         let text = serde_json::to_string_pretty(cfg).expect("a config serializes");

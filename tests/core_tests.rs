@@ -348,6 +348,12 @@ fn the_support_check_gives_the_same_answer_in_both_modes() {
         let mut s = vless_ws();
         s.protocol = proto.into();
         s.mux = true;
+        if proto == "shadowsocks" {
+            // a shadowsocks outbound in this core has no TLS settings at all, so
+            // the TLS the vless fixture carries would be refused for that reason
+            // and this line is about mux
+            s.security = "none".into();
+        }
         assert!(
             vpn::check_supported(&s, Mode::Proxy).is_ok(),
             "{proto} carries mux"
