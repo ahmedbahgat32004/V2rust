@@ -99,8 +99,31 @@ pub fn plan_with_core(server: Option<(IpAddr, u16)>, core: Option<String>) -> Pl
 
 /// A kill switch with no server address would block the tunnel's own dial and
 /// leave the user offline with the switch on: it is never armed without one.
+///
+/// Unless the core itself is permitted. That permit is the one that makes the
+/// switch safe - it is the tunnel's own process, by app id, so it cannot be
+/// defeated by the address the core chooses for itself - and a server given as a
+/// name has no address to permit at this point at all.
 pub fn can_arm(p: &Plan) -> bool {
     p.server.is_some() || p.core.is_some()
+}
+
+/// The same rule, as the refusal `arm` gives, kept out of the Windows-only code
+/// so it can be tested where there is no firewall to ask.
+///
+/// This exists because the two rules disagreed: `can_arm` allowed a plan whose
+/// only permit is the core, and `arm` refused that same plan with "no server
+/// address to permit". Every server configured by name therefore reached the
+/// window as a banner saying Windows had refused the filters, when Windows had
+/// never been asked - the switch was simply never armed for those servers.
+pub fn may_arm(p: &Plan) -> Result<(), String> {
+    if p.server.is_none() && p.core.is_none() {
+        return Err(
+            "no server address and no core to permit: blocking everything would also block the tunnel's own dial, so the kill switch was not armed"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 /// The line the log gets when the filters go on or off, so a bug is visible
@@ -644,9 +667,7 @@ mod wfp {
     /// is closed, which removes whatever was added, so a half-applied plan
     /// cannot survive.
     pub fn arm(p: &Plan) -> Result<usize, String> {
-        let Some(_) = p.server else {
-            return Err("no server address to permit: the kill switch was not armed".into());
-        };
+        may_arm(p)?;
         let mut guard = STATE.lock().map_err(|_| "kill switch state".to_string())?;
         if let Some(s) = guard.as_ref() {
             return Ok(s.count);
@@ -810,6 +831,29 @@ mod tests {
             assert!(can_arm(&p));
             assert!(filters_for(&p).iter().any(|f| f.permit && f.conds == vec![Cond::App(p.core.clone().unwrap())]));
         }
+    }
+
+    /// The rule `can_arm` allows and the rule `arm` applies have to be the same
+    /// rule. They were not: a plan whose only permit was the core passed
+    /// `can_arm` and was refused by `arm`, so every server given as a name got a
+    /// banner saying Windows had refused filters it was never given.
+    #[test]
+    fn the_two_rules_agree_on_what_may_be_armed() {
+        let core = Some("C:\\apps\\sing-box.exe".to_string());
+        let ip: IpAddr = "203.0.113.9".parse().unwrap();
+        let cases = [
+            (plan_with_core(Some((ip, 443)), core.clone()), true),
+            (plan_with_core(None, core.clone()), true),
+            (plan_with_core(Some((ip, 443)), None), true),
+            (plan_with_core(None, None), false),
+        ];
+        for (p, allowed) in cases {
+            assert_eq!(can_arm(&p), allowed, "{:?}", p);
+            assert_eq!(may_arm(&p).is_ok(), allowed, "{:?}", p);
+        }
+        // and the refusal says what is missing rather than naming a server
+        let e = may_arm(&plan(None)).unwrap_err();
+        assert!(e.contains("no server address") && e.contains("no core"), "{e}");
     }
 
     #[test]
