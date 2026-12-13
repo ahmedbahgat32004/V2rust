@@ -115,6 +115,16 @@ pub fn version_of(report: &str) -> Option<String> {
 /// Compare two dotted versions. A missing part counts as zero, so `1.14` and
 /// `1.14.0` are the same version, and a non-numeric tail is ignored rather than
 /// crashing the check.
+/// Whether a download is fetched over TLS.
+///
+/// A core that installs itself runs without a click, so the transport is
+/// checked rather than assumed: over plain HTTP anything on the path can hand
+/// back a binary, and the digest would only prove it is the binary that was
+/// served.
+pub fn is_https(url: &str) -> bool {
+    url.trim().to_ascii_lowercase().starts_with("https://")
+}
+
 pub fn is_newer(local: &str, remote: &str) -> bool {
     let parts = |s: &str| -> Vec<u64> {
         s.trim_start_matches('v')
@@ -283,6 +293,18 @@ mod asset_tests {
 
 #[cfg(test)]
 mod tests {
+    /// Only TLS is a download this app will take, because it now happens without
+    /// a click.
+    #[test]
+    fn a_download_has_to_be_over_https() {
+        assert!(is_https("https://github.com/x/y.zip"));
+        assert!(is_https("  HTTPS://github.com/x/y.zip  "));
+        assert!(!is_https("http://github.com/x/y.zip"));
+        assert!(!is_https("ftp://github.com/x/y.zip"));
+        assert!(!is_https(""));
+        assert!(!is_https("github.com/x/y.zip"));
+    }
+
     use super::*;
 
     const BODY: &str = r#"{"tag_name":"v1.15.0","html_url":"https://github.com/SagerNet/sing-box/releases/tag/v1.15.0","name":"v1.15.0"}"#;

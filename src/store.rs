@@ -1094,6 +1094,8 @@ mod tests {
     /// scrub, not just a promise not to write them again.
     #[test]
     fn a_file_from_before_the_fix_is_scrubbed_on_load() {
+        // first statement, as in lang.rs: this test changes the language global
+        let _serial = crate::lang::test_lock();
         let path = tmp("scrubbed");
         let raw_key = "vless|de2.example.com|443|11111111-2222-3333-4444-555555555555|hunter2|ws|/ray";
         let mut st = AppState::default();
@@ -1123,7 +1125,6 @@ mod tests {
         // the language is English here so the sentence can be read in the test;
         // in Arabic the same two strings come out shaped, which is the window's
         // job, not this function's
-        let _serial = crate::lang::test_lock();
         let was = crate::lang::get();
         crate::lang::set(crate::lang::Lang::English);
         let notice = last_used_scrub_notice(1).expect("a file that was scrubbed is announced");
@@ -1176,6 +1177,10 @@ mod tests {
         st.scrub_last_used();
         assert_eq!(st.last_used_at(&keep.key()), Some(100));
         assert_eq!(st.last_used.len(), 1, "only the live server's entry stays");
+        // and a prune is not a leak: it counts towards the save, and never
+        // towards the sentence the window shows
+        assert!(st.last_used_scrubbed > 0, "the file still has to be written again");
+        assert_eq!(st.last_used_raw, 0, "a pruned entry is not a raw key");
     }
 
     /// "Last used" is a date per server, replaced on each connect and kept

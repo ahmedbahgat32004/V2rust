@@ -1,8 +1,10 @@
 //! Where the app is allowed to look for the binaries it starts.
 //!
-//! The app runs elevated and starts what it finds here, and it starts it before
-//! anything else happens: the version check runs the core once just to ask what
-//! it is. So the search has to be narrow. It used to include the app data
+//! The app itself is asInvoker: it is elevated only when the user takes the
+//! "Run as administrator" button, which starts a second, elevated copy. What
+//! runs elevated in VPN mode is the *core* it starts from here - at every
+//! connect, and once at launch just to ask its version. That is why a folder a
+//! process running as the user can write must never hold one. So the search has to be narrow. It used to include the app data
 //! folder, which is where the user's own settings live and which any process
 //! running as that user can write to - so a core dropped there would run with
 //! the admin token. The answer now comes from the folder our own exe is in and
@@ -52,39 +54,36 @@ pub fn candidates(exe_dir: &Path, current_exe: Option<&Path>, name: &str) -> Vec
     out
 }
 
-/// The folder this app installs a core into when there is none:
-/// `<data>/locked/core`.
+/// The folder this app installs a core into when there is none: the `core`
+/// subfolder of the folder the app runs from.
 ///
-/// He asked for `%APPDATA%\V2RayRust\core`. This is the same parent, one level
-/// down and inside the folder that is made administrator-only - the folder the
-/// config already lives in - because the core runs with administrator rights and
-/// a folder any process running as the user can write must never hold a binary
-/// that runs elevated. That is the rule `corepath` exists for, and it does not
-/// bend for a convenience.
-pub fn installed_dir(data_dir: &Path) -> PathBuf {
-    data_dir.join(crate::lockdir::FOLDER).join("core")
+/// Not `%APPDATA%\V2RayRust\core`. A folder under a parent the user can write
+/// can always be deleted by that user - `%APPDATA%\V2RayRust` grants
+/// FILE_DELETE_CHILD - so any DACL on a folder inside it protects the contents
+/// from modification, never from replacement: delete the folder, recreate it
+/// with your own access, and drop your own `sing-box.exe` in. The app then runs
+/// it elevated at the next launch. Beside the exe is the only place with the
+/// same trust boundary as the app itself, where a swapped core is no worse than
+/// a swapped V2RayRust.exe, and it is already a place `find` searches.
+pub fn install_dir(exe_dir: &Path) -> PathBuf {
+    exe_dir.join("core")
 }
 
-/// Every place a core may be, including the one this app installs into: the
-/// exe's folder, its `core` subfolder, and the installed folder under the data
-/// directory. A path outside every root is not a candidate, however it was
-/// written.
-pub fn find_with_installed(
-    exe_dir: &Path,
-    current_exe: Option<&Path>,
-    data_dir: &Path,
-    name: &str,
-) -> Option<PathBuf> {
-    let mut roots = roots(exe_dir, current_exe);
-    let installed = installed_dir(data_dir);
-    // the locked folder itself is the root that has to be checked, so a link
-    // inside `core` cannot point out of it
-    roots.push(installed.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| installed.clone()));
-    let mut cands = candidates(exe_dir, current_exe, name);
-    cands.push(installed.join(name));
-    cands
-        .into_iter()
-        .find(|p| p.is_file() && roots.iter().any(|r| inside(r, p)))
+/// Whether this app can write the folder it installs a core into. Asked before
+/// a download, so a folder that cannot take the file is a sentence now rather
+/// than a failed install after eight megabytes.
+pub fn can_install_into(exe_dir: &Path) -> Result<PathBuf, String> {
+    let dir = install_dir(exe_dir);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("{} could not be made: {e}", dir.display()))?;
+    let probe = dir.join("write-probe.tmp");
+    match std::fs::write(&probe, b"x") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            Ok(dir)
+        }
+        Err(e) => Err(format!("{} is not writable: {e}", dir.display())),
+    }
 }
 
 /// The first candidate that is a file inside one of the roots, or nothing.
@@ -106,31 +105,45 @@ mod tests {
         d
     }
 
-    /// The core this app installed is found, and it is found in the locked
-    /// folder rather than in a folder the user can write.
+    /// The folder a fetched core goes into is the exe's own `core` subfolder,
+    /// and the search already covers it: no new root, no new trust boundary.
     #[test]
-    fn an_installed_core_is_found_under_the_locked_folder() {
-        let data = tmp("installed");
-        let dir = installed_dir(&data);
-        std::fs::create_dir_all(&dir).unwrap();
+    fn a_fetched_core_goes_in_the_exe_folders_core_subfolder() {
+        let d = tmp("install");
+        assert_eq!(install_dir(&d), d.join("core"));
+        let dir = can_install_into(&d).expect("a writable temp folder");
+        assert_eq!(dir, d.join("core"));
         let f = dir.join("sing-box.exe");
         std::fs::write(&f, b"x").unwrap();
-        assert_eq!(find_with_installed(&tmp("empty-exe"), None, &data, "sing-box.exe"), Some(f));
-        assert!(dir.starts_with(data.join(crate::lockdir::FOLDER)), "inside the locked folder");
+        assert_eq!(find(&d, None, "sing-box.exe"), Some(f), "the search finds it");
     }
 
-    /// A `..` or a link in the installed folder cannot walk the answer out of it.
+    /// A folder that cannot be written is a refusal with a sentence, not a
+    /// silent fallback to somewhere else.
     #[test]
-    fn the_installed_folder_cannot_be_escaped() {
-        let data = tmp("escape");
-        let dir = installed_dir(&data);
+    fn a_folder_that_cannot_be_written_is_refused() {
+        let d = tmp("readonly");
+        let dir = d.join("core");
         std::fs::create_dir_all(&dir).unwrap();
-        // a file one level up is not a candidate however it is named
-        let outside = data.join("locked").join("sing-box.exe");
-        std::fs::write(&outside, b"x").unwrap();
-        assert_eq!(find_with_installed(&tmp("empty-exe2"), None, &data, "sing-box.exe"), None);
-        // and nothing at all when the folder is empty
-        assert_eq!(find_with_installed(&tmp("empty-exe3"), None, &data, "nope.exe"), None);
+        let mut perms = std::fs::metadata(&dir).unwrap().permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            perms.set_mode(0o500);
+        }
+        std::fs::set_permissions(&dir, perms).unwrap();
+        let r = can_install_into(&d);
+        #[cfg(unix)]
+        assert!(r.is_err(), "a read-only folder is refused: {r:?}");
+        #[cfg(not(unix))]
+        let _ = r;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut back = std::fs::metadata(&dir).unwrap().permissions();
+            back.set_mode(0o700);
+            std::fs::set_permissions(&dir, back).unwrap();
+        }
     }
 
     #[test]

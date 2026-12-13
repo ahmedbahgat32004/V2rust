@@ -17,6 +17,12 @@
 //! privilege: the config stays where it has always been and nothing is asked of
 //! Windows.
 //!
+//! The lock is set by the instance that is about to connect, and in VPN mode
+//! that instance is always the elevated one: `connect` refuses with a sentence
+//! when the app is not elevated in VPN mode, before the folder is touched, so
+//! the DACL is never set by a token that would then be refused its own write.
+//! Proxy mode asks for nothing, because the core runs as the user there.
+//!
 //! The paths and the decision are here, where a Linux build can test them; the
 //! Win32 call is in `folder_guard` and has never run in a test.
 

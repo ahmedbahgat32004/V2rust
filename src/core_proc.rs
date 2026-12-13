@@ -81,23 +81,18 @@ pub fn strip_ansi(s: &str) -> String {
 /// process running as the user can write would have run with the admin token.
 /// The search and the check that the answer really is inside the app's own
 /// folder live in `crate::corepath`, where they can be tested.
-pub fn find_exe(exe_dir: &Path, data_dir: &Path, name: &str) -> Option<PathBuf> {
-    crate::corepath::find_with_installed(
-        exe_dir,
-        std::env::current_exe().ok().as_deref(),
-        data_dir,
-        name,
-    )
+pub fn find_exe(exe_dir: &Path, name: &str) -> Option<PathBuf> {
+    crate::corepath::find(exe_dir, std::env::current_exe().ok().as_deref(), name)
 }
 
-pub fn find_vpn_core(exe_dir: &Path, data_dir: &Path) -> Option<PathBuf> {
-    find_exe(exe_dir, data_dir, "sing-box.exe")
+pub fn find_vpn_core(exe_dir: &Path) -> Option<PathBuf> {
+    find_exe(exe_dir, "sing-box.exe")
 }
 
 /// The adapter library the core needs for VPN mode. Its absence is a plain
 /// sentence in the window, not a core stack trace.
 pub fn find_wintun(exe_dir: &Path) -> Option<PathBuf> {
-    find_exe(exe_dir, &crate::store::data_dir(), "wintun.dll")
+    find_exe(exe_dir, "wintun.dll")
 }
 
 pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> Result<Child, String> {

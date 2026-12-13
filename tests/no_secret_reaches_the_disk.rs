@@ -87,6 +87,13 @@ fn assert_clean(bytes: &[u8], what: &str) {
                 "{what}: the {name} is in the file: {text}"
             );
         }
+        // the file really holds sealed values: absence alone would pass on an
+        // empty file, or one with no servers in it at all
+        let sealed = text.matches(secret::SEALED).count();
+        assert!(
+            sealed >= 4,
+            "{what}: only {sealed} sealed value(s); the uuid, the password, the raw link and the url are four"
+        );
         // and absence of the raw form in the sealed branch too: a build that
         // base64-encoded instead of sealing would still fail
         for (name, v) in [("uuid", UUID), ("password", PASS), ("raw", RAW), ("url", URL)] {

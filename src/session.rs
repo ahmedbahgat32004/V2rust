@@ -155,7 +155,7 @@ impl App {
             .and_then(|p| p.parent().map(|d| d.to_path_buf()))
             .unwrap_or_else(|| PathBuf::from("."));
         // one core for both modes, so the mode can never pick the wrong engine
-        let core_path = core_proc::find_vpn_core(&exe_dir, &store::data_dir());
+        let core_path = core_proc::find_vpn_core(&exe_dir);
         // The version is a whole core process, and nothing on the first screen
         // needs it: it is read on a thread while the window comes up, and the
         // line and the antivirus warning land when the answer does.
@@ -464,8 +464,15 @@ impl App {
             // and once in the window, for the person rather than the log - but
             // never over a notice that is already there: a machine with no core
             // and a pre-fix file must still say why it cannot connect
-            if app.notice.is_none() {
-                app.notice = store::last_used_scrub_notice(app.st.last_used_raw);
+            // appended rather than dropped: the window's bar wraps, and the
+            // sentence he needs to act on must reach him even when something
+            // else is already being said
+            let security = store::last_used_scrub_notice(app.st.last_used_raw);
+            if let Some(sentence) = security {
+                app.notice = Some(match app.notice.take() {
+                    Some(existing) => format!("{existing} {sentence}"),
+                    None => sentence,
+                });
             }
             app.save();
         } else if app.st.last_used_scrubbed > 0 {
@@ -1222,6 +1229,12 @@ impl App {
                         latest.version
                     )
                 })?;
+                if !v2rayrust::update::is_https(&asset.url) {
+                    return Err(format!(
+                        "release {} serves its Windows core over a plain connection, so it will not be downloaded",
+                        latest.version
+                    ));
+                }
                 if !asset.installable() {
                     return Err(format!(
                         "release {} does not publish a digest for its Windows core, so it cannot be checked and will not be installed",
@@ -1401,22 +1414,32 @@ impl App {
         let current = match self.core_path.clone() {
             Some(c) => c,
             None => {
-                // where a fetched core goes: the locked folder, made
-                // administrator-only first, because the core runs elevated
-                let dir = v2rayrust::corepath::installed_dir(&store::data_dir());
-                if let Err(e) = std::fs::create_dir_all(&dir) {
-                    self.log(format!("error: the core folder could not be made: {e}"));
-                    self.core_update = Some(format!("The core folder could not be made: {e}"));
+                // A fetched core goes beside the app, in its `core` subfolder:
+                // the same trust boundary as the app itself, where a swapped
+                // core is no worse than a swapped V2RayRust.exe. Not under the
+                // app data folder - a folder under a user-writable parent can be
+                // deleted and recreated by that user whatever DACL it carries,
+                // so it could never be the folder that cannot be swapped.
+                let Some(exe_dir) = std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                else {
+                    self.log("error: the app's own folder could not be found, so the core was not installed.");
                     return;
+                };
+                match v2rayrust::corepath::can_install_into(&exe_dir) {
+                    Ok(dir) => dir.join(v2rayrust::coreinstall::NAME),
+                    Err(e) => {
+                        // said plainly, and nothing else is tried: a silent
+                        // fallback to a folder that cannot hold it safely is
+                        // worse than no core
+                        self.log(format!("error: {e}"));
+                        self.core_update = Some(format!(
+                            "The core could not be installed: {e}. Move the app to a folder you can write to, or put sing-box.exe next to it yourself."
+                        ));
+                        return;
+                    }
                 }
-                if let Err(e) = v2rayrust::folder_guard::lock(&dir) {
-                    self.log(format!("error: the core folder could not be locked down: {e}"));
-                    self.core_update = Some(format!(
-                        "The core folder could not be made administrator-only, so the core was not installed: {e}"
-                    ));
-                    return;
-                }
-                dir.join(v2rayrust::coreinstall::NAME)
             }
         };
         // nothing to keep when there was nothing there: a move, not a swap
@@ -1425,9 +1448,16 @@ impl App {
                 Ok(()) => {
                     self.core_path = Some(current.clone());
                     self.core_version = Some(version.clone());
+                    // the folder's own name, not the full path: a profile path
+                    // in the log is a profile path in a diagnostics bundle, and
+                    // the bundle does not scrub it
+                    let where_ = current
+                        .parent()
+                        .and_then(|p| p.file_name())
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "its folder".to_string());
                     self.log(format!(
-                        "The core was downloaded, checked and put in place: {version}, in {}.",
-                        current.display()
+                        "The core was downloaded, checked and put in place: {version}, in the {where_} folder."
                     ));
                     self.notice = Some(v2rayrust::lang::trf(
                         "The core was missing, so it was downloaded, checked and put in place: {}.",

@@ -605,6 +605,7 @@ mod tests {
             filled,
             crate::arabic::shape_in("38.0 GB من 100 GB مستخدم", true)
         );
+        let _serial = test_lock();
         let first = filled.find("38.0").expect("the first argument is drawn");
         let second = filled.find("100 GB").expect("the second argument is drawn");
         assert!(
@@ -612,7 +613,6 @@ mod tests {
             "the first argument has to sit to the right of the second: {filled}"
         );
         assert!(!filled.contains("{}"), "a hole was left in the sentence: {filled}");
-        let _serial = test_lock();
         set(Lang::English);
         assert_eq!(trf("{} of {} used", &[&1, &2]), "1 of 2 used");
         assert_eq!(trf("{} of {} used", &[&1]), "1 of {} used");
@@ -620,6 +620,9 @@ mod tests {
 
     #[test]
     fn the_table_is_sorted_by_its_english_side() {
+        // first statement: everything below reads or changes the language, and
+        // a lock taken halfway protects the half it is taken in
+        let _serial = test_lock();
         for w in TABLE.windows(2) {
             assert!(w[0].0 < w[1].0, "out of order: {:?} then {:?}", w[0].0, w[1].0);
         }
@@ -691,7 +694,6 @@ mod tests {
             crate::arabic::shape_in("الشكل الجديد", true),
             "tr hands the window the shaped sentence, not the logical one"
         );
-        let _serial = test_lock();
         set(Lang::English);
         assert_eq!(get(), Lang::English);
         assert_eq!(tr("New look"), "New look");

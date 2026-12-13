@@ -42,8 +42,13 @@ const SDDL_REVISION_1: u32 = 1;
 /// Administrators and SYSTEM, full control, nothing inherited and nobody else.
 const SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 
-/// How many entries the SDDL above names. The readback counts them.
+/// How many entries the SDDL above names. The readback counts them, and then
+/// checks which ones they are.
 const ENTRIES: u16 = 2;
+
+/// SYSTEM and the built-in Administrators group, as the readback names them.
+const SYSTEM_ACE: &str = "SYSTEM";
+const ADMINS_ACE: &str = "Administrators";
 
 fn wide(s: &Path) -> Vec<u16> {
     s.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
@@ -125,6 +130,11 @@ fn check(dir: &Path) -> Result<(), String> {
         let ctl_ok = GetSecurityDescriptorControl(sd, &mut control, &mut revision);
         let protected = ctl_ok != 0 && (control & SE_DACL_PROTECTED as u16) != 0;
         let entries = if dacl.is_null() { 0 } else { (*dacl).AceCount };
+        let accounts = if dacl.is_null() {
+            Vec::new()
+        } else {
+            ace_accounts(dacl, entries)
+        };
         LocalFree(sd as *mut std::ffi::c_void);
         if !protected {
             return Err(format!(
@@ -138,6 +148,58 @@ fn check(dir: &Path) -> Result<(), String> {
                 dir.display()
             ));
         }
+        // the entries have to be the two that were asked for, not two of
+        // anything: a DACL with exactly two entries naming someone else would
+        // pass a count and fail the point
+        let mut want = vec![SYSTEM_ACE, ADMINS_ACE];
+        let mut got = accounts;
+        want.sort_unstable();
+        got.sort_unstable();
+        if got != want {
+            return Err(format!(
+                "{} does not name exactly SYSTEM and Administrators: {}",
+                dir.display(),
+                got.join(", ")
+            ));
+        }
     }
     Ok(())
+}
+
+/// Which accounts a DACL's entries name, read straight off each ACE's SID.
+///
+/// Compared numerically rather than by name: `ConvertSidToStringSidW` is not in
+/// the bindings this crate carries, and the numbers are the identity anyway.
+/// SYSTEM is S-1-5-18: authority 5, one sub-authority, 18. Administrators is
+/// S-1-5-32-544: authority 5, two sub-authorities, 32 and 544.
+fn ace_accounts(dacl: *mut ACL, count: u16) -> Vec<&'static str> {
+    use windows_sys::Win32::Security::{GetAce, ACCESS_ALLOWED_ACE, ACE_HEADER, SID};
+    let mut out = Vec::new();
+    for i in 0..count as u32 {
+        let mut ace: *mut std::ffi::c_void = std::ptr::null_mut();
+        if unsafe { GetAce(dacl, i, &mut ace) } == 0 || ace.is_null() {
+            out.push("unreadable");
+            continue;
+        }
+        unsafe {
+            let header = ace as *const ACE_HEADER;
+            // 0 is ACCESS_ALLOWED_ACE_TYPE: anything else is not the entry the
+            // SDDL above builds
+            if (*header).AceType != 0 {
+                out.push("not-an-allow-ace");
+                continue;
+            }
+            let allowed = ace as *const ACCESS_ALLOWED_ACE;
+            let sid = &(*allowed).SidStart as *const u32 as *const SID;
+            let nt = (*sid).IdentifierAuthority.Value == [0, 0, 0, 0, 0, 5];
+            let n = (*sid).SubAuthorityCount as usize;
+            let subs = std::slice::from_raw_parts((*sid).SubAuthority.as_ptr(), n.min(8));
+            out.push(match (nt, subs) {
+                (true, [18]) => "SYSTEM",
+                (true, [32, 544]) => "Administrators",
+                _ => "someone else",
+            });
+        }
+    }
+    out
 }
