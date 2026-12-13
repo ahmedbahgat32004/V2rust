@@ -114,7 +114,6 @@ impl App {
 
     /// A config or core failure: the exact text goes to the log, a sentence the
     /// user can act on goes to the window.
-
     pub(crate) fn log(&self, s: impl Into<String>) {
         core_proc::push(&self.logs, format!("{} {}", clock(), s.into()));
     }
@@ -1720,7 +1719,6 @@ pub(crate) enum Page {
     Traffic,
     Apps,
     /// the design build folds the lookup into Settings, so the tab goes with it
-    
     Settings,
 }
 

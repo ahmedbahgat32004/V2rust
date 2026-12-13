@@ -42,7 +42,6 @@ impl App {
     }
 
     /// Where the toggle knob is drawn, 0 = dark end, 1 = light end.
-
     pub(crate) fn draw_home(&mut self, ui: &mut egui::Ui) {
         let p = self.pal;
         let area = ui.max_rect();
