@@ -1198,6 +1198,23 @@ impl App {
         // he asked for - no dialog, but not silence either, so the line lands in
         // the window when it is in place.
         if self.core_path.is_none() {
+            // Asked here, before a byte of the download is fetched, because the
+            // promise is that a folder which cannot take the file is a sentence
+            // now rather than a failed install after eight megabytes. The
+            // install itself still re-checks: this is the same question, asked
+            // early, not a different one.
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+            if let Some(exe_dir) = exe_dir {
+                if let Err(e) = v2rayrust::corepath::can_install_into(&exe_dir) {
+                    self.log(format!("error: {e}"));
+                    self.core_update = Some(format!(
+                        "The core could not be installed: {e}. Move the app to a folder you can write to, or put sing-box.exe next to it yourself."
+                    ));
+                    return;
+                }
+            }
             self.log(
                 "There is no core beside the app, so one is being downloaded from the sing-box release.",
             );

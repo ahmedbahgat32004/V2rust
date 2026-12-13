@@ -350,29 +350,33 @@ mod cost {
         )
     }
 
-    /// The race his log showed: the probe lands before the core is listening.
-    /// The second attempt has to answer, and the first has to say so.
+    /// The race his log showed: a probe lands on the stats port before the core
+    /// can answer it. The next attempt has to answer, and the first has to be on
+    /// the record.
+    ///
+    /// This test's own listener holds the port from the first moment and closes
+    /// the first connection without answering. An earlier shape of it freed a
+    /// port and started a server on that port 250ms later, which assumed nothing
+    /// else in the process would take the port in between: true on this machine,
+    /// and not true on the Windows runner, where the first attempt came back
+    /// answered and the test failed with nothing wrong in the code it tests.
     #[test]
-    fn a_probe_that_lands_before_the_core_listens_answers_on_the_next_attempt() {
-        // take a port that is free, then let the "core" start listening on it a
-        // moment later, which is exactly the order his log shows
-        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = probe.local_addr().unwrap().port();
-        drop(probe);
+    fn a_probe_that_lands_before_the_core_answers_is_retried() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
         let body = payload(2);
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(250));
-            let l = match TcpListener::bind(("127.0.0.1", port)) {
-                Ok(l) => l,
-                Err(_) => return,
-            };
-            for s in l.incoming().take(4) {
+            for (n, s) in l.incoming().take(2).enumerate() {
                 let mut s = match s {
                     Ok(s) => s,
                     Err(_) => return,
                 };
                 let mut buf = [0u8; 2048];
                 let _ = s.read(&mut buf);
+                // the first probe is heard and dropped: the core is not ready
+                if n == 0 {
+                    continue;
+                }
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     body.len(),
@@ -381,7 +385,7 @@ mod cost {
                 let _ = s.write_all(resp.as_bytes());
             }
         });
-        let (r, lines) = fetch_with_retries(port, "s", 4, Duration::from_millis(350));
+        let (r, lines) = fetch_with_retries(port, "s", 4, Duration::from_millis(50));
         assert!(r.is_ok(), "the second attempt should have answered: {lines:?}");
         assert!(
             lines.len() >= 2,

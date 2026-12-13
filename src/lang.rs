@@ -596,6 +596,9 @@ mod tests {
 
     #[test]
     fn a_template_fills_its_holes_in_order() {
+        // first statement: this test changes the language, and a lock taken
+        // halfway protects only the half it is taken in
+        let _serial = test_lock();
         set(Lang::Arabic);
         // the holes are filled in the order the sentence was written, and the
         // finished sentence is shaped: the first argument is the one the reader
@@ -605,7 +608,6 @@ mod tests {
             filled,
             crate::arabic::shape_in("38.0 GB من 100 GB مستخدم", true)
         );
-        let _serial = test_lock();
         let first = filled.find("38.0").expect("the first argument is drawn");
         let second = filled.find("100 GB").expect("the second argument is drawn");
         assert!(
@@ -687,6 +689,9 @@ mod tests {
 
     #[test]
     fn the_language_setting_moves_the_whole_window() {
+        // first statement, for the same reason as above: this one changes the
+        // language more often than any test in the file
+        let _serial = test_lock();
         set(Lang::Arabic);
         assert_eq!(get(), Lang::Arabic);
         assert_eq!(

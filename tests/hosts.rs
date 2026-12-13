@@ -338,13 +338,28 @@ fn shape(host: &str) -> String {
 /// short, so an exemption cannot be added quietly.
 const EXEMPT: &[&str] = &["tests/hosts.rs"];
 
+/// A file's path below the root, with forward slashes whatever the platform
+/// puts between folders, so a name written in a list here means the same thing
+/// everywhere the test runs.
+fn rel_slash(root: &Path, f: &Path) -> String {
+    f.strip_prefix(root)
+        .unwrap_or(f)
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// Every host in these files that is not on the allowlist, as lines that name
 /// the file, the line and the shape - never the token.
 fn offenders(root: &Path, files: &[PathBuf], exempt: &[&str]) -> Vec<String> {
     let mut red: Vec<String> = Vec::new();
     let root_names = root_file_names(root);
     for f in files {
-        let rel = f.strip_prefix(root).unwrap_or(f).display().to_string();
+        // forward slashes on every platform: display() writes tests\hosts.rs on
+        // Windows, which never equals the "tests/hosts.rs" in the list, and the
+        // exemption then silently stops applying
+        let rel = rel_slash(root, f);
         if exempt.contains(&rel.as_str()) {
             continue;
         }

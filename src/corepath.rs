@@ -41,10 +41,21 @@ pub fn roots(exe_dir: &Path, current_exe: Option<&Path>) -> Vec<PathBuf> {
 /// the comparison mean what the sentence above says it means.
 fn normalise(p: &Path) -> PathBuf {
     let s = p.to_string_lossy();
-    match s.strip_prefix(r"\\?\") {
-        Some(rest) => PathBuf::from(rest),
-        None => p.to_path_buf(),
-    }
+    // The verbatim form has two shapes, and stripping the prefix blindly mangles
+    // the second one: a share resolves to `\\?\UNC\srv\share`, and what is
+    // left after the prefix is `UNC\srv\share`, which is not a path to anything.
+    let plain = if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        s.to_string()
+    };
+    // Windows does not tell case apart in a path, so `C:\Apps` and `c:\apps`
+    // are one folder and must not read as two. Everywhere else case is the
+    // file's identity and folding it would invent a match.
+    let plain = if cfg!(windows) { plain.to_lowercase() } else { plain };
+    PathBuf::from(plain)
 }
 
 /// Whether `p` is really inside `root`, judged after both are resolved so a
@@ -190,6 +201,33 @@ mod tests {
         std::fs::write(elsewhere.join("sing-box.exe"), b"x").unwrap();
         assert_eq!(find(&d, None, "sing-box.exe"), None);
         assert_eq!(find(&elsewhere.join("core"), None, "sing-box.exe"), None);
+    }
+
+    /// The other two spellings Windows produces, asserted where they exist.
+    /// Both of these were wrong until 1.144 and neither is reachable from the
+    /// one caller today, which is exactly why they are pinned here: the next
+    /// caller would have met them.
+    #[cfg(windows)]
+    #[test]
+    fn the_verbatim_prefix_does_not_change_which_folder_a_path_is_in() {
+        assert!(inside(
+            Path::new(r"C:\Apps\V2RayRust"),
+            Path::new(r"\\?\C:\Apps\V2RayRust\core\sing-box.exe")
+        ));
+        assert!(!inside(
+            Path::new(r"\\?\C:\Apps\V2RayRust"),
+            Path::new(r"C:\Apps\V2RayRustX\sing-box.exe")
+        ));
+        // a share: the verbatim form of it is \\?\UNC\srv\share
+        assert!(inside(
+            Path::new(r"\\srv\share\V2RayRust"),
+            Path::new(r"\\?\UNC\srv\share\V2RayRust\core\sing-box.exe")
+        ));
+        // case is not part of a Windows path
+        assert!(inside(
+            Path::new(r"C:\Apps\V2RayRust"),
+            Path::new(r"c:\apps\v2rayrust\core\sing-box.exe")
+        ));
     }
 
     #[test]

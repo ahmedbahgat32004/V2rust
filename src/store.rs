@@ -1621,8 +1621,25 @@ mod seal_tests {
         let raw = st.servers[0].raw.clone();
         let url = st.subs[0].url.clone();
         seal_servers(&mut st);
-        assert_eq!(st.servers[0].raw, crate::secret::seal(&raw));
-        assert_eq!(st.subs[0].url, crate::secret::seal(&url));
+        // A seal is not one string per value: DPAPI mixes fresh bytes into
+        // every call, so two seals of the same secret differ and both unseal to
+        // it. Comparing seal(v) with seal(v) passed here because this build's
+        // seal is a plain encoding, and failed the first time the suite ran on
+        // Windows. What the file must show is a marked value with the secret not
+        // readable in it.
+        for (what, stored, plain) in [
+            ("the share link", &st.servers[0].raw, &raw),
+            ("the subscription address", &st.subs[0].url, &url),
+        ] {
+            assert!(
+                crate::secret::is_sealed(stored),
+                "{what} is not marked as sealed: {stored}"
+            );
+            assert!(
+                !stored.contains(plain.as_str()),
+                "{what} is readable in the stored value: {stored}"
+            );
+        }
         // and back
         unseal_servers(&mut st);
         assert_eq!(st.servers[0].raw, raw);
