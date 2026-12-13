@@ -45,6 +45,9 @@ windows-sys = { version = "0.52", features = [
     "Win32_System_Threading",
     "Win32_System_Pipes",
     "Win32_System_IO",
+    # the clipboard, for a share link that stays out of clipboard history
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
     "Win32_Storage_FileSystem",
     "Win32_System_SystemInformation",
     "Win32_System_ProcessStatus",

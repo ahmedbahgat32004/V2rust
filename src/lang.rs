@@ -441,6 +441,7 @@ static TABLE: &[(&str, &str)] = &[
     ("The core makes a real request through each server and times it. A server that cannot carry the request says failed instead of showing a number.", "الـ core بيعمل طلب حقيقي من خلال كل سيرفر وبيوقّته. السيرفر اللي مش قادر يعدّي الطلب بيقول failed بدل ما يعرض رقم."),
     ("The core refused this config. Retrying it unchanged cannot work.", "الـ core رفض الإعدادات دي. إعادة المحاولة من غير تغيير مش هتنجح."),
     ("The kill switch is on in the settings, but its filters are not in the firewall, so nothing is being blocked. Retry arms them again; turning it off stops the app from claiming a protection it does not have.", "الكيل سويتش شغّال في الإعدادات، بس فلاتره مش في الفايروول، فمفيش حاجة متقفلة. جرّب تاني وهيرجّعها، أو اقفله وما تخليش البرنامج يدّعي حماية مش موجودة."),
+    ("The link is on the clipboard. It carries this server's credentials, so paste it where you mean to and clear the clipboard afterwards.", "اللينك على الكليبورد. فيه بيانات السيرفر، فالزقه في المكان اللي انت عايزه وفضّي الكليبورد بعده."),
     ("The log setting takes effect on the next connection.", "اختيار اللوج بيشتغل من الاتصال الجاي."),
     ("The name came back with no addresses at all.", "الاسم رجع من غير أي عنوان خالص."),
     ("The recipient needs this app to open a locked link. The address is hidden on screen, and the link itself still carries it.", "اللي هياخد اللينك محتاج البرنامج ده عشان يفتحه. العنوان مخفي على الشاشة، واللينك نفسه لسه شايله."),

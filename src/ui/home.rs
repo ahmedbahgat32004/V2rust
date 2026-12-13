@@ -1455,10 +1455,16 @@ impl App {
         } else {
             text
         };
-        self.ctx_copy(text);
+        self.copy_link_text(text);
         self.share_copied = Some((copied, std::time::Instant::now()));
         self.log(format!(
             "Copied {copied} server link(s) to the clipboard, one per line."
+        ));
+        // Said once, here, because it is the same for one link and for five:
+        // the clipboard now holds something that is a credential, and the
+        // sentence is the only place the user hears it.
+        self.log(v2rayrust::lang::tr_any(
+            "The link is on the clipboard. It carries this server's credentials, so paste it where you mean to and clear the clipboard afterwards.",
         ));
         if skipped > 0 {
             self.log(format!(
@@ -1473,8 +1479,11 @@ impl App {
         };
         match v2rayrust::link::to_link(&srv) {
             Ok(link) => {
-                self.ctx_copy(link);
+                self.copy_link_text(link);
                 self.log("Server copied to the clipboard as a link.");
+                self.log(v2rayrust::lang::tr_any(
+                    "The link is on the clipboard. It carries this server's credentials, so paste it where you mean to and clear the clipboard afterwards.",
+                ));
             }
             Err(e) => {
                 self.log(format!("warning: {e}"));

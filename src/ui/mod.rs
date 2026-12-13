@@ -812,6 +812,28 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
         self.to_copy = Some(text);
     }
 
+    /// A link on the clipboard, marked so Windows keeps it out of clipboard
+    /// history and off the account's other machines.
+    ///
+    /// The link is the server's credentials in one line, and a copy of it in a
+    /// history that syncs is a copy of them on a machine the user did not put it
+    /// on. The copy is made with the two formats that say so set in the same
+    /// clipboard session. If that does not work - another program holding the
+    /// clipboard, a Windows that does not know the format - the link is copied
+    /// the ordinary way, because a share that does not copy is worse than a
+    /// share that is in the history.
+    pub(crate) fn copy_link_text(&mut self, text: String) {
+        match v2rayrust::privclip::copy(&text) {
+            Ok(()) => {}
+            Err(e) => {
+                self.log(format!(
+                    "warning: the link could not be copied privately ({e}), so it was copied the ordinary way and may be in the clipboard history."
+                ));
+                self.ctx_copy(text);
+            }
+        }
+    }
+
 }
 
 impl eframe::App for App {
