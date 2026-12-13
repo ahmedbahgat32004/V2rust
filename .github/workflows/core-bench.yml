@@ -1,0 +1,96 @@
+name: core bench
+
+# One question, measured: does capping GOMAXPROCS at 8 help this core on Windows?
+#
+# Karing's notes mention the cap. A number from someone else's machine is not a
+# reason to adopt it, so this workflow measures the same binary twice - once with
+# GOMAXPROCS unset, once at 8 - and prints startup time, idle CPU and throughput
+# for each. It runs by hand, not on every push: it is a measurement, not a gate.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gomaxprocs:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.11"
+      - name: build the core with the recipe
+        shell: bash
+        run: |
+          go version
+          sh core/build-core.sh dist/sing-box.exe
+          ./dist/sing-box.exe version
+
+      - name: measure it twice
+        shell: pwsh
+        run: |
+          $cfg = Join-Path $PWD "bench.json"
+          @'
+          {
+            "log": { "level": "warn" },
+            "inbounds": [
+              { "type": "socks", "listen": "127.0.0.1", "listen_port": 18080 }
+            ],
+            "outbounds": [ { "type": "direct" } ]
+          }
+          '@ | Set-Content -Path $cfg -Encoding utf8
+          $url = "https://speed.cloudflare.com/__down?bytes=8388608"
+
+          function Measure-Core([string]$label, [int]$cap) {
+            if ($cap -gt 0) { $env:GOMAXPROCS = "$cap" } else { Remove-Item Env:GOMAXPROCS -ErrorAction SilentlyContinue }
+            $out = Join-Path $PWD "core-$label.out"
+            $err = Join-Path $PWD "core-$label.err"
+            $t0 = Get-Date
+            $p = Start-Process -FilePath ./dist/sing-box.exe -ArgumentList @("run", "-c", $cfg) `
+                 -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+            # up: the socks port answers a request through the tunnel
+            $startup = -1
+            for ($i = 0; $i -lt 300; $i++) {
+              Start-Sleep -Milliseconds 100
+              & curl.exe -s -o NUL --max-time 2 --socks5-hostname "127.0.0.1:18080" "http://example.com" 2>$null
+              if ($LASTEXITCODE -eq 0) { $startup = ((Get-Date) - $t0).TotalMilliseconds; break }
+            }
+            if ($startup -lt 0) { Write-Output "::error::$label never came up"; Get-Content $err; exit 1 }
+
+            # idle: no traffic at all, and the CPU time it spends in one minute
+            $p.Refresh(); $c0 = $p.TotalProcessorTime
+            Start-Sleep -Seconds 60
+            $p.Refresh(); $idle = ($p.TotalProcessorTime - $c0).TotalMilliseconds / 60.0
+
+            # throughput: the same fixed 8 MB, three times, median
+            $speeds = @()
+            for ($i = 0; $i -lt 3; $i++) {
+              $s = & curl.exe -s -o NUL --max-time 120 --socks5-hostname "127.0.0.1:18080" -w "%{speed_download}" $url
+              if ($LASTEXITCODE -eq 0) { $speeds += [double]$s }
+            }
+            Stop-Process -Id $p.Id -Force
+            Start-Sleep -Seconds 1
+            $median = 0
+            if ($speeds.Count -gt 0) {
+              $sorted = $speeds | Sort-Object
+              $median = $sorted[[int][math]::Floor($sorted.Count / 2)]
+            }
+            $line = "$label : startup $([math]::Round($startup,0)) ms, idle CPU $([math]::Round($idle,2)) ms/s, throughput $([math]::Round($median/1048576,2)) MB/s ($($speeds.Count) runs)"
+            Write-Output $line
+            Add-Content $env:GITHUB_STEP_SUMMARY $line
+            return @{ startup = $startup; idle = $idle; speed = $median }
+          }
+
+          $unset = Measure-Core "unset" 0
+          $capped = Measure-Core "GOMAXPROCS=8" 8
+
+          # the verdict, in the same terms the decision is made in: adoption needs
+          # a gain that is bigger than the noise between runs, and a loss anywhere
+          # counts against it
+          $ds = ($capped.speed - $unset.speed) / [math]::Max($unset.speed, 1) * 100
+          $di = $capped.idle - $unset.idle
+          $dt = $capped.startup - $unset.startup
+          $verdict = "capped vs unset: throughput {0:+0.0;-0.0}%, idle CPU {1:+0.00;-0.00} ms/s, startup {2:+0;-0} ms" -f $ds, $di, $dt
+          Write-Output $verdict
+          Add-Content $env:GITHUB_STEP_SUMMARY $verdict
