@@ -421,21 +421,22 @@ fn step_instance(_ctx: &mut Ctx) -> Result<String, String> {
     if port == 0 {
         return Err("no free port to test with".into());
     }
-    let listener = match instance::claim(port) {
+    let key = "selftest";
+    let listener = match instance::claim(port, Some(key)) {
         instance::Claim::First(l) => l,
         instance::Claim::AlreadyRunning => return Err("a running app already owns the test port".into()),
         instance::Claim::Taken => return Err("something else holds the test port".into()),
     };
     let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let a = asked.clone();
-    instance::serve(listener, move || {
+    instance::serve(listener, Some(key), move || {
         a.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     });
     std::thread::sleep(Duration::from_millis(120));
-    let answered = instance::ask(port);
+    let answered = instance::ask(port, Some(key));
     std::thread::sleep(Duration::from_millis(120));
     let hits = asked.load(std::sync::atomic::Ordering::SeqCst);
-    let real = match instance::claim(instance::PORT) {
+    let real = match instance::claim(instance::PORT, instance::key(&store::data_dir()).as_deref()) {
         instance::Claim::First(_) => "the app's own port is free",
         instance::Claim::AlreadyRunning => "another copy of the app is running",
         instance::Claim::Taken => "another program holds the app's port",

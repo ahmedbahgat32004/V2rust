@@ -374,7 +374,10 @@ fn main() -> eframe::Result<()> {
     // One instance only. A second launch asks the running app to come forward
     // and leaves; a port held by some other program does not stop the app.
     let dpi_awareness = dpi;
-    let listener = match instance::claim(instance::PORT) {
+    // The hand-shake key, made once and kept in the app's own data folder, so a
+    // program running as another user cannot ask this window to come forward.
+    let instance_key = instance::key(&store::data_dir());
+    let listener = match instance::claim(instance::PORT, instance_key.as_deref()) {
         instance::Claim::First(l) => Some(l),
         instance::Claim::AlreadyRunning => {
             // give the running instance a moment to bring itself up
@@ -424,6 +427,7 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(App::new(
                 cc,
                 listener,
+                instance_key.clone(),
                 restore_max,
                 dpi_awareness.clone(),
             )))

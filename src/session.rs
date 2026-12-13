@@ -30,6 +30,7 @@ impl App {
     pub(crate) fn new(
         cc: &eframe::CreationContext<'_>,
         listener: Option<std::net::TcpListener>,
+        instance_key: Option<String>,
         restore_max: bool,
         dpi_awareness: String,
     ) -> Self {
@@ -419,8 +420,13 @@ impl App {
         app.tray = tray::create();
         tray::spawn_event_thread(cc.egui_ctx.clone());
         if let Some(l) = listener {
+            if instance_key.is_none() {
+                app.log(
+                    "warning: the system's random generator would not provide a key for the single-instance hand-shake, so another local program can ask this window to come forward.",
+                );
+            }
             let ctx = cc.egui_ctx.clone();
-            instance::serve(l, move || {
+            instance::serve(l, instance_key.as_deref(), move || {
                 tray::request_show();
                 ctx.request_repaint();
             });
