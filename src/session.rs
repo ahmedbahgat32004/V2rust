@@ -121,12 +121,10 @@ impl App {
         // before the first frame: the window's language comes from the file
         v2rayrust::lang::set(st.lang);
         let logs = core_proc::new_logs();
-        if st.tun_stack_removed {
-            core_proc::push(
-                &logs,
-                "The tunnel stack setting said system or mixed, which are no longer offered: the setting is gvisor now, and the connection uses gvisor.",
-            );
-        }
+        // a stored stack that no longer exists: said once, and saved here so the
+        // file stops holding a value the window cannot show - the same shape as
+        // the rules upgrade and the credential scrub below
+        let tun_stack_removed = st.tun_stack_removed;
         crash::attach_logs(logs.clone());
         // the renderer, said once per run: a window that costs tens of
         // milliseconds a frame with eight cards on it is either our drawing or a
@@ -457,6 +455,12 @@ impl App {
         // next launch has nothing to do
         if let Some(line) = store::rules_upgraded_line(app.st.rules_upgraded) {
             app.log(line);
+            app.save();
+        }
+        if tun_stack_removed {
+            app.log(
+                "The tunnel stack setting said system or mixed, which are no longer offered: the setting is gvisor now, and the connection uses gvisor.",
+            );
             app.save();
         }
         // the same for a state file that held credentials in clear: the scrub

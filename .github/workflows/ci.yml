@@ -25,14 +25,14 @@ jobs:
       - run: cargo test --bins --features gui
       # A ratchet. The count is only meaningful from a clean checkout: clippy
       # caches, so a local run prints the lints of the crates it re-linted and
-      # not the total. 50 was the first measurement with --all-targets; adding
-      # --all-features brought the gui code in and the true total is 54, mostly
+      # not the total. 54 was the first clean measurement with --all-features;
+      # three of those are fixed, so the ceiling is 51 now, all but two of them
       # empty_line_after_doc_comments in the window code. The count may only go
-      # down from here, and a run that adds a lint fails this step.
-      - name: clippy (baseline 50, may only go down)
+      # down, and a run that adds a lint fails this step.
+      - name: clippy (baseline 51, may only go down)
         shell: pwsh
         run: |
-          $baseline = 54
+          $baseline = 51
           $log = (cargo clippy --all-targets --all-features -- -D warnings 2>&1 | Out-String)
           Write-Output $log
           # one lint is an "error: ..." line followed by its location line; the
@@ -41,6 +41,14 @@ jobs:
           Write-Output "clippy findings: $n (baseline $baseline)"
           if ($n -gt $baseline) {
             Write-Output "::error::clippy findings grew to $n from $baseline"
+            exit 1
+          }
+          # A compile error is not a lint: it prints `error[E0308]:`, which the
+          # count above does not match, so the step would report zero findings
+          # and exit 0 while the build was broken. If cargo failed and nothing
+          # was counted, that is a failure here too.
+          if ($LASTEXITCODE -ne 0 -and $n -eq 0) {
+            Write-Output "::error::clippy failed without a counted finding (exit $LASTEXITCODE)"
             exit 1
           }
           # cargo exits non-zero because of -D warnings, and that is the state
