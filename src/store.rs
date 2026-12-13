@@ -646,12 +646,8 @@ impl AppState {
         // cloning it, sealing every credential again, and writing the file.
         let clear = serde_json::to_string(self).unwrap_or_default();
         let fingerprint = crate::cfgfile::Digest::of(clear.as_bytes()).hash;
-        if let Ok(g) = LAST_SAVED.lock() {
-            if let Some((p, h)) = &*g {
-                if p == path && *h == fingerprint {
-                    return Ok(());
-                }
-            }
+        if last_saved_for(path) == Some(fingerprint) {
+            return Ok(());
         }
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
@@ -676,17 +672,39 @@ impl AppState {
         // the pre-sealing copy is a plaintext copy of every credential: once
         // the file it protects holds nothing in clear, it goes
         let _ = drop_seal_backup_after_save(path);
-        if let Ok(mut g) = LAST_SAVED.lock() {
-            *g = Some((path.to_path_buf(), fingerprint));
-        }
+        remember_last_saved(path, fingerprint);
         Ok(())
     }
 }
 
 /// What the last write to each path put there, as a fingerprint of the state in
 /// clear. A save that would write the same file again does not write it.
-static LAST_SAVED: std::sync::Mutex<Option<(std::path::PathBuf, u64)>> =
-    std::sync::Mutex::new(None);
+///
+/// Per path, and not one entry in total: a single entry was defeated by any
+/// save to a different file in between, so a state that had not changed was
+/// written again. The app has one state file, but the tests have several, and a
+/// rule that only holds when nothing else saves is not a rule. The list is
+/// short and pruned, because the paths that matter are the ones just written.
+static LAST_SAVED: std::sync::Mutex<Vec<(std::path::PathBuf, u64)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// How many paths remember their last write.
+const LAST_SAVED_KEEP: usize = 8;
+
+/// The fingerprint remembered for `path`, if any.
+fn last_saved_for(path: &std::path::Path) -> Option<u64> {
+    let g = LAST_SAVED.lock().ok()?;
+    g.iter().find(|(p, _)| p == path).map(|(_, h)| *h)
+}
+
+/// Remember `path`'s fingerprint, newest first, keeping the list short.
+fn remember_last_saved(path: &std::path::Path, fingerprint: u64) {
+    if let Ok(mut g) = LAST_SAVED.lock() {
+        g.retain(|(p, _)| p != path);
+        g.insert(0, (path.to_path_buf(), fingerprint));
+        g.truncate(LAST_SAVED_KEEP);
+    }
+}
 
 pub fn data_dir() -> PathBuf {
     // A test run must never touch the real folder: one environment variable,
@@ -1746,6 +1764,30 @@ mod save_tests {
             "an unchanged state overwrote the file"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A save of the same state to a different file in between must not defeat
+    /// the skip. One remembered entry in total did, which is how this failed on
+    /// a runner - the lib tests run in parallel and one of them saves to its own
+    /// temp file - while passing three times in a row here.
+    #[test]
+    fn a_save_to_another_file_does_not_defeat_the_skip() {
+        let a = tmpdir("interleave-a");
+        let b = tmpdir("interleave-b");
+        let (pa, pb) = (a.join("state.json"), b.join("state.json"));
+        let st = AppState::default();
+        st.save(&pa).unwrap();
+        std::fs::write(&pa, "{\"marker\":1}").unwrap();
+        // the same state, to a different path, between the two saves of `pa`
+        st.save(&pb).unwrap();
+        st.save(&pa).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&pa).unwrap(),
+            "{\"marker\":1}",
+            "an unchanged state overwrote the file after another path was saved"
+        );
+        let _ = std::fs::remove_dir_all(&a);
+        let _ = std::fs::remove_dir_all(&b);
     }
 
     /// And a change is still written, and written as JSON that reads back.
