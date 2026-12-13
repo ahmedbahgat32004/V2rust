@@ -105,8 +105,32 @@ jobs:
           $e = (Get-FileHash target/release/core/sing-box.exe -Algorithm SHA256).Hash.ToLower()
           $s = (Get-Item target/release/core/sing-box.exe).Length
           Add-Content $env:GITHUB_STEP_SUMMARY "core: $s bytes, sha256 $e"
+      # What the core says about itself, printed before the self-test asks it
+      # the same question: when step 2 fails, this is the line that says whether
+      # the binary is wrong or the asking is.
+      - name: what the core says
+        shell: pwsh
+        run: |
+          $out = & ./target/release/core/sing-box.exe version 2>&1
+          Write-Output "exit: $LASTEXITCODE"
+          $out | Write-Output
+          Add-Content $env:GITHUB_STEP_SUMMARY "core version output: $($out -join ' | ') (exit $LASTEXITCODE)"
+      # A failing step has to fail the job. PowerShell does not turn a native
+      # command's non-zero exit code into an error, which is why this step
+      # reported success while the self-test printed RESULT: FAIL - so the exit
+      # code is checked here, and the RESULT line with it, because the app
+      # writing PASS is the thing we actually care about.
       - name: self-test
-        run: ./target/release/V2RayRust.exe --selftest
+        shell: pwsh
+        run: |
+          $out = & ./target/release/V2RayRust.exe --selftest 2>&1
+          $code = $LASTEXITCODE
+          $out | Write-Output
+          $text = $out -join "`n"
+          if ($code -ne 0 -or $text -notmatch 'RESULT: PASS') {
+            Write-Output "::error::the self-test did not pass (exit $code)"
+            exit 1
+          }
 
   # The logic has to build and pass on a plain Linux box too: that is what makes
   # the pure parts testable without a window.
