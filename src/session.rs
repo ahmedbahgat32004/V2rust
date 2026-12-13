@@ -121,6 +121,12 @@ impl App {
         // before the first frame: the window's language comes from the file
         v2rayrust::lang::set(st.lang);
         let logs = core_proc::new_logs();
+        if st.tun_stack_removed {
+            core_proc::push(
+                &logs,
+                "The tunnel stack setting said system or mixed, which are no longer offered: the setting is gvisor now, and the connection uses gvisor.",
+            );
+        }
         crash::attach_logs(logs.clone());
         // the renderer, said once per run: a window that costs tens of
         // milliseconds a frame with eight cards on it is either our drawing or a

@@ -318,7 +318,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Home", "الرئيسية"),
     ("Host header", "هيدر الهوست"),
     ("How often the per-app numbers are read from the core. The day file is still written every 5 s.", "كل قد إيه أرقام البرامج بتتقرأ من الـ core. ملف اليوم لسه بيتكتب كل 5 ثواني."),
-    ("How the core moves packets through the tunnel adapter. gvisor is what every build before this one used; mixed runs the system stack for TCP and gvisor for UDP. Try both on your own server and keep whichever measures faster.", "طريقة تحريك الـ core للباكيتس جوّه أدابتر النفق. gvisor هو اللي كل النسخ اللي قبِل دي استخدمته، و mixed بيشغّل مكدّس النظام للـ TCP و gvisor للـ UDP. جرّب الاتنين على سيرفرك وسيب الأسرع في القياس."),
+    ("How the core moves packets through the tunnel adapter: gvisor, the stack that runs inside the app. The system and mixed stacks were offered in 1.142 and 1.143 and are gone, because on Windows they never carried a TCP connection.", "إزاي الـ core بيمشي الباكيتس جوّه أدابتر النفق: gvisor، المكدّس اللي بيشتغل جوّه البرنامج. خيارات system و mixed اتعرّضت في 1.142 و 1.143 واتشالت، لأنها على ويندوز عمرها ما نقلت اتصال TCP."),
     ("IP unknown", "الـ IP مش معروف"),
     ("IPv6 through the tunnel", "IPv6 من جوه النفق"),
     ("If that file was ever copied off this machine, change the uuid on the server.", "لو الملف ده اتنسخ من الجهاز في أي وقت، غيّر الـ uuid على السيرفر."),

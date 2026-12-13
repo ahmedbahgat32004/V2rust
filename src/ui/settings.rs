@@ -191,47 +191,20 @@ impl App {
                     &mut self.st.bypass_lan,
                 );
                 ui.add_space(6.0);
-                // The one choice on this page that changes how the tunnel
-                // carries packets rather than what it lets through. gvisor is
-                // what every build before this one used; mixed is faster on some
-                // machines and slower on others, so it is a switch to try on his
-                // own server, not a new default.
+                // One stack, said as a fact rather than offered as a choice.
+                // system and mixed were offered in 1.142 and 1.143 and carried
+                // no TCP connection at all on his machine; a control that can
+                // break the connection does not belong on this page.
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(t("Tunnel stack")).size(11.5).color(p.text))
+                        .on_hover_text(tr(
+                            "How the core moves packets through the tunnel adapter: gvisor, the stack that runs inside the app. The system and mixed stacks were offered in 1.142 and 1.143 and are gone, because on Windows they never carried a TCP connection.",
+                        ));
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("gvisor").size(10.5).color(p.muted));
+                });
+                ui.add_space(6.0);
                 {
-                    let now = v2rayrust::vpn::TunStack::from_stored(&self.st.tun_stack);
-                    let mut picked = now;
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(t("Tunnel stack")).size(11.5).color(p.text))
-                            .on_hover_text(tr(
-                                "How the core moves packets through the tunnel adapter. gvisor is what every build before this one used; mixed runs the system stack for TCP and gvisor for UDP. Try both on your own server and keep whichever measures faster.",
-                            ));
-                        ui.add_space(8.0);
-                        for (stack, name) in [
-                            (v2rayrust::vpn::TunStack::Gvisor, "gvisor"),
-                            (v2rayrust::vpn::TunStack::Mixed, "mixed"),
-                            (v2rayrust::vpn::TunStack::System, "system"),
-                        ] {
-                            let on = picked == stack;
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new(name)
-                                            .size(10.5)
-                                            .color(if on { p.on_accent } else { p.muted }),
-                                    )
-                                    .fill(if on { p.accent } else { p.card_hi })
-                                    .rounding(Rounding::same(6.0))
-                                    .min_size(egui::vec2(0.0, 20.0)),
-                                )
-                                .clicked()
-                            {
-                                picked = stack;
-                            }
-                        }
-                    });
-                    if picked != now {
-                        self.st.tun_stack = picked.key().to_string();
-                        dirty = true;
-                    }
                     // The comparison: one button that measures the stack that
                     // is picked right now, and a table of what each stack last
                     // measured, so flipping the switch and pressing it again is

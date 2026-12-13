@@ -103,36 +103,33 @@ pub struct RouteOpts {
 }
 
 /// How sing-box moves packets between the tunnel adapter and its own network
-/// stack. `Gvisor` is the pure userspace stack this app has always used;
-/// `Mixed` runs the system stack for TCP and gvisor for UDP, which on some
-/// machines is faster and on others is not - which is why it is a switch the
-/// user can try on his own server rather than a change of default.
+/// stack. There is one answer now: gvisor, the userspace stack.
+///
+/// `system` and `mixed` were offered in 1.142 and 1.143 and are gone. On the
+/// user's machine both of them accepted the tunnel, resolved DNS and carried
+/// UDP, and never carried a single TCP connection: under the system stack the
+/// core forwards each TCP packet to Windows' own stack and the OS then connects
+/// to a listener the core holds on the tun address, and in his sessions no
+/// connection ever reached that listener - the core's log has no inbound TCP
+/// line at all for those runs, while the same log for a gvisor session has one
+/// per connection. A choice that silently kills the connection is worse than no
+/// choice, so the switch is not there any more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TunStack {
     Gvisor,
-    Mixed,
-    System,
 }
 
 impl TunStack {
     /// The word the core's config takes.
     pub fn key(self) -> &'static str {
-        match self {
-            TunStack::Gvisor => "gvisor",
-            TunStack::Mixed => "mixed",
-            TunStack::System => "system",
-        }
+        "gvisor"
     }
 
-    /// The stored word back. Anything unknown is the default, because a state
-    /// file edited by hand must not be able to hand the core a stack it does
-    /// not know.
-    pub fn from_stored(s: &str) -> TunStack {
-        match s.trim() {
-            "mixed" => TunStack::Mixed,
-            "system" => TunStack::System,
-            _ => TunStack::Gvisor,
-        }
+    /// The stored word back. Every stored value is gvisor: the two that are no
+    /// longer offered map to it rather than leaving a value the window cannot
+    /// show, and anything unknown is the default for the same reason.
+    pub fn from_stored(_s: &str) -> TunStack {
+        TunStack::Gvisor
     }
 }
 
@@ -1500,10 +1497,11 @@ mod stats_tests {
     }
 
     /// The tunnel stack is a choice now, and the choice has to reach the config:
-    /// the default is what every build before this one wrote, and the other two
-    /// are the ones he can try on his own server.
+    /// One stack reaches the config, and a stored value that is no longer
+    /// offered comes back as that one stack rather than as a value the window
+    /// cannot show.
     #[test]
-    fn the_chosen_tunnel_stack_reaches_the_config() {
+    fn the_tunnel_stack_in_the_config_is_gvisor_and_nothing_else() {
         let srv = Server {
             name: "s".into(),
             protocol: "vless".into(),
@@ -1513,37 +1511,31 @@ mod stats_tests {
             security: "tls".into(),
             ..Default::default()
         };
-        for (stack, word) in [
-            (TunStack::Gvisor, "gvisor"),
-            (TunStack::Mixed, "mixed"),
-            (TunStack::System, "system"),
-        ] {
-            let opts = RouteOpts {
-                stack,
-                split: vec![],
-                bypass_lan: true,
-                ads: None,
-            };
-            let cfg = build_config_opts(
-                &srv,
-                &crate::dns::Resolver::Automatic,
-                false,
-                false,
-                &opts,
-                &crate::dns::DnsOpts::default(),
-            )
-            .unwrap();
-            let tun = cfg["inbounds"]
-                .as_array()
-                .and_then(|a| a.iter().find(|i| i["type"] == json!("tun")))
-                .expect("a tun inbound");
-            assert_eq!(tun["stack"], json!(word));
+        let opts = RouteOpts {
+            stack: TunStack::Gvisor,
+            split: vec![],
+            bypass_lan: true,
+            ads: None,
+        };
+        let cfg = build_config_opts(
+            &srv,
+            &crate::dns::Resolver::Automatic,
+            false,
+            false,
+            &opts,
+            &crate::dns::DnsOpts::default(),
+        )
+        .unwrap();
+        let tun = cfg["inbounds"]
+            .as_array()
+            .and_then(|a| a.iter().find(|i| i["type"] == json!("tun")))
+            .expect("a tun inbound");
+        assert_eq!(tun["stack"], json!("gvisor"));
+        // every stored word, including the two that are gone, is gvisor
+        for stored in ["", "gvisor", "mixed", "system", " nonsense ", "SYSTEM"] {
+            assert_eq!(TunStack::from_stored(stored), TunStack::Gvisor, "{stored}");
+            assert_eq!(TunStack::from_stored(stored).key(), "gvisor", "{stored}");
         }
-        // and the stored word back: unknown is the default, never a stack the
-        // core does not know
-        assert_eq!(TunStack::from_stored(""), TunStack::Gvisor);
-        assert_eq!(TunStack::from_stored("mixed"), TunStack::Mixed);
-        assert_eq!(TunStack::from_stored(" nonsense "), TunStack::Gvisor);
     }
 
     /// Item 7: the log keeps the shape of the request and not the address.

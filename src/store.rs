@@ -227,6 +227,11 @@ pub struct AppState {
     /// before this one did.
     #[serde(default)]
     pub tun_stack: String,
+    /// Set when the file held a tunnel stack that is no longer offered, so the
+    /// session can say in the log that it moved to gvisor. Never saved: it
+    /// describes this load, not the user's settings.
+    #[serde(skip)]
+    pub tun_stack_removed: bool,
     /// What each tunnel stack measured the last time it was measured: one
     /// record per stack, replaced on every run, so the three can be compared on
     /// the page where the switch lives.
@@ -455,6 +460,7 @@ impl Default for AppState {
             last_used_scrubbed: 0,
             last_used_raw: 0,
             tun_stack: String::new(),
+            tun_stack_removed: false,
             stack_runs: crate::stackcmp::Table::default(),
             socks_port: def_socks(),
             http_port: def_http(),
@@ -571,8 +577,16 @@ impl AppState {
 
     pub fn load(path: &Path) -> Self {
         match fs::read_to_string(path) {
-            Ok(txt) => match serde_json::from_str(&txt) {
+            Ok(txt) => match serde_json::from_str::<AppState>(&txt) {
                 Ok(mut st) => {
+                    // system and mixed are gone: a value the window cannot show
+                    // must not stay in the file, and the move is silent in the
+                    // file and said once in the log
+                    let had = st.tun_stack.trim().to_ascii_lowercase();
+                    if had == "system" || had == "mixed" {
+                        st.tun_stack = "gvisor".to_string();
+                        st.tun_stack_removed = true;
+                    }
                     AppState::repair_from_links(&mut st);
                     repair_split_rules(&mut st);
                     unseal_servers(&mut st);
