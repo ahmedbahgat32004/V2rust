@@ -35,6 +35,30 @@ fn the_readme_names_the_version_in_cargo_toml() {
     );
 }
 
+/// No version line appears twice. The other two tests here pass on a document
+/// that carries the same release twice - the first section still opens with the
+/// version line, and there are still at least five sections - which is how a
+/// package went out with one release written in it twice, an earlier draft under
+/// the finished one. A reader who sees that has no reason to trust the rest.
+#[test]
+fn the_release_document_names_each_version_once() {
+    let text = readme();
+    let mut seen: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if !line.starts_with("V2RayRust ") {
+            continue;
+        }
+        let version = line.trim_start_matches("V2RayRust ").trim().to_string();
+        assert!(
+            !seen.contains(&version),
+            "version {version} is named twice in the release document"
+        );
+        seen.push(version);
+    }
+    assert!(seen.len() >= 5, "the document still holds the releases before it: {}", seen.len());
+}
+
 /// The newest section is not empty, and the file keeps the sections of the
 /// releases before it: a release that prepends nothing is a release with no
 /// note, and a release that replaces the file loses the history a person reads

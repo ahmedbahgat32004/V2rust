@@ -26,7 +26,9 @@ jobs:
       # A ratchet. The count is only meaningful from a clean checkout: clippy
       # caches, so a local run prints the lints of the crates it re-linted and
       # not the total. 54 was the first clean measurement with --all-features;
-      # three of those are fixed, so the ceiling is 52 now - the number the step printed on a clean run, all but two of them
+      # after the fixes in this release the step prints 52 on a clean run, and
+      # that printed number is the ceiling - it is also written to the run
+      # summary so anyone can read it without the job log, all but two of them
       # empty_line_after_doc_comments in the window code. The count may only go
       # down, and a run that adds a lint fails this step.
       - name: clippy (baseline 52, may only go down)
