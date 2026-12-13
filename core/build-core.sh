@@ -34,8 +34,12 @@ go mod init corebuild >/dev/null 2>&1
 # while the build resolves them; without it the build refuses for a go.sum entry
 # it was never allowed to add
 GOFLAGS=-mod=mod go get "github.com/sagernet/sing-box/cmd/sing-box@$VERSION" >/dev/null
+# constant.Version is "unknown" in the source and the vendor sets it at link
+# time; a core that answers "sing-box version unknown" is a core the app cannot
+# tell the version of, which is what the self-test's second step checks.
 GOFLAGS=-mod=mod GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
     go build -trimpath -buildvcs=false -tags "$TAGS" \
+    -ldflags "-X github.com/sagernet/sing-box/constant.Version=${VERSION#v}" \
     -o "$OUT" github.com/sagernet/sing-box/cmd/sing-box
 
 echo "built $OUT"

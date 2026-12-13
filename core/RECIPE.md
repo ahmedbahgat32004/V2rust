@@ -16,10 +16,15 @@ means something if the same recipe produces the same bytes.
 | sing-box | `v1.14.9` (module `github.com/sagernet/sing-box`) |
 | Go | `go1.26.11`, the toolchain the vendor's own v1.14.9 binary was built with |
 | target | `GOOS=windows GOARCH=amd64`, `CGO_ENABLED=0` |
-| flags | `-trimpath -buildvcs=false` |
+| flags | `-trimpath -buildvcs=false -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.14.9"` |
 
 The Go version is part of the recipe, not an accident of what is installed:
 a different Go changes the binary and therefore the digest.
+
+The version string is part of it too. `constant.Version` is `unknown` in the
+source and the vendor sets it at link time, so a build without the `-X` above
+answers `sing-box version unknown` - which is a binary the app cannot ask the
+version of, and the self-test's second step says so.
 
 ## Components
 
