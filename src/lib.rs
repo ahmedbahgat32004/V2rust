@@ -41,6 +41,13 @@ pub mod mem;
 pub mod privclip;
 pub mod probe;
 pub mod repaint;
+
+/// Temporary: a deliberate unused binding, to prove the clippy ratchet fails a
+/// job when the count goes above the pin. Removed in the commit that follows.
+pub fn clippy_gate_probe() -> u32 {
+    let unused_for_the_gate = 41u32;
+    7
+}
 pub mod psscript;
 pub mod programicon;
 pub mod qr;
