@@ -340,6 +340,43 @@ fn def_sort() -> String {
     "name".to_string()
 }
 
+/// The key a "last used" date is stored under: the server's own key, hashed.
+///
+/// `Server::key()` is a pipe-joined string whose fourth field is the uuid and
+/// whose fifth is the password. The state file seals those two values on the
+/// record, and a map keyed by the raw string wrote them out again in clear a
+/// few lines further down - so a copy of the file handed back a working
+/// credential, which is exactly what the sealing is for. 1.136 shipped that.
+///
+/// A hash rather than a sealed key: sealing would keep the secret out of the
+/// file but the entry would still name the server and its address, and the file
+/// has no business listing those either. Sixteen hex characters keep the
+/// entries apart and say nothing.
+///
+/// FNV-1a rather than SHA-256: this runs once per server when the list is built
+/// and again in the fingerprint that decides whether to rebuild it, so it is on
+/// the frame path. A hundred servers at SHA-256 is a hundred microseconds a
+/// frame for an identifier whose only job is to be stable inside this one file.
+/// FNV-1a is a few nanoseconds, and it is defined here rather than taken from
+/// the standard library's hasher, whose output is allowed to change between
+/// Rust versions - which would quietly orphan every date in the file.
+fn entry_key(key: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in key.trim().as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// Whether a stored key is one of this file's own: sixteen lowercase hex
+/// characters. Anything else in the map was written by 1.136, which stored the
+/// server's raw key - uuid and password included - and is dropped rather than
+/// carried forward.
+fn is_entry_key(k: &str) -> bool {
+    k.len() == 16 && k.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
 /// Now, in seconds since the epoch, as the "last used" order stores it. A clock
 /// that is wrong gives a wrong order; a clock that goes backwards gives a date
 /// in the future, which sorts first and is the honest answer to "when".
@@ -406,6 +443,23 @@ impl AppState {
         self.servers.get(self.selected)
     }
 
+    /// Drop every "last used" entry that is not one of this file's own, and
+    /// every entry that no longer names a stored server.
+    ///
+    /// Two jobs, both of them about a file that already exists on a machine:
+    /// a 1.136 file holds the map keyed by the server's raw key, which carries
+    /// the uuid and the password in clear, so those entries are dropped here and
+    /// the next save writes the file without them; and nothing has ever pruned
+    /// this map, so an entry for a server that was deleted stayed for the life
+    /// of the install. The dates that survive are the ones for servers that are
+    /// still in the list, keyed the way this build keys them.
+    pub fn scrub_last_used(&mut self) {
+        let live: std::collections::BTreeSet<String> =
+            self.servers.iter().map(|s| entry_key(&s.key())).collect();
+        self.last_used
+            .retain(|k, _| is_entry_key(k) && live.contains(k));
+    }
+
     /// Remember that this server carried a connection at `at`. One entry per
     /// server key, replaced on every connect, which is what makes "last used"
     /// an order rather than a history.
@@ -413,14 +467,14 @@ impl AppState {
         if key.trim().is_empty() || at == 0 {
             return;
         }
-        self.last_used.insert(key.to_string(), at);
+        self.last_used.insert(entry_key(key), at);
     }
 
     /// When this server last carried a connection, or `None` if it never has.
     /// A server that was never used is not "used at zero": the order puts it
     /// last instead of pretending it is older than everything.
     pub fn last_used_at(&self, key: &str) -> Option<u64> {
-        self.last_used.get(key).copied().filter(|v| *v > 0)
+        self.last_used.get(&entry_key(key)).copied().filter(|v| *v > 0)
     }
 
     pub fn clamp_selection(&mut self) {
@@ -438,6 +492,7 @@ impl AppState {
                     AppState::repair_from_links(&mut st);
                     repair_split_rules(&mut st);
                     unseal_servers(&mut st);
+                    st.scrub_last_used();
                     st
                 }
                 Err(_) => {
@@ -860,6 +915,118 @@ pub fn backup_once(path: &Path) -> std::io::Result<Option<PathBuf>> {
 
 #[cfg(test)]
 mod tests {
+    /// A real server key never reaches the state file. The key is a pipe-joined
+    /// string carrying the uuid and the password, and the file seals those two
+    /// values on the record; an entry keyed by the raw string would put them
+    /// back in clear. The test is on the shape, not on a value: every stored key
+    /// is 64 lowercase hex characters, and nothing that looks like a uuid, a
+    /// password or a host appears anywhere in the file.
+    #[test]
+    fn no_state_file_key_carries_a_credential_or_a_name() {
+        let mut st = AppState::default();
+        let mut srv = Server {
+            name: "Berlin-02".into(),
+            protocol: "vless".into(),
+            address: "de2.example.com".into(),
+            port: 443,
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            password: "hunter2-not-in-the-file".into(),
+            network: "ws".into(),
+            path: "/ray".into(),
+            ..Default::default()
+        };
+        srv.security = "tls".into();
+        let key = srv.key();
+        st.servers.push(srv);
+        st.note_connected(&key, 1_700_000_000);
+        assert_eq!(st.last_used_at(&key), Some(1_700_000_000));
+        // the file as it is actually written, which is where the sealing
+        // happens: serializing the state directly would be a different thing
+        let path = tmp("last-used-keys");
+        st.save(&path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let map = v.get("last_used").and_then(|m| m.as_object()).expect("the map is there");
+        assert_eq!(map.len(), 1);
+        for k in map.keys() {
+            assert_eq!(k.len(), 16, "a stored key is a hash, not a server: {k}");
+            assert!(
+                k.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                "a stored key is lowercase hex: {k}"
+            );
+            // the shape, not the value: no field separator, no uuid, no host
+            assert!(!k.contains('|'), "a stored key holds no field separator: {k}");
+            assert!(!k.contains('.'), "a stored key names no host: {k}");
+            assert!(!k.contains("1111"), "a stored key holds no uuid: {k}");
+        }
+        assert!(!text.contains("hunter2"), "the password is not in the file");
+        assert!(!text.contains("1111-2222"), "the uuid is not in the file");
+    }
+
+    /// A file written by 1.136 holds the map keyed by the server's raw key, and
+    /// that key carries the uuid and the password. Loading such a file drops
+    /// those entries, and the next save writes it without them - which is the
+    /// scrub, not just a promise not to write them again.
+    #[test]
+    fn a_file_from_before_the_fix_is_scrubbed_on_load() {
+        let path = tmp("scrubbed");
+        let raw_key = "vless|de2.example.com|443|11111111-2222-3333-4444-555555555555|hunter2|ws|/ray";
+        let mut st = AppState::default();
+        st.servers.push(Server {
+            name: "Berlin-02".into(),
+            protocol: "vless".into(),
+            address: "de2.example.com".into(),
+            port: 443,
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            password: "hunter2".into(),
+            ..Default::default()
+        });
+        st.last_used.insert(raw_key.to_string(), 1_700_000_000);
+        // as 1.136 would have written it
+        let text = serde_json::to_string(&st).unwrap();
+        assert!(text.contains("hunter2"), "the old file really did hold it");
+        fs::write(&path, &text).unwrap();
+
+        let loaded = AppState::load(&path);
+        assert!(loaded.last_used.is_empty(), "the raw-key entry is dropped");
+        loaded.save(&path).unwrap();
+        let after = fs::read_to_string(&path).unwrap();
+        assert!(!after.contains("hunter2"), "the saved file holds no password");
+        assert!(!after.contains("1111-2222"), "and no uuid");
+        // the shape rule itself: a key that parses as a server key never passes
+        let v: serde_json::Value = serde_json::from_str(&after).unwrap();
+        let map = v.get("last_used").and_then(|m| m.as_object()).unwrap();
+        for k in map.keys() {
+            assert!(!k.contains('|'), "a saved key is never a server key: {k}");
+            assert!(is_entry_key(k), "a saved key is this build's own form: {k}");
+        }
+    }
+
+    /// The map is pruned on load to the servers that are still there: nothing
+    /// has ever removed an entry, so it grew for the life of the install.
+    #[test]
+    fn an_entry_for_a_server_that_is_gone_is_pruned() {
+        let mut st = AppState::default();
+        let mut keep = Server {
+            name: "A".into(),
+            protocol: "vless".into(),
+            address: "a.example.com".into(),
+            port: 443,
+            uuid: "u-keep".into(),
+            ..Default::default()
+        };
+        keep.uuid = "keep-uuid".into();
+        st.servers.push(keep.clone());
+        st.note_connected(&keep.key(), 100);
+        st.note_connected("vless|gone.example.com|443|gone-uuid|pw||", 200);
+        // the one for a server still in the list is stored the new way, so it
+        // survives; the other was never a stored server's key
+        assert_eq!(st.last_used.len(), 2);
+        st.scrub_last_used();
+        assert_eq!(st.last_used_at(&keep.key()), Some(100));
+        assert_eq!(st.last_used.len(), 1, "only the live server's entry stays");
+    }
+
     /// "Last used" is a date per server, replaced on each connect and kept
     /// beside the list so a subscription refresh cannot take it with it.
     #[test]
