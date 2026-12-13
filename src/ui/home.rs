@@ -976,7 +976,9 @@ impl App {
         // the numbers only exist on a live connection, and they fade with the
         // disc instead of appearing in one frame
         if conn > 0.01 {
-            self.traffic_pill(ui, area, grown, conn);
+            // the mark's growth is not passed on: the pill is on its own row,
+            // and a ping landing must not move it
+            self.traffic_pill(ui, area, conn);
         }
         // the centre and the radius are snapped to the device pixel grid first,
         // so the disc, the ring and the mark inside it all sit on whole physical
@@ -1134,15 +1136,17 @@ impl App {
     /// What the session has done, beside the disc: how long it has been up and
     /// what has come down it. Two numbers and no words, because the words are in
     /// the hover text and the pill is 44 px tall.
-    pub(crate) fn traffic_pill(&self, ui: &mut egui::Ui, area: egui::Rect, grown: f32, fade: f32) {
+    pub(crate) fn traffic_pill(&self, ui: &mut egui::Ui, area: egui::Rect, fade: f32) {
         let p = self.pal;
         let h = 44.0;
         let cy = area.bottom() - 52.0;
-        // the mark beside it is anchored at the window's corner and grows to the
-        // left, so the pill moves by exactly what the mark gained: one animated
-        // number for both, so the two never jump apart
-        let right =
-            v2rayrust::design::mark::pill_right(area.right() - 52.0 + 28.0, grown);
+        // The pill's right edge is fixed. The test mark above it is anchored at
+        // the window's corner and grows to the left when an answer lands, and
+        // this pill used to move by exactly what the mark gained - on a row of
+        // its own, where there was nothing to make room for. A ping landing slid
+        // the traffic box forty-odd pixels left and back again.
+        let anchor = area.right() - 52.0 + 28.0;
+        let right = v2rayrust::design::mark::pill_right(anchor, 0.0);
         let avail = right - (area.left() + 16.0);
         let vfont = FontId::monospace(12.5);
         let w = |t: &str| {
@@ -1167,10 +1171,7 @@ impl App {
         if width > avail {
             return;
         }
-        let rect = egui::Rect::from_min_max(
-            egui::pos2(right - width, cy - h / 2.0),
-            egui::pos2(right, cy + h / 2.0),
-        );
+        let rect = v2rayrust::design::mark::pill_rect(anchor, cy, h, width);
         let resp = ui.interact(rect, ui.id().with("traffic"), egui::Sense::hover());
         let hov = ui
             .ctx()
