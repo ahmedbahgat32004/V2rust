@@ -225,7 +225,7 @@ fn step_data_dir(ctx: &mut Ctx) -> Result<String, String> {
 }
 
 fn step_core(ctx: &mut Ctx) -> Result<String, String> {
-    let core = core_proc::find_vpn_core(&ctx.exe_dir)
+    let core = core_proc::find_vpn_core(&ctx.exe_dir, &crate::store::data_dir())
         .ok_or("sing-box.exe was not found next to V2RayRust.exe")?;
     let version = core_proc::core_version(&core);
     let wintun = core_proc::find_wintun(&ctx.exe_dir);

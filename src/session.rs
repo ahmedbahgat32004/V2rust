@@ -155,7 +155,7 @@ impl App {
             .and_then(|p| p.parent().map(|d| d.to_path_buf()))
             .unwrap_or_else(|| PathBuf::from("."));
         // one core for both modes, so the mode can never pick the wrong engine
-        let core_path = core_proc::find_vpn_core(&exe_dir);
+        let core_path = core_proc::find_vpn_core(&exe_dir, &store::data_dir());
         // The version is a whole core process, and nothing on the first screen
         // needs it: it is read on a thread while the window comes up, and the
         // line and the antivirus warning land when the answer does.
@@ -456,16 +456,31 @@ impl App {
         // the same for a state file that held credentials in clear: the scrub
         // happened in memory on load, and this is the save that takes it off the
         // disk - so a machine that never connects again still stops holding it
-        if let Some(line) = store::last_used_scrubbed_line(app.st.last_used_scrubbed) {
+        // Only the raw-key drops are announced: a pruned entry for a deleted
+        // server is not a leak, and announcing it would cry wolf on a machine
+        // that never held one.
+        if let Some(line) = store::last_used_scrubbed_line(app.st.last_used_raw) {
             app.log(line);
-            // and once in the window, for the person rather than the log: what
-            // was found and cleaned, and what to do if a copy of the file left
-            // the machine before this build ran
-            app.notice = store::last_used_scrub_notice(app.st.last_used_scrubbed);
+            // and once in the window, for the person rather than the log - but
+            // never over a notice that is already there: a machine with no core
+            // and a pre-fix file must still say why it cannot connect
+            if app.notice.is_none() {
+                app.notice = store::last_used_scrub_notice(app.st.last_used_raw);
+            }
+            app.save();
+        } else if app.st.last_used_scrubbed > 0 {
+            // stale entries only: the file still has to be written again
             app.save();
         }
         if app.tray.is_none() {
             app.log("No tray icon on this machine, so closing the window exits the app.");
+        }
+        // No core anywhere: fetch one now, on the same verified path the update
+        // button takes, into the locked folder - and say so when it lands. He
+        // asked for this to be automatic with no dialog, and for it not to be
+        // silent, so the notice is the whole of the interaction.
+        if app.core_path.is_none() {
+            app.update_core();
         }
         app
     }
@@ -1171,10 +1186,14 @@ impl App {
             );
             return;
         }
+        // A missing core is not a dead end: the app fetches one into the locked
+        // folder under the app data directory and starts using it. That is what
+        // he asked for - no dialog, but not silence either, so the line lands in
+        // the window when it is in place.
         if self.core_path.is_none() {
-            self.log("warning: there is no core next to the app to replace.");
-            self.core_update = Some("There is no core next to the app to replace.".to_string());
-            return;
+            self.log(
+                "There is no core beside the app, so one is being downloaded from the sing-box release.",
+            );
         }
         let local = self.core_version.clone();
         // The config this app builds for the server it would connect to. The
@@ -1379,9 +1398,52 @@ impl App {
             );
             return;
         }
-        let Some(current) = self.core_path.clone() else {
-            return;
+        let current = match self.core_path.clone() {
+            Some(c) => c,
+            None => {
+                // where a fetched core goes: the locked folder, made
+                // administrator-only first, because the core runs elevated
+                let dir = v2rayrust::corepath::installed_dir(&store::data_dir());
+                if let Err(e) = std::fs::create_dir_all(&dir) {
+                    self.log(format!("error: the core folder could not be made: {e}"));
+                    self.core_update = Some(format!("The core folder could not be made: {e}"));
+                    return;
+                }
+                if let Err(e) = v2rayrust::folder_guard::lock(&dir) {
+                    self.log(format!("error: the core folder could not be locked down: {e}"));
+                    self.core_update = Some(format!(
+                        "The core folder could not be made administrator-only, so the core was not installed: {e}"
+                    ));
+                    return;
+                }
+                dir.join(v2rayrust::coreinstall::NAME)
+            }
         };
+        // nothing to keep when there was nothing there: a move, not a swap
+        if !current.exists() {
+            match std::fs::rename(&new, &current) {
+                Ok(()) => {
+                    self.core_path = Some(current.clone());
+                    self.core_version = Some(version.clone());
+                    self.log(format!(
+                        "The core was downloaded, checked and put in place: {version}, in {}.",
+                        current.display()
+                    ));
+                    self.notice = Some(v2rayrust::lang::trf(
+                        "The core was missing, so it was downloaded, checked and put in place: {}.",
+                        &[&version],
+                    ));
+                    self.core_update = Some(format!("Installed {version}."));
+                    let _ = std::fs::remove_dir_all(store::data_dir().join("core-update"));
+                    return;
+                }
+                Err(e) => {
+                    self.log(format!("error: the new core could not be put in place: {e}"));
+                    self.core_update = Some(format!("The new core could not be put in place: {e}"));
+                    return;
+                }
+            }
+        }
         match v2rayrust::coreinstall::swap(&current, &new) {
             Ok(()) => {
                 self.core_version = Some(version.clone());

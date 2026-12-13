@@ -69,7 +69,7 @@ impl App {
                     .ok()
                     .and_then(|p| p.parent().map(|d| d.to_path_buf()))
                     .unwrap_or_else(|| std::path::PathBuf::from("."));
-                v2rayrust::core_proc::find_vpn_core(&dir).is_none()
+                v2rayrust::core_proc::find_vpn_core(&dir, &v2rayrust::store::data_dir()).is_none()
             },
         }
     }

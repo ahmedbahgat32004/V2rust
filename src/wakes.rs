@@ -36,6 +36,9 @@ static FRAME_MS: AtomicU64 = AtomicU64::new(0);
 /// put that beside the frame counter. Counted from the rows themselves rather
 /// than parsed out of the printed line.
 static LAST_NAMED: AtomicU64 = AtomicU64::new(0);
+/// Frames credited to a site of ours since the last report: one per frame, not
+/// one per credited site.
+static CREDITED_FRAMES: AtomicU64 = AtomicU64::new(0);
 
 /// Can a timer set to `after_ms` have produced a frame that arrived
 /// `elapsed_ms` after the previous one? Only if the delay had already run out.
@@ -92,6 +95,11 @@ pub fn frame_end_after(elapsed_ms: u64) {
                     *g.entry(site).or_insert(0) += 1;
                 }
             }
+            // One frame is one frame, however many sites armed it: the per-site
+            // rows are for naming the armer, and summing them counts a frame
+            // twice when two sites sit at the same delay - which they do, three
+            // of them at 16 ms and two at 33 ms.
+            CREDITED_FRAMES.fetch_add(1, Ordering::Relaxed);
         }
         Some(_) => {
             // armed, but nothing of ours could have asked for this frame
@@ -165,7 +173,7 @@ pub fn take() -> String {
     };
     // the frames a named site of ours accounted for, before egui's own are
     // added: the difference against the frame counter is what egui asked for
-    LAST_NAMED.store(rows.iter().map(|(_, v)| *v).sum(), Ordering::Relaxed);
+    LAST_NAMED.store(CREDITED_FRAMES.swap(0, Ordering::Relaxed), Ordering::Relaxed);
     if let Ok(mut u) = UNSOURCED.lock() {
         if *u > 0 {
             rows.push(("no-site(egui)", *u));

@@ -460,6 +460,7 @@ static TABLE: &[(&str, &str)] = &[
     ("The core has connections open, but none of them could be matched to a program, so the per-program split is unavailable.", "الـ core فاتح اتصالات، بس مفيش واحد منهم اتعرف على برنامج، فالتقسيم لكل برنامج مش متاح."),
     ("The core makes a real request through each server and times it. A server that cannot carry the request says failed instead of showing a number.", "الـ core بيعمل طلب حقيقي من خلال كل سيرفر وبيوقّته. السيرفر اللي مش قادر يعدّي الطلب بيقول failed بدل ما يعرض رقم."),
     ("The core refused this config. Retrying it unchanged cannot work.", "الـ core رفض الإعدادات دي. إعادة المحاولة من غير تغيير مش هتنجح."),
+    ("The core was missing, so it was downloaded, checked and put in place: {}.", "النواة كانت مش موجودة، فاتنزّلت واتفحصت واتحطت في مكانها: {}."),
     ("The delay test asks the core for this server's round trip directly, so it never crosses the tunnel: all three stacks show the same ping. It is a control, not a stack effect - if it moves between runs, the server or the line moved.", "اختبار التأخير بيطلب من الـ core وقت الرحلة للسيرفر ده على طول، فمش بيعدّي من النفق: التلات مكدّسات هيورّوا نفس البنج. ده ضابط مش تأثير مكدّس - لو اتغيّر بين القياسات يبقى السيرفر أو الخط هو اللي اتغيّر."),
     ("The kill switch is on in the settings, but its filters are not in the firewall, so nothing is being blocked. Retry arms them again; turning it off stops the app from claiming a protection it does not have.", "الكيل سويتش شغّال في الإعدادات، بس فلاتره مش في الفايروول، فمفيش حاجة متقفلة. جرّب تاني وهيرجّعها، أو اقفله وما تخليش البرنامج يدّعي حماية مش موجودة."),
     ("The link is on the clipboard. It carries this server's credentials, so paste it where you mean to and clear the clipboard afterwards.", "اللينك على الكليبورد. فيه بيانات السيرفر، فالزقه في المكان اللي انت عايزه وفضّي الكليبورد بعده."),
@@ -482,7 +483,7 @@ static TABLE: &[(&str, &str)] = &[
     ("The tunnel is up, but nothing is getting through it. {}", "النفق شغّال، بس مفيش حاجة بتعدّي منه. {}"),
     ("The tunnel is up, but nothing is getting through it.\\n{}\\n\\nClick to disconnect.", "النفق شغّال، بس مفيش حاجة بتعدّي منه.\\n{}\\n\\nدوس تفصل."),
     ("These runs are not comparable: they were not on the same server, or the download moved a different number of bytes.", "القياسات دي مش قابلة للمقارنة: مش على نفس السيرفر، أو التنزيل نقل عدد بايتات مختلف."),
-    ("This file listed your server keys in clear; it has been cleaned, and the log from before is not affected.", "الملف ده كان فيه مفاتيح سيرفراتك نص صريح؛ اتنضّف، واللوج اللي اتكتب قبل كده مش متأثر."),
+    ("This file listed your server keys in clear; it has been cleaned, and the log from before is not affected.", "الملف ده كان فيه مفاتيح سيرفراتك مكشوفة ومش مشفّرة، واتنضّف خلاص. اللوج اللي اتكتب قبل كده مش متأثر."),
     ("Tinted log rows, chips, pills and proportion bars. Off is the classic window.", "صفوف اللوج الملوّنة، والشرائح، والبيانات، وشرايط النسبة. لو قافله تبقى النافذة الكلاسيكية."),
     ("Today", "النهاردة"),
     ("Traffic", "الترافيك"),
@@ -611,6 +612,7 @@ mod tests {
             "the first argument has to sit to the right of the second: {filled}"
         );
         assert!(!filled.contains("{}"), "a hole was left in the sentence: {filled}");
+        let _serial = test_lock();
         set(Lang::English);
         assert_eq!(trf("{} of {} used", &[&1, &2]), "1 of 2 used");
         assert_eq!(trf("{} of {} used", &[&1]), "1 of {} used");
@@ -689,9 +691,20 @@ mod tests {
             crate::arabic::shape_in("الشكل الجديد", true),
             "tr hands the window the shaped sentence, not the logical one"
         );
+        let _serial = test_lock();
         set(Lang::English);
         assert_eq!(get(), Lang::English);
         assert_eq!(tr("New look"), "New look");
         set(Lang::Arabic);
     }
+}
+
+/// A lock for tests that change the language: it is a process-global, the
+/// library tests run in parallel, and two of them flipping it under each other
+/// is a race that shows up as a test failing once in a while - the shape this
+/// release exists to remove.
+#[cfg(test)]
+pub fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    L.lock().unwrap_or_else(|e| e.into_inner())
 }

@@ -52,6 +52,41 @@ pub fn candidates(exe_dir: &Path, current_exe: Option<&Path>, name: &str) -> Vec
     out
 }
 
+/// The folder this app installs a core into when there is none:
+/// `<data>/locked/core`.
+///
+/// He asked for `%APPDATA%\V2RayRust\core`. This is the same parent, one level
+/// down and inside the folder that is made administrator-only - the folder the
+/// config already lives in - because the core runs with administrator rights and
+/// a folder any process running as the user can write must never hold a binary
+/// that runs elevated. That is the rule `corepath` exists for, and it does not
+/// bend for a convenience.
+pub fn installed_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join(crate::lockdir::FOLDER).join("core")
+}
+
+/// Every place a core may be, including the one this app installs into: the
+/// exe's folder, its `core` subfolder, and the installed folder under the data
+/// directory. A path outside every root is not a candidate, however it was
+/// written.
+pub fn find_with_installed(
+    exe_dir: &Path,
+    current_exe: Option<&Path>,
+    data_dir: &Path,
+    name: &str,
+) -> Option<PathBuf> {
+    let mut roots = roots(exe_dir, current_exe);
+    let installed = installed_dir(data_dir);
+    // the locked folder itself is the root that has to be checked, so a link
+    // inside `core` cannot point out of it
+    roots.push(installed.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| installed.clone()));
+    let mut cands = candidates(exe_dir, current_exe, name);
+    cands.push(installed.join(name));
+    cands
+        .into_iter()
+        .find(|p| p.is_file() && roots.iter().any(|r| inside(r, p)))
+}
+
 /// The first candidate that is a file inside one of the roots, or nothing.
 pub fn find(exe_dir: &Path, current_exe: Option<&Path>, name: &str) -> Option<PathBuf> {
     let roots = roots(exe_dir, current_exe);
@@ -69,6 +104,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).expect("a temp dir");
         d
+    }
+
+    /// The core this app installed is found, and it is found in the locked
+    /// folder rather than in a folder the user can write.
+    #[test]
+    fn an_installed_core_is_found_under_the_locked_folder() {
+        let data = tmp("installed");
+        let dir = installed_dir(&data);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("sing-box.exe");
+        std::fs::write(&f, b"x").unwrap();
+        assert_eq!(find_with_installed(&tmp("empty-exe"), None, &data, "sing-box.exe"), Some(f));
+        assert!(dir.starts_with(data.join(crate::lockdir::FOLDER)), "inside the locked folder");
+    }
+
+    /// A `..` or a link in the installed folder cannot walk the answer out of it.
+    #[test]
+    fn the_installed_folder_cannot_be_escaped() {
+        let data = tmp("escape");
+        let dir = installed_dir(&data);
+        std::fs::create_dir_all(&dir).unwrap();
+        // a file one level up is not a candidate however it is named
+        let outside = data.join("locked").join("sing-box.exe");
+        std::fs::write(&outside, b"x").unwrap();
+        assert_eq!(find_with_installed(&tmp("empty-exe2"), None, &data, "sing-box.exe"), None);
+        // and nothing at all when the folder is empty
+        assert_eq!(find_with_installed(&tmp("empty-exe3"), None, &data, "nope.exe"), None);
     }
 
     #[test]

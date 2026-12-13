@@ -10,13 +10,14 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      # Pinned to the file the release is built with, so the thing this job tests
-      # is the thing that ships. 1.100.1 and the clippy component both come from
-      # rust-toolchain.toml now; `@stable` was one toolchain behind on the day it
-      # mattered.
-      - uses: dtolnay/rust-toolchain@master
+      # Pinned to the version in rust-toolchain.toml, so the thing this job tests
+      # is the thing that ships. Named here rather than read from the file:
+      # `@master` with `toolchain-file` is not a ref that runs, and both this job
+      # and the Linux one died at the action before a single test ran - which is
+      # the one failure mode a gate cannot have.
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
-          toolchain-file: rust-toolchain.toml
+          components: clippy
       - run: cargo test --lib
       - run: cargo test --tests
       - run: cargo clippy --all-targets -- -D warnings
@@ -28,9 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain-file: rust-toolchain.toml
+      - uses: dtolnay/rust-toolchain@1.100.1
       - run: cargo test --lib
       - run: cargo test --tests
 

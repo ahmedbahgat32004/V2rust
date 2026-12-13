@@ -291,6 +291,14 @@ pub struct AppState {
     /// saved.
     #[serde(skip)]
     pub last_used_scrubbed: usize,
+    /// The part of that count that is the leak: entries that were stored with
+    /// the server's raw key, uuid and password in them. Only this drives the
+    /// sentence in the window. The other part - entries pruned because their
+    /// server was deleted or edited - happens on ordinary launches and must
+    /// never be announced as a leak, or the warning becomes noise on a machine
+    /// that never leaked anything.
+    #[serde(skip)]
+    pub last_used_raw: usize,
     /// how tall the 7-day traffic chart is. The user drags its handle; the
     /// number is only ever set by that drag.
     #[serde(default = "def_chart_height")]
@@ -445,6 +453,7 @@ impl Default for AppState {
             last_used: std::collections::BTreeMap::new(),
             raw_last_used: None,
             last_used_scrubbed: 0,
+            last_used_raw: 0,
             tun_stack: String::new(),
             stack_runs: crate::stackcmp::Table::default(),
             socks_port: def_socks(),
@@ -512,6 +521,7 @@ impl AppState {
         }
         self.last_used = kept;
         self.last_used_scrubbed += dropped;
+        self.last_used_raw += dropped;
     }
 
     /// Drop every "last used" entry that is not one of this file's own, and
@@ -786,6 +796,7 @@ pub fn repair_split_rules(st: &mut AppState) {
 /// different questions: what happened to the file, and what to do if a copy of
 /// it left the machine - which the scrub cannot reach and this app cannot fix.
 pub fn last_used_scrub_notice(n: usize) -> Option<String> {
+    // `n` is the raw-key count, never the prune count: see AppState.last_used_raw
     if n == 0 {
         return None;
     }
@@ -1112,6 +1123,7 @@ mod tests {
         // the language is English here so the sentence can be read in the test;
         // in Arabic the same two strings come out shaped, which is the window's
         // job, not this function's
+        let _serial = crate::lang::test_lock();
         let was = crate::lang::get();
         crate::lang::set(crate::lang::Lang::English);
         let notice = last_used_scrub_notice(1).expect("a file that was scrubbed is announced");

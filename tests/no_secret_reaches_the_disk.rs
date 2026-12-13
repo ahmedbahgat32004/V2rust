@@ -87,6 +87,14 @@ fn assert_clean(bytes: &[u8], what: &str) {
                 "{what}: the {name} is in the file: {text}"
             );
         }
+        // and absence of the raw form in the sealed branch too: a build that
+        // base64-encoded instead of sealing would still fail
+        for (name, v) in [("uuid", UUID), ("password", PASS), ("raw", RAW), ("url", URL)] {
+            assert!(
+                !text.contains(&b64(v.as_bytes())),
+                "{what}: the {name} is in the file base64-encoded: {text}"
+            );
+        }
     } else {
         // No sealing on this build, so every value is written under the plain
         // marker - and the marker carries the value base64-encoded, which is
@@ -100,6 +108,16 @@ fn assert_clean(bytes: &[u8], what: &str) {
                 "{what}: the {name} is not written under the plain marker: {text}"
             );
         }
+        // and the absence assertion holds here too: a new field carrying a raw
+        // value, added the way the 1.136 map was, must not pass on this build
+        // either. Safe because none of the four can appear inside base64 output:
+        // they carry `-`, `:` and `.`, which the alphabet does not.
+        for (name, v) in [("uuid", UUID), ("password", PASS), ("raw", RAW), ("url", URL)] {
+            assert!(
+                !text.contains(v),
+                "{what}: the {name} is in the file in clear: {text}"
+            );
+        }
     }
 }
 
@@ -111,9 +129,14 @@ fn no_secret_reaches_the_disk() {
     assert_clean(&std::fs::read(&path).unwrap(), "the first save");
 
     // a loaded file must not resurrect one either: what comes back is unsealed
-    // in memory and must be sealed again on the way out
+    // in memory and must be sealed again on the way out. This writes to a
+    // second path on purpose - save() returns early when the path and the
+    // fingerprint both match, so saving to the same file would re-read the
+    // first save's bytes and prove nothing about a re-seal.
+    let again = tmp("second");
     let back = AppState::load(&path);
-    back.save(&path).expect("the state is written again");
-    assert_clean(&std::fs::read(&path).unwrap(), "the second save");
+    back.save(&again).expect("the state is written again");
+    assert_clean(&std::fs::read(&again).unwrap(), "the second save");
     let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&again);
 }
