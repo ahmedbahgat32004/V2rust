@@ -134,6 +134,22 @@ jobs:
             Write-Output "::error::the self-test did not pass (exit $code)"
             exit 1
           }
+          # The three digests have to be one digest: the core the recipe built,
+          # the core the app ran, and the core this tree says it installs. If any
+          # of the three drifts, the app is shipping something other than what
+          # the pipeline produced, and the pin in the tree is fiction.
+          $pin = (Select-String -Path src/coresrc.rs -Pattern 'SHA256: &str = "([0-9a-f]{64})"').Matches[0].Groups[1].Value
+          $built = (Get-FileHash built-core/sing-box.exe -Algorithm SHA256).Hash.ToLower()
+          Write-Output "core digests: pin $pin, built $built"
+          Add-Content $env:GITHUB_STEP_SUMMARY "core digests: pin $pin, built $built"
+          if ($pin -ne $built) {
+            Write-Output "::error::the core the recipe built ($built) is not the core src/coresrc.rs pins ($pin)"
+            exit 1
+          }
+          if ($text -notmatch "core sha256 $pin") {
+            Write-Output "::error::the self-test did not report the pinned digest $pin as the core it ran"
+            exit 1
+          }
 
   # The logic has to build and pass on a plain Linux box too: that is what makes
   # the pure parts testable without a window.

@@ -290,7 +290,6 @@ struct App {
     resolver_answers: Option<Result<Vec<std::net::IpAddr>, String>>,
     /// the core's version, read on a thread so the window does not wait for it
     rx_core_version: Option<Receiver<Option<String>>>,
-    rx_update: Option<Receiver<Result<String, String>>>,   // the core's update check
     rx_ruleset: Option<Receiver<Result<Vec<(String, String)>, String>>>,   // the rule set's
     ruleset_msg: Option<String>,   // what the rule-set check last said
     holding: bool,   // fail-closed: tunnel down, filters still on

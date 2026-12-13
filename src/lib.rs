@@ -63,6 +63,7 @@ pub mod net;
 pub mod admin;
 #[cfg(windows)]
 pub mod core_proc;
+pub mod coresrc;
 #[cfg(windows)]
 pub mod folder_guard;
 #[cfg(windows)]

@@ -234,12 +234,30 @@ fn step_core(ctx: &mut Ctx) -> Result<String, String> {
         .ok_or("sing-box.exe was not found next to V2RayRust.exe")?;
     let version = core_proc::core_version(&core);
     let wintun = core_proc::find_wintun(&ctx.exe_dir);
+    // The digest of the file that is about to be started, measured through the
+    // handle that stops anything changing it while it is measured. This is the
+    // line that lets the pipeline prove the binary it built is the binary the
+    // app runs: the workflow compares it with the digest of the artifact it
+    // uploaded and with the pin in src/coresrc.rs.
+    let digest = v2rayrust::coreinstall::Pinned::open(&core)
+        .and_then(|mut p| p.measure())
+        .map(|(size, hex)| format!("{hex} ({size} bytes)"))
+        .unwrap_or_else(|e| format!("(digest could not be read: {e})"));
+    let pinned = digest.starts_with(v2rayrust::coresrc::SHA256);
     ctx.core = Some(core.clone());
     let mut d = format!(
         "{} {}",
         core.file_name().and_then(|f| f.to_str()).unwrap_or("core"),
         version.clone().unwrap_or_else(|| "(version did not answer)".into())
     );
+    d.push_str(&format!(
+        ", core sha256 {digest}, {}",
+        if pinned {
+            "which is the digest this build pins"
+        } else {
+            "which is NOT the digest this build pins"
+        }
+    ));
     match &wintun {
         Some(_) => d.push_str(", wintun.dll present"),
         None => d.push_str(", wintun.dll MISSING (VPN mode cannot work)"),

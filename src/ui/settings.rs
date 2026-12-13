@@ -648,27 +648,23 @@ impl App {
                 ui.add_space(6.0);
                 // The core ships inside this folder, so a stale one stays stale
                 // until somebody looks. This looks, and says which version is
-                // which: it never downloads or replaces anything.
+                // which. It never downloads or replaces anything, and it asks no
+                // server: the version this build expects is in the binary.
                 ui.horizontal(|ui| {
-                    let busy = self.rx_update.is_some();
                     if ui
                         .add_enabled(
-                            !busy,
+                            true,
                             egui::Button::new(
-                                RichText::new(if busy {
-                                    tr("Checking…")
-                                } else {
-                                    tr("Check the core for updates")
-                                })
-                                .size(11.5)
-                                .color(p.text),
+                                RichText::new(tr("Check the core"))
+                                    .size(11.5)
+                                    .color(p.text),
                             )
                             .fill(p.card_hi)
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
                         )
                         .on_hover_text(tr(
-                            "Asks the sing-box project for its latest release and compares it with the core in this folder. Nothing is downloaded or replaced.",
+                            "Compares the core in this folder with the core this build expects, and says which is which. Nothing is downloaded, nothing is replaced, and nothing is sent anywhere.",
                         ))
                         .clicked()
                     {
@@ -707,7 +703,7 @@ impl App {
                             .min_size(egui::vec2(0.0, 26.0)),
                         )
                         .on_hover_text(tr(
-                            "Downloads the latest Windows core from the sing-box project, checks it against the digest the release publishes, asks it for its own version, and puts it in place. Nothing is replaced while a connection is running.",
+                            "Downloads the core built for this release, checks it against the digest built into this copy, asks it for its own version and for the config this app writes, and only then puts it in place. Nothing is replaced while a connection is running.",
                         ))
                         .clicked()
                     {

@@ -396,7 +396,6 @@ impl App {
             resolver_answers: None,
             session_logged: false,
             rx_core_version: Some(rx_cv),
-            rx_update: None,
             rx_ruleset: None,
             ruleset_msg: None,
             holding: false,
@@ -1223,7 +1222,7 @@ impl App {
                 }
             }
             self.log(
-                "There is no core beside the app, so one is being downloaded from the sing-box release.",
+                "There is no core beside the app, so one is being downloaded from this app's own release.",
             );
         }
         let local = self.core_version.clone();
@@ -1242,43 +1241,27 @@ impl App {
         self.log("Core update: checking the release feed.");
         std::thread::spawn(move || {
             let step = || -> Result<(PathBuf, String), String> {
-                let body = net::fetch_text(
-                    "https://api.github.com/repos/SagerNet/sing-box/releases/latest",
-                )?;
-                let (latest, asset) = v2rayrust::update::parse_release(&body)
-                    .ok_or_else(|| "the release feed did not read as a release".to_string())?;
-                let asset = asset.ok_or_else(|| {
-                    format!(
-                        "release {} has no Windows 64-bit core in it",
-                        latest.version
-                    )
-                })?;
-                if !v2rayrust::update::is_https(&asset.url) {
-                    return Err(format!(
-                        "release {} serves its Windows core over a plain connection, so it will not be downloaded",
-                        latest.version
-                    ));
-                }
-                if !asset.installable() {
-                    return Err(format!(
-                        "release {} does not publish a digest for its Windows core, so it cannot be checked and will not be installed",
-                        latest.version
-                    ));
-                }
-                if !v2rayrust::update::is_newer(local.as_deref().unwrap_or("0"), &latest.version) {
-                    return Err(format!(
-                        "the core in this folder is {} and the latest release is {}: nothing to do",
-                        local.as_deref().unwrap_or("an unknown version"),
-                        latest.version
-                    ));
+                // Nothing is asked of any server to decide what to install: the
+                // address, the size and the digest are in the tree, in
+                // src/coresrc.rs. The vendor used to be the source of the
+                // binary and the proof of it at the same time, so a core built
+                // without the options this app writes into its config arrived
+                // looking perfect.
+                if let Some(v) = local.as_deref().and_then(v2rayrust::update::version_of) {
+                    if v == v2rayrust::coresrc::VERSION {
+                        return Err(format!(
+                            "the core in this folder is already {}, which is the one this build expects",
+                            v2rayrust::coresrc::VERSION
+                        ));
+                    }
                 }
                 let _ = std::fs::remove_dir_all(&dir);
-                // The archive and the unpacked core live in a folder only an
-                // administrator can write while they are there. The staging
-                // folder was one any process running as the user could write,
-                // which is the whole hole: the zip could be swapped after the
-                // digest check and the binary out of the swapped zip is run for
-                // its version and renamed in as the core, which runs elevated.
+                // The download lives in a folder only an administrator can
+                // write while it is there. The staging folder was one any
+                // process running as the user could write, which is the whole
+                // hole: the file could be swapped after the digest check and the
+                // swapped binary is asked for its version and renamed in as the
+                // core, which runs elevated.
                 std::fs::create_dir_all(&dir)
                     .map_err(|e| format!("the update folder could not be made: {e}"))?;
                 if let Err(e) = v2rayrust::folder_guard::lock(&dir) {
@@ -1287,62 +1270,40 @@ impl App {
                         "the update folder could not be made administrator-only, so nothing was downloaded: {e}"
                     ));
                 }
-                let zip = dir.join(&asset.name);
+                let file = dir.join(v2rayrust::coresrc::ASSET);
                 // a number that moves, once a megabyte, so a slow line is a
                 // wait with a figure in it rather than a dead button
                 let mut last = 0u64;
-                let (got, digest) = net::download_to(&asset.url, &zip, 120 * 1024 * 1024, &mut |n| {
-                    if n - last >= 1024 * 1024 {
-                        last = n;
-                        let _ = tx.send(CoreUpdate::Bytes(n, asset.size));
-                    }
-                })?;
-                if got != asset.size {
-                    return Err(format!(
-                        "the download is {got} bytes and the release says {}: nothing was replaced",
-                        asset.size
-                    ));
-                }
-                if digest != asset.sha256 {
-                    let _ = std::fs::remove_file(&zip);
-                    return Err(
-                        "the download does not match the digest the release published, so it was deleted and nothing was replaced"
-                            .to_string(),
-                    );
-                }
+                let (got, digest) = net::download_to(
+                    &v2rayrust::coresrc::url(),
+                    &file,
+                    120 * 1024 * 1024,
+                    &mut |n| {
+                        if n - last >= 1024 * 1024 {
+                            last = n;
+                            let _ = tx.send(CoreUpdate::Bytes(n, v2rayrust::coresrc::SIZE));
+                        }
+                    },
+                )?;
+                // the size and the digest this build pins, not the ones a
+                // release states about itself
+                v2rayrust::coresrc::check(got, &digest)?;
                 // The digest above was computed while the bytes went past. What
                 // matters is the file on disk: it is opened so that nothing can
-                // write, rename or delete it, measured through that handle, and
-                // unpacked while the handle is still open. So the bytes that
-                // were checked are the bytes that get unpacked.
-                let mut pinned = v2rayrust::coreinstall::Pinned::open(&zip)?;
+                // write, rename or delete it, and measured through that handle,
+                // so the bytes that were checked are the bytes that get run.
+                let mut pinned = v2rayrust::coreinstall::Pinned::open(&file)?;
                 let (on_disk, disk_digest) = pinned.measure()?;
-                if on_disk != asset.size || disk_digest != asset.sha256 {
-                    let _ = std::fs::remove_file(&zip);
-                    return Err(
-                        "the file on disk is not the file that was downloaded, so it was deleted and nothing was replaced"
-                            .to_string(),
-                    );
-                }
-                let out = dir.join(&latest.version);
-                let extracted = v2rayrust::coreinstall::extract(&zip, &out);
+                v2rayrust::coresrc::check(on_disk, &disk_digest)?;
                 drop(pinned);
-                extracted?;
-                let exe = v2rayrust::coreinstall::find_exe(&out).ok_or_else(|| {
-                    "the release zip has no sing-box.exe in it".to_string()
-                })?;
                 // the last check before the app's own folder changes: the new
                 // binary has to answer for itself
-                let said = core_proc::core_version(&exe)
+                let said = core_proc::core_version(&file)
                     .ok_or_else(|| "the new core does not answer its own version".to_string())?;
-                // equality on the parsed version, not a substring: "1.14.9" is
-                // inside "1.14.90", and a report that names no version at all
-                // ("(devel)") is not a match either
-                let answered = v2rayrust::update::version_of(&said);
-                if answered.as_deref() != Some(latest.version.trim()) {
+                if !v2rayrust::coresrc::answers_ours(&said) {
                     return Err(format!(
                         "the new core answers {said}, not {}, so nothing was replaced",
-                        latest.version
+                        v2rayrust::coresrc::VERSION
                     ));
                 }
                 // and it has to be able to carry the config this app builds
@@ -1350,7 +1311,7 @@ impl App {
                     let probe = dir.join("candidate-config.json");
                     std::fs::write(&probe, text.as_bytes())
                         .map_err(|e| format!("the check config could not be written: {e}"))?;
-                    let took = core_proc::check_output(&exe, &probe);
+                    let took = core_proc::check_output(&file, &probe);
                     let _ = std::fs::remove_file(&probe);
                     let said_check = match took {
                         Ok(said) => said,
@@ -1370,7 +1331,7 @@ impl App {
                         );
                     }
                 }
-                Ok((exe, latest.version))
+                Ok((file, v2rayrust::coresrc::VERSION.to_string()))
             };
             let _ = tx.send(CoreUpdate::Done(step()));
         });
@@ -1514,20 +1475,17 @@ impl App {
         }
     }
 
-    /// Ask the project for its latest release, on a thread: the answer is the
-    /// only thing that leaves this machine, and nothing comes back but a body.
+    /// Compare the core in this folder with the one this build expects.
+    ///
+    /// No network and no thread: the answer is a constant in the tree, so the
+    /// button cannot hang, cannot fail, and cannot be the thing that tells a
+    /// server which core this machine is running.
     pub(crate) fn check_core_update(&mut self) {
-        if self.rx_update.is_some() {
-            return;
-        }
-        let (tx, rx) = channel();
-        self.rx_update = Some(rx);
-        std::thread::spawn(move || {
-            let res = v2rayrust::net::fetch_text(
-                "https://api.github.com/repos/SagerNet/sing-box/releases/latest",
-            );
-            let _ = tx.send(res);
-        });
+        let local = self
+            .core_version
+            .as_deref()
+            .and_then(v2rayrust::update::version_of);
+        self.notice = Some(v2rayrust::coresrc::state(local.as_deref()));
     }
 
     /// Ask the rule set's address whether it changed, on a thread: a HEAD
@@ -2200,25 +2158,6 @@ impl App {
             if let Ok(res) = rx.try_recv() {
                 self.rx_lat = None;
                 self.latency = Some(res);
-            }
-        }
-        if let Some(rx) = &self.rx_update {
-            if let Ok(res) = rx.try_recv() {
-                self.rx_update = None;
-                self.notice = Some(match res {
-                    Ok(body) => match v2rayrust::update::parse_latest(&body) {
-                        Some(latest) => v2rayrust::update::sentence(
-                            self.core_version
-                                .as_deref()
-                                .and_then(v2rayrust::update::version_of)
-                                .as_deref(),
-                            &latest,
-                        ),
-                        None => "The update check could not read the answer the project sent."
-                            .to_string(),
-                    },
-                    Err(e) => format!("The update check could not run: {e}"),
-                });
             }
         }
         let mut ruleset: Option<Result<Vec<(String, String)>, String>> = None;
