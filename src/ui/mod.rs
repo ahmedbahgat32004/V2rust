@@ -997,7 +997,10 @@ impl eframe::App for App {
                 // difference: a named total below the frame count is frames
                 // egui asked for itself, and until this line existed the report
                 // could name fewer requests than it drew without saying so
-                let drawn = self.frames_drawn;
+                // frames_drawn is a u32 because it is a count of frames in a
+                // window; the repaint counter is a u64, so the frames are
+                // widened here rather than narrowed there
+                let drawn = self.frames_drawn as u64;
                 // both numbers on one line: what was painted and what was
                 // asked for. The delta is the interesting part - a site arming
                 // a timer asks for more frames than it draws.
