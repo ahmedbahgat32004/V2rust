@@ -32,6 +32,28 @@ pub(crate) enum CoreUpdate {
     Done(Result<(PathBuf, String), String>),
 }
 
+/// Arm the kill switch for a connection that is about to dial.
+///
+/// Free, and taking everything it needs, so the bring-up can call it from the
+/// thread that is not drawing the window - which is where the 1081 ms his log
+/// measured has to end up. `None` means the setting is off and nothing was
+/// asked of Windows; the window's own `arm_kill_switch` is this call plus the
+/// state it keeps, so the two cannot drift apart.
+pub(crate) fn arm_kill_switch_for(
+    st: &store::AppState,
+    srv: &Server,
+    core: Option<&std::path::Path>,
+) -> Option<v2rayrust::killswitch::Outcome> {
+    if !st.kill_switch {
+        return None;
+    }
+    Some(v2rayrust::killswitch::arm_for_core(
+        &srv.address,
+        srv.port,
+        core,
+    ))
+}
+
 impl App {
 
     pub(crate) fn new(
@@ -1521,12 +1543,10 @@ impl App {
     }
 
     pub(crate) fn arm_kill_switch(&mut self, srv: &Server) {
-        if !self.st.kill_switch {
+        let Some(o) = arm_kill_switch_for(&self.st, srv, self.core_path.as_deref()) else {
             return;
-        }
+        };
         use v2rayrust::killswitch::Outcome;
-        let core = self.core_path.clone();
-        let o = v2rayrust::killswitch::arm_for_core(&srv.address, srv.port, core.as_deref());
         self.log(v2rayrust::killswitch::arm_line(&o));
         match o {
             Outcome::Armed(n) => {
