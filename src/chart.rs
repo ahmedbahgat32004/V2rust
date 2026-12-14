@@ -15,7 +15,10 @@ pub fn nice_top(peak: u64) -> u64 {
     while unit.saturating_mul(1024) <= peak {
         unit *= 1024;
     }
-    for m in [1u64, 2, 3, 4, 5, 6, 8, 10] {
+    // 1, 2, 5, 10 of the unit: the same shape at every scale, so the axis of a
+    // chart whose tallest day is 90 MB is as readable as one whose tallest day
+    // is 7 GB
+    for m in [1u64, 2, 5, 10, 20, 50, 100, 200, 500, 1000] {
         let t = unit.saturating_mul(m);
         if t >= peak {
             return t;
@@ -154,8 +157,12 @@ mod tests {
     fn the_top_covers_the_peak_and_is_a_round_number_of_binary_units() {
         assert_eq!(nice_top(0), 0);
         assert_eq!(nice_top(5 * GB), 5 * GB, "a five gigabyte day tops at five");
-        // a little over five gigabytes still reads as six, not as ten
-        assert_eq!(nice_top(5 * GB + GB / 2), 6 * GB);
+        // a little over five gigabytes tops at ten: the steps are 1, 2 and 5 of
+        // a unit, and the next one after five is ten
+        assert_eq!(nice_top(5 * GB + GB / 2), 10 * GB);
+        // the two sizes he named land on numbers a person reads
+        assert_eq!(nice_top((6.89 * GB as f64) as u64), 10 * GB);
+        assert_eq!(nice_top(100 * 1024 * 1024), 100 * 1024 * 1024);
         for peak in [1u64, 9, 11, 999, 1025, 3 * GB, 7 * GB, 12 * GB + 1, 999 * GB] {
             let top = nice_top(peak);
             assert!(top >= peak, "{top} must cover {peak}");
@@ -348,6 +355,40 @@ mod tests {
         assert!(v.windows(2).all(|w| w[0] < w[1]), "{v:?}");
         assert_eq!(axis_values(0, 4), vec![0]);
     }
+    /// The axis has to cover its own tallest bar: a top below the peak is a bar
+    /// through the top of the plot and a number with nowhere to sit. This sweeps
+    /// the range from a nearly-empty day to a busy one, including the two sizes
+    /// he named: 90.6 MB and 6.89 GB.
+    #[test]
+    fn the_top_always_covers_the_peak_and_is_a_round_number() {
+        let mut peaks: Vec<u64> = vec![
+            1,
+            90_600_000,
+            (90.6 * 1024.0 * 1024.0) as u64,
+            (6.89 * 1024.0 * 1024.0 * 1024.0) as u64,
+            3 * 1024 * 1024 * 1024,
+            1024 * 1024 * 1024 * 1024,
+        ];
+        let mut p: u64 = 1;
+        while p < u64::MAX / 3 {
+            peaks.push(p);
+            p = p.saturating_mul(3);
+        }
+        for peak in peaks {
+            let top = nice_top(peak);
+            assert!(top >= peak, "top {top} is below the peak {peak}");
+            let mut unit: u64 = 1;
+            while unit.saturating_mul(1024) <= peak {
+                unit *= 1024;
+            }
+            let m = top / unit;
+            assert!(
+                [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].contains(&m) && top % unit == 0,
+                "top {top} for peak {peak} is {m} units of {unit}, not a 1, 2 or 5 step"
+            );
+        }
+    }
+
 }
 
 /// "12 Dec" from "2026-12-12": the day as the cards name it.
