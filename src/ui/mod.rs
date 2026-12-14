@@ -879,6 +879,10 @@ impl eframe::App for App {
         // one where the kernel time is.
         v2rayrust::cpuprof::register_here("ui");
         v2rayrust::wakes::frame_start();
+        // Counted before anything below can return early: this is the number
+        // that says whether the loop is reaching the body at all, and it is the
+        // one that separates a spinning event loop from a busy frame body.
+        self.updates += 1;
         // A frame is presented at most thirty times a second while the pointer is
         // moving. egui repaints on every pointer move, and a frame of this window
         // costs about 7.6 ms of processor time on his machine, 6.0 ms of it
@@ -1019,7 +1023,8 @@ impl eframe::App for App {
                 // a timer asks for more frames than it draws.
                 let requested = v2rayrust::repaint::take();
                 self.log(format!(
-                    "{}, named by a site: {named}",
+                    "updates: {}, {}, named by a site: {named}",
+                    self.updates,
                     v2rayrust::repaint::line(drawn, requested, self.hidden)
                 ));
                 // and who asked, when the difference is big enough to be worth
@@ -1029,6 +1034,7 @@ impl eframe::App for App {
                 }
             }
             self.frames_drawn = 0;
+            self.updates = 0;
             self.frames_since = Instant::now();
         }
         self.ctx = Some(ctx.clone());
@@ -1225,6 +1231,22 @@ impl eframe::App for App {
         // written here, once per frame, because this is the only place that knows
         // - and the tick thread stops waking the loop while it is false.
         v2rayrust::wakes::set_shown(!self.hidden);
+
+        // Nothing below this line can be seen. The state machine above has run,
+        // the tray's queued clicks and a close request have been handled, and
+        // what is left is building the pages, the cards and the animations for a
+        // window nobody can look at. A hidden window that pays for all of that a
+        // thousand times a second is how a tray app ends up costing a whole core,
+        // so the frame ends here.
+        if self.hidden {
+            // the idle period, not the busy one: nothing is animating, and this
+            // is the cadence the tick thread wakes the state machine at
+            self.tick_ms.store(1000, Ordering::Relaxed);
+            self.frame_build_ms += build_t0.elapsed().as_secs_f64() * 1000.0;
+            self.last_frame_end = Some(std::time::Instant::now());
+            v2rayrust::wakes::frame_end();
+            return;
+        }
 
         // the palette: the saved theme, straight through
         self.pal = Pal::from_name(&self.st.theme);

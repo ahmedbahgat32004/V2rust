@@ -120,7 +120,13 @@ impl App {
             // one frame a second, hidden or not. What it must NOT do is leave a
             // *delayed* repaint armed behind it - see wakes::paced, which is why
             // the frame body arms nothing while the window is hidden.
-            ctx_tick.request_repaint();
+            //
+            // A deadline in the future, not "now". `request_repaint()` arms an
+            // immediate wake: the loop has nothing to sleep to, and it comes due
+            // again the moment it is dispatched. This arms the same cadence the
+            // comment above promises, one period ahead, so the loop has a time
+            // to wait for instead of a wake to serve.
+            ctx_tick.request_repaint_after(v2rayrust::wakes::tick_deadline(ms));
         });
         let (st, load_warning) = store::load_checked(&store::state_path());
         // before the first frame: the window's language comes from the file
@@ -339,6 +345,7 @@ impl App {
             ping_cap: None,
             ping_disc: false,
             frames_drawn: 0,
+            updates: 0,
             cpu_prev: Vec::new(),
             proc_prev: None,
             frames_since: Instant::now(),

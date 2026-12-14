@@ -84,6 +84,11 @@ struct App {
     /// only honest way to answer "is this window drawing while nothing moves":
     /// count them and write the number where the user can read it.
     frames_drawn: u32,
+    /// How many times `App::update` ran since the last report. Frames drawn
+    /// cannot tell "our frame body is running flat out and the paint is skipped"
+    /// from "the loop is spinning and never reaches the body": this number does,
+    /// and the difference decides which fix is the real one.
+    updates: u64,
     /// Each named thread's CPU seconds as of the last report, for the delta.
     cpu_prev: Vec<(&'static str, f64)>,
     /// This process's (kernel, user) seconds as of the last report.

@@ -64,6 +64,19 @@ pub fn paced(hidden: bool, ms: u64) -> Option<u64> {
     }
 }
 
+/// The deadline the tick thread arms after it wakes: one period ahead, so the
+/// loop has a future time to sleep to instead of an immediate wake to serve.
+///
+/// This is the thread's own cadence, not a cap on it. The state machine keeps
+/// running once per period, hidden or not, because a dead core, a reconnect
+/// timer and a finishing download are its work and a closed window is no reason
+/// to stop noticing them. What it must not do is ask for a frame *now* every
+/// period: that leaves the loop with nothing to wait for, and while the window
+/// is hidden nothing paints the result.
+pub fn tick_deadline(ms: u64) -> std::time::Duration {
+    std::time::Duration::from_millis(ms.max(1))
+}
+
 static COUNTS: Mutex<BTreeMap<&'static str, u64>> = Mutex::new(BTreeMap::new());
 /// Sites that armed a repaint that was not due yet, and how many frames that
 /// happened on. Reported apart from the frames they did not cause.
@@ -266,6 +279,15 @@ mod tests {
             assert_eq!(paced(false, ms), Some(ms), "visible, asking {ms}");
             assert_eq!(paced(true, ms), None, "hidden, asking {ms}");
         }
+    }
+
+    /// The tick arms one period ahead: a deadline the loop can sleep to, never
+    /// an instant wake, and never a zero period that would be one again.
+    #[test]
+    fn the_tick_arms_a_deadline_a_period_ahead() {
+        assert_eq!(tick_deadline(1000), std::time::Duration::from_secs(1));
+        assert_eq!(tick_deadline(250), std::time::Duration::from_millis(250));
+        assert!(tick_deadline(0) >= std::time::Duration::from_millis(1));
     }
 
     /// The flag the other threads read is the one the frame body writes.
