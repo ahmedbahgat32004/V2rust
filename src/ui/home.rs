@@ -967,10 +967,17 @@ impl App {
         // disconnect is a short cross-fade instead of a swap in one frame. It is
         // driven by the phase, which is a state and not a measurement, so nothing
         // here animates a number a timer updates.
+        // The whole state change is one number: 0 is the stopped look, 1 the
+        // connected look. A running attempt counts as connected for the colour, so
+        // the burst starts on the click rather than after the tunnel lands, and an
+        // attempt that fails or is cancelled retargets the same values back from
+        // wherever they are instead of starting again.
+        let connecting = self.phase == Phase::Connecting;
+        let burst_s = v2rayrust::design::disc::BURST_MS as f32 / 1000.0;
         let conn = ui.ctx().animate_bool_with_time(
             ui.id().with("fab_conn"),
-            connected,
-            v2rayrust::anim::NORMAL,
+            connected || connecting,
+            burst_s,
         );
         // the numbers only exist on a live connection, and they fade with the
         // disc instead of appearing in one frame
@@ -999,32 +1006,33 @@ impl App {
             0.06,
         );
         let scale = 1.0 + 0.035 * hv - 0.07 * pr;
-        // a state change lands with a small settle instead of swapping in one
-        // frame: the disc comes down from 10% larger over the normal speed
-        let phase_now: u8 = match self.phase {
-            Phase::Connecting => 1,
-            Phase::Connected => 2,
-            _ => 0,
-        };
-        let seen = ui.id().with("fab_phase_seen");
-        let stamp_id = ui.id().with("fab_phase_at");
-        if ui.data(|d| d.get_temp::<u8>(seen)) != Some(phase_now) {
-            ui.data_mut(|d| {
-                d.insert_temp(seen, phase_now);
-                d.insert_temp(stamp_id, std::time::Instant::now());
-            });
+        // How far the current attempt has run. The ring draws itself once over the
+        // burst and then stays whole: there is no second turn, and nothing here
+        // reads a clock for as long as the attempt lasts.
+        let attempt_id = ui.id().with("fab_attempt_at");
+        if connecting {
+            if ui
+                .data(|d| d.get_temp::<std::time::Instant>(attempt_id))
+                .is_none()
+            {
+                ui.data_mut(|d| d.insert_temp(attempt_id, std::time::Instant::now()));
+            }
+        } else {
+            ui.data_mut(|d| d.remove::<std::time::Instant>(attempt_id));
         }
-        let settled = ui
-            .data(|d| d.get_temp::<std::time::Instant>(stamp_id))
-            .map(|t| {
-                v2rayrust::anim::progress(t, std::time::Instant::now(), v2rayrust::anim::NORMAL)
-            })
-            .unwrap_or(1.0);
-        if settled < 1.0 {
-            v2rayrust::wakes::want("home:952", v2rayrust::wakes::Cadence::from_ms(16));
+        let attempt = ui
+            .data(|d| d.get_temp::<std::time::Instant>(attempt_id))
+            .map(|t| (t.elapsed().as_secs_f32() / burst_s).clamp(0.0, 1.0));
+        let f = v2rayrust::design::disc::frame(conn, attempt);
+        // Motion only while something is actually moving. Once the burst is over
+        // and the cross-fade has landed the disc asks for nothing at all, which is
+        // what makes a settled circle cost zero frames.
+        if v2rayrust::design::disc::moving(conn, attempt) {
+            v2rayrust::wakes::want("disc", v2rayrust::wakes::Cadence::F16);
         }
-        let pop = 1.0 + 0.10 * (1.0 - settled);
-        let r = snap(28.0 * scale * pop, ppp);
+        // the radius no longer moves: the settle used to grow the whole circle by
+        // ten percent, which resized the ring, the mark and their snapped edges
+        let r = snap(28.0 * scale, ppp);
         if connected {
             let disc_running = running
                 && self
@@ -1034,74 +1042,70 @@ impl App {
                     .unwrap_or(false);
             self.ping_button(ui, c, ppp, grown, open, &label, label_col, disc_running);
         }
-        if self.phase == Phase::Connecting {
-            // working, and the same click cancels: the same language as the live
-            // button, a ring and a mark, in the accent colour, plus one turning
-            // arc outside the ring so the motion reads as working
-            ui.painter().circle_filled(c, r, tint(p.accent, p.bg, 0.10));
-            ui.painter()
-                .circle_stroke(c, r - 1.0, Stroke::new(1.5_f32, p.accent));
-            let t = ui.input(|i| i.time) as f32;
-            // 1.5 s per turn, drawn from the same clock as the status dot
-            let start = t * 4.19;
-            let sweep = 4.2_f32;
-            let ar = r + 7.0;
-            let mut pts: Vec<egui::Pos2> = Vec::with_capacity(29);
-            for k in 0..=28 {
-                let a = start + sweep * (k as f32 / 28.0);
-                pts.push(egui::pos2(c.x + ar * a.cos(), c.y + ar * a.sin()));
-            }
-            ui.painter()
-                .add(egui::Shape::line(pts, Stroke::new(3.0_f32, p.accent)));
-            // hollow, so "connecting" never looks like "connected" in the same
-            // colour: a filled mark means live, an open one means still working
-            let side = snap(11.0, ppp);
-            ui.painter().rect_stroke(
-                egui::Rect::from_center_size(c, egui::vec2(side, side)),
-                Rounding::same(snap(2.0, ppp)),
-                Stroke::new(2.0_f32, p.accent),
-            );
-            if !self.hidden {
-                v2rayrust::wakes::want("home:993", v2rayrust::wakes::Cadence::from_ms(33));
-            }
+        // The colour switches in one frame, at the midpoint, and only the mark
+        // carries the transition. A ring that lerped pink to green would spend a
+        // frame in olive, and olive is not a state this app has.
+        let tone = if self.tunnel_bad.is_some() { p.warn } else { p.err };
+        let paint =
+            v2rayrust::design::disc::ring_paint(conn, v2rayrust::design::disc::RingColour::Cut);
+        let towards_connected = paint.to_a > 0.5;
+        let fill = if towards_connected {
+            tint(tone, p.bg, 0.12)
         } else {
-            // The square is the stop: red when the tunnel is up, because that is
-            // the control that ends it and he asked for the colour to say so.
-            // Amber when the tunnel is up but nothing has got through it, because
-            // that is not a healthy session and a plain red would not say which
-            // problem it is. Idle is the green play. One colour decision for the
-            // whole control, and the two marks are a cross-fade of each other.
-            let tone = if self.tunnel_bad.is_some() { p.warn } else { p.err };
+            p.overlay0
+        };
+        ui.painter().circle_filled(c, r, fill);
+        let ring_col = if towards_connected { tone } else { p.ok };
+        if f.ring >= 0.999 {
             ui.painter()
-                .circle_filled(c, r, lerp_color(p.overlay0, tint(tone, p.bg, 0.12), conn));
-            ui.painter().circle_stroke(
-                c,
-                r - 1.0,
-                Stroke::new(2.0_f32, lerp_color(p.ok, tone, conn)),
-            );
-            // a vector triangle, every point on the device pixel grid, and
-            // nudged right by half its own offset so it looks centred inside the
-            // disc instead of measuring centred
-            if conn < 1.0 {
-                let tri = vec![
-                    egui::pos2(snap(c.x - 4.6, ppp), snap(c.y - 8.6, ppp)),
-                    egui::pos2(snap(c.x + 10.2, ppp), snap(c.y, ppp)),
-                    egui::pos2(snap(c.x - 4.6, ppp), snap(c.y + 8.6, ppp)),
-                ];
-                ui.painter().add(egui::Shape::convex_polygon(
-                    tri,
-                    p.ok.gamma_multiply(1.0 - conn),
-                    Stroke::NONE,
+                .circle_stroke(c, r - 1.0, Stroke::new(2.0_f32, ring_col));
+        } else if f.ring > 0.001 {
+            // the ring draws itself once, clockwise from the top, and that is the
+            // whole of the burst
+            const STEPS: usize = 48;
+            let sweep = f.ring * std::f32::consts::TAU;
+            let start = -std::f32::consts::FRAC_PI_2;
+            let mut pts: Vec<egui::Pos2> = Vec::with_capacity(STEPS + 1);
+            for k in 0..=STEPS {
+                let a = start + sweep * (k as f32 / STEPS as f32);
+                pts.push(egui::pos2(
+                    c.x + (r - 1.0) * a.cos(),
+                    c.y + (r - 1.0) * a.sin(),
                 ));
             }
-            if conn > 0.0 {
-                // 14 x 14 snapped: an even number of device pixels, centred on
-                // the snapped centre, so all four edges land on pixel boundaries
+            ui.painter()
+                .add(egui::Shape::line(pts, Stroke::new(2.0_f32, ring_col)));
+        }
+        // the stopped mark: a triangle, leaving before the square arrives
+        if f.triangle() > 0.01 {
+            let tri = vec![
+                egui::pos2(snap(c.x - 4.6, ppp), snap(c.y - 8.6, ppp)),
+                egui::pos2(snap(c.x + 10.2, ppp), snap(c.y, ppp)),
+                egui::pos2(snap(c.x - 4.6, ppp), snap(c.y + 8.6, ppp)),
+            ];
+            ui.painter().add(egui::Shape::convex_polygon(
+                tri,
+                p.ok.gamma_multiply(f.triangle()),
+                Stroke::NONE,
+            ));
+        }
+        // the connected mark: a square, drawn as an outline while the attempt is
+        // still running, so "becoming" never reads as "already there"
+        if f.square() > 0.01 {
+            let rounding = Rounding::same(snap(2.0, ppp));
+            if f.hollow > 0.5 {
+                let side = snap(11.0, ppp);
+                ui.painter().rect_stroke(
+                    egui::Rect::from_center_size(c, egui::vec2(side, side)),
+                    rounding,
+                    Stroke::new(2.0_f32, tone.gamma_multiply(f.square())),
+                );
+            } else {
                 let side = snap(14.0, ppp);
                 ui.painter().rect_filled(
                     egui::Rect::from_center_size(c, egui::vec2(side, side)),
-                    Rounding::same(snap(2.0, ppp)),
-                    tone.gamma_multiply(conn),
+                    rounding,
+                    tone.gamma_multiply(f.square()),
                 );
             }
         }

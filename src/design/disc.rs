@@ -105,6 +105,19 @@ impl Frame {
     }
 }
 
+/// Whether the disc is still moving, and therefore whether it is worth a frame.
+///
+/// False in both settled states, and false in the middle of an attempt whose
+/// burst is over: the ring is whole and the outline square sits still until the
+/// phase changes, so a connecting window costs nothing after its first 180 ms.
+pub fn moving(conn: f32, attempt: Option<f32>) -> bool {
+    if attempt.map(|p| p < 1.0).unwrap_or(false) {
+        return true;
+    }
+    let conn = conn.clamp(0.0, 1.0);
+    conn > 0.0 && conn < 1.0
+}
+
 /// The frame for one moment of a state change.
 ///
 /// `conn` is the retargeted cross-fade, handed in by the caller so a second
@@ -215,6 +228,21 @@ mod tests {
         // and the blend is the one that does show both, which is the point
         let mid = ring_paint(0.5, RingColour::Blend);
         assert!(mid.from_a > 0.0 && mid.to_a > 0.0);
+    }
+
+    /// The disc settles to nothing: in either resting state, and in an attempt
+    /// whose burst is over, it asks for no frames at all. This is the number the
+    /// release note quotes - the disc does not appear in `frames by cause` once
+    /// the transition has finished.
+    #[test]
+    fn a_settled_disc_asks_for_no_frames() {
+        assert!(!moving(0.0, None), "stopped and still");
+        assert!(!moving(1.0, None), "connected and still");
+        assert!(!moving(1.0, Some(1.0)), "connecting, burst over");
+        // and it does ask while anything is moving
+        assert!(moving(0.4, None), "mid cross-fade");
+        assert!(moving(0.0, Some(0.0)), "burst just started");
+        assert!(moving(1.0, Some(0.5)), "burst running");
     }
 
     /// The burst is inside the window the app moves in, and short enough that a
