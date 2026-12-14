@@ -820,15 +820,54 @@ impl App {
                 );
                 ui.painter()
                     .rect_filled(track, Rounding::same(bar_h / 2.0), tint(p.text, p.card, 0.10));
-                // his warm token: the share, not a second blue in a blue window
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_size(
-                        egui::pos2(bar_l, y - bar_h / 2.0),
-                        egui::vec2(w, bar_h),
-                    ),
-                    Rounding::same(bar_h / 2.0),
-                    p.yellow,
-                );
+                // One run, two directions: download in the same green the
+                // down arrow uses, upload in his neon, the seam between them
+                // square and the two outer ends rounded, so the row still reads
+                // as one quantity rather than two pills.
+                let (run_down, run_up) = v2rayrust::design::bar::split(w, *d, *u);
+                let r = bar_h / 2.0;
+                let top_y = y - bar_h / 2.0;
+                if run_down > 0.0 {
+                    // the leading end keeps the bar's rounding; the seam does not
+                    let round = if run_up > 0.0 {
+                        Rounding {
+                            nw: r,
+                            sw: r,
+                            ne: 0.0,
+                            se: 0.0,
+                        }
+                    } else {
+                        Rounding::same(r)
+                    };
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(
+                            egui::pos2(bar_l, top_y),
+                            egui::vec2(run_down, bar_h),
+                        ),
+                        round,
+                        p.ok,
+                    );
+                }
+                if run_up > 0.0 {
+                    let round = if run_down > 0.0 {
+                        Rounding {
+                            nw: 0.0,
+                            sw: 0.0,
+                            ne: r,
+                            se: r,
+                        }
+                    } else {
+                        Rounding::same(r)
+                    };
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(
+                            egui::pos2(bar_l + run_down, top_y),
+                            egui::vec2(run_up, bar_h),
+                        ),
+                        round,
+                        p.neon,
+                    );
+                }
             }
             ui.painter().text(
                 egui::pos2(value_x, y),
