@@ -433,10 +433,13 @@ impl App {
         let days: Vec<(String, u64, u64)> = self.day_cache.days(7).to_vec();
         // The height is the user's: a chart that cannot be read is worse than a
         // big one, and the only honest way to pick a height is to drag it.
-        let stored = self.st.chart_height.clamp(140.0, 640.0);
+        let stored = self
+            .st
+            .chart_height
+            .clamp(v2rayrust::chart::MIN_H, 640.0);
         // never taller than what is left in the window, or the page would be
         // clipped with nothing to scroll: the footer line needs its room too
-        let room = (ui.available_height() - 44.0).max(140.0);
+        let room = (ui.available_height() - 44.0).max(v2rayrust::chart::MIN_H);
         let want = stored.min(room);
         // the plot is clickable: a day's column answers with its own number
         let (chart, chart_resp) =
@@ -473,7 +476,8 @@ impl App {
             .interact(strip, ui.id().with("chart_grip"), egui::Sense::drag())
             .on_hover_text(t("Drag to make the chart taller or shorter"));
         if gresp.dragged() {
-            self.st.chart_height = (stored + gresp.drag_delta().y).clamp(140.0, 640.0);
+            self.st.chart_height = (stored + gresp.drag_delta().y)
+                .clamp(v2rayrust::chart::MIN_H, 640.0);
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
         }
         if gresp.drag_stopped() {
@@ -529,17 +533,12 @@ impl App {
         // a 9px label needs about 30px of plot to breathe
         let lines = v2rayrust::chart::lines(span);
         let steps = v2rayrust::chart::axis_values(top_value, lines);
-        for (k, v) in steps.iter().enumerate() {
+        for v in steps.iter() {
             let y = y_of(*v);
             ui.painter().line_segment(
                 [egui::pos2(plot_l, y), egui::pos2(plot_r, y)],
                 Stroke::new(1.0_f32, p.border),
             );
-            // the top line is not labelled: the card's own title sits there, and
-            // the tallest bar carries its number anyway
-            if k + 1 == steps.len() {
-                continue;
-            }
             // the numbers sit in the gutter, which is on the right in Arabic:
             // the same reading side as the rest of the window
             let (nx, na) = if g.lead_right {

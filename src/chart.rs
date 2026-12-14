@@ -55,6 +55,16 @@ pub const LABEL_H: f32 = 9.0;
 /// The band at the top of the card that belongs to the title and the legend.
 /// The plot starts below it, so a tall bar can never cover either.
 pub const TITLE_BAND: f32 = 40.0;
+/// The shortest card the chart is ever drawn in. The floor went up with
+/// `LABEL_ROOM`: at 140 px the plot had 47 px left for the bars and its own
+/// numbers, which is not a chart. Nothing draws one shorter than this.
+pub const MIN_H: f32 = 160.0;
+/// Clear air between the top gridline and the title band: the height of a value
+/// label plus its padding. The axis maximum maps to a line this far below the
+/// band, so the tallest bar always has room for its own number above it instead
+/// of the number landing on the bar's top edge, which is what he saw on the
+/// 3.89 GB day.
+pub const LABEL_ROOM: f32 = LABEL_H + 5.0;
 
 /// Where every part of the chart sits inside a card of `width` by `height`,
 /// measured from the card's own top-left corner.
@@ -117,10 +127,11 @@ pub fn geo_side(width: f32, height: f32, lead_right: bool) -> Geo {
     let base = label_y - LABEL_H - 6.0;
     // The title and the legend sit in the card's first rows, and a bar tall
     // enough to reach them would cover the legend on exactly the day that
-    // matters. So the plot starts below that band, and the tallest bar's own
-    // number is drawn inside the plot: nothing the chart draws can reach the
-    // title or the legend.
-    let top = TITLE_BAND;
+    // matters. So the plot starts below that band, and below that a label's
+    // worth of air: the axis maximum is drawn LABEL_ROOM lower, which is where
+    // the tallest bar's own number goes. Nothing the chart draws can reach the
+    // title or the legend, and no number lands on a bar's edge.
+    let top = TITLE_BAND + LABEL_ROOM;
     // the gutter and the 10 px of clear air swap ends, and the plot keeps the
     // width it had, so a mirrored chart is the same chart and not a narrower one
     let (plot_l, plot_r) = if lead_right {
@@ -170,6 +181,37 @@ mod tests {
         }
     }
 
+    /// The tallest bar must have clear air above it for its own number: the
+    /// 3.89 GB day drew its label on the bar's top edge and half of it was
+    /// hidden behind the bar. The plot's top is one label lower than the title
+    /// band for exactly this.
+    #[test]
+    fn the_tallest_bar_has_room_for_its_own_number() {
+        for (w, h) in [(360.0, MIN_H), (480.0, 240.0), (900.0, 400.0)] {
+            let g = geo(w, h);
+            let room = g.top - TITLE_BAND;
+            assert!(
+                room >= LABEL_H + 4.0,
+                "at {w}x{h} there is {room} px above the top gridline, less than a label"
+            );
+        }
+    }
+
+    /// And the top gridline's own number is inside the card rather than clipped
+    /// by its edge: it is centred on that line, so the line needs half a label
+    /// of air above it.
+    #[test]
+    fn the_top_gridline_label_stays_inside_the_card() {
+        for (w, h) in [(360.0, MIN_H), (900.0, 400.0)] {
+            let g = geo(w, h);
+            assert!(
+                g.top - LABEL_H / 2.0 >= 2.0,
+                "at {w}x{h} the top axis label is clipped: the line is {} px down",
+                g.top
+            );
+        }
+    }
+
     #[test]
     fn the_day_label_is_the_day_of_the_month() {
         assert_eq!(day_label("2026-12-05"), "05");
@@ -185,7 +227,7 @@ mod tests {
     #[test]
     fn the_grip_strip_is_always_below_the_labels_at_every_size() {
         for side in [false, true] {
-        for h in (140..=640).step_by(4).map(|h| h as f32) {
+        for h in (160..=640).step_by(4).map(|h| h as f32) {
             for w in [260.0f32, 320.0, 420.0, 560.0, 760.0, 900.0] {
                 let g = geo_side(w, h, side);
                 // the labels' bottom edge, then clear air, then the strip
@@ -247,7 +289,7 @@ mod tests {
     /// them, so the tallest bar cannot cover the legend on the newest day.
     #[test]
     fn the_plot_never_reaches_the_title_or_the_legend() {
-        for h in [140.0f32, 200.0, 300.0, 640.0] {
+        for h in [MIN_H, 200.0, 300.0, 640.0] {
             for w in [260.0f32, 420.0, 760.0, 900.0] {
                 let g = geo(w, h);
                 assert!(
@@ -264,7 +306,7 @@ mod tests {
     /// the window cannot drift apart: run with --nocapture.
     #[test]
     fn print_the_geometry_the_preview_draws_from() {
-        for h in [240.0f32, 140.0] {
+        for h in [240.0f32, MIN_H] {
             let w = 560.0;
             let g = geo(w, h);
             let span = g.base - g.top;
@@ -288,7 +330,7 @@ mod tests {
     /// scale in the two languages.
     #[test]
     fn the_arabic_chart_is_the_english_chart_mirrored() {
-        for h in [140.0f32, 240.0, 400.0, 640.0] {
+        for h in [MIN_H, 240.0, 400.0, 640.0] {
             for w in [260.0f32, 420.0, 760.0, 900.0] {
                 let en = geo_side(w, h, false);
                 let ar = geo_side(w, h, true);
@@ -383,7 +425,7 @@ mod tests {
             }
             let m = top / unit;
             assert!(
-                [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].contains(&m) && top % unit == 0,
+                [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].contains(&m) && top.is_multiple_of(unit),
                 "top {top} for peak {peak} is {m} units of {unit}, not a 1, 2 or 5 step"
             );
         }
