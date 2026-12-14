@@ -1030,7 +1030,7 @@ impl eframe::App for App {
                 // and who asked, when the difference is big enough to be worth
                 // naming: one request in five either way
                 if !who.is_empty()
-                    && v2rayrust::repaint::worth_naming(drawn, requested, named as u64)
+                    && v2rayrust::repaint::worth_naming(drawn, requested, named)
                 {
                     self.log(format!("frames asked for by: {who}"));
                 }
