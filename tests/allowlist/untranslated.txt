@@ -294,3 +294,7 @@ pill  |  a widget id salt for a switch, never drawn
 a group always draws its body  |  a panic message, never drawn
 a field row always draws  |  a panic message, never drawn
 updates: {}, {}, named by a site: {named}  |  an app log line, the frame report: the log is the diagnostic record and stays English
+updates: {}, {}  |  an app log line, the frame report: the log is the diagnostic record and stays English
+frames by cause: {who} (named {named})  |  an app log line, the frame causes: the log is the diagnostic record and stays English
+intervals: p50 {p50} ms, p99 {p99} ms, worst {worst} ms, over budget {over} of {n}  |  an app log line, the frame intervals: the log is the diagnostic record and stays English
+clock  |  a site name in the frame report, never drawn

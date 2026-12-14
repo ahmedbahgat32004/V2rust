@@ -118,8 +118,8 @@ impl App {
             // The tick is the app's state machine while the window is hidden:
             // a dead core, a reconnect timer, a download finishing. It keeps its
             // one frame a second, hidden or not. What it must NOT do is leave a
-            // *delayed* repaint armed behind it - see wakes::paced, which is why
-            // the frame body arms nothing while the window is hidden.
+            // *delayed* repaint armed behind it - see wakes::arm, which arms
+            // nothing at all while the window is hidden.
             //
             // While the window is on screen, "now": a frame the tick asks for is
             // a frame someone is waiting to see, and every number the tick drains
@@ -835,7 +835,6 @@ impl App {
         // the repaint counter costs one atomic load per request when this is
         // off, and nothing else; it is turned on here because this is where the
         // setting becomes real for the session
-        v2rayrust::repaint::set_enabled(self.st.detailed_log);
         // The stack this connection is carrying traffic with, kept so a
         // measurement is filed under the stack that produced it rather than
         // under whatever the settings page happens to say.

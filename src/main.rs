@@ -441,12 +441,14 @@ fn main() -> eframe::Result<()> {
         "V2RayRust",
         options,
         Box::new(move |cc| {
-            // Count repaint requests for the diagnostics line. The callback is
-            // installed once and does one atomic load per request while the
-            // detailed log is off, which is the idle path this app spent twelve
-            // releases keeping quiet.
-            cc.egui_ctx
-                .set_request_repaint_callback(|_info| v2rayrust::repaint::note());
+            // eframe installs the callback that wakes the event loop for a
+            // requested repaint, and it reads nothing else: "repaint_delay: _,
+            // // ignored - we listened to the repaint callback instead". This
+            // app used to replace that callback with a counter, which meant every
+            // timed repaint in the program - ours and egui's - went into a number
+            // and nowhere else, so a tray restore could sit on a stale frame
+            // until a mouse moved over it. The requests are counted by the
+            // scheduler now, and the callback is eframe's.
             Ok(Box::new(App::new(
                 cc,
                 listener,

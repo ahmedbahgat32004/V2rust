@@ -64,10 +64,7 @@ impl App {
         let t = v2rayrust::anim::progress(opened, now, v2rayrust::anim::NORMAL);
         if which != 0 && v2rayrust::anim::moving(opened, now, v2rayrust::anim::NORMAL) {
             // only while it is moving: a settled dialog costs no frames
-            if let Some(ms) = v2rayrust::wakes::paced(self.hidden, 16) {
-                v2rayrust::wakes::note("dialogs:59", ms);
-                ctx.request_repaint_after(std::time::Duration::from_millis(ms));
-            }
+            v2rayrust::wakes::want("dialogs:59", v2rayrust::wakes::Cadence::from_ms(16));
         }
         if self.dialog == Dialog::None {
             ctx.memory_mut(|m| m.data.remove::<std::time::Instant>(id));

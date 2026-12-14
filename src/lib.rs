@@ -26,7 +26,6 @@ pub mod diagbundle;
 pub mod dayfile;
 pub mod delay;
 pub mod fields;
-pub mod framegate;
 pub mod design;
 pub mod dns;
 pub mod icons;
@@ -40,7 +39,6 @@ pub mod logrows;
 pub mod mem;
 pub mod privclip;
 pub mod probe;
-pub mod repaint;
 
 pub mod psscript;
 pub mod programicon;

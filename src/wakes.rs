@@ -1,373 +1,351 @@
-//! Who asked for the frames.
+//! When the next frame is due, and who asked for it.
 //!
-//! A window that draws sixty times a second with nothing moving is a cost that
-//! has to be named, not guessed at: every place that asks egui for a frame on a
-//! timer says its own name here first, and the ten-second report prints the
-//! counts. If the frame counter says 60 and this says which site asked, the next
-//! change is the right one; if it says nothing, the arming site is somewhere the
-//! search did not reach, and that is worth knowing too.
+//! A frame is a purchase. On the user's machine one presented frame costs about
+//! seven and a half milliseconds of processor time, most of it in the driver, so
+//! the app's job is to buy the right frames at even intervals and pay nothing in
+//! between - not to draw faster.
 //!
-//! The count is frames, not calls. A site that arms a one-second repaint from
-//! inside a frame arms it again on the next frame, so counting calls made the
-//! clock look like the cause of a burst it could not have caused: 418 frames in
-//! ten seconds cannot have come from a timer set to 1000 ms. A frame is credited
-//! to a site only when that site's timer was actually due - its delay no longer
-//! than the interval the frame arrived in - and every other arming is reported
-//! separately as armed but not due, which is what it is.
+//! So there is one scheduler and one repaint per frame. A site asks for the
+//! cadence it needs, not for a delay from now; once per frame the app takes the
+//! shortest of those and arms exactly one repaint, at a legal cadence, which is
+//! a multiple of the display period. Nothing else in the app calls
+//! `request_repaint*` on a timer.
+//!
+//! Every frame is attributed: to the site whose cadence won, to `input` when the
+//! frame was caused by the pointer, a key, focus or a scroll, or to `egui` when
+//! something inside egui asked for it (a hover fade, a tooltip). That is what
+//! makes the diagnostics line readable: no frame arrives without a cause, and
+//! the counts add up to the frames drawn.
+//!
+//! While the window is hidden nothing is armed at all. A window nobody can see
+//! is not worth a frame, and the loop is left with no deadline to wake to, which
+//! is the difference between a tray app and a process burning a core.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
-/// Whether the window is on screen, as the frame body last saw it.
-///
-/// The threads that wake the event loop read this instead of a field they cannot
-/// reach. While it is false nothing of ours asks for a frame at all, and the loop
-/// has no deadline to wake to - which is the difference between a tray app and a
-/// process burning a core.
-static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// One display period at 60 Hz. Every cadence below is a multiple of it, so a
+/// frame lands on a refresh boundary rather than between two.
+pub const PERIOD_MS: u64 = 17;
 
-/// Record whether the window is on screen. Called once per frame by the frame
-/// body, from the one place that knows.
+/// A frame that arrives this much later than the deadline it was given missed
+/// it: three display periods of slack, which is a hitch and not jitter.
+const OVER_SLACK_MS: u64 = 50;
+
+/// The cadences a site may ask for.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Cadence {
+    /// One display period: motion, and anything the pointer or a key caused.
+    F16,
+    /// Two periods.
+    F33,
+    /// Three periods: a slow fade.
+    F50,
+    /// Four periods: the slowest thing that still reads as motion.
+    F66,
+    /// Fifteen periods: a value that has not changed but is still worth
+    /// refreshing now and then.
+    Idle,
+    /// The state machine's own beat. It paints one frame a second and nothing
+    /// more: it exists so the app notices a dead core, not to animate anything.
+    Watch,
+}
+
+impl Cadence {
+    pub fn ms(self) -> u64 {
+        match self {
+            Cadence::F16 => PERIOD_MS,
+            Cadence::F33 => 2 * PERIOD_MS,
+            Cadence::F50 => 3 * PERIOD_MS,
+            Cadence::F66 => 4 * PERIOD_MS,
+            Cadence::Idle => 250,
+            Cadence::Watch => 1000,
+        }
+    }
+
+    /// The cadence a site's old millisecond delay becomes: the shortest legal
+    /// cadence that is not faster than what the site asked for.
+    pub fn from_ms(ms: u64) -> Cadence {
+        match ms {
+            0..=17 => Cadence::F16,
+            18..=34 => Cadence::F33,
+            35..=51 => Cadence::F50,
+            52..=120 => Cadence::F66,
+            121..=250 => Cadence::Idle,
+            _ => Cadence::Watch,
+        }
+    }
+}
+
+/// Whether the window is on screen, as the frame body last saw it.
+static SHOWN: AtomicBool = AtomicBool::new(true);
+
 pub fn set_shown(shown: bool) {
     SHOWN.store(shown, Ordering::Relaxed);
 }
 
-/// Is the window on screen?
 pub fn shown() -> bool {
     SHOWN.load(Ordering::Relaxed)
 }
 
-/// What a site's request for a frame becomes: the delay it asked for, or nothing
-/// at all when the window is hidden.
-///
-/// A window in the tray has nobody looking at it. The tunnel, the counters, the
-/// tray menu and the single-instance hand-off all live on their own threads, so
-/// no frame is needed to keep any of them working.
-///
-/// `None` rather than a long delay is the point, and it was measured: a hidden
-/// window that arms even a one-second repaint costs about a whole core. eframe
-/// 0.29 keeps one repaint time per window; when it comes due the loop is put in
-/// `ControlFlow::Poll`, the window is asked for a redraw, and the time is
-/// dropped. A hidden window does not paint on that request, so the frame that
-/// would have armed the next time never runs, nothing sets `WaitUntil` again,
-/// and the loop spins on wakeups until some other thread asks for a frame. With
-/// nothing armed there is nothing to come due, and the loop sleeps in `Wait`
-/// until the operating system hands it an event - a tray click, a second
-/// instance, a quit.
-pub fn paced(hidden: bool, ms: u64) -> Option<u64> {
-    if hidden {
-        None
-    } else {
-        Some(ms)
-    }
-}
-
 /// The deadline the tick thread arms after it wakes: one period ahead, so the
 /// loop has a future time to sleep to instead of an immediate wake to serve.
-///
-/// This is the thread's own cadence, not a cap on it. The state machine keeps
-/// running once per period, hidden or not, because a dead core, a reconnect
-/// timer and a finishing download are its work and a closed window is no reason
-/// to stop noticing them. What it must not do is ask for a frame *now* every
-/// period: that leaves the loop with nothing to wait for, and while the window
-/// is hidden nothing paints the result.
 pub fn tick_deadline(ms: u64) -> std::time::Duration {
     std::time::Duration::from_millis(ms.max(1))
 }
 
+/// What the sites asked for in the frame being built.
+static WANTS: Mutex<BTreeMap<&'static str, Cadence>> = Mutex::new(BTreeMap::new());
+/// The repaint the last frame armed: which site won, and the delay it asked for.
+static ARMED: Mutex<Option<(&'static str, u64)>> = Mutex::new(None);
+/// Frames credited to each cause since the last report.
 static COUNTS: Mutex<BTreeMap<&'static str, u64>> = Mutex::new(BTreeMap::new());
-/// Sites that armed a repaint that was not due yet, and how many frames that
-/// happened on. Reported apart from the frames they did not cause.
-static NOT_DUE: Mutex<BTreeMap<&'static str, u64>> = Mutex::new(BTreeMap::new());
-static UNSOURCED: Mutex<u64> = Mutex::new(0);
-/// What the sites in the frame being drawn asked for: the site's label and the
-/// delay it asked for.
-static SITES: Mutex<Vec<(&'static str, u64)>> = Mutex::new(Vec::new());
+/// Intervals between frames in the current report window, in milliseconds.
+static INTERVALS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+/// Frames that arrived well after the deadline they were given.
+static OVER: AtomicU64 = AtomicU64::new(0);
+/// Repaints armed since the last report: one per frame, by construction.
+static REQUESTS: AtomicU64 = AtomicU64::new(0);
 static LAST_START: Mutex<Option<Instant>> = Mutex::new(None);
-/// How long this frame took to arrive, in milliseconds, measured from the
-/// previous frame's start. Zero on the first frame of a run.
+/// How long the frame took to arrive, measured from the previous frame's start.
 static FRAME_MS: AtomicU64 = AtomicU64::new(0);
-/// How many frames the last `take` credited to a named site, so the report can
-/// put that beside the frame counter. Counted from the rows themselves rather
-/// than parsed out of the printed line.
-static LAST_NAMED: AtomicU64 = AtomicU64::new(0);
-/// Frames credited to a site of ours since the last report: one per frame, not
-/// one per credited site.
-static CREDITED_FRAMES: AtomicU64 = AtomicU64::new(0);
 
-/// Can a timer set to `after_ms` have produced a frame that arrived
-/// `elapsed_ms` after the previous one? Only if the delay had already run out.
-pub fn due(after_ms: u64, elapsed_ms: u64) -> bool {
-    after_ms <= elapsed_ms
+/// Ask for a frame at this cadence. Called by a site while the frame is built;
+/// the shortest request of the frame wins, and the app arms it once.
+pub fn want(site: &'static str, cadence: Cadence) {
+    if let Ok(mut w) = WANTS.lock() {
+        let slot = w.entry(site).or_insert(cadence);
+        if cadence < *slot {
+            *slot = cadence;
+        }
+    }
 }
 
-/// A frame is starting: remember how long it took to arrive and clear what the
-/// last frame's sites said.
-pub fn frame_start() {
+/// Ask for a frame only if this site's value changed. A number that did not move
+/// is not worth a frame: it falls back to the idle slot, which keeps the screen
+/// honest without buying a paint.
+pub fn want_if(site: &'static str, changed: bool, when_changed: Cadence) {
+    want(site, if changed { when_changed } else { Cadence::Idle });
+}
+
+/// The one repaint this frame asks for, or nothing.
+///
+/// Nothing while the window is hidden, whatever the sites want: there is nobody
+/// to show it to, and arming a deadline there is what keeps the loop awake.
+pub fn arm(hidden: bool) -> Option<u64> {
+    let best = {
+        let Ok(mut w) = WANTS.lock() else {
+            return None;
+        };
+        let best = w
+            .iter()
+            .min_by_key(|(_, c)| **c)
+            .map(|(s, c)| (*s, *c));
+        w.clear();
+        best
+    };
+    if hidden {
+        if let Ok(mut a) = ARMED.lock() {
+            *a = None;
+        }
+        return None;
+    }
+    let armed = best.map(|(site, cadence)| (site, cadence.ms()));
+    if let Ok(mut a) = ARMED.lock() {
+        *a = armed;
+    }
+    if armed.is_some() {
+        REQUESTS.fetch_add(1, Ordering::Relaxed);
+    }
+    armed.map(|(_, ms)| ms)
+}
+
+/// The start of a frame: the interval since the last one, whether it missed its
+/// deadline, and which cause it belongs to.
+pub fn frame_start(input: bool) {
     let now = Instant::now();
-    let ms = match LAST_START.lock() {
-        Ok(mut last) => {
-            let ms = last.map(|t| now.duration_since(t).as_millis() as u64).unwrap_or(0);
-            *last = Some(now);
-            ms
-        }
-        Err(_) => 0,
+    let prev = match LAST_START.lock() {
+        Ok(mut l) => l.replace(now),
+        Err(_) => None,
     };
-    FRAME_MS.store(ms, Ordering::Relaxed);
-    if let Ok(mut s) = SITES.lock() {
-        s.clear();
-    }
-}
-
-/// Called once at the end of a frame. A frame nobody's timer was due for came
-/// from egui itself - a pointer moving, an animation still in flight, a scroll
-/// still settling - and that is a source no list of ours can name, so it is
-/// counted as its own thing.
-pub fn frame_end() {
-    frame_end_after(FRAME_MS.load(Ordering::Relaxed));
-}
-
-/// The same, with the frame's interval given: the decision itself, so it can be
-/// tested without a clock.
-pub fn frame_end_after(elapsed_ms: u64) {
-    let sites: Vec<(&'static str, u64)> = match SITES.lock() {
-        Ok(mut s) => std::mem::take(&mut *s),
-        Err(_) => Vec::new(),
+    let armed = match ARMED.lock() {
+        Ok(a) => *a,
+        Err(_) => None,
     };
-    let shortest = sites.iter().map(|(_, d)| *d).min();
-    match shortest {
-        Some(m) if due(m, elapsed_ms) => {
-            // the timers that were due: the shortest one is the one that woke
-            // the frame, and a site that armed twice in the frame counts once
-            let mut credited: Vec<&'static str> = Vec::new();
-            for (site, d) in sites {
-                if d == m && !credited.contains(&site) {
-                    credited.push(site);
-                }
-            }
-            if let Ok(mut g) = COUNTS.lock() {
-                for site in credited {
-                    *g.entry(site).or_insert(0) += 1;
-                }
-            }
-            // One frame is one frame, however many sites armed it: the per-site
-            // rows are for naming the armer, and summing them counts a frame
-            // twice when two sites sit at the same delay - which they do, three
-            // of them at 16 ms and two at 33 ms.
-            CREDITED_FRAMES.fetch_add(1, Ordering::Relaxed);
-        }
-        Some(_) => {
-            // armed, but nothing of ours could have asked for this frame
-            if let Ok(mut g) = UNSOURCED.lock() {
-                *g += 1;
-            }
-            if let Ok(mut g) = NOT_DUE.lock() {
-                let mut seen: Vec<&'static str> = Vec::new();
-                for (site, _) in sites {
-                    if !seen.contains(&site) {
-                        seen.push(site);
-                        *g.entry(site).or_insert(0) += 1;
-                    }
-                }
+    if let Some(prev) = prev {
+        let ms = now.duration_since(prev).as_millis().min(u32::MAX as u128) as u32;
+        FRAME_MS.store(ms as u64, Ordering::Relaxed);
+        if let Ok(mut v) = INTERVALS.lock() {
+            if v.len() < 4096 {
+                v.push(ms);
             }
         }
-        None => {
-            if let Ok(mut g) = UNSOURCED.lock() {
-                *g += 1;
+        if let Some((_, asked)) = armed {
+            if ms as u64 > asked + OVER_SLACK_MS {
+                OVER.fetch_add(1, Ordering::Relaxed);
             }
+        }
+        // A frame caused by the pointer, a key, focus or a scroll belongs to the
+        // person using it, whatever else was waiting for a deadline.
+        let cause = if input {
+            "input"
+        } else {
+            armed.map(|(site, _)| site).unwrap_or("egui")
+        };
+        if let Ok(mut c) = COUNTS.lock() {
+            *c.entry(cause).or_insert(0) += 1;
         }
     }
 }
 
-/// This site is asking for a frame `after_ms` from now.
-pub fn note(site: &'static str, after_ms: u64) {
-    let label = label(site, after_ms);
-    if let Ok(mut s) = SITES.lock() {
-        if !s.iter().any(|(k, d)| *k == label && *d == after_ms) {
-            s.push((label, after_ms));
-        }
-    }
+/// The frame report, one line: what was painted, what the scheduler armed, and
+/// which window state produced the numbers.
+pub fn report_line(drawn: u64, armed: u64, hidden: bool) -> String {
+    let delta = armed as i64 - drawn as i64;
+    let where_ = if hidden { ", window hidden" } else { ", window shown" };
+    format!("frames drawn: {drawn}, repaints armed: {armed}, delta: {delta:+}{where_}")
 }
 
-/// The name the report prints for an arming site.
-fn label(site: &'static str, after_ms: u64) -> &'static str {
-    match (site, after_ms) {
-        ("dialogs:59", 16) => "dialogs:59@16ms",
-        ("home:453", 100) => "home:453@100ms",
-        ("home:952", 16) => "home:952@16ms",
-        ("home:993", 33) => "home:993@33ms",
-        ("home:1253", 33) => "home:1253@33ms",
-        ("mod:852", 200) => "mod:852@200ms",
-        ("mod:930", 50) => "mod:930@50ms",
-        ("mod:1084", 16) => "mod:1084@16ms",
-        ("mod:1143", 1000) => "mod:1143@1000ms",
-        ("traffic", 250) => "traffic@250ms",
-        _ => "other",
-    }
+/// How long the frame took to arrive, in milliseconds. Zero on the first frame.
+pub fn frame_ms() -> u64 {
+    FRAME_MS.load(Ordering::Relaxed)
 }
 
-/// The counts since the last call, biggest first, and reset - and how many
-/// frames they account for, so the report can put that beside the frame counter
-/// and print the difference. A line that names fewer requests than frames were
-/// drawn is the honest state of the accounting: the rest came from egui itself,
-/// which no site of ours can claim.
+/// Whether a timer of `after_ms` would have come due after `elapsed_ms`.
+pub fn due(after_ms: u64, elapsed_ms: u64) -> bool {
+    elapsed_ms >= after_ms
+}
+
+/// The credited frames and the breakdown, drained once per report.
 pub fn take_counted() -> (String, u64) {
-    let text = take();
-    (text, LAST_NAMED.load(Ordering::Relaxed))
+    let mut out = String::new();
+    let mut total = 0u64;
+    if let Ok(mut c) = COUNTS.lock() {
+        let mut rows: Vec<(&'static str, u64)> = c.iter().map(|(k, v)| (*k, *v)).collect();
+        c.clear();
+        rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        total = rows.iter().map(|(_, n)| *n).sum();
+        for (i, (site, n)) in rows.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&format!("{site} {n}"));
+        }
+    }
+    (out, total)
 }
 
-/// The counts since the last call, biggest first, and reset.
-pub fn take() -> String {
-    let mut rows: Vec<(&'static str, u64)> = match COUNTS.lock() {
-        Ok(mut g) => {
-            let rows = g.iter().map(|(k, v)| (*k, *v)).collect();
-            g.clear();
-            rows
-        }
+/// The repaints armed in this window.
+pub fn take() -> u64 {
+    REQUESTS.swap(0, Ordering::Relaxed)
+}
+
+/// The frame intervals of this window: p50, p99, the worst, how many missed
+/// their deadline, and how many frames they are drawn from.
+pub fn take_intervals() -> (u64, u64, u64, u64, usize) {
+    let over = OVER.swap(0, Ordering::Relaxed);
+    let mut v = match INTERVALS.lock() {
+        Ok(mut v) => std::mem::take(&mut *v),
         Err(_) => Vec::new(),
     };
-    // the frames a named site of ours accounted for, before egui's own are
-    // added: the difference against the frame counter is what egui asked for
-    LAST_NAMED.store(CREDITED_FRAMES.swap(0, Ordering::Relaxed), Ordering::Relaxed);
-    if let Ok(mut u) = UNSOURCED.lock() {
-        if *u > 0 {
-            rows.push(("no-site(egui)", *u));
-            *u = 0;
-        }
+    if v.is_empty() {
+        return (0, 0, 0, over, 0);
     }
-    if rows.is_empty() {
-        if let Ok(mut n) = NOT_DUE.lock() {
-            n.clear();
-        }
-        return String::new();
-    }
-    rows.sort_by_key(|r| std::cmp::Reverse(r.1));
-    let mut out = rows
-        .iter()
-        .map(|(k, v)| format!("{k} {v}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    if let Ok(mut n) = NOT_DUE.lock() {
-        if !n.is_empty() {
-            let mut armed: Vec<(&'static str, u64)> = n.iter().map(|(k, v)| (*k, *v)).collect();
-            n.clear();
-            armed.sort_by_key(|r| std::cmp::Reverse(r.1));
-            out.push_str(" (armed, not due: ");
-            out.push_str(
-                &armed
-                    .iter()
-                    .map(|(k, v)| format!("{k} {v}"))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            );
-            out.push(')');
-        }
-    }
-    out
+    v.sort_unstable();
+    let pick = |q: f64| -> u64 {
+        let i = ((v.len() - 1) as f64 * q).round() as usize;
+        v[i.min(v.len() - 1)] as u64
+    };
+    let max = *v.last().unwrap_or(&0) as u64;
+    (pick(0.50), pick(0.99), max, over, v.len())
 }
 
 #[cfg(test)]
 mod tests {
-
-    /// A hidden window is asked for no frame at all, whatever a site wants; a
-    /// window on screen gets exactly what the site asked for.
-    #[test]
-    fn a_hidden_window_is_asked_for_no_frames() {
-        for ms in [0u64, 16, 33, 50, 100, 200, 250, 1000, 5000] {
-            assert_eq!(paced(false, ms), Some(ms), "visible, asking {ms}");
-            assert_eq!(paced(true, ms), None, "hidden, asking {ms}");
-        }
-    }
-
-    /// The tick arms one period ahead: a deadline the loop can sleep to, never
-    /// an instant wake, and never a zero period that would be one again.
-    #[test]
-    fn the_tick_arms_a_deadline_a_period_ahead() {
-        assert_eq!(tick_deadline(1000), std::time::Duration::from_secs(1));
-        assert_eq!(tick_deadline(250), std::time::Duration::from_millis(250));
-        assert!(tick_deadline(0) >= std::time::Duration::from_millis(1));
-    }
-
-    /// The flag the other threads read is the one the frame body writes.
-    #[test]
-    fn the_shown_flag_is_shared_and_starts_shown() {
-        set_shown(false);
-        assert!(!shown());
-        set_shown(true);
-        assert!(shown());
-    }
     use super::*;
 
-    /// The named total the report puts beside the frame counter: the frames a
-    /// site of ours accounted for, with egui's own left out, so the difference
-    /// printed with it is what egui asked for.
+    /// The scheduler is one global, so these tests take turns: one arming a
+    /// cadence must not see another's want.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    /// The shortest cadence of the frame wins, it is armed once, and the wants
+    /// are cleared with it: a second arm in the same frame arms nothing.
     #[test]
-    fn the_named_total_is_the_sites_own_frames() {
-        note("unit-a", 0);
-        frame_end_after(20);
-        let (line, named) = take_counted();
-        assert_eq!(named, 1, "{line}");
-        // a frame nobody of ours asked for is not named
-        frame_end_after(20);
-        let (line, named) = take_counted();
-        assert_eq!(named, 0, "{line}");
-        assert!(line.contains("no-site(egui) 1"), "{line}");
+    fn the_shortest_cadence_wins_and_is_armed_once() {
+        let _g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        want("slow", Cadence::F50);
+        want("fast", Cadence::F16);
+        want("idle", Cadence::Idle);
+        assert_eq!(arm(false), Some(Cadence::F16.ms()));
+        assert_eq!(arm(false), None, "the wants were taken with the arm");
     }
 
-    /// A timer that had run out is what woke the frame, and it gets the credit.
+    /// A hidden window arms nothing at all, whatever a site wants, and the want
+    /// does not survive to be armed by the next frame.
     #[test]
-    fn a_timer_that_was_due_gets_the_frame() {
-        note("unit-a", 0);
-        frame_end_after(20);
-        let line = take();
-        assert_eq!(line, "other 1", "{line}");
-        assert_eq!(take(), "", "the counts are for one period, not for ever");
+    fn a_hidden_window_arms_nothing_whatever_a_site_wants() {
+        let _g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        want("fast", Cadence::F16);
+        assert_eq!(arm(true), None);
+        assert_eq!(arm(false), None, "the want was taken and dropped");
     }
 
-    /// The case that misread his log: a one-second timer armed on every frame of
-    /// a 24 ms burst. It cannot have caused those frames, so the frames are the
-    /// framework's and the arming is reported as what it was.
+    /// Motion cadences are display periods, so a frame lands on a refresh
+    /// boundary instead of between two.
     #[test]
-    fn a_timer_that_was_not_due_does_not_get_the_frames() {
-        note("mod:1143", 1000);
-        frame_end_after(24);
-        note("mod:1143", 1000);
-        frame_end_after(24);
-        let line = take();
-        assert!(line.starts_with("no-site(egui) 2"), "{line}");
-        assert!(line.contains("armed, not due: mod:1143@1000ms 2"), "{line}");
+    fn every_motion_cadence_is_a_multiple_of_the_display_period() {
+        for c in [Cadence::F16, Cadence::F33, Cadence::F50, Cadence::F66] {
+            assert_eq!(c.ms() % PERIOD_MS, 0, "{c:?} is not a display period");
+        }
+        assert!(Cadence::Idle.ms() > Cadence::F66.ms());
+        assert!(Cadence::Watch.ms() > Cadence::Idle.ms());
     }
 
-    /// One frame is one frame: a site that arms the same delay several times
-    /// inside it is counted once.
+    /// A site's old millisecond delay becomes the shortest legal cadence that is
+    /// not faster than what it asked for.
     #[test]
-    fn arming_twice_in_one_frame_counts_once() {
-        note("unit-b", 0);
-        note("unit-b", 0);
-        note("unit-b", 0);
-        frame_end_after(16);
-        let line = take();
-        assert_eq!(line, "other 1", "{line}");
+    fn a_delay_becomes_the_shortest_cadence_that_is_not_faster() {
+        assert_eq!(Cadence::from_ms(16), Cadence::F16);
+        assert_eq!(Cadence::from_ms(33), Cadence::F33);
+        assert_eq!(Cadence::from_ms(50), Cadence::F50);
+        assert_eq!(Cadence::from_ms(100), Cadence::F66);
+        assert_eq!(Cadence::from_ms(250), Cadence::Idle);
+        assert_eq!(Cadence::from_ms(1000), Cadence::Watch);
     }
 
-    /// A frame with nothing armed at all is the framework's, and is counted as
-    /// such rather than being credited to whatever armed last frame.
+    /// A number that did not move this frame is not worth a paint: it falls back
+    /// to the idle slot, and takes the short one the moment it changes.
     #[test]
-    fn a_frame_nobody_armed_is_counted_as_the_frameworks() {
-        note("unit-c", 0);
-        frame_end_after(16);
-        frame_end_after(16);
-        let line = take();
-        assert_eq!(line, "other 1, no-site(egui) 1", "{line}");
+    fn a_value_that_did_not_move_asks_for_the_idle_slot() {
+        let _g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        want_if("band", false, Cadence::F50);
+        assert_eq!(arm(false), Some(Cadence::Idle.ms()));
+        want_if("band", true, Cadence::F50);
+        assert_eq!(arm(false), Some(Cadence::F50.ms()));
     }
 
+    /// The report line: what was painted, what the scheduler armed, and which
+    /// window state produced the numbers.
     #[test]
-    fn due_is_the_timer_having_run_out() {
-        assert!(due(16, 16));
-        assert!(due(16, 17));
-        assert!(!due(1000, 24));
-        assert!(due(0, 0));
+    fn the_report_line_carries_both_numbers_and_the_window_state() {
+        assert_eq!(
+            report_line(20, 20, false),
+            "frames drawn: 20, repaints armed: 20, delta: +0, window shown"
+        );
+        assert_eq!(
+            report_line(20, 18, true),
+            "frames drawn: 20, repaints armed: 18, delta: -2, window hidden"
+        );
+    }
+
+    /// The intervals report is empty and honest before a second frame exists.
+    #[test]
+    fn the_interval_report_is_empty_before_two_frames() {
+        let _g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = take_intervals();
+        let (p50, p99, worst, _over, n) = take_intervals();
+        assert_eq!((p50, p99, worst, n), (0, 0, 0, 0));
     }
 }

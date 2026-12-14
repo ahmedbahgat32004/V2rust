@@ -878,30 +878,25 @@ impl eframe::App for App {
         // report can see it. It is the one thread missing from the list, and the
         // one where the kernel time is.
         v2rayrust::cpuprof::register_here("ui");
-        v2rayrust::wakes::frame_start();
+        // Who caused this frame. A pointer, a key, focus or a scroll belongs to
+        // the person using the window, and the report names it that way; the
+        // scheduler credits everything else to the site whose cadence came due or
+        // to egui itself.
+        let input = ctx.input(|i| {
+            !i.events.is_empty()
+                || i.pointer.any_down()
+                || i.pointer.delta() != egui::Vec2::ZERO
+        });
+        v2rayrust::wakes::frame_start(input);
         // Counted before anything below can return early: this is the number
         // that says whether the loop is reaching the body at all, and it is the
         // one that separates a spinning event loop from a busy frame body.
         self.updates += 1;
-        // A frame is presented at most thirty times a second while the pointer is
-        // moving. egui repaints on every pointer move, and a frame of this window
-        // costs about 7.6 ms of processor time on his machine, 6.0 ms of it
-        // kernel time in the driver - at the rate his mouse reports, that is more
-        // than a third of a core spent redrawing a hover highlight. The wait is
-        // taken before the frame is built, so the frame that is drawn is the
-        // newest one, and it is subtracted from the figure below so that number
-        // still measures the driver rather than this.
-        let moving = ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
-        let animating = self.page_anim.is_some() || self.dialog != Dialog::None;
-        let gated = v2rayrust::framegate::wait(
-            self.last_frame_end,
-            std::time::Instant::now(),
-            moving,
-            animating,
-        );
-        if let Some(d) = gated {
-            std::thread::sleep(d);
-        }
+        // Nothing sleeps in here any more. Frames used to be paced by sleeping up
+        // to 33 ms inside the body while the pointer moved, which bought CPU with
+        // latency on every click that landed in the same second. The scheduler
+        // paces instead: it arms one repaint per frame, on a display period, and
+        // the loop does the waiting.
         let build_t0 = std::time::Instant::now();
         // The wall clock from our last frame ending to this one starting: with
         // eframe, that is the previous frame's tessellation, its GL submit and
@@ -910,9 +905,7 @@ impl eframe::App for App {
         // cost of a repaint.
         if let (Some(end), Some(start)) = (self.last_frame_end, self.last_frame_start) {
             if build_t0.duration_since(start) < Duration::from_millis(50) {
-                let after = build_t0
-                    .duration_since(end)
-                    .saturating_sub(gated.unwrap_or_default());
+                let after = build_t0.duration_since(end);
                 self.frame_after_ms += after.as_secs_f64() * 1000.0;
                 self.frame_after_n += 1;
             }
@@ -1018,20 +1011,28 @@ impl eframe::App for App {
                 // window; the repaint counter is a u64, so the frames are
                 // widened here rather than narrowed there
                 let drawn = self.frames_drawn as u64;
-                // both numbers on one line: what was painted and what was
-                // asked for. The delta is the interesting part - a site arming
-                // a timer asks for more frames than it draws.
-                let requested = v2rayrust::repaint::take();
+                // what was painted and what the scheduler armed: one repaint per
+                // frame, so these two numbers are the same number unless the loop
+                // is being woken by something else
+                let armed = v2rayrust::wakes::take();
                 self.log(format!(
-                    "updates: {}, {}, named by a site: {named}",
+                    "updates: {}, {}",
                     self.updates,
-                    v2rayrust::repaint::line(drawn, requested, self.hidden)
+                    v2rayrust::wakes::report_line(drawn, armed, self.hidden)
                 ));
-                // and who asked, when the difference is big enough to be worth
-                // naming: one request in five either way
-                if !who.is_empty() && v2rayrust::repaint::worth_naming(drawn, requested) {
-                    self.log(format!("frames asked for by: {who}"));
+                // every frame has a cause: the site whose cadence won, input, or
+                // egui. The counts add up to the frames drawn, so a line that
+                // names fewer frames is a line that lost one.
+                if !who.is_empty() {
+                    self.log(format!("frames by cause: {who} (named {named})"));
                 }
+                // how evenly they arrived, which is what smoothness is: p50, p99,
+                // the worst gap, and how many frames arrived well after the
+                // deadline the scheduler gave them.
+                let (p50, p99, worst, over, n) = v2rayrust::wakes::take_intervals();
+                self.log(format!(
+                    "intervals: p50 {p50} ms, p99 {p99} ms, worst {worst} ms, over budget {over} of {n}"
+                ));
             }
             self.frames_drawn = 0;
             self.updates = 0;
@@ -1089,10 +1090,7 @@ impl eframe::App for App {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     // while the wait is running the window stays alive and quiet
-                    if let Some(ms) = v2rayrust::wakes::paced(self.hidden, 200) {
-                        v2rayrust::wakes::note("mod:852", ms);
-                        ctx.request_repaint_after(std::time::Duration::from_millis(ms));
-                    }
+                    v2rayrust::wakes::want("mod:852", v2rayrust::wakes::Cadence::from_ms(200));
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.launch_wait = None;
@@ -1175,10 +1173,7 @@ impl eframe::App for App {
             }
         }
         if moving {
-            if let Some(ms) = v2rayrust::wakes::paced(self.hidden, 50) {
-                v2rayrust::wakes::note("mod:930", ms);
-                ctx.request_repaint_after(std::time::Duration::from_millis(ms));
-            }
+            v2rayrust::wakes::want("mod:930", v2rayrust::wakes::Cadence::from_ms(50));
         }
 
 
@@ -1244,7 +1239,8 @@ impl eframe::App for App {
             self.tick_ms.store(1000, Ordering::Relaxed);
             self.frame_build_ms += build_t0.elapsed().as_secs_f64() * 1000.0;
             self.last_frame_end = Some(std::time::Instant::now());
-            v2rayrust::wakes::frame_end();
+            // taken and dropped: nothing of ours is worth a frame nobody can see
+            let _ = v2rayrust::wakes::arm(self.hidden);
             return;
         }
 
@@ -1352,10 +1348,7 @@ impl eframe::App for App {
             None => 1.0,
         };
         if page_t < 1.0 {
-            if let Some(ms) = v2rayrust::wakes::paced(self.hidden, 16) {
-                v2rayrust::wakes::note("mod:1084", ms);
-                ctx.request_repaint_after(std::time::Duration::from_millis(ms));
-            }
+            v2rayrust::wakes::want("mod:1084", v2rayrust::wakes::Cadence::from_ms(16));
         } else if self.page_anim.is_some() {
             // the page has arrived: clearing it here is what stops the flag from
             // keeping the tick at its fast rate for the rest of the session
@@ -1416,10 +1409,7 @@ impl eframe::App for App {
         // numbers and the sampler each ask for their own frames. A hidden window
         // asks for none of them: the clock is not being read by anyone, and a
         // deadline armed while hidden is what the event loop spins on.
-        if let Some(ms) = v2rayrust::wakes::paced(self.hidden, 1000) {
-            v2rayrust::wakes::note("mod:1143", ms);
-            ctx.request_repaint_after(Duration::from_millis(ms));
-        }
+        v2rayrust::wakes::want("clock", v2rayrust::wakes::Cadence::Watch);
         // and the tick thread's own period: a quarter of a second while there
         // is something to watch, a full second when the app is idle, which is
         // where most of the app's life is spent
@@ -1441,7 +1431,11 @@ impl eframe::App for App {
         // which are not ours to fix with a faster draw
         self.frame_build_ms += build_t0.elapsed().as_secs_f64() * 1000.0;
         self.last_frame_end = Some(std::time::Instant::now());
-        v2rayrust::wakes::frame_end();
+        // one repaint per frame, at the shortest cadence any site asked for, and
+        // none at all when nothing asked
+        if let Some(ms) = v2rayrust::wakes::arm(self.hidden) {
+            ctx.request_repaint_after(Duration::from_millis(ms));
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1892,7 +1886,7 @@ pub(crate) fn page_scroll<R>(
             offset = v2rayrust::scrollbar::offset_for_thumb_top(strip.height(), view, content_h, top);
             out.state.offset.y = offset;
             out.state.clone().store(ui.ctx(), out.id);
-            ui.ctx().request_repaint();
+            v2rayrust::wakes::want("scrollbar", v2rayrust::wakes::Cadence::F16);
             if let Some(t) = v2rayrust::scrollbar::thumb(strip.height(), view, content_h, offset) {
                 thumb = t;
             }
