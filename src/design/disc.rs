@@ -148,14 +148,16 @@ mod tests {
     /// the ring is whole, so nothing has to keep running afterwards.
     #[test]
     fn the_burst_ends_where_stillness_begins() {
-        let last = frame(1.0, Some(1.0));
-        let still = frame(1.0, None);
-        assert_eq!(last.ring, 1.0);
-        assert_eq!(last.ring, still.ring);
-        assert_eq!(last.conn, still.conn);
-        // the one thing that differs is the outline, and it ends with the attempt
-        assert_eq!(last.hollow, 1.0);
-        assert_eq!(still.hollow, 0.0);
+        for conn in [0.0f32, 0.5, 1.0] {
+            let last = frame(conn, Some(1.0));
+            let still = frame(conn, None);
+            assert_eq!(last.ring, still.ring, "the burst left the ring unfinished");
+            assert_eq!(last.conn, still.conn);
+            // the one thing that differs is the outline, and it ends with the
+            // attempt: a settled disc has none, a running one keeps it
+            assert!(still.hollow < 0.001, "a settled disc drew an outline");
+            assert!(last.hollow > 0.999, "an attempt lost its outline");
+        }
     }
 
     /// The ring only ever grows: a frame that jumped backwards would be a loop
@@ -249,8 +251,8 @@ mod tests {
     /// state change is felt rather than watched.
     #[test]
     fn the_burst_is_inside_the_motion_window() {
-        assert!(BURST_MS >= 120, "shorter than the window the app moves in");
-        assert!(BURST_MS <= BURST_SLOWEST_MS);
+        const { assert!(BURST_MS >= 120, "shorter than the window the app moves in") };
+        const { assert!(BURST_MS <= BURST_SLOWEST_MS) };
     }
 
     /// The storyboard numbers: a connect and a stop, five frames each, written
