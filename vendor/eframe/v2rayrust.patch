@@ -1,0 +1,38 @@
+--- upstream/src/native/run.rs
++++ vendor/eframe/src/native/run.rs
+@@ -169,7 +169,17 @@
+         let next_repaint_time = self.windows_next_repaint_times.values().min().copied();
+         if let Some(next_repaint_time) = next_repaint_time {
+             event_loop.set_control_flow(ControlFlow::WaitUntil(next_repaint_time));
+-        };
++        } else {
++            // V2RayRust patch: upstream leaves the control flow as `Poll` here,
++            // which is what the line above set when it dispatched a due repaint.
++            // A hidden window does not paint on the redraw that was requested, so
++            // the frame that would have armed the next deadline never runs, no
++            // future time is left in the map, and the loop spins on wakeups until
++            // some other thread asks for a frame. Measured on Windows with the
++            // window in the tray: 22 frames in 71 s and 70 s of CPU, kernel-heavy.
++            // With nothing left to wait for, waiting is the only correct answer.
++            event_loop.set_control_flow(ControlFlow::Wait);
++        }
+     }
+ }
+ 
+--- upstream/src/epi.rs
++++ vendor/eframe/src/epi.rs
+@@ -799,7 +799,14 @@
+ }
+ 
+ /// Stores nothing.
++///
++/// V2RayRust: `#[allow(dead_code)]` added with the vendored patch. As a registry
++/// dependency cargo caps lints on this crate and this line is silent; as a path
++/// dependency it is compiled with our lints, and one warning from a crate we do
++/// not own would land in the release gate's count, which is a number that may
++/// only go down. Cosmetic, and part of `v2rayrust.patch`.
+ #[derive(Clone, Default)]
++#[allow(dead_code)]
+ pub(crate) struct DummyStorage {}
+ 
+ impl Storage for DummyStorage {

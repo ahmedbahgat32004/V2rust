@@ -16,6 +16,12 @@ required-features = ["gui"]
 [features]
 gui = []
 
+# eframe is vendored for one change; see vendor/eframe/V2RAYRUST-PATCH.md.
+# The patch is three lines in the event loop, and it is the difference between a
+# window in the tray costing nothing and costing a core.
+[patch.crates-io]
+eframe = { path = "vendor/eframe" }
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

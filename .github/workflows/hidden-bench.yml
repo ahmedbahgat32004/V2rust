@@ -1,0 +1,61 @@
+name: hidden bench
+
+# The number behind the vendored eframe patch: what a window that is never shown
+# costs. It runs the real eframe loop with a hidden window, the app's two wake
+# sources, and prints frames drawn against process CPU time.
+#
+# Two jobs, the same code, two builds: one against the registry eframe (the
+# upstream loop) and one against the vendored copy with the patch. The pair is the
+# before and after, on the same machine, in the same run.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/hidden-bench.yml"
+      - "examples/hidden_bench.rs"
+
+permissions:
+  contents: read
+
+jobs:
+  hidden:
+    strategy:
+      fail-fast: false
+      matrix:
+        eframe: [upstream, patched]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: choose the eframe build
+        shell: pwsh
+        run: |
+          if ("${{ matrix.eframe }}" -eq "upstream") {
+            # drop the vendored patch so this build uses the crate as published
+            (Get-Content Cargo.toml) | Where-Object { $_ -notmatch '^\[patch\.crates-io\]$' -and $_ -notmatch '^eframe = \{ path = "vendor/eframe" \}$' } | Set-Content Cargo.toml
+            Write-Output "using the registry eframe"
+          } else {
+            Write-Output "using the vendored eframe"
+          }
+      - name: run it for twenty seconds
+        shell: pwsh
+        run: |
+          $env:V2R_BENCH_SECS = "20"
+          $out = cargo run --release --example hidden_bench --features gui 2>&1 | Out-String
+          Write-Output $out
+          $line = ($out -split "`n" | Where-Object { $_ -match '^hidden bench: ' } | Select-Object -Last 1)
+          if (-not $line) { Write-Output "::error::the bench printed no line"; exit 1 }
+          Add-Content $env:GITHUB_STEP_SUMMARY "${{ matrix.eframe }}: $line"
+          if ($line -match 'no window') {
+            Write-Output "::warning::this machine cannot create a window, so the loop was never entered"
+            exit 0
+          }
+          if ($line -notmatch 'cpu ([\d.]+) s of ([\d.]+) s \(([\d.]+)%\)') { Write-Output "::error::the line did not parse: $line"; exit 1 }
+          $pct = [double]$Matches[3]
+          Write-Output "cpu while hidden: $pct% of one core"
+          # the patched build must be under 10% of a core; the upstream one is
+          # allowed to fail, it is here to show the difference
+          if ("${{ matrix.eframe }}" -eq "patched" -and $pct -gt 10.0) {
+            Write-Output "::error::the patched build still costs $pct% of a core while hidden"
+            exit 1
+          }
