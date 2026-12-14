@@ -11,6 +11,7 @@
 //! the drawing.
 
 pub mod apps;
+pub mod disc;
 pub mod mark;
 pub mod risk;
 pub mod row;
