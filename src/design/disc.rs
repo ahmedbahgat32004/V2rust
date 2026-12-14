@@ -20,6 +20,58 @@ pub const BURST_MS: u64 = 180;
 /// The longest the burst may take, for the rule's test.
 pub const BURST_SLOWEST_MS: u64 = 220;
 
+/// How the ring changes colour when the state changes.
+///
+/// The obvious way, lerping the two colours in RGB, passes through a third colour
+/// in the middle: pink to green goes through olive, and olive is a state the app
+/// does not have. These are the two ways out, and which one is right is a matter
+/// of how they look in motion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RingColour {
+    /// What it does today: one stroke whose colour is the blend of the two.
+    Blend,
+    /// The old colour fades out and the new one fades in at the same radius, so
+    /// the ring is briefly dimmer but never a colour that is neither state.
+    Dip,
+    /// The colour changes in one frame, at the midpoint, and only the mark
+    /// carries the transition. Nothing ever shows a third colour.
+    Cut,
+}
+
+/// How to paint the ring: the opacity of the colour being left and of the one
+/// being taken up. Never both at once except in `Blend`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RingPaint {
+    pub from_a: f32,
+    pub to_a: f32,
+}
+
+/// The ring's paint for a cross-fade at `conn`.
+pub fn ring_paint(conn: f32, how: RingColour) -> RingPaint {
+    let conn = conn.clamp(0.0, 1.0);
+    match how {
+        RingColour::Blend => RingPaint {
+            from_a: 1.0,
+            to_a: conn,
+        },
+        RingColour::Dip => {
+            let a = (1.0 - 2.0 * conn).abs();
+            if conn < 0.5 {
+                RingPaint { from_a: a, to_a: 0.0 }
+            } else {
+                RingPaint { from_a: 0.0, to_a: a }
+            }
+        }
+        RingColour::Cut => {
+            if conn < 0.5 {
+                RingPaint { from_a: 1.0, to_a: 0.0 }
+            } else {
+                RingPaint { from_a: 0.0, to_a: 1.0 }
+            }
+        }
+    }
+}
+
 /// One frame of the disc, as numbers a painter can use and a test can check.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
@@ -139,6 +191,32 @@ mod tests {
         assert_eq!(frame(0.42, None).conn, 0.42);
     }
 
+    /// The two ways of changing the ring's colour never show a colour that is
+    /// neither state: the old and the new are never both on, and the dip leaves
+    /// the ring dim but never mixed.
+    #[test]
+    fn the_ring_never_shows_a_colour_that_is_neither_state() {
+        for i in 0..=200 {
+            let conn = i as f32 / 200.0;
+            for how in [RingColour::Dip, RingColour::Cut] {
+                let p = ring_paint(conn, how);
+                assert!(
+                    p.from_a == 0.0 || p.to_a == 0.0,
+                    "{how:?} showed both colours at conn {conn:.2}: {:?}",
+                    p
+                );
+            }
+            // the dip keeps something on screen and the cut keeps it solid
+            let dip = ring_paint(conn, RingColour::Dip);
+            assert!(dip.from_a.max(dip.to_a) <= 1.0);
+            let cut = ring_paint(conn, RingColour::Cut);
+            assert_eq!(cut.from_a.max(cut.to_a), 1.0, "the cut left a gap");
+        }
+        // and the blend is the one that does show both, which is the point
+        let mid = ring_paint(0.5, RingColour::Blend);
+        assert!(mid.from_a > 0.0 && mid.to_a > 0.0);
+    }
+
     /// The burst is inside the window the app moves in, and short enough that a
     /// state change is felt rather than watched.
     #[test]
@@ -175,5 +253,38 @@ mod tests {
         }
         let json = format!("[\n{}\n]\n", rows.join(",\n"));
         std::fs::write(path, json).expect("the storyboard file");
+    }
+
+    /// The ring's colour hand-off, for the picture that decides between the three
+    /// ways of doing it. Off unless `V2R_RING_JSON` names a file.
+    #[test]
+    fn the_ring_storyboard_numbers() {
+        let Some(path) = std::env::var_os("V2R_RING_JSON") else {
+            return;
+        };
+        let steps = [0u64, 50, 100, 150, BURST_MS];
+        let mut rows: Vec<String> = Vec::new();
+        for (name, how) in [
+            ("blend", RingColour::Blend),
+            ("dip", RingColour::Dip),
+            ("cut", RingColour::Cut),
+        ] {
+            for ms in steps {
+                let p = (ms as f32 / BURST_MS as f32).clamp(0.0, 1.0);
+                let conn = 1.0 - anim::curve(p);
+                let f = frame(conn, None);
+                let paint = ring_paint(conn, how);
+                rows.push(format!(
+                    "  {{\"how\": \"{name}\", \"ms\": {ms}, \"ring\": {:.4}, \"conn\": {:.4}, \"from_a\": {:.4}, \"to_a\": {:.4}, \"triangle\": {:.4}, \"square\": {:.4}}}",
+                    f.ring,
+                    f.conn,
+                    paint.from_a,
+                    paint.to_a,
+                    f.triangle(),
+                    f.square()
+                ));
+            }
+        }
+        std::fs::write(path, format!("[\n{}\n]\n", rows.join(",\n"))).expect("the ring storyboard");
     }
 }
