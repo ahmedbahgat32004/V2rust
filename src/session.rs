@@ -121,12 +121,20 @@ impl App {
             // *delayed* repaint armed behind it - see wakes::paced, which is why
             // the frame body arms nothing while the window is hidden.
             //
-            // A deadline in the future, not "now". `request_repaint()` arms an
-            // immediate wake: the loop has nothing to sleep to, and it comes due
-            // again the moment it is dispatched. This arms the same cadence the
-            // comment above promises, one period ahead, so the loop has a time
-            // to wait for instead of a wake to serve.
-            ctx_tick.request_repaint_after(v2rayrust::wakes::tick_deadline(ms));
+            // While the window is on screen, "now": a frame the tick asks for is
+            // a frame someone is waiting to see, and every number the tick drains
+            // - a log line, a phase, a counter - is drawn at that moment. Making
+            // it a deadline a period ahead moved all of that back by a period,
+            // which is a second of lag on the visible window and reads as heavy.
+            //
+            // While it is hidden there is nobody to show it to, and a deadline one
+            // period ahead is what keeps the loop from being woken for a paint
+            // that cannot happen.
+            if v2rayrust::wakes::shown() {
+                ctx_tick.request_repaint();
+            } else {
+                ctx_tick.request_repaint_after(v2rayrust::wakes::tick_deadline(ms));
+            }
         });
         let (st, load_warning) = store::load_checked(&store::state_path());
         // before the first frame: the window's language comes from the file
