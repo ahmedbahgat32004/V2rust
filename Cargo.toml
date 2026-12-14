@@ -1,6 +1,6 @@
 [package]
 name = "v2rayrust"
-version = "1.152.0"
+version = "1.151.0"
 rust-version = "1.88"
 edition = "2021"
 
@@ -15,12 +15,6 @@ required-features = ["gui"]
 
 [features]
 gui = []
-
-# eframe is vendored for one change; see vendor/eframe/V2RAYRUST-PATCH.md.
-# The patch is three lines in the event loop, and it is the difference between a
-# window in the tray costing nothing and costing a core.
-[patch.crates-io]
-eframe = { path = "vendor/eframe" }
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
