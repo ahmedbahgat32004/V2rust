@@ -16,14 +16,6 @@ required-features = ["gui"]
 [features]
 gui = []
 
-# eframe is vendored for one change; the patch document in vendor/eframe says
-# what it is, why it is scoped to a hidden window, and what to re-apply at the
-# next egui upgrade.
-# The patch is three lines in the event loop, and it is the difference between a
-# window in the tray costing nothing and costing a core.
-[patch.crates-io]
-eframe = { path = "vendor/eframe" }
-
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
