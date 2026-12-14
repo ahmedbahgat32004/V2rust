@@ -147,6 +147,55 @@ impl App {
         self.save();
     }
 
+    /// The text size: one of the steps `fonts::SCALES` names. Nothing is rebuilt
+    /// here - the state changes and `apply_fonts` picks it up in this frame, so
+    /// the window never draws a frame at a size it was not laid out for.
+    pub(crate) fn set_font_scale(&mut self, s: f32) {
+        let s = v2rayrust::fonts::clamp_scale(s);
+        if (self.st.font_scale - s).abs() < 0.001 {
+            return;
+        }
+        self.st.font_scale = s;
+        self.save();
+    }
+
+    /// The family Latin is drawn in. Only a face this machine offered can be set,
+    /// so a stale id cannot reach the font set from here.
+    pub(crate) fn set_font_family(&mut self, id: &str) {
+        if self.st.font_family == id {
+            return;
+        }
+        if !self.font_families.iter().any(|(f, _)| f == id) {
+            return;
+        }
+        self.st.font_family = id.to_string();
+        self.save();
+    }
+
+    /// Apply the size and the family the settings ask for, in the frame a change
+    /// lands. The size is one number every call site reads when it makes its
+    /// font id, so a new size is a new galley and no font set is rebuilt at all.
+    /// The family is a different set of faces, so that one does rebuild - and
+    /// only when the family itself changed, never on a size change and never
+    /// inside the theme transition, which draws on every frame it runs.
+    pub(crate) fn apply_fonts(&mut self, ctx: &egui::Context) {
+        let want = (
+            v2rayrust::fonts::clamp_scale(self.st.font_scale),
+            self.st.font_family.clone(),
+        );
+        if self.fonts_applied == want {
+            return;
+        }
+        v2rayrust::fonts::set_scale(want.0);
+        if self.fonts_applied.1 != want.1 {
+            ctx.set_fonts(v2rayrust::fonts::definitions(&want.1));
+        }
+        self.fonts_applied = want;
+        // every galley in the window was measured at the old size, so the next
+        // frame has to be drawn: this one is already on its way out
+        ctx.request_repaint();
+    }
+
     /// Is this row drawn as picked? With nothing multi-picked this is the plain
     /// single selection, so the list looks and behaves as it always has.
 
@@ -170,7 +219,7 @@ impl App {
         let galley = ctx.fonts(|f| {
             f.layout_no_wrap(
                 "Server-000  203.0.113.10:443  vless+ws+tls".to_owned(),
-                egui::FontId::proportional(12.0),
+                egui::FontId::proportional(px(12.0)),
                 egui::Color32::WHITE,
             )
         });
@@ -304,7 +353,7 @@ impl App {
             rect.center(),
             Align2::CENTER_CENTER,
             v2rayrust::programicon::tile_letter(name),
-            FontId::new(10.5, FontFamily::Proportional),
+            FontId::new(px(10.5), FontFamily::Proportional),
             p.on_accent,
         );
     }
@@ -493,7 +542,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             egui::pos2(cx, dy + 17.0),
             Align2::CENTER_CENTER,
             t,
-            FontId::monospace(10.0),
+            FontId::monospace(px(10.0)),
             if live { p.text } else { p.muted },
         );
         resp.on_hover_text(trf(
@@ -542,12 +591,12 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                 Page::Apps => t("Apps"),
                 Page::Settings => t("Settings"),
             };
-            ui.label(RichText::new(title).size(20.0).strong().color(p.text));
+            ui.label(RichText::new(title).size(px(20.0)).strong().color(p.text));
             ui.add_space(14.0);
             // the address has to fit between the title and the controls on the
             // right, so measure before drawing and shorten rather than overlap
             let room = (ui.available_width() - 205.0).max(0.0);
-            let ipfont = FontId::monospace(11.5);
+            let ipfont = FontId::monospace(px(11.5));
             let tw = |t: &str| {
                 ui.painter()
                     .layout_no_wrap(t.to_string(), ipfont.clone(), Color32::WHITE)
@@ -594,7 +643,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                 if room > 110.0 {
                     ui.label(
                         RichText::new(t("checking\u{2026}"))
-                            .font(FontId::monospace(11.0))
+                            .font(FontId::monospace(px(11.0)))
                             .color(p.muted),
                     )
                     .on_hover_text(
@@ -606,7 +655,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                 if room > 110.0 {
                     ui.label(
                         RichText::new(t("no traffic"))
-                            .font(FontId::monospace(11.0))
+                            .font(FontId::monospace(px(11.0)))
                             .color(p.warn),
                     )
                     .on_hover_text(trf(
@@ -619,7 +668,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                 if room > 110.0 {
                     ui.label(
                         RichText::new(t("IP unknown"))
-                            .font(FontId::monospace(11.0))
+                            .font(FontId::monospace(px(11.0)))
                             .color(p.muted),
                     )
                     .on_hover_text(trf(
@@ -733,7 +782,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             rect.center(),
             Align2::CENTER_CENTER,
             if on { "on" } else { "off" },
-            FontId::proportional(9.5),
+            FontId::proportional(px(9.5)),
             ink,
         );
         resp.clicked()
@@ -755,7 +804,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             .rounding(Rounding::same(4.0))
             .inner_margin(egui::Margin::symmetric(5.0, 1.5))
             .show(ui, |ui| {
-                ui.label(RichText::new(v2rayrust::lang::tr_any_shaped(text)).size(9.5).color(ink));
+                ui.label(RichText::new(v2rayrust::lang::tr_any_shaped(text)).size(px(9.5)).color(ink));
             });
     }
 
@@ -815,7 +864,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                 let word = v2rayrust::lang::tr_any_shaped(lab);
                 let tw = ui
                     .painter()
-                    .layout_no_wrap(word.to_string(), FontId::proportional(10.5), p.text)
+                    .layout_no_wrap(word.to_string(), FontId::proportional(px(10.5)), p.text)
                     .size()
                     .x;
                 let (r, resp) =
@@ -833,7 +882,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                     r.center(),
                     Align2::CENTER_CENTER,
                     word,
-                    FontId::proportional(10.5),
+                    FontId::proportional(px(10.5)),
                     if sel { p.on_accent } else { p.muted },
                 );
                 if resp.clicked() {
@@ -888,6 +937,11 @@ impl eframe::App for App {
                 || i.pointer.delta() != egui::Vec2::ZERO
         });
         v2rayrust::wakes::frame_start(input);
+        // The text size and the family come from the settings, and the frame a
+        // change lands is the frame they are applied in. This is a comparison of
+        // two values on every frame and a font rebuild on the frame something
+        // moved, never a rebuild per frame.
+        self.apply_fonts(ctx);
         // Counted before anything below can return early: this is the number
         // that says whether the loop is reaching the body at all, and it is the
         // one that separates a spinning event loop from a busy frame body.
@@ -1314,12 +1368,12 @@ impl eframe::App for App {
                     ui.horizontal_centered(|ui| {
                         ui.label(
                             RichText::new(t("VPN mode needs administrator rights."))
-                                .size(12.0)
+                                .size(px(12.0))
                                 .color(self.pal.alert_text()),
                         );
                         let b = egui::Button::new(
                             RichText::new(t("Run as administrator"))
-                                .size(11.5)
+                                .size(px(11.5))
                                 .color(self.pal.on_warn)
                                 .strong(),
                         )
@@ -1336,7 +1390,7 @@ impl eframe::App for App {
                         }
                         ui.label(
                             RichText::new(t("or use Proxy mode"))
-                                .size(11.0)
+                                .size(px(11.0))
                                 .color(self.pal.muted),
                         );
                     });
@@ -1463,11 +1517,11 @@ impl eframe::App for App {
 }
 
 pub(crate) fn icon_font(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("icons".into()))
+    FontId::new(px(size), FontFamily::Name("icons".into()))
 }
 
 pub(crate) fn nf_font(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("nf".into()))
+    FontId::new(px(size), FontFamily::Name("nf".into()))
 }
 
 /// A circle filled with a left-to-right gradient. Built as a triangle fan so
@@ -1735,11 +1789,11 @@ pub(crate) fn style(ctx: &egui::Context, p: &Pal) {
         // are the same gesture at the same speed.
         s.animation_time = v2rayrust::anim::FAST;
         s.text_styles = [
-            (TextStyle::Heading, FontId::new(20.0, FontFamily::Proportional)),
-            (TextStyle::Body, FontId::new(13.5, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(13.0, FontFamily::Proportional)),
-            (TextStyle::Small, FontId::new(11.0, FontFamily::Proportional)),
-            (TextStyle::Monospace, FontId::new(12.0, FontFamily::Monospace)),
+            (TextStyle::Heading, FontId::new(px(20.0), FontFamily::Proportional)),
+            (TextStyle::Body, FontId::new(px(13.5), FontFamily::Proportional)),
+            (TextStyle::Button, FontId::new(px(13.0), FontFamily::Proportional)),
+            (TextStyle::Small, FontId::new(px(11.0), FontFamily::Proportional)),
+            (TextStyle::Monospace, FontId::new(px(12.0), FontFamily::Monospace)),
         ]
         .into();
     });

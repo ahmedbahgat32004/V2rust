@@ -380,10 +380,18 @@ fn a_character_a_text_field_can_show_is_in_a_font_the_field_carries() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mono = Cmap::parse(&std::fs::read(root.join("assets/mono.ttf")).expect("mono.ttf"));
     let arabic = Cmap::parse(&std::fs::read(root.join("assets/arabic.ttf")).expect("arabic.ttf"));
-    let session = std::fs::read_to_string(root.join("src/session.rs")).expect("session.rs");
+    // the chain the window actually installs, asked of the library that builds
+    // it rather than of a line of source: the fonts moved into `fonts`, and a
+    // grep for a line of code proves nothing about what the window draws with
+    let defs = v2rayrust::fonts::definitions(v2rayrust::fonts::BUNDLED.id);
+    let chain = &defs.families[&egui::FontFamily::Monospace];
     assert!(
-        session.contains(r#"vec!["mono".to_owned(), "Hack".to_owned(), "arabic".to_owned()]"#),
-        "the monospace family has no Arabic font in it, so an Arabic hint in a field is a row of boxes"
+        chain.iter().any(|f| f == "arabic"),
+        "the monospace family has no Arabic font in it, so an Arabic hint in a field is a row of boxes: {chain:?}"
+    );
+    assert!(
+        chain.last().map(String::as_str) == Some("arabic"),
+        "the Arabic font must be the last in the monospace chain: {chain:?}"
     );
     let text = std::fs::read_to_string(root.join("src/lang.rs")).expect("lang.rs");
     let shipped = match text.find("#[cfg(test)]") {
@@ -453,6 +461,73 @@ fn every_literal_in_a_ui_file_is_a_decision() {
         red.is_empty(),
         "{} literal(s) in a ui file are neither a key in lang::TABLE nor in \
          tests/allowlist/untranslated.txt with a reason: {red:#?}",
+        red.len()
+    );
+}
+
+/// The size setting is only as good as its weakest call site: one size that does
+/// not go through `px` is one label that stays small when the window is told to
+/// grow, and on a page of hand-drawn rows a single unscaled size is the row that
+/// no longer fits.
+///
+/// This scans every place `src/ui` produces a text size - `RichText::size`, and
+/// the three `FontId` constructors - and requires the first argument to be
+/// `px(...)`. A scan, not a proof: a size computed somewhere else and passed in
+/// cannot be seen here, which is why the numbers that matter are the ones the
+/// pages write down.
+#[test]
+fn every_text_size_goes_through_the_scale() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    const SITES: [&str; 4] = [
+        ".size(",
+        "FontId::new(",
+        "FontId::proportional(",
+        "FontId::monospace(",
+    ];
+    let mut red: Vec<String> = Vec::new();
+    let mut seen = 0usize;
+    for f in ui_files(root) {
+        let text = std::fs::read_to_string(&f).expect("a ui source file");
+        let name = f.file_name().and_then(|x| x.to_str()).unwrap_or("?");
+        for site in SITES {
+            let mut from = 0;
+            while let Some(i) = text[from..].find(site) {
+                let at = from + i;
+                from = at + site.len();
+                let ls = text[..at].rfind('\n').map(|x| x + 1).unwrap_or(0);
+                let le = text[at..].find('\n').map(|x| at + x).unwrap_or(text.len());
+                let line = &text[ls..le];
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                if line.matches('"').count() % 2 == 1 {
+                    continue;
+                }
+                let head: String = text[at + site.len()..]
+                    .chars()
+                    .skip_while(|c| c.is_whitespace())
+                    .take(3)
+                    .collect();
+                if head.starts_with(')') {
+                    continue;
+                }
+                seen += 1;
+                if !head.starts_with("px(") {
+                    let n = text[..at].matches('\n').count() + 1;
+                    red.push(format!("{name}:{n} {site}{head}"));
+                }
+            }
+        }
+    }
+    assert!(
+        seen > 100,
+        "only {seen} text sizes found: the scan is not reading the pages"
+    );
+    assert!(
+        red.is_empty(),
+        "{} text size(s) do not go through fonts::px, so the size setting will \
+         not move them: {red:#?}",
         red.len()
     );
 }

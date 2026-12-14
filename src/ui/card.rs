@@ -107,11 +107,11 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
                     let shown = v2rayrust::arabic::shape(&s.text);
-                    ui.label(RichText::new(shown.as_ref()).size(12.0).color(ink));
+                    ui.label(RichText::new(shown.as_ref()).size(px(12.0)).color(ink));
                     for a in &s.actions {
                         if ui
                             .add(
-                                egui::Button::new(RichText::new(a.label()).size(10.5).color(p.text))
+                                egui::Button::new(RichText::new(a.label()).size(px(10.5)).color(p.text))
                                     .fill(p.card_hi)
                                     .rounding(Rounding::same(6.0))
                                     .min_size(egui::vec2(0.0, 20.0)),
@@ -127,7 +127,7 @@ impl App {
                             let clock =
                                 format!("{:02}:{:02}:{:02}", e / 3600, (e / 60) % 60, e % 60);
                             ui.with_layout(Self::trailing_layout(), |ui| {
-                                ui.label(RichText::new(clock).size(11.0).color(p.muted));
+                                ui.label(RichText::new(clock).size(px(11.0)).color(p.muted));
                             });
                         }
                     }

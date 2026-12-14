@@ -139,7 +139,7 @@ impl App {
                     .add(
                         egui::Button::new(
                             RichText::new(t(label))
-                                .size(10.0)
+                                .size(px(10.0))
                                 .color(if on { p.on_accent } else { p.muted }),
                         )
                         .fill(if on { p.accent } else { p.card_hi })
@@ -175,13 +175,13 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(t("The ping pass finished. Sort the list by ping?"))
-                    .size(10.5)
+                    .size(px(10.5))
                     .color(p.muted),
             );
             ui.add_space(4.0);
             if ui
                 .add(
-                    egui::Button::new(RichText::new(t("Sort by ping")).size(10.0).color(p.on_accent))
+                    egui::Button::new(RichText::new(t("Sort by ping")).size(px(10.0)).color(p.on_accent))
                         .fill(p.accent)
                         .rounding(Rounding::same(6.0))
                         .min_size(egui::vec2(0.0, 20.0)),
@@ -196,7 +196,7 @@ impl App {
             }
             if ui
                 .add(
-                    egui::Button::new(RichText::new(t("Keep this order")).size(10.0).color(p.muted))
+                    egui::Button::new(RichText::new(t("Keep this order")).size(px(10.0)).color(p.muted))
                         .fill(p.card_hi)
                         .rounding(Rounding::same(6.0))
                         .min_size(egui::vec2(0.0, 20.0)),

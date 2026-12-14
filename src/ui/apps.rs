@@ -18,7 +18,7 @@ impl App {
             RichText::new(
                 tr("Every program goes through the tunnel unless you say otherwise here. A rule takes effect on the next connection, and a name this app cannot read as a program file is ignored, so the traffic stays in the tunnel."),
             )
-            .size(11.5)
+            .size(px(11.5))
             .color(p.muted),
         );
         ui.add_space(4.0);
@@ -29,7 +29,7 @@ impl App {
             RichText::new(
                 tr("Rules match the program's file name, so a program that renames itself to a name on this list goes direct too. The list is a shortcut, not a lock."),
             )
-            .size(11.5)
+            .size(px(11.5))
             .color(p.muted),
         );
         // The header counts the rules that will really be in the config, not the
@@ -53,7 +53,7 @@ impl App {
                         .add(
                             egui::Button::new(
                                 RichText::new(text)
-                                    .size(10.0)
+                                    .size(px(10.0))
                                     .color(if on { p.on_accent } else { p.muted }),
                             )
                             .fill(if on { p.accent } else { p.card_hi })
@@ -93,13 +93,13 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.label(
                     RichText::new(tr("Rules the config drops"))
-                        .size(10.5)
+                        .size(px(10.5))
                         .strong()
                         .color(p.warn),
                 );
                 ui.label(
                     RichText::new(tr("the core would not take these"))
-                        .size(10.0)
+                        .size(px(10.0))
                         .color(p.muted),
                 );
             });
@@ -107,7 +107,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(exe)
-                            .size(10.5)
+                            .size(px(10.5))
                             .monospace()
                             .color(p.text),
                     );
@@ -115,7 +115,7 @@ impl App {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new(tr("Remove")).size(10.0).color(p.muted),
+                                    RichText::new(tr("Remove")).size(px(10.0)).color(p.muted),
                                 )
                                 .fill(p.card_hi)
                                 .rounding(Rounding::same(6.0))
@@ -140,7 +140,7 @@ impl App {
                 RichText::new(
                     tr("No programs seen yet. Connect once and this list fills with the executables that used the tunnel."),
                 )
-                .size(11.5)
+                .size(px(11.5))
                 .color(p.muted),
             );
         }
@@ -221,7 +221,7 @@ impl App {
                     .painter()
                     .layout_no_wrap(
                         counter_text.clone(),
-                        FontId::proportional(10.5),
+                        FontId::proportional(px(10.5)),
                         Color32::WHITE,
                     )
                     .size()
@@ -259,7 +259,7 @@ impl App {
                                     r.center(),
                                     Align2::CENTER_CENTER,
                                     v2rayrust::programicon::tile_letter(name),
-                                    FontId::new(11.5, FontFamily::Proportional),
+                                    FontId::new(px(11.5), FontFamily::Proportional),
                                     p.on_accent,
                                 );
                             }
@@ -279,7 +279,7 @@ impl App {
                                 ui.painter()
                                     .layout_no_wrap(
                                         s.to_string(),
-                                        FontId::monospace(9.5),
+                                        FontId::monospace(px(9.5)),
                                         Color32::WHITE,
                                     )
                                     .size()
@@ -288,11 +288,11 @@ impl App {
                         };
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            ui.label(RichText::new(name).size(12.0).color(p.text).monospace())
+                            ui.label(RichText::new(name).size(px(12.0)).color(p.text).monospace())
                                 .on_hover_text(&hover);
                             ui.label(
                                 RichText::new(shown)
-                                    .size(9.5)
+                                    .size(px(9.5))
                                     .monospace()
                                     .color(p.overlay0),
                             )
@@ -303,7 +303,7 @@ impl App {
                 if !counter_text.is_empty() {
                     ui.label(
                         RichText::new(counter_text)
-                            .size(10.5)
+                            .size(px(10.5))
                             .color(p.muted),
                     );
                 }
@@ -333,7 +333,7 @@ impl App {
                         // no rule is offered for a row the core could not match,
                         // and the reason is on the row rather than in a log
                         None => {
-                            ui.label(RichText::new(t("no program file")).size(10.5).color(p.muted));
+                            ui.label(RichText::new(t("no program file")).size(px(10.5)).color(p.muted));
                         }
                     }
                 });

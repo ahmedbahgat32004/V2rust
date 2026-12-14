@@ -43,6 +43,7 @@ pub fn trailing_row<R>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fonts::px;
     use crate::design::seg::{self, SegPal};
     use crate::design::text::elide_middle;
     use egui::{pos2, vec2, Color32, FontId, Rect};
@@ -114,7 +115,7 @@ mod tests {
                         .painter()
                         .layout_no_wrap(
                             counter_text.clone(),
-                            FontId::proportional(10.5),
+                            FontId::proportional(px(10.5)),
                             Color32::WHITE,
                         )
                         .size()
@@ -134,7 +135,7 @@ mod tests {
                                         ui.painter()
                                             .layout_no_wrap(
                                                 s.to_string(),
-                                                FontId::monospace(9.5),
+                                                FontId::monospace(px(9.5)),
                                                 Color32::WHITE,
                                             )
                                             .size()
@@ -147,7 +148,7 @@ mod tests {
                         let counter = ui
                             .label(
                                 egui::RichText::new(counter_text.clone())
-                                    .size(10.5)
+                                    .size(px(10.5))
                                     .color(Color32::GRAY),
                             )
                             .rect;

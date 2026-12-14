@@ -360,6 +360,25 @@ pub struct AppState {
     /// and `def_lang` is what it loads as.
     #[serde(default = "def_lang")]
     pub lang: crate::lang::Lang,
+    /// The size the window draws its text at: one of `fonts::SCALES`, applied to
+    /// every size the window asks for. A file written before this existed has no
+    /// key at all and loads at 1.0, which is the size it always drew at.
+    #[serde(default = "def_font_scale")]
+    pub font_scale: f32,
+    /// The family the window draws its Latin in: the bundled face unless the
+    /// setting says otherwise. Only a face that passed the Arabic gate on this
+    /// machine is ever offered, so a stored id that is no longer installed
+    /// draws in the bundled one rather than in nothing.
+    #[serde(default = "def_font_family")]
+    pub font_family: String,
+}
+
+fn def_font_scale() -> f32 {
+    1.0
+}
+
+fn def_font_family() -> String {
+    crate::fonts::BUNDLED.id.to_string()
 }
 
 fn def_traffic_period() -> u16 {
@@ -475,6 +494,8 @@ impl Default for AppState {
             share_locked: false,
             fail_closed: false,
             lang: def_lang(),
+            font_scale: def_font_scale(),
+            font_family: def_font_family(),
             subs: Vec::new(),
             auto_update_subs: true,
             start_with_windows: false,

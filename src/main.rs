@@ -10,6 +10,10 @@ pub(crate) use ui::ChipTone;
 
 /// The window's word for an English string, in the language the window is in.
 pub(crate) use v2rayrust::lang::tr as t;
+/// One text size in the step the window is drawing at. Every size in the window
+/// goes through it, so the size setting moves all of them and no page keeps a
+/// size of its own.
+pub(crate) use v2rayrust::fonts::px;
 mod win;
 
 use eframe::egui;
@@ -162,6 +166,13 @@ struct App {
     edit_mux: bool,
     edit_fragment: bool,
     pal: Pal,
+    /// The faces Settings can offer on this machine: the bundled one, then every
+    /// Windows face that passed the Arabic gate. Read once, at startup, because
+    /// it is a property of the machine rather than of the session.
+    font_families: Vec<(String, String)>,
+    /// What the context is drawing with right now, so a change of size or family
+    /// is applied once, in the frame the setting changes.
+    fonts_applied: (f32, String),
     page: Page,
     to_copy: Option<String>,
     dns_custom: String,

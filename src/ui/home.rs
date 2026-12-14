@@ -86,7 +86,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("\u{26a0}")
-                            .size(13.0)
+                            .size(px(13.0))
                             .color(p.warn),
                     );
                     ui.add_space(4.0);
@@ -96,7 +96,7 @@ impl App {
                         ui.add(
                             egui::Label::new(
                                 RichText::new(v2rayrust::arabic::shape(&text).as_ref())
-                                    .size(11.5)
+                                    .size(px(11.5))
                                     .color(p.alert_text()),
                             )
                             .wrap(),
@@ -108,7 +108,7 @@ impl App {
                                 .add(
                                     egui::Button::new(
                                         RichText::new(t("Remove it"))
-                                            .size(11.0)
+                                            .size(px(11.0))
                                             .color(p.on_accent),
                                     )
                                     .fill(p.accent)
@@ -125,7 +125,7 @@ impl App {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("\u{00d7}").size(13.0).color(p.muted),
+                                    RichText::new("\u{00d7}").size(px(13.0)).color(p.muted),
                                 )
                                 .fill(Color32::TRANSPARENT)
                                 .rounding(Rounding::same(5.0))
@@ -159,7 +159,7 @@ impl App {
                     let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
                     ui.painter().circle_filled(dot.center(), 3.5, p.err);
                 }
-                ui.label(RichText::new(text).size(10.5).color(p.muted));
+                ui.label(RichText::new(text).size(px(10.5)).color(p.muted));
                 ui.add_space(6.0);
             }
             ui.label(
@@ -168,13 +168,13 @@ impl App {
                 } else {
                     trf("{} servers", &[&self.st.servers.len()])
                 })
-                    .size(11.5)
+                    .size(px(11.5))
                     .color(p.muted),
             );
             ui.with_layout(Self::trailing_layout(), |ui| {
                 if ui
                     .add(
-                        egui::Button::new(RichText::new(t("Subscription")).size(11.5).color(p.text))
+                        egui::Button::new(RichText::new(t("Subscription")).size(px(11.5)).color(p.text))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
@@ -187,7 +187,7 @@ impl App {
                 ui.add_space(6.0);
                 if ui
                     .add(
-                        egui::Button::new(RichText::new(t("+  Add")).size(11.5).color(p.text))
+                        egui::Button::new(RichText::new(t("+  Add")).size(px(11.5)).color(p.text))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
@@ -205,7 +205,7 @@ impl App {
                 };
                 if ui
                     .add(
-                        egui::Button::new(RichText::new(label).size(11.5).color(p.text))
+                        egui::Button::new(RichText::new(label).size(px(11.5)).color(p.text))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
@@ -235,7 +235,7 @@ impl App {
                             ui.vertical(|ui| {
                                 ui.label(
                                     RichText::new(v2rayrust::lang::tr_any_shaped(&e).to_string())
-                                        .size(12.0)
+                                        .size(px(12.0))
                                         .color(p.text),
                                 );
                                 if self.config_error {
@@ -243,7 +243,7 @@ impl App {
                                         RichText::new(
                                             tr("The core refused this config. Retrying it unchanged cannot work."),
                                         )
-                                        .size(10.5)
+                                        .size(px(10.5))
                                         .color(p.muted),
                                     );
                                 }
@@ -255,7 +255,7 @@ impl App {
                                         .add(
                                             egui::Button::new(
                                                 RichText::new(t("Retry"))
-                                                    .size(11.5)
+                                                    .size(px(11.5))
                                                     .color(p.on_accent),
                                             )
                                             .fill(p.accent)
@@ -273,7 +273,7 @@ impl App {
                                         .add(
                                             egui::Button::new(
                                                 RichText::new(t("Dismiss"))
-                                                    .size(11.5)
+                                                    .size(px(11.5))
                                                     .color(p.muted),
                                             )
                                             .fill(p.card_hi)
@@ -290,7 +290,7 @@ impl App {
                                             .add(
                                                 egui::Button::new(
                                                     RichText::new(t("Repair network"))
-                                                        .size(11.5)
+                                                        .size(px(11.5))
                                                         .color(p.text),
                                                 )
                                                 .fill(p.card_hi)
@@ -348,7 +348,7 @@ impl App {
                 ui.set_opacity(0.25 + 0.75 * bar_fade);
                 ui.label(
                     RichText::new(trf("{} selected", &[&sel_n]))
-                        .size(12.0)
+                        .size(px(12.0))
                         .strong()
                         .color(p.mauve),
                 );
@@ -356,7 +356,7 @@ impl App {
                 if held > 0 {
                     ui.label(
                         RichText::new(t("the live row stays"))
-                            .size(11.0)
+                            .size(px(11.0))
                             .color(p.muted),
                     )
                     .on_hover_text(
@@ -367,7 +367,7 @@ impl App {
                 if ui
                     .add(
                         egui::Button::new(
-                            RichText::new(t("Delete selected")).size(11.5).color(p.on_accent),
+                            RichText::new(t("Delete selected")).size(px(11.5)).color(p.on_accent),
                         )
                         .fill(p.err)
                         .rounding(Rounding::same(7.0))
@@ -382,7 +382,7 @@ impl App {
                 // picked servers to the top of the list, keeping their order
                                 if ui
                     .add(
-                        egui::Button::new(RichText::new(t("Move to top")).size(11.5).color(p.text))
+                        egui::Button::new(RichText::new(t("Move to top")).size(px(11.5)).color(p.text))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
@@ -400,7 +400,7 @@ impl App {
                 // press, in the order the list shows them.
                 if ui
                     .add(
-                        egui::Button::new(RichText::new(t("Share")).size(11.5).color(p.text))
+                        egui::Button::new(RichText::new(t("Share")).size(px(11.5)).color(p.text))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
@@ -414,7 +414,7 @@ impl App {
                 ui.add_space(6.0);
                 if ui
                     .add(
-                        egui::Button::new(RichText::new(t("Select all")).size(11.5).color(p.muted))
+                        egui::Button::new(RichText::new(t("Select all")).size(px(11.5)).color(p.muted))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
@@ -428,7 +428,7 @@ impl App {
                 ui.add_space(6.0);
                 if ui
                     .add(
-                        egui::Button::new(RichText::new(t("Clear")).size(11.5).color(p.muted))
+                        egui::Button::new(RichText::new(t("Clear")).size(px(11.5)).color(p.muted))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
@@ -478,7 +478,7 @@ impl App {
                     ui.add_space(30.0);
                     ui.label(
                         RichText::new(t("No servers yet. Press + Add and paste a link."))
-                            .size(12.5)
+                            .size(px(12.5))
                             .color(p.muted),
                     );
                 }
@@ -492,7 +492,7 @@ impl App {
                     ui.add_space(20.0);
                     ui.label(
                         RichText::new(t("Nothing matches that search."))
-                            .size(12.5)
+                            .size(px(12.5))
                             .color(p.muted),
                     );
                 }
@@ -520,7 +520,7 @@ impl App {
                                 ui.add_space(skipped);
                                 skipped = 0.0;
                                 let before = ui.cursor().top();
-                                ui.label(RichText::new(h).size(9.5).color(p.muted));
+                                ui.label(RichText::new(h).size(px(9.5)).color(p.muted));
                                 ui.add_space(2.0);
                                 let used = ui.cursor().top() - before;
                                 if heights.len() <= pos {
@@ -673,22 +673,22 @@ impl App {
         ui.painter().text(
             egui::pos2(tx, rr.top() + 20.0),
             Align2::LEFT_CENTER,
-            fit(ui, name, FontId::proportional(13.5), tmax),
-            FontId::proportional(13.5),
+            fit(ui, name, FontId::proportional(px(13.5)), tmax),
+            FontId::proportional(px(13.5)),
             dim(p.text),
         );
         ui.painter().text(
             egui::pos2(tx, rr.top() + 40.0),
             Align2::LEFT_CENTER,
-            fit(ui, addr, FontId::monospace(12.5), tmax),
-            FontId::monospace(12.5),
+            fit(ui, addr, FontId::monospace(px(12.5)), tmax),
+            FontId::monospace(px(12.5)),
             dim(p.text),
         );
         ui.painter().text(
             egui::pos2(tx, rr.top() + 56.0),
             Align2::LEFT_CENTER,
-            fit(ui, proto, FontId::proportional(10.5), tmax),
-            FontId::proportional(10.5),
+            fit(ui, proto, FontId::proportional(px(10.5)), tmax),
+            FontId::proportional(px(10.5)),
             dim(p.accent),
         );
         if locked {
@@ -786,7 +786,7 @@ impl App {
                     egui::pos2(lr.right() - 4.0, lr.center().y),
                     Align2::RIGHT_CENTER,
                     text,
-                    FontId::monospace(11.0),
+                    FontId::monospace(px(11.0)),
                     if locked { col.gamma_multiply(0.75) } else { col },
                 );
                 // pinging stays available on every row, connected or not: it
@@ -894,14 +894,14 @@ impl App {
             egui::pos2(rect.left() + 14.0, rect.top() + 16.0),
             Align2::LEFT_CENTER,
             v2rayrust::arabic::shape(&sub.name),
-            FontId::proportional(12.5),
+            FontId::proportional(px(12.5)),
             p.text,
         );
         ui.painter().text(
             egui::pos2(rect.right() - 14.0, rect.top() + 16.0),
             Align2::RIGHT_CENTER,
             trf("{} servers", &[&count]),
-            FontId::proportional(10.0),
+            FontId::proportional(px(10.0)),
             p.muted,
         );
         // the usage bar is the profile's own numbers, and only when it has them
@@ -923,7 +923,7 @@ impl App {
                 egui::pos2(rect.left() + 14.0, rect.top() + 44.0),
                 Align2::LEFT_CENTER,
                 line,
-                FontId::proportional(9.5),
+                FontId::proportional(px(9.5)),
                 p.muted,
             );
         }
@@ -1149,7 +1149,7 @@ impl App {
         let anchor = area.right() - 52.0 + 28.0;
         let right = v2rayrust::design::mark::pill_right(anchor, 0.0);
         let avail = right - (area.left() + 16.0);
-        let vfont = FontId::monospace(12.5);
+        let vfont = FontId::monospace(px(12.5));
         let w = |t: &str| {
             ui.painter()
                 .layout_no_wrap(t.to_string(), vfont.clone(), Color32::WHITE)
@@ -1254,7 +1254,7 @@ impl App {
             .painter()
             .layout_no_wrap(
                 label.to_string(),
-                FontId::monospace(11.5),
+                FontId::monospace(px(11.5)),
                 Color32::WHITE,
             )
             .size()
@@ -1377,7 +1377,7 @@ impl App {
                 room.center(),
                 Align2::CENTER_CENTER,
                 label,
-                FontId::monospace(11.5),
+                FontId::monospace(px(11.5)),
                 col.gamma_multiply(fade),
             );
         }

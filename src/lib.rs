@@ -27,6 +27,7 @@ pub mod dayfile;
 pub mod delay;
 pub mod fields;
 pub mod design;
+pub mod fonts;
 pub mod dns;
 pub mod icons;
 pub mod instance;

@@ -88,7 +88,7 @@ impl App {
         };
         // the whole panel follows the window, like the server card on Home
         let width = ui.available_width();
-        ui.label(RichText::new(t("PER APP")).size(11.0).strong().color(p.muted));
+        ui.label(RichText::new(t("PER APP")).size(px(11.0)).strong().color(p.muted));
         ui.add_space(8.0);
         if let Some(i) = Self::tabs(
             ui,
@@ -132,7 +132,7 @@ impl App {
                 if ui
                     .add_enabled(
                         !running,
-                        egui::Button::new(RichText::new(label).size(11.5).color(p.text))
+                        egui::Button::new(RichText::new(label).size(px(11.5)).color(p.text))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
@@ -153,7 +153,7 @@ impl App {
                 ui.add(
                     egui::Label::new(
                         RichText::new(a)
-                            .size(11.0)
+                            .size(px(11.0))
                             .color(if a.contains("FAIL") { p.err } else if good { p.ok } else { p.muted }),
                     )
                     .wrap_mode(egui::TextWrapMode::Wrap),
@@ -410,14 +410,14 @@ impl App {
                 egui::pos2(rect.center().x, rect.top() + 17.0),
                 Align2::CENTER_CENTER,
                 value,
-                FontId::new(13.0, FontFamily::Monospace),
+                FontId::new(px(13.0), FontFamily::Monospace),
                 ink,
                 );
                 ui.painter().text(
                 egui::pos2(rect.center().x, rect.top() + 33.0),
                 Align2::CENTER_CENTER,
                 label.clone(),
-                FontId::new(9.5, FontFamily::Proportional),
+                FontId::new(px(9.5), FontFamily::Proportional),
                 p.muted,
                 );
             }
@@ -457,7 +457,7 @@ impl App {
             egui::pos2(title_x, chart.top() + 14.0),
             title_anchor,
             tr("LAST 7 DAYS"),
-            FontId::new(9.5, FontFamily::Proportional),
+            FontId::new(px(9.5), FontFamily::Proportional),
             p.muted,
         );
         let cw = chart.width();
@@ -555,7 +555,7 @@ impl App {
                 } else {
                     v2rayrust::usage::fmt_bytes(*v)
                 },
-                FontId::new(9.0, FontFamily::Monospace),
+                FontId::new(px(9.0), FontFamily::Monospace),
                 p.muted,
             );
         }
@@ -651,7 +651,7 @@ impl App {
                 egui::pos2(cx, label_y),
                 Align2::CENTER_BOTTOM,
                 v2rayrust::usage::fmt_bytes(*total),
-                FontId::new(9.0, FontFamily::Monospace),
+                FontId::new(px(9.0), FontFamily::Monospace),
                 label_ink,
             );
         }
@@ -661,7 +661,7 @@ impl App {
                 egui::pos2(cx_of(i), chart.top() + g.label_y),
                 Align2::CENTER_BOTTOM,
                 v2rayrust::chart::day_label(day),
-                FontId::new(v2rayrust::chart::LABEL_H, FontFamily::Monospace),
+                FontId::new(px(v2rayrust::chart::LABEL_H), FontFamily::Monospace),
                 if today { p.text } else { p.muted },
             );
         }
@@ -675,7 +675,7 @@ impl App {
                 egui::pos2(lx, chart.top() + 14.0),
                 if rtl { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER },
                 label,
-                FontId::new(9.0, FontFamily::Proportional),
+                FontId::new(px(9.0), FontFamily::Proportional),
                 p.muted,
             );
             lx += if rtl { 26.0 } else { -26.0 };
@@ -694,7 +694,7 @@ impl App {
                 egui::pos2(chart.center().x, chart.top() + 36.0),
                 Align2::CENTER_CENTER,
                 tr("no stored traffic yet"),
-                FontId::new(11.0, FontFamily::Proportional),
+                FontId::new(px(11.0), FontFamily::Proportional),
                 p.muted,
             );
         }
@@ -705,7 +705,7 @@ impl App {
                 "Stored in the app data folder, traffic subfolder: {} over {} day(s). Delete that folder to clear it.",
                 &[&v2rayrust::usage::fmt_bytes(bytes), &days_n],
             ))
-            .size(10.5)
+            .size(px(10.5))
             .color(p.muted),
         );
         picked_now
@@ -734,7 +734,7 @@ impl App {
             egui::pos2(card.left() + 14.0, card.top() + 17.0),
             Align2::LEFT_CENTER,
             title,
-            FontId::new(9.5, FontFamily::Proportional),
+            FontId::new(px(9.5), FontFamily::Proportional),
             p.muted,
         );
         if rows.is_empty() {
@@ -742,7 +742,7 @@ impl App {
                 egui::pos2(card.left() + 14.0, card.top() + 44.0),
                 Align2::LEFT_CENTER,
                 note.unwrap_or("Nothing recorded."),
-                FontId::new(12.0, FontFamily::Proportional),
+                FontId::new(px(12.0), FontFamily::Proportional),
                 p.muted,
             );
             return;
@@ -801,14 +801,14 @@ impl App {
             let label = fit(
                 ui,
                 name,
-                FontId::new(12.0, FontFamily::Proportional),
+                FontId::new(px(12.0), FontFamily::Proportional),
                 (bar_l - 12.0 - name_x).max(40.0),
             );
             ui.painter().text(
                 egui::pos2(name_x, y),
                 Align2::LEFT_CENTER,
                 label,
-                FontId::new(12.0, FontFamily::Proportional),
+                FontId::new(px(12.0), FontFamily::Proportional),
                 p.text,
             );
             if bar_r > bar_l {
@@ -838,7 +838,7 @@ impl App {
                     "{}{unit}",
                     v2rayrust::usage::fmt_bytes(d.saturating_add(*u))
                 ),
-                FontId::new(11.5, FontFamily::Monospace),
+                FontId::new(px(11.5), FontFamily::Monospace),
                 p.text,
             );
         }

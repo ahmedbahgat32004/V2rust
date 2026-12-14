@@ -83,7 +83,7 @@ impl App {
                             RichText::new(
                                 tr("Paste one or more share links, a subscription body, or a whole v2ray/xray config file."),
                             )
-                            .size(11.5)
+                            .size(px(11.5))
                             .color(self.pal.muted),
                         );
                         ui.add_space(10.0);
@@ -106,17 +106,17 @@ impl App {
                                 "A config file carries the servers it names; its routing rules are not imported.",
                             ] {
                                 ui.label(
-                                    RichText::new(line).size(10.5).color(self.pal.muted),
+                                    RichText::new(line).size(px(10.5)).color(self.pal.muted),
                                 );
                             }
                         }
                         if let Some(e) = &self.dialog_error {
                             ui.add_space(8.0);
-                            ui.label(RichText::new(e.clone()).size(11.5).color(self.pal.err));
+                            ui.label(RichText::new(e.clone()).size(px(11.5)).color(self.pal.err));
                         }
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
-                            let b = egui::Button::new(RichText::new(crate::t("Add")).size(13.0).color(self.pal.on_accent).strong())
+                            let b = egui::Button::new(RichText::new(crate::t("Add")).size(px(13.0)).color(self.pal.on_accent).strong())
                                 .fill(self.pal.accent)
                                 .rounding(Rounding::same(7.0))
                                 .min_size(egui::vec2(90.0, 30.0));
@@ -127,7 +127,7 @@ impl App {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new(crate::t("Paste a QR from the clipboard")).size(11.5).color(self.pal.text),
+                                        RichText::new(crate::t("Paste a QR from the clipboard")).size(px(11.5)).color(self.pal.text),
                                     )
                                     .fill(self.pal.card_hi)
                                     .rounding(Rounding::same(7.0)),
@@ -158,7 +158,7 @@ impl App {
                             }
                             if ui
                                 .add(
-                                    egui::Button::new(RichText::new(crate::t("Cancel")).size(12.5).color(self.pal.muted))
+                                    egui::Button::new(RichText::new(crate::t("Cancel")).size(px(12.5)).color(self.pal.muted))
                                         .fill(self.pal.card_hi)
                                         .rounding(Rounding::same(7.0)),
                                 )
@@ -186,12 +186,12 @@ impl App {
                             RichText::new(
                                 tr("A subscription is a list your provider keeps up to date. Nothing is downloaded until you add an address here, and it is only ever downloaded from that address."),
                             )
-                            .size(11.5)
+                            .size(px(11.5))
                             .color(self.pal.muted),
                         );
                         ui.add_space(10.0);
                         if self.st.subs.is_empty() {
-                            ui.label(RichText::new(crate::t("No subscriptions yet.")).size(11.5).color(self.pal.muted));
+                            ui.label(RichText::new(crate::t("No subscriptions yet.")).size(px(11.5)).color(self.pal.muted));
                         }
                         // what the user pressed, applied after the list is read
                         let mut act: Option<(u8, String)> = None;
@@ -203,14 +203,14 @@ impl App {
                                         .allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
                                     ui.painter().circle_filled(dot.center(), 3.5, self.pal.err);
                                 }
-                                ui.label(RichText::new(&sub.name).size(12.5).color(self.pal.text));
+                                ui.label(RichText::new(&sub.name).size(px(12.5)).color(self.pal.text));
                                 if !line.is_empty() {
-                                    ui.label(RichText::new(format!("· {line}")).size(10.5).color(self.pal.muted));
+                                    ui.label(RichText::new(format!("· {line}")).size(px(10.5)).color(self.pal.muted));
                                 }
                                 ui.with_layout(Self::trailing_layout(), |ui| {
                                     if ui
                                         .add(
-                                            egui::Button::new(RichText::new(crate::t("Remove")).size(10.5).color(self.pal.muted))
+                                            egui::Button::new(RichText::new(crate::t("Remove")).size(px(10.5)).color(self.pal.muted))
                                                 .fill(self.pal.card_hi)
                                                 .rounding(Rounding::same(6.0)),
                                         )
@@ -220,7 +220,7 @@ impl App {
                                     }
                                     if ui
                                         .add(
-                                            egui::Button::new(RichText::new(crate::t("Refresh")).size(10.5).color(self.pal.text))
+                                            egui::Button::new(RichText::new(crate::t("Refresh")).size(px(10.5)).color(self.pal.text))
                                                 .fill(self.pal.card_hi)
                                                 .rounding(Rounding::same(6.0)),
                                         )
@@ -232,14 +232,14 @@ impl App {
                             });
                             if let Some(e) = &sub.last_error {
                                 ui.label(
-                                    RichText::new(trf("the last try failed: {}", &[&e])).size(10.5).color(self.pal.err),
+                                    RichText::new(trf("the last try failed: {}", &[&e])).size(px(10.5)).color(self.pal.err),
                                 );
                                 // the sentence that matters after a failure: a
                                 // refresh that failed changes nothing, and the
                                 // servers that came from it are still there
                                                                 ui.label(
                                     RichText::new(crate::t("Nothing was deleted: the servers this subscription brought are still in the list."))
-                                        .size(10.5)
+                                        .size(px(10.5))
                                         .color(self.pal.muted),
                                 );
                             }
@@ -269,13 +269,13 @@ impl App {
                                                 &v2rayrust::usage::fmt_short(prof.total),
                                             ],
                                         ))
-                                        .size(10.0)
+                                        .size(px(10.0))
                                         .color(self.pal.muted),
                                     );
                                 }
                                 let masked = mask_url(&sub.url);
                                 ui.label(
-                                    RichText::new(masked).size(10.0).monospace().color(self.pal.overlay0),
+                                    RichText::new(masked).size(px(10.0)).monospace().color(self.pal.overlay0),
                                 );
                                 if sub.skipped > 0 {
                                     let why = if sub.skip_reasons.is_empty() {
@@ -288,7 +288,7 @@ impl App {
                                             "{} servers left out of the last update: {}",
                                             &[&sub.skipped.to_string(), &why],
                                         ))
-                                        .size(10.0)
+                                        .size(px(10.0))
                                         .color(self.pal.warn),
                                     );
                                 }
@@ -302,14 +302,14 @@ impl App {
                                         &[&sub.update_hours.to_string()],
                                     ),
                                 };
-                                ui.label(RichText::new(when).size(10.0).color(self.pal.muted));
+                                ui.label(RichText::new(when).size(px(10.0)).color(self.pal.muted));
 
                             }
                             if let Some(a) = &sub.announce {
-                                ui.label(RichText::new(a).size(10.5).color(self.pal.muted));
+                                ui.label(RichText::new(a).size(px(10.5)).color(self.pal.muted));
                             }
                             if let Some(u) = &sub.support_url {
-                                ui.label(RichText::new(trf("support: {}", &[&u])).size(10.5).color(self.pal.muted));
+                                ui.label(RichText::new(trf("support: {}", &[&u])).size(px(10.5)).color(self.pal.muted));
                             }
                             ui.add_space(6.0);
                         }
@@ -320,7 +320,7 @@ impl App {
                             }
                         }
                         ui.add_space(8.0);
-                        ui.label(RichText::new(crate::t("Add a subscription")).size(11.0).strong().color(self.pal.text));
+                        ui.label(RichText::new(crate::t("Add a subscription")).size(px(11.0)).strong().color(self.pal.text));
                         ui.add_space(6.0);
                         ui.add(
                             egui::TextEdit::singleline(&mut self.sub_url)
@@ -330,16 +330,16 @@ impl App {
                         );
                         if let Some(e) = &self.dialog_error {
                             ui.add_space(8.0);
-                            ui.label(RichText::new(e.clone()).size(11.5).color(self.pal.err));
+                            ui.label(RichText::new(e.clone()).size(px(11.5)).color(self.pal.err));
                         }
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
                             if self.busy.is_some() {
                                 ui.spinner();
-                                ui.label(RichText::new(self.busy.unwrap_or("")).size(12.0).color(self.pal.muted));
+                                ui.label(RichText::new(self.busy.unwrap_or("")).size(px(12.0)).color(self.pal.muted));
                             } else {
                                 let b = egui::Button::new(
-                                    RichText::new(crate::t("Add")).size(13.0).color(self.pal.on_accent).strong(),
+                                    RichText::new(crate::t("Add")).size(px(13.0)).color(self.pal.on_accent).strong(),
                                 )
                                 .fill(self.pal.accent)
                                 .rounding(Rounding::same(7.0))
@@ -349,7 +349,7 @@ impl App {
                                 }
                                 if ui
                                     .add(
-                                        egui::Button::new(RichText::new(crate::t("Close")).size(12.5).color(self.pal.muted))
+                                        egui::Button::new(RichText::new(crate::t("Close")).size(px(12.5)).color(self.pal.muted))
                                             .fill(self.pal.card_hi)
                                             .rounding(Rounding::same(7.0)),
                                     )
@@ -378,7 +378,7 @@ impl App {
                             RichText::new(
                                 tr("Change anything here and save. The connection is built from these fields."),
                             )
-                            .size(11.5)
+                            .size(px(11.5))
                             .color(self.pal.muted),
                         );
                         ui.add_space(10.0);
@@ -394,7 +394,7 @@ impl App {
                                 ui.add_space(6.0);
                                 ui.label(
                                     RichText::new(v2rayrust::lang::tr_any_shaped(text))
-                                        .size(9.5)
+                                        .size(px(9.5))
                                         .strong()
                                         .color(self.pal.muted),
                                 );
@@ -406,7 +406,7 @@ impl App {
                                                         {
                                 ui.label(
                                     RichText::new(v2rayrust::lang::tr_any_shaped(label))
-                                        .size(10.0)
+                                        .size(px(10.0))
                                         .color(self.pal.muted),
                                 );
                                 ui.add(
@@ -440,7 +440,7 @@ impl App {
                                     |ui| {
                                         ui.label(
                                             RichText::new(v2rayrust::lang::tr_any_shaped(label))
-                                                .size(12.0)
+                                                .size(px(12.0))
                                                 .color(self.pal.muted),
                                         );
                                     },
@@ -451,12 +451,12 @@ impl App {
                                     buf.clone()
                                 };
                                 egui::ComboBox::from_id_salt(id)
-                                    .selected_text(RichText::new(shown).size(12.0).color(self.pal.text))
+                                    .selected_text(RichText::new(shown).size(px(12.0)).color(self.pal.text))
                                     .width(348.0)
                                     .show_ui(ui, |ui| {
                                         for o in opts {
                                             let val = if *o == "none" { String::new() } else { (*o).to_string() };
-                                            ui.selectable_value(buf, val, RichText::new(*o).size(12.0));
+                                            ui.selectable_value(buf, val, RichText::new(*o).size(px(12.0)));
                                         }
                                     });
                             });
@@ -521,7 +521,7 @@ impl App {
                                 RichText::new(
                                     tr("none = no list of our own. A fingerprint sends its own list, and WebSocket always speaks HTTP/1.1."),
                                 )
-                                .size(10.5)
+                                .size(px(10.5))
                                 .color(self.pal.muted),
                             );
                             if self.edit_network == "ws" && !self.edit_fp.trim().is_empty() {
@@ -530,7 +530,7 @@ impl App {
                                     RichText::new(
                                         tr("With a fingerprint set, the WebSocket request carries the browser headers Xray sends, so the server sees the same request v2rayN sends."),
                                     )
-                                    .size(10.5)
+                                    .size(px(10.5))
                                     .color(self.pal.muted),
                                 );
                             }
@@ -545,7 +545,7 @@ impl App {
                             ui.add_space(2.0);
                             if ui
                                 .add(
-                                    egui::Button::new(RichText::new(crate::t("Show QR")).size(11.5).color(self.pal.text))
+                                    egui::Button::new(RichText::new(crate::t("Show QR")).size(px(11.5)).color(self.pal.text))
                                         .fill(self.pal.card_hi)
                                         .rounding(Rounding::same(6.0)),
                                 )
@@ -557,12 +557,12 @@ impl App {
                         }
                         if let Some(e) = &self.dialog_error {
                             ui.add_space(8.0);
-                            ui.label(RichText::new(e.clone()).size(11.5).color(self.pal.err));
+                            ui.label(RichText::new(e.clone()).size(px(11.5)).color(self.pal.err));
                         }
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
                             let save = egui::Button::new(
-                                RichText::new(crate::t("Save")).size(13.0).color(self.pal.on_accent).strong(),
+                                RichText::new(crate::t("Save")).size(px(13.0)).color(self.pal.on_accent).strong(),
                             )
                             .fill(self.pal.accent)
                             .rounding(Rounding::same(7.0))
@@ -628,7 +628,7 @@ impl App {
                             }
                             if ui
                                 .add(
-                                    egui::Button::new(RichText::new(crate::t("Cancel")).size(12.5).color(self.pal.muted))
+                                    egui::Button::new(RichText::new(crate::t("Cancel")).size(px(12.5)).color(self.pal.muted))
                                         .fill(self.pal.card_hi)
                                         .rounding(Rounding::same(7.0)),
                                 )
@@ -656,7 +656,7 @@ impl App {
                                 ));
                                 ui.label(
                                     RichText::new(crate::t("Scan this with the other device to add the same server."))
-                                        .size(10.5)
+                                        .size(px(10.5))
                                         .color(self.pal.muted),
                                 );
                             });
@@ -677,14 +677,14 @@ impl App {
                         ui.set_opacity(0.4 + 0.6 * t);
                         ui.label(
                             RichText::new(trf("Remove {} from the list?", &[&format!("\"{}\"", name)]))
-                                .size(12.5)
+                                .size(px(12.5))
                                 .color(self.pal.text),
                         );
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
                             if ui
                                 .add(
-                                    egui::Button::new(RichText::new(crate::t("Delete")).size(12.5).color(self.pal.on_accent))
+                                    egui::Button::new(RichText::new(crate::t("Delete")).size(px(12.5)).color(self.pal.on_accent))
                                         .fill(self.pal.err)
                                         .rounding(Rounding::same(7.0)),
                                 )
@@ -702,7 +702,7 @@ impl App {
                             }
                             if ui
                                 .add(
-                                    egui::Button::new(RichText::new(crate::t("Cancel")).size(12.5).color(self.pal.muted))
+                                    egui::Button::new(RichText::new(crate::t("Cancel")).size(px(12.5)).color(self.pal.muted))
                                         .fill(self.pal.card_hi)
                                         .rounding(Rounding::same(7.0)),
                                 )
@@ -729,7 +729,7 @@ impl App {
                         ui.set_opacity(0.4 + 0.6 * t);
                         ui.label(
                             RichText::new(trf("{} selected", &[&n]))
-                                .size(12.5)
+                                .size(px(12.5))
                                 .color(self.pal.text),
                         );
                         ui.add_space(10.0);
@@ -745,7 +745,7 @@ impl App {
                             .add(
                                 egui::Button::new(
                                     RichText::new(tr("Normal"))
-                                        .size(12.0)
+                                        .size(px(12.0))
                                         .color(normal_col),
                                 )
                                 .fill(normal_fill)
@@ -759,7 +759,7 @@ impl App {
                         }
                         ui.label(
                             RichText::new(tr("Copy the links as they are, one per line."))
-                                .size(10.5)
+                                .size(px(10.5))
                                 .color(self.pal.muted),
                         );
                         ui.add_space(12.0);
@@ -775,7 +775,7 @@ impl App {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new(tr("Locked")).size(12.0).color(locked_col),
+                                    RichText::new(tr("Locked")).size(px(12.0)).color(locked_col),
                                 )
                                 .fill(locked_fill)
                                 .rounding(Rounding::same(7.0))
@@ -788,14 +788,14 @@ impl App {
                         }
                         ui.label(
                             RichText::new(tr("The recipient needs this app to open a locked link. The address is hidden on screen, and the link itself still carries it."))
-                                .size(10.5)
+                                .size(px(10.5))
                                 .color(self.pal.muted),
                         );
                         ui.add_space(10.0);
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new(crate::t("Close")).size(12.0).color(self.pal.muted),
+                                    RichText::new(crate::t("Close")).size(px(12.0)).color(self.pal.muted),
                                 )
                                 .fill(self.pal.card_hi)
                                 .rounding(Rounding::same(7.0)),
@@ -826,7 +826,7 @@ impl App {
                             } else {
                                 trf("Remove {} servers from the list?", &[&n])
                             })
-                            .size(12.5)
+                            .size(px(12.5))
                             .color(self.pal.text),
                         );
                         if self.sel.len() > n {
@@ -835,7 +835,7 @@ impl App {
                                 RichText::new(
                                     tr("The server the tunnel is using stays: disconnect first to remove it."),
                                 )
-                                .size(11.5)
+                                .size(px(11.5))
                                 .color(self.pal.muted),
                             );
                         }
@@ -844,7 +844,7 @@ impl App {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new(crate::t("Delete")).size(12.5).color(self.pal.on_accent),
+                                        RichText::new(crate::t("Delete")).size(px(12.5)).color(self.pal.on_accent),
                                     )
                                     .fill(self.pal.err)
                                     .rounding(Rounding::same(7.0)),
@@ -875,7 +875,7 @@ impl App {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new(crate::t("Cancel")).size(12.5).color(self.pal.muted),
+                                        RichText::new(crate::t("Cancel")).size(px(12.5)).color(self.pal.muted),
                                     )
                                     .fill(self.pal.card_hi)
                                     .rounding(Rounding::same(7.0)),

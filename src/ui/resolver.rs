@@ -179,7 +179,7 @@ impl App {
             "Answered by this PC's own resolver, with no tunnel up."
         };
         Self::lead_row(ui, 16.0, |ui| {
-            ui.label(RichText::new(tr_any(who)).size(10.5).color(p.muted));
+            ui.label(RichText::new(tr_any(who)).size(px(10.5)).color(p.muted));
         });
         ui.add_space(4.0);
         match &self.resolver_answers {
@@ -189,21 +189,21 @@ impl App {
                         RichText::new(
                             tr("Type a name and press Resolve. Every address it answers with is listed, IPv4 and IPv6 apart."),
                         )
-                        .size(10.5)
+                        .size(px(10.5))
                         .color(p.muted),
                     );
                 });
             }
             Some(Err(e)) => {
                 Self::lead_row(ui, 16.0, |ui| {
-                    ui.label(RichText::new(e).size(11.0).color(p.err));
+                    ui.label(RichText::new(e).size(px(11.0)).color(p.err));
                 });
             }
             Some(Ok(list)) if list.is_empty() => {
                 Self::lead_row(ui, 16.0, |ui| {
                     ui.label(
                         RichText::new(t("The name came back with no addresses at all."))
-                            .size(11.0)
+                            .size(px(11.0))
                             .color(p.warn),
                     );
                 });
@@ -217,15 +217,15 @@ impl App {
                     trf("{} addresses: {} IPv4, {} IPv6", &[&list.len(), &v4, &v6])
                 };
                 Self::lead_row(ui, 16.0, |ui| {
-                    ui.label(RichText::new(line).size(11.0).color(p.muted));
+                    ui.label(RichText::new(line).size(px(11.0)).color(p.muted));
                 });
                 for ip in list {
                     let fam = if ip.is_ipv4() { "IPv4" } else { "IPv6" };
                     let addr = ip.to_string();
                     Self::lead_row(ui, 20.0, |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        ui.label(RichText::new(addr).font(FontId::monospace(12.5)).color(p.text));
-                        ui.label(RichText::new(fam).size(10.0).color(p.muted));
+                        ui.label(RichText::new(addr).font(FontId::monospace(px(12.5))).color(p.text));
+                        ui.label(RichText::new(fam).size(px(10.0)).color(p.muted));
                     });
                 }
             }

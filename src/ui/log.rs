@@ -13,11 +13,11 @@ impl App {
     pub(crate) fn draw_log_panel(&mut self, ui: &mut egui::Ui) {
         let p = self.pal;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(t("Log")).size(12.0).strong().color(p.text));
+            ui.label(RichText::new(t("Log")).size(px(12.0)).strong().color(p.text));
             ui.with_layout(Self::trailing_layout(), |ui| {
                 if ui
                     .add(
-                        egui::Button::new(RichText::new(t("Open folder")).size(11.0).color(p.muted))
+                        egui::Button::new(RichText::new(t("Open folder")).size(px(11.0)).color(p.muted))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(6.0)),
                     )
@@ -29,7 +29,7 @@ impl App {
                 }
                 if ui
                     .add(
-                        egui::Button::new(RichText::new(t("Clear")).size(11.0).color(p.muted))
+                        egui::Button::new(RichText::new(t("Clear")).size(px(11.0)).color(p.muted))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(6.0)),
                     )
@@ -41,7 +41,7 @@ impl App {
                 }
                 if ui
                     .add(
-                        egui::Button::new(RichText::new(t("Copy log")).size(11.0).color(p.muted))
+                        egui::Button::new(RichText::new(t("Copy log")).size(px(11.0)).color(p.muted))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(6.0)),
                     )
@@ -55,7 +55,7 @@ impl App {
                 }
                 if ui
                     .add(
-                        egui::Button::new(RichText::new(t("Save diagnostics")).size(11.0).color(p.muted))
+                        egui::Button::new(RichText::new(t("Save diagnostics")).size(px(11.0)).color(p.muted))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(6.0)),
                     )
@@ -105,7 +105,7 @@ impl App {
                         .add(
                             egui::Button::new(
                                 RichText::new(text)
-                                    .size(10.0)
+                                    .size(px(10.0))
                                     .color(if on { p.on_accent } else { p.muted }),
                             )
                             .fill(if on { p.accent } else { p.card_hi })
@@ -154,7 +154,7 @@ impl App {
         });
         page_scroll(ui, "scroll-log-lines", true, None, |ui| {
                 if rows.is_empty() {
-                    ui.label(RichText::new(t("Nothing logged yet.")).size(11.0).color(p.muted));
+                    ui.label(RichText::new(t("Nothing logged yet.")).size(px(11.0)).color(p.muted));
                 }
                 let mut new_open: std::collections::HashSet<String> = std::collections::HashSet::new();
                 for r in rows.iter() {
@@ -166,7 +166,7 @@ impl App {
                             egui::Label::new(
                                 RichText::new(&r.collapsed)
                                     .monospace()
-                                    .size(10.5)
+                                    .size(px(10.5))
                                     .color(match r.collapse_ink {
                                         Ink::Err => p.red,
                                         Ink::Warn => p.warn,
@@ -190,7 +190,7 @@ impl App {
                         Ink::Ok => p.ok,
                         Ink::Text => p.text,
                     };
-                    let font = FontId::new(10.5, FontFamily::Monospace);
+                    let font = FontId::new(px(10.5), FontFamily::Monospace);
                     // the time is the first word of every line: its own column at
                     // the leading edge, then the sentence, and the count at the
                     // trailing edge where it can be read after the message instead

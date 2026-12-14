@@ -4,7 +4,6 @@ use crate::ui::{clock, style, unix_now};
 use crate::*;
 
 use eframe::egui;
-use egui::FontFamily;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
@@ -56,53 +55,9 @@ impl App {
                 s(eframe::glow::VERSION),
             )
         });
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.insert(
-            "icons".to_owned(),
-            egui::FontData::from_static(include_bytes!("../assets/icons.ttf")),
-        );
-        fonts.font_data.insert(
-            "nf".to_owned(),
-            egui::FontData::from_static(include_bytes!("../assets/nf.ttf")),
-        );
-        fonts.font_data.insert(
-            "mono".to_owned(),
-            egui::FontData::from_static(include_bytes!("../assets/mono.ttf")),
-        );
-        // Arabic, and only Arabic: the last font in the chain, so a Latin
-        // string keeps the font it always had and only a glyph the others do
-        // not have falls through to this one. Subset to the Arabic blocks, the
-        // presentation forms the shaper emits, and ASCII.
-        fonts.font_data.insert(
-            "arabic".to_owned(),
-            egui::FontData::from_static(include_bytes!("../assets/arabic.ttf")),
-        );
-        for fam in [FontFamily::Proportional, FontFamily::Monospace] {
-            fonts
-                .families
-                .entry(fam)
-                .or_default()
-                .push("arabic".to_owned());
-        }
-        fonts.families.insert(
-            FontFamily::Name("icons".into()),
-            vec!["icons".to_owned()],
-        );
-        fonts.families.insert(
-            FontFamily::Name("nf".into()),
-            vec!["nf".to_owned(), "icons".to_owned()],
-        );
-        // every monospace number and address in the app is JetBrains Mono
-        // The Arabic font is in the monospace chain too, because a monospace
-        // box can hold a sentence: the rule-set address field's hint is Arabic,
-        // and a family without an Arabic font draws it as a row of empty boxes.
-        // Latin still comes from JetBrains Mono, so nothing about a path, a host
-        // or a number changes.
-        fonts.families.insert(
-            FontFamily::Monospace,
-            vec!["mono".to_owned(), "Hack".to_owned(), "arabic".to_owned()],
-        );
-        cc.egui_ctx.set_fonts(fonts);
+        // The typefaces and their size are set further down, once the state
+        // file has been read: both come from it. `v2rayrust::fonts` owns what
+        // they are and what a face has to carry to be offered at all.
         // Keep ticking with the window hidden, so the tray stays responsive and
         // the counters keep counting while there is nothing on screen. The
         // period is the app's to set: a quarter of a second while a connection
@@ -136,9 +91,29 @@ impl App {
                 ctx_tick.request_repaint_after(v2rayrust::wakes::tick_deadline(ms));
             }
         });
-        let (st, load_warning) = store::load_checked(&store::state_path());
+        let (mut st, load_warning) = store::load_checked(&store::state_path());
         // before the first frame: the window's language comes from the file
         v2rayrust::lang::set(st.lang);
+        // The type: the faces this machine passed the Arabic gate for, and the
+        // size the file asks for. Both are read here, once, before the first
+        // frame draws anything; a later change of either is applied by
+        // `App::apply_fonts` in the frame the setting changes and not before.
+        let families = v2rayrust::fonts::offered();
+        st.font_scale = v2rayrust::fonts::clamp_scale(st.font_scale);
+        if !families.iter().any(|f| f.id == st.font_family) {
+            // the face this file names is not on this machine (or failed the
+            // gate), so the window draws in the bundled one and the file is
+            // corrected by the next save
+            st.font_family = v2rayrust::fonts::BUNDLED.id.to_string();
+        }
+        v2rayrust::fonts::set_scale(st.font_scale);
+        cc.egui_ctx
+            .set_fonts(v2rayrust::fonts::definitions(&st.font_family));
+        let font_families: Vec<(String, String)> = families
+            .into_iter()
+            .map(|f| (f.id.to_string(), f.label.to_string()))
+            .collect();
+        let fonts_applied = (st.font_scale, st.font_family.clone());
         let logs = core_proc::new_logs();
         // a stored stack that no longer exists: said once, and saved here so the
         // file stops holding a value the window cannot show - the same shape as
@@ -291,6 +266,8 @@ impl App {
         let win_last = window_from_state(&st.window);
         let mut app = Self {
             st,
+            font_families,
+            fonts_applied,
             mode,
             elevated,
             core_path,

@@ -50,7 +50,7 @@ impl App {
             .show(ui, |ui| {
                 let r = ui.label(
                     RichText::new(v2rayrust::lang::tr_any_shaped(text))
-                        .size(11.5)
+                        .size(px(11.5))
                         .strong()
                         .color(neon),
                 );
@@ -176,7 +176,7 @@ impl App {
             egui::vec2(control_w, 26.0),
         );
         let words = v2rayrust::lang::tr_any_shaped(label);
-        let font = FontId::proportional(13.5);
+        let font = FontId::proportional(px(13.5));
         let tw = ui
             .painter()
             .layout_no_wrap(words.to_string(), font.clone(), p.text)
@@ -195,7 +195,7 @@ impl App {
                 egui::pos2(x, rect.top() + 30.0),
                 anchor,
                 v2rayrust::lang::tr_any_shaped(hs).as_ref(),
-                FontId::proportional(10.5),
+                FontId::proportional(px(10.5)),
                 p.muted,
             );
         }
@@ -214,7 +214,7 @@ impl App {
             centre,
             Align2::CENTER_CENTER,
             "i",
-            FontId::proportional(8.5),
+            FontId::proportional(px(8.5)),
             p.muted,
         );
         mark.on_hover_text(v2rayrust::lang::tr_any_shaped(tip).to_string());
@@ -313,7 +313,7 @@ impl App {
             egui::pos2(x, rect.center().y),
             anchor,
             v2rayrust::lang::tr_any_shaped(label).as_ref(),
-            FontId::proportional(11.5),
+            FontId::proportional(px(11.5)),
             p.muted,
         );
         let (vx, vanchor) = if rtl {
@@ -325,7 +325,7 @@ impl App {
             egui::pos2(vx, rect.center().y),
             vanchor,
             value,
-            FontId::monospace(11.5),
+            FontId::monospace(px(11.5)),
             p.text,
         );
     }
@@ -351,7 +351,7 @@ impl App {
             if !self.settings_query.trim().is_empty()
                 && ui
                     .add(
-                        egui::Button::new(RichText::new(t("Clear")).size(10.5).color(p.muted))
+                        egui::Button::new(RichText::new(t("Clear")).size(px(10.5)).color(p.muted))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(6.0)),
                     )
@@ -379,6 +379,58 @@ impl App {
             // ---- Interface: the three things he changes without thinking.
             if Self::section_on(&q, "Interface") {
                 Self::group(ui, &p, "Interface", &[], |ui| {
+                    // ---- The type: the size every string is drawn at, and the
+                    // face the Latin half of it is drawn in. The size is one
+                    // number the font set carries, so a label, a number and a log
+                    // line all move together; the family only ever changes the
+                    // Latin, because the Arabic forms stay on the bundled face.
+                    let size_labels = [t("Small"), t("Normal"), t("Large"), t("Largest")];
+                    let cur = v2rayrust::fonts::scale_index(self.st.font_scale);
+                    if let Some(i) = Self::choice_row(
+                        ui,
+                        &p,
+                        "Text size",
+                        "One scale for every size in the window: the labels, the numbers and the log lines all move together, and the window keeps its shape. It takes effect in the frame you pick it, with no restart.",
+                        "seg:fontsize",
+                        &size_labels,
+                        cur,
+                        240.0,
+                    ) {
+                        self.set_font_scale(v2rayrust::fonts::SCALES[i]);
+                    }
+                    Self::hairline(ui, &p);
+                    // Only the faces this machine passed the Arabic gate for are
+                    // in this row: a face without the letter forms this window
+                    // draws would turn every Arabic word into empty boxes, so it
+                    // is not offered at all rather than offered and then blamed
+                    // on the font.
+                    let fam_names: Vec<String> = self
+                        .font_families
+                        .iter()
+                        .map(|(_, label)| label.clone())
+                        .collect();
+                    let fam_labels: Vec<&str> = fam_names.iter().map(|s| s.as_str()).collect();
+                    let cur = self
+                        .font_families
+                        .iter()
+                        .position(|(id, _)| *id == self.st.font_family)
+                        .unwrap_or(0);
+                    if let Some(i) = Self::choice_row(
+                        ui,
+                        &p,
+                        "Font",
+                        "The face the window draws in. Every face in this row carries the Arabic letter forms the window draws, or it is not in the row at all. Arabic still falls back to the bundled face for anything the chosen one is missing.",
+                        "seg:fontface",
+                        &fam_labels,
+                        cur,
+                        300.0,
+                    ) {
+                        if let Some((id, _)) = self.font_families.get(i) {
+                            let id = id.clone();
+                            self.set_font_family(&id);
+                        }
+                    }
+                    Self::hairline(ui, &p);
                     let cur = match self.st.lang {
                         v2rayrust::lang::Lang::Arabic => 0,
                         v2rayrust::lang::Lang::English => 1,
@@ -611,7 +663,7 @@ impl App {
                                 if ui
                                     .add(
                                         egui::Button::new(
-                                            RichText::new(t("Save")).size(11.5).color(p.on_accent),
+                                            RichText::new(t("Save")).size(px(11.5)).color(p.on_accent),
                                         )
                                         .fill(p.accent)
                                         .rounding(Rounding::same(7.0))
@@ -630,7 +682,7 @@ impl App {
                                     }
                                 }
                                 if let Some(e) = &self.dns_error {
-                                    ui.label(RichText::new(e.clone()).size(11.0).color(p.err));
+                                    ui.label(RichText::new(e.clone()).size(px(11.0)).color(p.err));
                                 }
                             });
                         }
@@ -688,7 +740,7 @@ impl App {
                         if self.st.block_ads && !v2rayrust::vpn::valid_ads_url(&self.st.ads_url) {
                             ui.label(
                                 RichText::new(t("Paste an https address for the rule set, or turn the switch off. A rule set is downloaded and parsed, so it never comes over plain http."))
-                                    .size(10.5)
+                                    .size(px(10.5))
                                     .color(p.err),
                             );
                         }
@@ -718,7 +770,7 @@ impl App {
                                 ui.add_enabled(
                                     !busy,
                                     egui::Button::new(
-                                        RichText::new(label).size(11.5).color(p.on_accent),
+                                        RichText::new(label).size(px(11.5)).color(p.on_accent),
                                     )
                                     .fill(p.accent)
                                     .rounding(Rounding::same(7.0))
@@ -800,7 +852,7 @@ impl App {
                     // what was registered is a sentence, not a value: it sits
                     // under the switch at the size of a hint
                     Self::lead_row(ui, 18.0, |ui| {
-                        ui.label(RichText::new(note).size(10.5).color(p.muted));
+                        ui.label(RichText::new(note).size(px(10.5)).color(p.muted));
                     });
                     Self::hairline(ui, &p);
                     dirty |= Self::toggle_row(
@@ -847,7 +899,7 @@ impl App {
                             ui.add(
                                 egui::Button::new(
                                     RichText::new(t("Restore network"))
-                                        .size(11.5)
+                                        .size(px(11.5))
                                         .color(p.alert_text()),
                                 )
                                 .fill(p.card_hi)
@@ -871,7 +923,7 @@ impl App {
                         |ui, _| {
                             ui.add(
                                 egui::Button::new(
-                                    RichText::new(tr("Check the core")).size(11.5).color(p.text),
+                                    RichText::new(tr("Check the core")).size(px(11.5)).color(p.text),
                                 )
                                 .fill(p.card_hi)
                                 .rounding(Rounding::same(7.0))
@@ -906,7 +958,7 @@ impl App {
                                     } else {
                                         tr("Update the core")
                                     })
-                                    .size(11.5)
+                                    .size(px(11.5))
                                     .color(p.on_accent),
                                 )
                                 .fill(p.accent)
@@ -954,7 +1006,7 @@ impl App {
                                     } else {
                                         tr("Check the rule set for updates")
                                     })
-                                    .size(11.5)
+                                    .size(px(11.5))
                                     .color(p.text),
                                 )
                                 .fill(p.card_hi)
@@ -995,7 +1047,7 @@ impl App {
                 Self::lead_row(ui, 20.0, |ui| {
                     ui.label(
                         RichText::new(tr("Nothing matches that search."))
-                            .size(12.0)
+                            .size(px(12.0))
                             .color(p.muted),
                     );
                 });

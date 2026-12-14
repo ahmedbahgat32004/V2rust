@@ -16,6 +16,8 @@
 
 use egui::{Align2, Color32, FontId, Rect, Rounding};
 
+use crate::fonts::px;
+
 /// The four colours the control needs, taken from the window's palette by the
 /// caller: nothing here knows about a theme.
 #[derive(Clone, Copy, Debug)]
@@ -89,7 +91,7 @@ pub fn segmented_at(
                 r.center(),
                 Align2::CENTER_CENTER,
                 crate::lang::tr_any_shaped(lab),
-                FontId::proportional(12.0),
+                FontId::proportional(px(12.0)),
                 if sel { pal.on } else { pal.ink },
             );
             if resp.clicked() {
