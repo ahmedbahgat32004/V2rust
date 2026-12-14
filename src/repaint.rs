@@ -67,9 +67,23 @@ pub fn line(drawn: u64, requested: u64, hidden: bool) -> String {
 
 /// Whether the difference is big enough to be worth naming the sites that
 /// asked: one request in five more than the frames drawn.
-pub fn worth_naming(drawn: u64, requested: u64) -> bool {
+pub fn worth_naming(drawn: u64, requested: u64, named: u64) -> bool {
+    if drawn == 0 {
+        return false; // nothing drawn is not a rate
+    }
+    // a site asking for more frames than were drawn: the case this line was
+    // built for
     let delta = (requested as i64 - drawn as i64).unsigned_abs();
-    drawn > 0 && delta * 5 > drawn
+    if delta * 5 > drawn {
+        return true;
+    }
+    // or almost every frame came from somewhere other than our sites. One
+    // request per frame is an idle window that keeps asking, and the difference
+    // between requests and frames is zero there, so the rule above says nothing
+    // and the breakdown is the only thing that can name the armer. It printed
+    // nothing in exactly that case, which is how a fifteen-frames-a-second idle
+    // window reached a report with no site attached to it.
+    named * 2 < drawn
 }
 
 #[cfg(test)]
@@ -130,13 +144,25 @@ mod tests {
         assert!(line(2, 2, false).ends_with("window shown"));
     }
 
+    /// The case his idle window showed: one request per frame, so the rule
+    /// above says nothing, and almost every frame came from outside our sites.
+    /// That is the one case where the breakdown is the only thing that can name
+    /// the armer, and it was the one case that printed nothing.
+    #[test]
+    fn naming_the_sites_is_worth_it_when_most_frames_are_not_ours() {
+        assert!(worth_naming(154, 154, 7), "his idle window");
+        assert!(!worth_naming(154, 154, 100));
+        assert!(!worth_naming(154, 154, 77), "exactly half is not most");
+        assert!(!worth_naming(0, 0, 0), "nothing drawn says nothing");
+    }
+
     /// The threshold the report asked for: about twenty percent.
     #[test]
     fn naming_the_sites_is_worth_it_past_a_fifth() {
-        assert!(!worth_naming(100, 100));
-        assert!(!worth_naming(100, 110));
-        assert!(worth_naming(100, 125));
-        assert!(worth_naming(100, 60));
-        assert!(!worth_naming(0, 30), "nothing drawn is not a rate");
+        assert!(!worth_naming(100, 100, 100));
+        assert!(!worth_naming(100, 110, 100));
+        assert!(worth_naming(100, 125, 100));
+        assert!(worth_naming(100, 60, 100));
+        assert!(!worth_naming(0, 30, 0), "nothing drawn is not a rate");
     }
 }
