@@ -1,19 +1,47 @@
 --- upstream/src/native/run.rs
 +++ vendor/eframe/src/native/run.rs
-@@ -169,7 +169,17 @@
+@@ -149,6 +149,13 @@
+     fn check_redraw_requests(&mut self, event_loop: &ActiveEventLoop) {
+         let now = Instant::now();
+ 
++        // V2RayRust patch: whether the windows we are about to ask for a redraw
++        // are really on screen. Only a dispatch to a hidden window needs the wait
++        // at the end of this function; a visible window is left exactly as
++        // upstream has it.
++        let mut dispatched = false;
++        let mut dispatched_all_hidden = true;
++
+         self.windows_next_repaint_times
+             .retain(|window_id, repaint_time| {
+                 if now < *repaint_time {
+@@ -159,6 +166,14 @@
+ 
+                 if let Some(window) = self.winit_app.window(*window_id) {
+                     log::trace!("request_redraw for {window_id:?}");
++                    // V2RayRust patch: the OS does not paint a hidden window, so
++                    // this redraw never comes back as a frame. A window whose
++                    // visibility cannot be read counts as visible, which keeps the
++                    // upstream path.
++                    dispatched = true;
++                    if window.is_visible().unwrap_or(true) {
++                        dispatched_all_hidden = false;
++                    }
+                     window.request_redraw();
+                 } else {
+                     log::trace!("No window found for {window_id:?}");
+@@ -169,7 +184,16 @@
          let next_repaint_time = self.windows_next_repaint_times.values().min().copied();
          if let Some(next_repaint_time) = next_repaint_time {
              event_loop.set_control_flow(ControlFlow::WaitUntil(next_repaint_time));
 -        };
-+        } else {
++        } else if dispatched && dispatched_all_hidden {
 +            // V2RayRust patch: upstream leaves the control flow as `Poll` here,
-+            // which is what the line above set when it dispatched a due repaint.
-+            // A hidden window does not paint on the redraw that was requested, so
-+            // the frame that would have armed the next deadline never runs, no
-+            // future time is left in the map, and the loop spins on wakeups until
-+            // some other thread asks for a frame. Measured on Windows with the
-+            // window in the tray: 22 frames in 71 s and 70 s of CPU, kernel-heavy.
-+            // With nothing left to wait for, waiting is the only correct answer.
++            // which is what the dispatch above set. A hidden window never answers
++            // that redraw, so the frame that would have armed the next deadline
++            // never runs, the map stays empty and the loop spins on wakeups:
++            // measured on Windows with the window in the tray, 22 frames in 71 s
++            // and 70 s of CPU, two thirds of it kernel. Nothing is scheduled and
++            // nothing will be painted, so waiting is the only correct answer.
 +            event_loop.set_control_flow(ControlFlow::Wait);
 +        }
      }
