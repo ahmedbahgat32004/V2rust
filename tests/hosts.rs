@@ -338,6 +338,25 @@ fn shape(host: &str) -> String {
 /// short, so an exemption cannot be added quietly.
 const EXEMPT: &[&str] = &["tests/hosts.rs"];
 
+/// Text of a crate we copied as published, whose hosts are not ours to answer
+/// for: eframe's own source, its manifest and its README name the egui project,
+/// its docs and its site. Listed by exact path, and a path ending in a slash is
+/// a prefix, so the files we did write in that folder - the patch and its note -
+/// are still scanned. Nothing of ours may be added here: this is the one place
+/// where a host is allowed because we did not write the line.
+const UPSTREAM_TEXT: &[&str] = &[
+    "vendor/eframe/Cargo.toml",
+    "vendor/eframe/README.md",
+    "vendor/eframe/src/",
+];
+
+/// Whether this path is text of a crate we copied as published.
+fn upstream_text(rel: &str) -> bool {
+    UPSTREAM_TEXT
+        .iter()
+        .any(|p| rel == *p || (p.ends_with('/') && rel.starts_with(p)))
+}
+
 /// A file's path below the root, with forward slashes whatever the platform
 /// puts between folders, so a name written in a list here means the same thing
 /// everywhere the test runs.
@@ -360,7 +379,7 @@ fn offenders(root: &Path, files: &[PathBuf], exempt: &[&str]) -> Vec<String> {
         // Windows, which never equals the "tests/hosts.rs" in the list, and the
         // exemption then silently stops applying
         let rel = rel_slash(root, f);
-        if exempt.contains(&rel.as_str()) {
+        if exempt.contains(&rel.as_str()) || upstream_text(&rel) {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(f) else {
@@ -512,4 +531,18 @@ mod self_tests {
         assert!(!s.contains("something"), "{s}");
         assert!(s.contains(".bond"), "{s}");
     }
+}
+
+/// The upstream allowance covers the crate we copied and nothing we wrote
+/// beside it: the patch and its note live in the same folder and stay scanned.
+#[test]
+fn the_upstream_allowance_does_not_cover_our_own_files_beside_it() {
+    assert!(upstream_text("vendor/eframe/src/lib.rs"));
+    assert!(upstream_text("vendor/eframe/src/native/run.rs"));
+    assert!(upstream_text("vendor/eframe/Cargo.toml"));
+    assert!(upstream_text("vendor/eframe/README.md"));
+    assert!(!upstream_text("vendor/eframe/V2RAYRUST-PATCH.md"));
+    assert!(!upstream_text("vendor/eframe/v2rayrust.patch"));
+    assert!(!upstream_text("vendor/eframe/src"));
+    assert!(!upstream_text("src/ui/mod.rs"));
 }
