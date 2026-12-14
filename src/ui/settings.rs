@@ -1170,7 +1170,23 @@ impl App {
             .filter(|s| s.locked && !s.address.trim().is_empty())
             .map(|s| s.address.trim().to_string())
             .collect();
-        let text = v2rayrust::diagbundle::build_redacted(&head, &log, &crash, &previous, &config, &hidden);
+        // The chart's only input is the day files, so a report about the chart
+        // cannot be checked without them. Fourteen days: the seven the chart
+        // draws and the week before, which is what a "it changed yesterday"
+        // report needs.
+        let days = apps::day_totals(14)
+            .iter()
+            .map(|(d, dn, up)| {
+                format!(
+                    "{d} down {dn} up {up} total {}",
+                    dn.saturating_add(*up)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let text = v2rayrust::diagbundle::build_redacted(
+            &head, &log, &crash, &previous, &config, &days, &hidden,
+        );
         let path = dir.join("diagnostics.txt");
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);

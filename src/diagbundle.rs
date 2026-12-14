@@ -57,7 +57,7 @@ pub fn is_secret_key(key: &str) -> bool {
 /// One text file, in the order a person reads it: what this run is, what it
 /// logged, how the last one ended, and the config it built.
 pub fn build(head: &[(&str, String)], log: &[String], crash: &str, previous: &str, config: &Value) -> String {
-    build_redacted(head, log, crash, previous, config, &[])
+    build_redacted(head, log, crash, previous, config, "", &[])
 }
 
 /// The same bundle, with these strings taken out of it wherever they appear.
@@ -73,6 +73,7 @@ pub fn build_redacted(
     crash: &str,
     previous: &str,
     config: &Value,
+    days: &str,
     hidden: &[String],
 ) -> String {
     let mut out = String::new();
@@ -102,6 +103,15 @@ pub fn build_redacted(
     for line in tail.iter().rev() {
         out.push_str(line);
         out.push('\n');
+    }
+    out.push_str("\n---- per-day traffic (the chart's own input) ----\n");
+    if days.trim().is_empty() {
+        out.push_str("(empty)\n");
+    } else {
+        out.push_str(days);
+        if !days.ends_with('\n') {
+            out.push('\n');
+        }
     }
     out.push_str("\n---- generated config (credentials replaced) ----\n");
     let clean = redact(config);
@@ -141,8 +151,14 @@ mod tests {
             &crash,
             &prev,
             &cfg,
+            "2026-12-14 down 7 up 1",
             &["203.0.113.9".to_string()],
         );
+        assert!(
+            out.contains("---- per-day traffic (the chart's own input) ----"),
+            "the bundle must carry the chart's own input"
+        );
+        assert!(out.contains("2026-12-14 down 7 up 1"));
         assert!(!out.contains("203.0.113.9"), "the address is still in the bundle");
         assert!(out.contains("address hidden"));
         // and an ordinary bundle is untouched

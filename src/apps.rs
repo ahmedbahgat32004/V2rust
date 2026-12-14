@@ -1050,6 +1050,23 @@ impl DayCache {
 }
 
 /// One day's download and upload, summed over its programs.
+/// The last `n` days' totals, oldest first, as the chart reads them.
+///
+/// Public because the diagnostics bundle carries them now: the chart's only
+/// input is these numbers, and a report about the chart cannot be checked
+/// without them - which is exactly what went wrong the first time the owner
+/// reported an axis that did not match his bars.
+pub fn day_totals(n: i64) -> Vec<(String, u64, u64)> {
+    let (_, _, _, today_n) = today();
+    ((today_n - n + 1)..=today_n)
+        .map(|d| {
+            let name = day_name(d);
+            let (dn, up) = day_total(&name);
+            (name, dn, up)
+        })
+        .collect()
+}
+
 fn day_total(day: &str) -> (u64, u64) {
     let (mut dn, mut up) = (0u64, 0u64);
     if let Some(m) = read_day(day) {
