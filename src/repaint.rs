@@ -65,8 +65,11 @@ pub fn line(drawn: u64, requested: u64, hidden: bool) -> String {
     format!("frames drawn: {drawn}, requested: {requested}, delta: {delta:+}{where_}")
 }
 
-/// Whether the difference is big enough to be worth naming the sites that
-/// asked: one request in five more than the frames drawn.
+/// Whether the breakdown is worth printing: either the requests outnumber the
+/// frames by more than a fifth, or almost every frame came from somewhere other
+/// than our sites. The second case is the idle window that keeps asking - one
+/// request per frame, so the first rule sees nothing, and the site list is the
+/// only thing that can name the armer.
 pub fn worth_naming(drawn: u64, requested: u64, named: u64) -> bool {
     if drawn == 0 {
         return false; // nothing drawn is not a rate
