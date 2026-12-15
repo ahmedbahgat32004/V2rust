@@ -1329,7 +1329,7 @@ impl eframe::App for Mobile {
 
 impl Mobile {
     fn tab_bar(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let width = ((ui.available_width() - 10.0) / 2.0).max(80.0);
             // Home sits on the right in a right-to-left layout.
             for (name, target) in [("الرئيسية", 0u8), ("الإعدادات", 2u8)] {
@@ -1561,7 +1561,7 @@ impl Mobile {
         let up_total = self.up;
         let inner = p.card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let width = ui.available_width();
                 let column = (width - 24.0) / 4.0;
                 let cells = [
@@ -1604,14 +1604,14 @@ impl Mobile {
         };
         let inner = p.row().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (icon, _) = ui.allocate_exact_size(Vec2::new(46.0, 46.0), egui::Sense::hover());
                 ui.painter().circle_filled(icon.center(), 23.0, p.accent_soft);
                 ui.painter().circle_stroke(icon.center(), 23.0, Stroke::new(1.0_f32, p.accent_line));
                 self.globe(ui.painter(), icon.center(), 11.0, p.accent);
                 ui.add_space(2.0);
                 ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add(egui::Label::new(label(name.clone(), 14.5, p.ink).strong()).truncate());
                         if has_server {
                             let (badge, _) = ui.allocate_exact_size(Vec2::new(15.0, 15.0), egui::Sense::hover());
@@ -1627,14 +1627,12 @@ impl Mobile {
                     ui.add_space(4.0);
                     ui.label(label(protocol, 11.5, p.quiet));
                 });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (chevron, _) = ui.allocate_exact_size(Vec2::new(18.0, 18.0), egui::Sense::hover());
-                    let c = chevron.center();
-                    ui.painter().add(egui::Shape::line(
-                        vec![c + Vec2::new(3.0, -5.0), c + Vec2::new(-3.0, 0.0), c + Vec2::new(3.0, 5.0)],
-                        Stroke::new(1.8_f32, p.quiet),
-                    ));
-                });
+                let (chevron, _) = ui.allocate_exact_size(Vec2::new(18.0, 18.0), egui::Sense::hover());
+                let c = chevron.center();
+                ui.painter().add(egui::Shape::line(
+                    vec![c + Vec2::new(3.0, -5.0), c + Vec2::new(-3.0, 0.0), c + Vec2::new(3.0, 5.0)],
+                    Stroke::new(1.8_f32, p.quiet),
+                ));
             });
         });
         if ui
