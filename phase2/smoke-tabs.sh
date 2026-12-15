@@ -111,6 +111,8 @@ tap_until 'mobile UI tab proxy' $(( width / 2 )) tab-proxy.png "${row_y[@]}"
 tap_until 'mobile UI tab home' 70 tab-home-back.png "${back_y[@]}"
 
 # --- the picker, and that a colour he picks is still there after a restart -------
+# Back on Settings first: the walk above ended on Home.
+tap_until 'mobile UI tab settings' $(( width / 4 )) tab-settings-again.png "${tab_y[@]}"
 # The editor opens at the top of its list, so the first swatch is at a known height.
 tap_until 'mobile UI colours open' $(( width / 5 )) tab-colours-again.png "${colours_y[@]}"
 changed='mobile UI colours changed: [1-9]'
