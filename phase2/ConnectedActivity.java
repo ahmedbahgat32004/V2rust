@@ -79,6 +79,12 @@ public class ConnectedActivity extends MobileActivity {
 
     public long sessionBytes() { return MobileVpn.bytes; }
 
+    /** Bytes received this session, or -1 before the core reports. */
+    public long sessionDown() { return MobileVpn.down; }
+
+    /** Bytes sent this session, or -1 before the core reports. */
+    public long sessionUp() { return MobileVpn.up; }
+
     /** Per-app use for the current session, as JSON. */
     public String appUsageJson() { return AppUsage.sessionJson(); }
 

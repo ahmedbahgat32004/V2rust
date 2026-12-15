@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Safety net for the three-tab build: it installs, launches, renders the Rust UI,
-# switches all three tabs by touch, and keeps running. Each tap is confirmed by the
-# log marker the tab itself writes, so a missed tap fails instead of passing quietly.
+# Safety net for the mobile build: it installs, launches, renders the Rust UI,
+# switches Home/Settings, opens the server list from the server row and comes back.
+# Each tap is confirmed by the marker the screen itself writes, so a missed tap fails
+# instead of passing quietly.
 set -euo pipefail
 apk=${1:?Pass the x86_64 APK built from the same source as the arm64 one}
 artifact=${2:-evidence-tabs}
@@ -60,14 +61,14 @@ PY
 )
 echo "screen: ${width}x${height}"
 
-# The tab bar spans the full width above the system gesture area in three equal
-# columns. The candidate heights cover the bar across densities and insets; a tap
-# only counts when the tab reports itself selected.
-tap_tab() {
-  local marker=$1 column=$2 shot=$3
-  local x=$(( width * column / 6 ))
+# The bar has two items: Home on the right, Settings on the left. The server list is
+# no longer a tab; it opens from the server row above the bar. A tap only counts when
+# the screen it opens writes its own marker.
+tap_until() {
+  local marker=$1 x=$2 shot=$3
+  shift 3
   local offset
-  for offset in 212 250 180 120 87 300 60 150 340; do
+  for offset in "$@"; do
     adb_run shell input tap "$x" $(( height - offset ))
     local waited=0
     while (( waited < 8 )); do
@@ -82,13 +83,17 @@ tap_tab() {
       waited=$(( waited + 1 ))
     done
   done
-  echo "The tab did not switch to: $marker" >&2
+  echo "Nothing switched to: $marker" >&2
   return 1
 }
 
-tap_tab 'mobile UI tab proxy' 3 tab-proxy.png
-tap_tab 'mobile UI tab settings' 5 tab-settings.png
-tap_tab 'mobile UI tab home' 1 tab-home-again.png
+# Settings sits in the left half of the bar, Home in the right half.
+tap_until 'mobile UI tab settings' $(( width / 4 )) tab-settings.png 212 250 180 120 87 300 60 150 340
+tap_until 'mobile UI tab home' $(( width * 3 / 4 )) tab-home-again.png 212 250 180 120 87 300 60 150 340
+# The server row sits just above the bar.
+tap_until 'mobile UI tab proxy' $(( width / 2 )) tab-proxy.png 190 230 270 310 350 150 390
+# And its back button is at the top, on the right in a right-to-left layout.
+tap_until 'mobile UI tab home' $(( width - 70 )) tab-home-back.png 90 120 150 60 180
 
 sleep 20
 [[ $(adb_run shell pidof "$app" | tr -d '\r') == "$pid" ]]
@@ -96,5 +101,5 @@ markers
 ! grep -Eq 'event loop (exited|failed)' "$artifact/markers.txt"
 adb_run logcat -b crash -d -v brief > "$artifact/crash-log.txt"
 ! grep -Eq "Process: $app([,: ]|$)|>>> $app <<<" "$artifact/crash-log.txt"
-echo "PASS: the three tabs build installs, renders, switches Home/Proxy/Settings on touch, and holds PID $pid." | tee -a "$artifact/smoke.txt"
+echo "PASS: the build installs, renders the home screen, switches Home/Settings, opens the server list and comes back, and holds PID $pid." | tee -a "$artifact/smoke.txt"
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then cat "$artifact/smoke.txt" >> "$GITHUB_STEP_SUMMARY"; fi

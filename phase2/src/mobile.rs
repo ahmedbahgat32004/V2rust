@@ -193,6 +193,22 @@ fn session_bytes(app: &AndroidApp) -> i64 {
     .unwrap_or(-1)
 }
 
+fn session_down(app: &AndroidApp) -> i64 {
+    with_activity(app, |env, activity| {
+        env.call_method(activity, "sessionDown", "()J", &[])
+            .and_then(|value| value.j())
+    })
+    .unwrap_or(-1)
+}
+
+fn session_up(app: &AndroidApp) -> i64 {
+    with_activity(app, |env, activity| {
+        env.call_method(activity, "sessionUp", "()J", &[])
+            .and_then(|value| value.j())
+    })
+    .unwrap_or(-1)
+}
+
 fn request_vpn(app: &AndroidApp, link: &str, allow_ipv6: bool) {
     let sent = with_activity(app, |env, activity| {
         let link = env.new_string(link)?;
@@ -275,46 +291,103 @@ const UI_SCALE_NAMES: [&str; 3] = ["Small", "Normal", "Large"];
 struct Palette {
     bg: Color,
     card: Color,
+    card_hi: Color,
     ink: Color,
     quiet: Color,
     line: Color,
     accent: Color,
+    honey: Color,
+    red: Color,
     on: Color,
     tint: Color,
 }
+
 impl Palette {
+    /// Dark is the reference palette he approved: a navy page, cards one step
+    /// lighter, and one green accent. Light inverts the same roles.
     fn new(light: bool) -> Self {
         let c = |hex: u32| Color::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
         if light {
             Self {
-                bg: c(0xf4f1fa),
+                bg: c(0xf5f7fb),
                 card: c(0xffffff),
-                ink: c(0x1d1726),
-                quiet: c(0x5b5270),
-                line: c(0xddd5ea),
-                accent: c(0x5b3fbf),
+                card_hi: c(0xf9fbfd),
+                ink: c(0x0e1523),
+                quiet: c(0x5d6878),
+                line: c(0xdde3ec),
+                accent: c(0x11a86a),
+                honey: c(0xb8791f),
+                red: c(0xc9384f),
                 on: c(0xffffff),
-                tint: c(0xece5fb),
+                tint: c(0xe9eef6),
             }
         } else {
             Self {
-                bg: c(0x141119),
-                card: c(0x221d2b),
-                ink: c(0xece7f5),
-                quiet: c(0xa79fbb),
-                line: c(0x322b3f),
-                accent: c(0xb9a6f2),
-                on: c(0x1b1526),
-                tint: c(0x2c2540),
+                bg: c(0x080c17),
+                card: c(0x0a1121),
+                card_hi: c(0x0d1628),
+                ink: c(0xeeeeee),
+                quiet: c(0x9aa4b2),
+                line: c(0x1c2537),
+                accent: c(0x4cd492),
+                honey: c(0xe6b34d),
+                red: c(0xf2637e),
+                on: c(0x08111f),
+                tint: c(0x101a2c),
             }
         }
     }
+
     fn card(&self) -> Frame {
         Frame::none()
             .fill(self.card)
             .stroke(Stroke::new(1.0_f32, self.line))
             .rounding(18.0)
             .inner_margin(16.0)
+    }
+
+    fn row(&self) -> Frame {
+        Frame::none()
+            .fill(self.card_hi)
+            .stroke(Stroke::new(1.0_f32, self.line))
+            .rounding(18.0)
+            .inner_margin(14.0)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Stopped,
+    Connecting,
+    Connected,
+    Idle,
+    Error,
+    Stopping,
+}
+
+/// The line under the server name: protocol and transport, lower case as on his phone.
+fn protocol_line(server: &Server) -> String {
+    let protocol = server.protocol.to_lowercase();
+    let raw = server.raw.to_lowercase();
+    let transport = if raw.contains("type=ws") || raw.contains("\"net\":\"ws\"") {
+        "ws"
+    } else if raw.contains("type=grpc") || raw.contains("\"net\":\"grpc\"") {
+        "grpc"
+    } else {
+        "tcp"
+    };
+    format!("{protocol} · {transport}")
+}
+
+/// Bytes per second, in the units he reads on the phone.
+fn rate_text(bytes_per_second: f64) -> String {
+    let value = bytes_per_second.max(0.0);
+    if value < 1000.0 {
+        format!("{:.0} B/s", value)
+    } else if value < 1_000_000.0 {
+        format!("{:.1} KB/s", value / 1000.0)
+    } else {
+        format!("{:.2} MB/s", value / 1_000_000.0)
     }
 }
 
@@ -339,6 +412,16 @@ pub struct Mobile {
     form: Option<Form>,
     dark_system: bool,
     bottom_inset: f32,
+    fonts_ready: bool,
+    /// Session counters from the core, and the rates worked out from them.
+    down: i64,
+    up: i64,
+    rate_down: f64,
+    rate_up: f64,
+    sample: Option<(Instant, i64, i64)>,
+    /// Connected but nothing has moved for a few seconds: the ring goes honey.
+    idle: bool,
+    idle_since: Option<Instant>,
 }
 impl Mobile {
     pub fn new(app: AndroidApp) -> Self {
@@ -411,6 +494,14 @@ impl Mobile {
             form: None,
             dark_system,
             bottom_inset,
+            fonts_ready: false,
+            down: -1,
+            up: -1,
+            rate_down: 0.0,
+            rate_up: 0.0,
+            sample: None,
+            idle: false,
+            idle_since: None,
         };
         ui.apply_system_theme();
         crate::android_log_tag(
@@ -443,6 +534,62 @@ impl Mobile {
             crate::android_log(6, "system bar theme hook failed");
         }
     }
+    fn phase(&self) -> Phase {
+        match self.state_code {
+            1 => Phase::Connecting,
+            2 => {
+                if self.idle {
+                    Phase::Idle
+                } else {
+                    Phase::Connected
+                }
+            }
+            3 => Phase::Error,
+            4 => Phase::Stopping,
+            _ => Phase::Stopped,
+        }
+    }
+
+    /// Every state keeps its word: the colours mean different things on his Windows
+    /// client, so the word is what carries the state here.
+    fn phase_word(&self) -> &'static str {
+        match self.phase() {
+            Phase::Connecting => "جارٍ الاتصال",
+            Phase::Connected | Phase::Idle => "متصل",
+            Phase::Error => "خطأ",
+            Phase::Stopping => "جارٍ الإيقاف",
+            Phase::Stopped => "غير متصل",
+        }
+    }
+
+    fn phase_color(&self, p: &Palette) -> Color {
+        match self.phase() {
+            Phase::Connected => p.accent,
+            Phase::Connecting => Color::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 140),
+            Phase::Idle => p.honey,
+            Phase::Error => p.red,
+            Phase::Stopping | Phase::Stopped => p.quiet,
+        }
+    }
+
+    fn install_fonts(&mut self, ctx: &egui::Context) {
+        if self.fonts_ready {
+            return;
+        }
+        self.fonts_ready = true;
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert(
+            "noto-arabic".to_owned(),
+            egui::FontData::from_static(include_bytes!("../assets/NotoSansArabic-Regular.ttf")),
+        );
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            if let Some(list) = fonts.families.get_mut(&family) {
+                list.push("noto-arabic".to_owned());
+            }
+        }
+        ctx.set_fonts(fonts);
+    }
+
     fn save(&mut self) {
         let result = (|| -> Option<()> {
             let path = self.file.as_ref()?;
@@ -508,24 +655,6 @@ impl Mobile {
             }
         }
     }
-    fn status_text(&self) -> &'static str {
-        match self.state_code {
-            1 => "Connecting",
-            2 => "Connected",
-            3 => "Connection failed",
-            4 => "Disconnecting",
-            _ => "Disconnected",
-        }
-    }
-    fn session_text(&self) -> String {
-        if self.state_code == 2 {
-            format!("Session data: {}", size_text(self.session))
-        } else if self.state_code == 1 {
-            "Starting the tunnel".into()
-        } else {
-            "No active session".into()
-        }
-    }
     fn poll(&mut self, context: &egui::Context) {
         if self.polled.elapsed() < Duration::from_millis(400) {
             return;
@@ -552,8 +681,45 @@ impl Mobile {
             if bytes >= 0 {
                 self.session = bytes;
             }
+            let down = session_down(&self.app);
+            let up = session_up(&self.app);
+            if down >= 0 && up >= 0 {
+                self.down = down;
+                self.up = up;
+                let now = Instant::now();
+                if let Some((then, last_down, last_up)) = self.sample {
+                    let seconds = now.duration_since(then).as_secs_f64();
+                    if seconds >= 0.2 {
+                        let down_rate = (down - last_down).max(0) as f64 / seconds;
+                        let up_rate = (up - last_up).max(0) as f64 / seconds;
+                        // Smooth the sample so the figures do not flicker.
+                        self.rate_down = self.rate_down * 0.45 + down_rate * 0.55;
+                        self.rate_up = self.rate_up * 0.45 + up_rate * 0.55;
+                        if down_rate + up_rate < 200.0 {
+                            if self.sample.is_some() && self.idle_since.is_none() {
+                                self.idle_since = Some(now);
+                            }
+                        } else {
+                            self.idle_since = None;
+                        }
+                        self.sample = Some((now, down, up));
+                    }
+                } else {
+                    self.sample = Some((now, down, up));
+                }
+                self.idle = self
+                    .idle_since
+                    .is_some_and(|since| now.duration_since(since) >= Duration::from_secs(3));
+            }
         } else {
             self.session = -1;
+            self.down = -1;
+            self.up = -1;
+            self.rate_down = 0.0;
+            self.rate_up = 0.0;
+            self.sample = None;
+            self.idle_since = None;
+            self.idle = false;
         }
         if self.show_apps && self.state_code == 2 && self.apps_polled.elapsed() >= Duration::from_secs(2) {
             self.apps_polled = Instant::now();
@@ -966,8 +1132,8 @@ fn segment(ui: &mut egui::Ui, caption: &str, names: &[&str], value: &mut u8, p: 
 }
 
 fn label(text: impl Into<String>, size: f32, color: Color) -> RichText {
-
-    RichText::new(text).size(size).color(color)
+    // Arabic is drawn from presentation forms in visual order: egui does no shaping.
+    RichText::new(crate::arabic::shape(&text.into())).size(size).color(color)
 }
 impl eframe::App for Mobile {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -983,6 +1149,7 @@ impl eframe::App for Mobile {
         if (ctx.zoom_factor() - scale).abs() > f32::EPSILON {
             ctx.set_zoom_factor(scale);
         }
+        self.install_fonts(ctx);
         self.poll(ctx);
         visual.extreme_bg_color = p.bg;
         visual.selection.bg_fill = p.tint;
@@ -1017,46 +1184,80 @@ impl eframe::App for Mobile {
 
 impl Mobile {
     fn tab_bar(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
         ui.horizontal(|ui| {
-            let width = ((ui.available_width() - 16.0) / 3.0).max(60.0);
-            for (index, name) in ["Home", "Proxy", "Settings"].iter().enumerate() {
-                let chosen = self.tab as usize == index;
-                let button = egui::Button::new(label(*name, 14.0, if chosen { p.on } else { p.quiet }))
-                    .fill(if chosen { p.accent } else { p.card })
-                    .rounding(12.0);
-                if ui.add_sized([width, 46.0], button).clicked() {
-                    self.tab = index as u8;
+            let width = ((ui.available_width() - 10.0) / 2.0).max(80.0);
+            // Home sits on the right in a right-to-left layout.
+            for (name, target) in [("الرئيسية", 0u8), ("الإعدادات", 2u8)] {
+                let chosen = match target {
+                    0 => self.tab != 2,
+                    _ => self.tab == 2,
+                };
+                let color = if chosen { p.accent } else { p.quiet };
+                let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 46.0), egui::Sense::click());
+                let painter = ui.painter();
+                if target == 0 {
+                    self.power_glyph(painter, rect.center() + Vec2::new(0.0, -7.0), 9.0, color);
+                } else {
+                    self.gear_glyph(painter, rect.center() + Vec2::new(0.0, -7.0), 9.0, color);
+                }
+                painter.text(
+                    rect.center() + Vec2::new(0.0, 12.0),
+                    egui::Align2::CENTER_CENTER,
+                    crate::arabic::shape(name),
+                    egui::FontId::proportional(12.0),
+                    color,
+                );
+                if response.clicked() {
+                    self.tab = target;
                     self.show_apps = false;
+                    #[cfg(feature = "ui-ci")]
                     crate::android_log_tag(
                         4,
                         "v2rust-phase4",
-                        ["mobile UI tab home", "mobile UI tab proxy", "mobile UI tab settings"][index],
+                        if target == 0 { "mobile UI tab home" } else { "mobile UI tab settings" },
                     );
                 }
             }
         });
     }
 
+    fn header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
+        let full = ui.available_width();
+        ui.allocate_ui_with_layout(
+            Vec2::new(full, 42.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.label(label("v2rust", 25.0, p.ink).strong());
+                let (bar, _) = ui.allocate_exact_size(Vec2::new(4.0, 24.0), egui::Sense::hover());
+                ui.painter().rect_filled(bar, 2.0, p.accent);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), 32.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        let (rect, response) = ui.allocate_exact_size(Vec2::new(66.0, 30.0), egui::Sense::click());
+                        ui.painter().rect(
+                            rect,
+                            15.0,
+                            Color::TRANSPARENT,
+                            Stroke::new(1.0_f32, p.line),
+                        );
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            format!("v{}", env!("CARGO_PKG_VERSION")),
+                            egui::FontId::proportional(11.5),
+                            p.quiet,
+                        );
+                        if response.clicked() {
+                            self.cycle_theme(ctx);
+                        }
+                    },
+                );
+            },
+        );
+    }
+
     fn home_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
-        let width = ui.available_width();
-        ui.horizontal(|ui| {
-            ui.allocate_ui(Vec2::new((width - 100.0).max(80.0), 42.0), |ui| {
-                ui.label(label("v2rust", 32.0, p.ink).strong());
-            });
-            let caption = ["Dark", "Light", "System"][(self.state.theme as usize).min(2)];
-            if ui
-                .add_sized(
-                    [92.0, 42.0],
-                    egui::Button::new(label(caption, 13.0, p.ink))
-                        .fill(p.tint)
-                        .rounding(12.0),
-                )
-                .clicked()
-            {
-                self.cycle_theme(ctx);
-            }
-        });
         if self.show_apps {
             p.card().show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
@@ -1064,103 +1265,241 @@ impl Mobile {
             });
             return;
         }
-        p.card().show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(label("CONNECTION", 12.0, p.quiet).strong());
-            ui.label(label(self.status_text(), 29.0, p.ink).strong());
-            let sub = self
-                .state
-                .servers
-                .get(self.state.selected)
-                .map(|s| s.name.clone())
-                .unwrap_or_else(|| "No server selected".into());
-            ui.add(egui::Label::new(label(sub, 15.0, p.quiet)).truncate());
-            if let Some(note) = self.connect_note.clone() {
-                ui.label(label(note, 13.0, p.quiet));
-            }
+        self.header(ui, ctx, p);
+        ui.add_space(4.0);
+        self.orb_block(ui, p);
+        ui.add_space(2.0);
+        ui.vertical_centered(|ui| {
+            ui.label(label(self.phase_word(), 33.0, self.phase_color(p)).strong());
             ui.add_space(6.0);
-            self.power_button(ui, p);
-        });
-        ui.add_space(3.0);
-        p.card().show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(label("DATA USAGE", 12.0, p.quiet).strong());
             ui.horizontal(|ui| {
-                ui.label(label(self.session_text(), 17.0, p.ink).strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(label("By app", 13.0, p.ink))
-                                .fill(p.tint)
-                                .rounding(10.0),
-                        )
-                        .clicked()
-                    {
-                        self.show_apps = true;
-                        self.apps_polled = Instant::now() - Duration::from_secs(5);
-                    }
-                });
+                let width = ui.available_width();
+                ui.add_space((width - 120.0).max(0.0) / 2.0);
+                let (dot, _) = ui.allocate_exact_size(Vec2::new(10.0, 16.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 4.0, self.phase_color(p));
+                let latency = match self.phase() {
+                    Phase::Connected | Phase::Idle => self
+                        .state
+                        .servers
+                        .get(self.state.selected)
+                        .filter(|server| server.latency > 0)
+                        .map(|server| format!("{} ms", server.latency))
+                        .unwrap_or_else(|| "—".into()),
+                    _ => "—".into(),
+                };
+                ui.label(label(latency, 14.0, p.quiet));
             });
-            ui.label(label(
-                if self.state_code == 2 {
-                    "Session total, counted by the core"
-                } else {
-                    "Starts when you connect"
-                },
-                12.0,
-                p.quiet,
-            ));
         });
-        ui.add_space(3.0);
-        p.card().show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(label("SELECTED SERVER", 12.0, p.quiet).strong());
-            let (name, detail) = match self.state.servers.get(self.state.selected) {
-                Some(server) => (
-                    server.name.clone(),
-                    format!("{}  /  {}", server.protocol, server.address),
-                ),
-                None => ("Nothing selected".into(), "Add one in Proxy".into()),
-            };
-            ui.add(egui::Label::new(label(name, 17.0, p.ink).strong()).truncate());
-            ui.add(egui::Label::new(label(detail, 13.0, p.quiet)).truncate());
-        });
+        ui.add_space(6.0);
+        self.stats_card(ui, p);
+        ui.add_space(10.0);
+        self.server_card(ui, p);
     }
 
-    fn power_button(&mut self, ui: &mut egui::Ui, p: &Palette) {
+    /// The circle carries the whole state: rings, particles and glow all take the
+    /// colour of the phase, and the disc in the middle is the shield.
+    fn orb_block(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let size = ui.available_width().min(322.0);
         ui.vertical_centered(|ui| {
-            let (rect, response) =
-                ui.allocate_exact_size(Vec2::new(150.0, 150.0), egui::Sense::click());
+            let (rect, response) = ui.allocate_exact_size(Vec2::new(size, size), egui::Sense::click());
             let center = rect.center();
-            let active = self.state_code == 2;
+            let unit = size / 322.0;
+            let color = self.phase_color(p);
+            let fade = |alpha: f32| {
+                Color::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (alpha * 255.0) as u8)
+            };
             let painter = ui.painter();
-            painter.circle_filled(center, 64.0, if active { p.accent } else { p.tint });
-            painter.circle_stroke(center, 72.0, Stroke::new(1.5_f32, p.line));
-            let glyph = if active { p.on } else { p.ink };
-            let mut arc = Vec::new();
-            for step in 0..=24 {
-                let angle = -std::f32::consts::FRAC_PI_2
-                    + 0.62
-                    + (step as f32) * ((std::f32::consts::TAU - 1.24) / 24.0);
-                arc.push(center + Vec2::new(angle.cos(), angle.sin()) * 27.0);
+            for step in (1..=6).rev() {
+                let radius = (62.0 + step as f32 * 12.0) * unit;
+                painter.circle_filled(center, radius, fade(0.012 * step as f32));
             }
-            painter.add(egui::Shape::line(arc, Stroke::new(4.0_f32, glyph)));
-            painter.line_segment(
-                [
-                    center + Vec2::new(0.0, -36.0),
-                    center + Vec2::new(0.0, -8.0),
-                ],
-                Stroke::new(4.0_f32, glyph),
-            );
+            painter.circle_stroke(center, 156.0 * unit, Stroke::new(1.0_f32, fade(0.16)));
+            painter.circle_stroke(center, 121.0 * unit, Stroke::new(1.0_f32, fade(0.30)));
+            painter.circle_stroke(center, 96.0 * unit, Stroke::new(1.0_f32, fade(0.10)));
+            for index in 0..28 {
+                let angle = index as f32 / 28.0 * std::f32::consts::TAU + (index % 3) as f32 * 0.11;
+                let radius = if index % 2 == 0 { 152.0 } else { 134.0 } * unit;
+                let dot = center + Vec2::new(angle.cos(), angle.sin()) * radius;
+                let size = (1.4 + (index % 4) as f32 * 0.7) * 0.5 * unit;
+                painter.circle_filled(dot, size, fade(0.20 + (index % 5) as f32 * 0.14));
+            }
+            if self.phase() == Phase::Connecting {
+                // A three-quarter arc that turns while the handshake is in flight.
+                let phase = ui.input(|input| input.time) as f32 * 2.4;
+                let mut points = Vec::new();
+                for step in 0..=36 {
+                    let angle = phase + step as f32 / 36.0 * std::f32::consts::TAU * 0.75;
+                    points.push(center + Vec2::new(angle.cos(), angle.sin()) * 156.0 * unit);
+                }
+                painter.add(egui::Shape::line(points, Stroke::new(2.0_f32, fade(0.55))));
+            }
+            painter.circle_filled(center, 66.0 * unit, Color::WHITE);
+            painter.circle_stroke(center, 66.0 * unit, Stroke::new(11.0_f32, Color::from_rgba_unmultiplied(255, 255, 255, 14)));
+            self.shield(painter, center, 62.0 * unit, p);
             if response.clicked() {
                 self.toggle();
             }
-            ui.label(label(
-                if active { "Tap to disconnect" } else { "Tap to connect" },
-                12.0,
-                p.quiet,
-            ));
         });
+    }
+
+    fn shield(&self, painter: &egui::Painter, center: egui::Pos2, size: f32, p: &Palette) {
+        let k = size / 62.0;
+        let at = |x: f32, y: f32| center + Vec2::new(x * k, y * k);
+        let glyph = if self.is_light() { p.accent } else { Color::from_rgb(0x12, 0xa8, 0x6e) };
+        let stroke = Stroke::new(2.6_f32 * k.max(0.9), glyph);
+        let outline = vec![
+            at(0.0, -30.0), at(22.0, -19.0), at(22.0, 1.0), at(15.0, 17.0),
+            at(0.0, 30.0), at(-15.0, 17.0), at(-22.0, 1.0), at(-22.0, -19.0),
+        ];
+        painter.add(egui::Shape::closed_line(outline, stroke));
+        for (radius, spread) in [(13.0_f32, 0.95_f32), (7.0_f32, 0.8_f32)] {
+            let mut arc = Vec::new();
+            for step in 0..=18 {
+                let angle = -std::f32::consts::FRAC_PI_2 * spread + step as f32 / 18.0 * std::f32::consts::PI * spread;
+                arc.push(at(angle.sin() * radius, -4.0 + radius - angle.cos() * radius));
+            }
+            painter.add(egui::Shape::line(arc, Stroke::new(2.2_f32 * k.max(0.9), glyph)));
+        }
+        painter.circle_filled(at(0.0, 11.0), 1.8 * k.max(0.9), glyph);
+    }
+
+    fn power_glyph(&self, painter: &egui::Painter, center: egui::Pos2, radius: f32, color: Color) {
+        let mut arc = Vec::new();
+        for step in 0..=26 {
+            let angle = -std::f32::consts::FRAC_PI_2 + 0.62
+                + step as f32 * ((std::f32::consts::TAU - 1.24) / 26.0);
+            arc.push(center + Vec2::new(angle.cos(), angle.sin()) * radius);
+        }
+        painter.add(egui::Shape::line(arc, Stroke::new(2.1_f32, color)));
+        painter.line_segment(
+            [center + Vec2::new(0.0, -radius * 1.25), center + Vec2::new(0.0, -radius * 0.25)],
+            Stroke::new(2.1_f32, color),
+        );
+    }
+
+    fn gear_glyph(&self, painter: &egui::Painter, center: egui::Pos2, radius: f32, color: Color) {
+        let stroke = Stroke::new(1.8_f32, color);
+        for tooth in 0..8 {
+            let angle = tooth as f32 / 8.0 * std::f32::consts::TAU;
+            let direction = Vec2::new(angle.cos(), angle.sin());
+            painter.line_segment(
+                [center + direction * radius * 0.72, center + direction * radius * 1.12],
+                stroke,
+            );
+        }
+        painter.circle_stroke(center, radius * 0.66, stroke);
+        painter.circle_stroke(center, radius * 0.28, stroke);
+    }
+
+    fn stats_card(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let down_rate = self.rate_down;
+        let up_rate = self.rate_up;
+        let down_total = self.down;
+        let up_total = self.up;
+        let inner = p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let width = ui.available_width();
+                let column = (width - 24.0) / 4.0;
+                let cells = [
+                    (rate_text(down_rate), "التحميل الآن"),
+                    (rate_text(up_rate), "الرفع الآن"),
+                    (size_text(down_total), "إجمالي التحميل"),
+                    (size_text(up_total), "إجمالي الرفع"),
+                ];
+                // Right to left: download now first, so it sits on the right.
+                for (index, (value, caption)) in cells.iter().enumerate() {
+                    if index > 0 {
+                        let (divider, _) = ui.allocate_exact_size(Vec2::new(1.0, 30.0), egui::Sense::hover());
+                        ui.painter().rect_filled(divider, 0.0, p.line);
+                    }
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(column, 40.0),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| {
+                            ui.label(label(value.clone(), 13.5, p.ink).strong());
+                            ui.add_space(2.0);
+                            ui.label(label(*caption, 10.0, p.quiet));
+                        },
+                    );
+                }
+            });
+        });
+        if ui
+            .interact(inner.response.rect, ui.id().with("stats"), egui::Sense::click())
+            .clicked()
+        {
+            self.show_apps = true;
+            self.apps_polled = Instant::now() - Duration::from_secs(5);
+        }
+    }
+
+    fn server_card(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let (name, protocol, has_server) = match self.state.servers.get(self.state.selected) {
+            Some(server) => (server.name.clone(), protocol_line(server), true),
+            None => ("لا يوجد خادم".to_string(), "أضف خادمًا من هنا".to_string(), false),
+        };
+        let inner = p.row().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (icon, _) = ui.allocate_exact_size(Vec2::new(46.0, 46.0), egui::Sense::hover());
+                ui.painter().circle_filled(icon.center(), 23.0, Color::from_rgba_unmultiplied(
+                    p.accent.r(), p.accent.g(), p.accent.b(), 26));
+                ui.painter().circle_stroke(icon.center(), 23.0, Stroke::new(1.0_f32,
+                    Color::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 90)));
+                self.globe(ui.painter(), icon.center(), 11.0, p.accent);
+                ui.add_space(2.0);
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Label::new(label(name.clone(), 14.5, p.ink).strong()).truncate());
+                        if has_server {
+                            let (badge, _) = ui.allocate_exact_size(Vec2::new(15.0, 15.0), egui::Sense::hover());
+                            ui.painter().rect_filled(badge, 4.0, p.accent);
+                            let check = vec![
+                                badge.left_top() + Vec2::new(4.0, 8.0),
+                                badge.left_top() + Vec2::new(6.5, 10.5),
+                                badge.left_top() + Vec2::new(11.0, 4.5),
+                            ];
+                            ui.painter().add(egui::Shape::line(check, Stroke::new(1.8_f32, p.on)));
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.label(label(protocol, 11.5, p.quiet));
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (chevron, _) = ui.allocate_exact_size(Vec2::new(18.0, 18.0), egui::Sense::hover());
+                    let c = chevron.center();
+                    ui.painter().add(egui::Shape::line(
+                        vec![c + Vec2::new(3.0, -5.0), c + Vec2::new(-3.0, 0.0), c + Vec2::new(3.0, 5.0)],
+                        Stroke::new(1.8_f32, p.quiet),
+                    ));
+                });
+            });
+        });
+        if ui
+            .interact(inner.response.rect, ui.id().with("server"), egui::Sense::click())
+            .clicked()
+        {
+            self.tab = 1;
+            self.show_apps = false;
+            #[cfg(feature = "ui-ci")]
+            crate::android_log_tag(4, "v2rust-phase4", "mobile UI tab proxy");
+        }
+    }
+
+    fn globe(&self, painter: &egui::Painter, center: egui::Pos2, radius: f32, color: Color) {
+        let stroke = Stroke::new(1.5_f32, color);
+        painter.circle_stroke(center, radius, stroke);
+        painter.line_segment(
+            [center + Vec2::new(-radius, 0.0), center + Vec2::new(radius, 0.0)],
+            stroke,
+        );
+        let mut meridian = Vec::new();
+        for step in 0..=24 {
+            let angle = step as f32 / 24.0 * std::f32::consts::TAU;
+            meridian.push(center + Vec2::new(angle.sin() * radius * 0.45, -angle.cos() * radius));
+        }
+        painter.add(egui::Shape::line(meridian, stroke));
     }
 
     fn apps_panel(&mut self, ui: &mut egui::Ui, p: &Palette) {
@@ -1214,6 +1553,22 @@ impl Mobile {
     }
 
     fn proxy_view(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        ui.horizontal(|ui| {
+            if ui
+                .add(
+                    egui::Button::new(label("رجوع", 13.0, p.ink))
+                        .fill(p.tint)
+                        .rounding(10.0),
+                )
+                .clicked()
+            {
+                self.tab = 0;
+                #[cfg(feature = "ui-ci")]
+                crate::android_log_tag(4, "v2rust-phase4", "mobile UI tab home");
+            }
+            ui.label(label("الخوادم", 19.0, p.ink).strong());
+        });
+        ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.label(label("Servers", 25.0, p.ink).strong());
             ui.label(label(format!("{}", self.state.servers.len()), 14.0, p.quiet));

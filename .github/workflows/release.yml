@@ -36,6 +36,8 @@ jobs:
           rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-linux-android x86_64-linux-android
       - name: Check the generated config against the share-link cases
         run: bash ci/test-config.sh
+      - name: Check the Arabic shaping
+        run: bash ci/test-arabic.sh
       - name: Build the deliverable arm64 APK and the x86_64 smoke APK
         run: |
           ./ci/build-libbox.sh build/libbox-arm64.aar android/arm64

@@ -21,6 +21,9 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
     public static final String STOP = "v2rust.mobile.STOP";
     public static volatile int state = 0; // 0 idle, 1 connecting, 2 connected, 3 error, 4 stopping
     public static volatile long bytes = -1;
+    /** Session counters exactly as the core reports them; -1 before the first status. */
+    public static volatile long down = -1;
+    public static volatile long up = -1;
     public static volatile String error = "";
     private static final String CHANNEL = "v2rust-vpn";
     private static final int NOTIFICATION = 41;
@@ -45,6 +48,8 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         allowIpv6 = intent.getBooleanExtra("ipv6", false);
         error = "";
         bytes = -1;
+        down = -1;
+        up = -1;
         lastShown = -1;
         totalShown = false;
         state = 1;
@@ -116,6 +121,8 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
                 if (token != generation) return;
                 state = 3;
                 bytes = -1;
+                down = -1;
+                up = -1;
                 stopForeground(true);
                 stopSelf(id);
             });
@@ -153,6 +160,8 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
             main.post(() -> {
                 if (token != generation) return;
                 bytes = -1;
+                down = -1;
+                up = -1;
                 state = 0;
                 stopForeground(true);
                 if (id == 0) stopSelf(); else stopSelf(id);
@@ -178,6 +187,8 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         ++generation;
         state = 0;
         bytes = -1;
+        down = -1;
+        up = -1;
         try { worker.execute(this::closeSession); } catch (RuntimeException ignored) { }
         worker.shutdown();
         super.onDestroy();
@@ -195,12 +206,14 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         StatusHandler(int token) { this.token = token; }
         @Override public void writeStatus(StatusMessage values) {
             if (!values.getTrafficAvailable() || token != generation) return;
-            long up = Math.max(0, values.getUplinkTotal());
-            long down = Math.max(0, values.getDownlinkTotal());
-            final long total = Long.MAX_VALUE - up < down ? Long.MAX_VALUE : up + down;
+            final long sent = Math.max(0, values.getUplinkTotal());
+            final long received = Math.max(0, values.getDownlinkTotal());
+            final long total = Long.MAX_VALUE - sent < received ? Long.MAX_VALUE : sent + received;
             main.post(() -> {
                 if (token != generation) return;
                 bytes = Math.max(bytes, total);
+                down = Math.max(down, received);
+                up = Math.max(up, sent);
                 publishUsage(token);
             });
         }

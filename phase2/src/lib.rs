@@ -4,6 +4,8 @@ use eframe::glow::HasContext as _;
 use std::ffi::{c_char, c_int, CString};
 #[cfg(not(feature = "mobile-ui"))]
 use std::time::Duration;
+mod arabic;
+mod arabic_table;
 #[cfg(feature = "mobile-ui")]
 mod mobile;
 use winit::platform::android::{activity::AndroidApp, EventLoopBuilderExtAndroid};
