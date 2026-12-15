@@ -718,6 +718,9 @@ pub struct Mobile {
     /// Set when the motion itself asked for the next frame, so the frame that draws
     /// the settled state is not counted as a frame nobody wanted.
     pending_anim: bool,
+    /// When the last input, data change or motion happened, so the frames that close
+    /// an interaction are not counted as a screen asking for frames while it rests.
+    last_activity: f64,
     frames: u64,
     burst: Option<(u64, f32, &'static str)>,
     file: Option<PathBuf>,
@@ -842,6 +845,7 @@ impl Mobile {
             rows: crate::motion::Tween::settled_at(1.0),
             last_frame: Instant::now(),
             pending_anim: false,
+            last_activity: 0.0,
             frames: 0,
             burst: None,
             file,
@@ -1683,10 +1687,15 @@ impl Mobile {
     /// A screen with nothing moving asks for nothing, so it draws no frames at all.
     fn schedule(&mut self, ctx: &egui::Context, dt_ms: f32, work_ms: f32, data: bool, input: bool) {
         let animating = self.animating();
-        // egui animates its own widgets, such as a button's pressed tint. A frame it
-        // asked for is not a frame nobody wanted, so it gets its own cause.
-        let widget = ctx.has_requested_repaint();
+        if animating || input || data {
+            self.last_activity = self.now();
+        }
+        // Who asked for this frame? The causes belong to the pass that requested it, so
+        // a frame egui wanted for one of its own widget animations is not a frame the
+        // app asked for with nothing to do.
+        let widget = ctx.repaint_causes().iter().any(|cause| !cause.file.ends_with("mobile.rs"));
         let carried = std::mem::take(&mut self.pending_anim);
+        let tail = self.now() - self.last_activity < 0.4;
         let cause = if animating {
             "anim"
         } else if input {
@@ -1697,6 +1706,8 @@ impl Mobile {
             "anim"
         } else if widget {
             "widget"
+        } else if tail {
+            "tail"
         } else {
             "idle"
         };

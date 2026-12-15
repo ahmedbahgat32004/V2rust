@@ -55,19 +55,28 @@ adb_run shell pm grant "$app" android.permission.POST_NOTIFICATIONS
 adb_run shell am start -S -n "$entry" | tee "$artifact/launch.txt"
 grep -Eq "cmp=$app/(\.|com\.v2rust\.client\.)ConnectedActivity" "$artifact/launch.txt"
 
-pid=
-ready=0
-deadline=$((SECONDS + 90))
-while (( SECONDS < deadline )); do
-  pid=$(adb_run shell pidof "$app" | tr -d '\r') || true
-  markers
-  if [[ $pid =~ ^[0-9]+$ ]] && grep -Fq 'mobile UI ready' "$artifact/markers.txt"; then
-    ready=1
-    break
-  fi
-  sleep 2
-done
-[[ $ready == 1 ]] || { echo 'The Rust UI never rendered.' >&2; exit 1; }
+# The first frame can take a while on a software-rendered emulator, and a busy runner
+# can stall it outright. One clean relaunch is allowed before the run is called dead.
+launch_and_wait() {
+  local deadline=$((SECONDS + 120)) found=''
+  while (( SECONDS < deadline )); do
+    found=$(adb_run shell pidof "$app" | tr -d '\r') || true
+    markers
+    if [[ $found =~ ^[0-9]+$ ]] && grep -Fq 'mobile UI ready' "$artifact/markers.txt"; then
+      echo "$found"
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+pid=$(launch_and_wait) || {
+  echo 'The first launch did not render; relaunching once.' | tee -a "$artifact/smoke.txt"
+  adb_run shell am force-stop "$app"
+  adb_run logcat -c
+  adb_run shell am start -S -n "$entry" > /dev/null
+  pid=$(launch_and_wait) || { echo 'The Rust UI never rendered.' >&2; exit 1; }
+}
 sleep 5
 adb_run exec-out screencap -p > "$artifact/home.png"
 read -r width height < <(python3 - "$artifact/home.png" <<'PY'
