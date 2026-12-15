@@ -1624,8 +1624,9 @@ impl Mobile {
                     vec![c + Vec2::new(3.0, -5.0), c + Vec2::new(-3.0, 0.0), c + Vec2::new(3.0, 5.0)],
                     Stroke::new(1.8_f32, p.quiet),
                 ));
+                // Leave room for the globe on the right, or it is pushed off the card.
                 ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), 46.0),
+                    Vec2::new((ui.available_width() - 58.0).max(80.0), 46.0),
                     egui::Layout::top_down(egui::Align::RIGHT),
                     |ui| {
                         ui.horizontal(|ui| {
