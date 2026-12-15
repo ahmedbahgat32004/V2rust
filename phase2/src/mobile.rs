@@ -1683,6 +1683,9 @@ impl Mobile {
     /// A screen with nothing moving asks for nothing, so it draws no frames at all.
     fn schedule(&mut self, ctx: &egui::Context, dt_ms: f32, work_ms: f32, data: bool, input: bool) {
         let animating = self.animating();
+        // egui animates its own widgets, such as a button's pressed tint. A frame it
+        // asked for is not a frame nobody wanted, so it gets its own cause.
+        let widget = ctx.has_requested_repaint();
         let carried = std::mem::take(&mut self.pending_anim);
         let cause = if animating {
             "anim"
@@ -1692,6 +1695,8 @@ impl Mobile {
             "data"
         } else if carried {
             "anim"
+        } else if widget {
+            "widget"
         } else {
             "idle"
         };

@@ -153,7 +153,6 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         JSONObject log = new JSONObject()
                 .put("level", "info")
                 .put("timestamp", true)
-                .put("max_lines", 400)
                 .put("output", new File(getFilesDir(), "core.log").getAbsolutePath());
         root.put("log", log);
         return root.toString(2);
