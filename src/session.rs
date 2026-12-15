@@ -32,6 +32,14 @@ pub(crate) enum CoreUpdate {
     Done(Result<(PathBuf, String), String>),
 }
 
+/// One line into the window's log, from any thread.
+///
+/// The window's own `log` is this call with its own handle, so a line the
+/// bring-up writes on another thread reads exactly like one it wrote itself.
+pub(crate) fn log_to(logs: &core_proc::Logs, line: impl Into<String>) {
+    core_proc::push(logs, format!("{} {}", clock(), line.into()));
+}
+
 /// Arm the kill switch for a connection that is about to dial.
 ///
 /// Free, and taking everything it needs, so the bring-up can call it from the
@@ -52,6 +60,288 @@ pub(crate) fn arm_kill_switch_for(
         srv.port,
         core,
     ))
+}
+
+/// A connection's config, built, written and checked, ready for the core to run.
+///
+/// Free and taking everything it needs, because this is the part of the bring-up
+/// that costs the window its frames: his own log measured the lookup and the
+/// config at 506 ms and the check at 206 ms, and none of it is drawing.
+pub(crate) struct Prepared {
+    pub path: PathBuf,
+    pub digest: v2rayrust::cfgfile::Digest,
+    pub stats_port: u16,
+    pub stats_secret: String,
+    pub stats_on: bool,
+    pub checked_cfg: Option<String>,
+    pub check_ok_key: Option<String>,
+    /// the ad rule set was refused by this core, so the setting goes off
+    pub block_ads_off: bool,
+    /// this core has no stats endpoint, so the setting goes off
+    pub stats_off: bool,
+    pub phases: Vec<(&'static str, f64)>,
+}
+
+/// Build, write and check the config for one connection.
+///
+/// `Err` carries the sentence the window shows and whether it came from the
+/// core, because the two have different rollbacks: a config the core refuses is
+/// a `fail_core`, a folder we cannot lock is a `fail_connect`.
+pub(crate) fn prepare_config(
+    st: &store::AppState,
+    mode: Mode,
+    srv: &Server,
+    core: &std::path::Path,
+    checked_cfg: Option<&str>,
+    logs: &core_proc::Logs,
+) -> Result<Prepared, (String, bool)> {
+    let mut phases: Vec<(&'static str, f64)> = Vec::new();
+    let mut mark = std::time::Instant::now();
+    let mut lap = |name: &'static str, phases: &mut Vec<(&'static str, f64)>| {
+        phases.push((name, mark.elapsed().as_secs_f64() * 1000.0));
+        mark = std::time::Instant::now();
+    };
+    let mut block_ads_off = false;
+    let mut stats_off = false;
+        let resolver = v2rayrust::dns::Resolver::from_stored(&st.dns);
+        // No upgrade of our own here. The check used to run before the tunnel
+        // started, which meant the app opened a second connection to the same ws
+        // path within a second of the core's own - and a server that allows one
+        // session per identity, or an edge with a per-IP cap, resets whichever
+        // connection loses that race. The diagnosis it produces is only needed
+        // when a handshake is actually refused, and that path already triggers
+        // the same check, rate limited, from the core's own refusal line.
+        // the routing and DNS choices the user made. A rule set address that
+        // did not pass the check is treated as absent rather than sent.
+        let route_opts = vpn::RouteOpts {
+            split: st.split.clone(),
+            bypass_lan: st.bypass_lan,
+            stack: vpn::TunStack::Gvisor,
+            ads: if st.block_ads && vpn::valid_ads_url(&st.ads_url) {
+                Some(st.ads_url.trim().to_string())
+            } else {
+                None
+            },
+        };
+        let dns_opts = v2rayrust::dns::DnsOpts {
+            udp: st.dns_proto == "udp",
+            h3: st.dns_h3,
+            fakeip: st.dns_fakeip,
+        };
+        let built = match mode {
+            Mode::Vpn => vpn::build_config_opts(
+                srv,
+                &resolver,
+                st.ipv6,
+                st.allow_quic,
+                &route_opts,
+                &dns_opts,
+            ),
+            Mode::Proxy => {
+                vpn::build_proxy_config(srv, st.socks_port, st.http_port, &resolver)
+            }
+        };
+        let mut cfg = match built {
+            Ok(c) => c,
+            Err(e) => return Err((e, false)),
+        };
+        lap("config", &mut phases);
+        // Every other server rides along as an extra outbound, so a "Ping all"
+        // while the tunnel is up is answered by the core that is already
+        // running: it dials each server itself and no test traffic goes through
+        // the tunnel. The connection itself is untouched - these outbounds are
+        // only reachable by tag through the stats endpoint below.
+        vpn::with_test_outbounds(&mut cfg, &st.servers, st.selected);
+        if st.allow_insecure {
+            vpn::apply_insecure(&mut cfg);
+        }
+        vpn::set_log_level(&mut cfg, st.detailed_log);
+        // the repaint counter costs one atomic load per request when this is
+        // off, and nothing else; it is turned on here because this is where the
+        // setting becomes real for the session
+        // The stack this connection is carrying traffic with, kept so a
+        // measurement is filed under the stack that produced it rather than
+        // under whatever the settings page happens to say.
+        // said once per connection, because both of them are per server and
+        // both of them are the first thing to suspect when a connection that
+        // used to work starts dying
+        // Said only when it is not the default: a comparison is only a
+        // comparison if the log says which stack built the config.
+        if route_opts.stack != vpn::TunStack::Gvisor {
+            log_to(logs, format!("tunnel stack: {}", route_opts.stack.key()));
+        }
+        if srv.mux {
+            log_to(logs, "multiplexing is on for this server (smux, 8 streams)");
+        }
+        if srv.fragment {
+            log_to(logs, "the TLS handshake is fragmented for this server");
+        }
+
+        // Where the config goes, and what has to be true of the folder before it
+        // is written. In VPN mode the core that reads this file runs with
+        // administrator rights, so the folder is asked to be administrator-only
+        // first, and a folder that cannot be made so stops the connection: the
+        // digest check below catches a file swapped while it is being written,
+        // and the DACL is what stops one being swapped after the check. In Proxy
+        // mode the core runs as the user, a folder the user can write is no step
+        // up, and nothing is asked of Windows.
+        let cfg_mode = if mode == Mode::Vpn {
+            lockdir::Mode::Vpn
+        } else {
+            lockdir::Mode::Proxy
+        };
+        let path = lockdir::config_path(&store::data_dir(), cfg_mode);
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if lockdir::needs_lock(cfg_mode) {
+            let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            if let Err(e) = folder_guard::lock(&dir) {
+                // the detail in the log, the sentence in the window: what went
+                // wrong is a Windows error code, and what to do about it is not
+                log_to(logs, format!("warning: {e}"));
+                // the sentence stays English here and the window draws it in the
+                // window's language: the log is the diagnostic record, and the
+                // Home card translates what it shows
+                return Err((lockdir::REFUSED.to_string(), false));
+            }
+            // a config left by an older build was created before the lock and
+            // keeps the entries it inherited then, so it is written fresh
+            let _ = std::fs::remove_file(&path);
+        }
+        // the per-app view needs the core's connection table on loopback
+        let stats_port = free_loopback_port();
+        let stats_secret = session_secret();
+        // a core that refused the endpoint once is never asked again
+        let mut stats_on = !st.stats_off;
+        if stats_on {
+            vpn::with_stats(&mut cfg, stats_port, &stats_secret);
+        }
+        // The text handed to the core is kept: the check cache is keyed on
+        // exactly these bytes, and they are what the key describes.
+        let mut cfg_text = String::new();
+        let write_cfg = |cfg: &serde_json::Value, txt: &mut String| -> Result<(), String> {
+            *txt = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+            v2rayrust::cfgfile::write(&path, txt).map(|_| ())
+        };
+        if let Err(e) = write_cfg(&cfg, &mut cfg_text) {
+            return Err((e, true));
+        }
+        lap("write", &mut phases);
+        // The check is a whole second core process, so it runs only when one of
+        // the inputs changed: the same inputs build the same config, and a
+        // config that passed once in this run passes again.
+        let check_key = format!(
+            "{}|{}",
+            vpn::route_opts_key(&route_opts, &dns_opts),
+            vpn::config_check_key(
+                srv,
+                st.ipv6,
+                st.allow_quic,
+                st.allow_insecure,
+                st.detailed_log,
+                st.socks_port,
+                st.http_port,
+                &st.dns,
+                matches!(mode, Mode::Vpn),
+            )
+        );
+        // A whole second core process, so it runs only when the question is new:
+        // the same inputs in this run, or - across runs - the same text for the
+        // same core, which cannot answer differently and whose answer was
+        // already yes for a config that connected.
+        let core_id = v2rayrust::checkcache::core_id(core);
+        let cache_key = v2rayrust::checkcache::key(&cfg_text, core_id.0, core_id.1);
+        let cached = v2rayrust::checkcache::known(&v2rayrust::checkcache::path(), &cache_key);
+        if checked_cfg == Some(check_key.as_str()) || cached {
+            // already validated in this run, or by this core on a config that
+            // connected before
+        } else if let Err(e) = core_proc::check_singbox(core, &path) {
+            // a core that does not know rule sets must not cost the user his
+            // connection: the ads section is dropped, the rest is checked again,
+            // and the switch is turned off so it is not silently ignored
+            if vpn::ads_refused(&e) && route_opts.ads.is_some() {
+                block_ads_off = true;
+                
+                log_to(logs, 
+                    "warning: this core refused the ad rule set, so it was left out. The tunnel runs normally without it.",
+                );
+                let mut without = route_opts.clone();
+                without.ads = None;
+                let rebuilt = match mode {
+                    Mode::Vpn => vpn::build_config_opts(
+                        srv,
+                        &resolver,
+                        st.ipv6,
+                        st.allow_quic,
+                        &without,
+                        &dns_opts,
+                    ),
+                    Mode::Proxy => {
+                        vpn::build_proxy_config(srv, st.socks_port, st.http_port, &resolver)
+                    }
+                };
+                match rebuilt {
+                    Ok(mut c) => {
+                        vpn::with_test_outbounds(&mut c, &st.servers, st.selected);
+                        if st.allow_insecure {
+                            vpn::apply_insecure(&mut c);
+                        }
+                        vpn::set_log_level(&mut c, st.detailed_log);
+                        if stats_on {
+                            vpn::with_stats(&mut c, stats_port, &stats_secret);
+                        }
+                        if let Err(e2) = write_cfg(&c, &mut cfg_text) {
+                            return Err((e2, true));
+                        }
+                        if let Err(e2) = core_proc::check_singbox(core, &path) {
+                            return Err((e2, true));
+                        }
+                        cfg = c;
+                    }
+                    Err(e2) => return Err((e2, true)),
+                }
+            } else if !(stats_on && v2rayrust::vpn::stats_refused(&e)) {
+                // not our section's fault: this is a real config problem
+                return Err((e, true));
+            }
+            // this core has no clash api. Drop the section for good, write the
+            // config it can accept, and run that - never retry with a config
+            // the core has already refused.
+            vpn::without_stats(&mut cfg);
+            stats_off = true;
+            
+            stats_on = false;
+            if let Err(e2) = write_cfg(&cfg, &mut cfg_text) {
+                return Err((e2, true));
+            }
+            if let Err(e2) = core_proc::check_singbox(core, &path) {
+                return Err((e2, true));
+            }
+            log_to(logs, 
+                "warning: this core has no stats endpoint, so per-app traffic is unavailable. The tunnel runs normally.",
+            );
+        }
+        let checked_cfg_out = Some(check_key);
+        lap("check", &mut phases);
+        // the text that is about to run, held until the tunnel is up
+        let check_ok_key_out = Some(v2rayrust::checkcache::key(&cfg_text, core_id.0, core_id.1));
+    let want = match serde_json::to_string_pretty(&cfg) {
+        Ok(t) => v2rayrust::cfgfile::Digest::of(t.as_bytes()),
+        Err(e) => return Err((e.to_string(), false)),
+    };
+    Ok(Prepared {
+        path,
+        digest: want,
+        stats_port,
+        stats_secret,
+        stats_on,
+        checked_cfg: checked_cfg_out,
+        check_ok_key: check_ok_key_out,
+        block_ads_off,
+        stats_off,
+        phases,
+    })
 }
 
 impl App {
@@ -687,12 +977,6 @@ impl App {
         // review called this path a place where the UI thread blocks through a
         // name lookup, a config check and the firewall arm; the parts are timed
         // here so the answer is a number rather than a reading of the code.
-        let mut phases: Vec<(&'static str, f64)> = Vec::new();
-        let mut mark = std::time::Instant::now();
-        let mut lap = |name: &'static str| {
-            phases.push((name, mark.elapsed().as_secs_f64() * 1000.0));
-            mark = std::time::Instant::now();
-        };
         // a reconnect after a drop is the same session and keeps its log: the
         // lines that explain the drop are the ones worth having. A connection
         // the user starts is a new session, and it starts clean.
@@ -775,233 +1059,51 @@ impl App {
         // The lookup is capped: a resolver that never answers must not hold the
         // window. If it runs out of time the name goes to the core as it did
         // before 1.46, and the log says so.
+        let lookup_t0 = std::time::Instant::now();
         let (srv, note) = vpn::pin_dial_within(&srv, Duration::from_millis(1500));
+        let lookup_ms = lookup_t0.elapsed().as_secs_f64() * 1000.0;
         self.log(note);
-        lap("lookup");
-        let resolver = v2rayrust::dns::Resolver::from_stored(&self.st.dns);
-        // No upgrade of our own here. The check used to run before the tunnel
-        // started, which meant the app opened a second connection to the same ws
-        // path within a second of the core's own - and a server that allows one
-        // session per identity, or an edge with a per-IP cap, resets whichever
-        // connection loses that race. The diagnosis it produces is only needed
-        // when a handshake is actually refused, and that path already triggers
-        // the same check, rate limited, from the core's own refusal line.
-        // the routing and DNS choices the user made. A rule set address that
-        // did not pass the check is treated as absent rather than sent.
-        let route_opts = vpn::RouteOpts {
-            split: self.st.split.clone(),
-            bypass_lan: self.st.bypass_lan,
-            stack: vpn::TunStack::Gvisor,
-            ads: if self.st.block_ads && vpn::valid_ads_url(&self.st.ads_url) {
-                Some(self.st.ads_url.trim().to_string())
-            } else {
-                None
-            },
-        };
-        let dns_opts = v2rayrust::dns::DnsOpts {
-            udp: self.st.dns_proto == "udp",
-            h3: self.st.dns_h3,
-            fakeip: self.st.dns_fakeip,
-        };
-        let built = match self.mode {
-            Mode::Vpn => vpn::build_config_opts(
-                &srv,
-                &resolver,
-                self.st.ipv6,
-                self.st.allow_quic,
-                &route_opts,
-                &dns_opts,
-            ),
-            Mode::Proxy => {
-                vpn::build_proxy_config(&srv, self.st.socks_port, self.st.http_port, &resolver)
-            }
-        };
-        let mut cfg = match built {
-            Ok(c) => c,
-            Err(e) => return self.fail_connect(e),
-        };
-        lap("config");
-        // Every other server rides along as an extra outbound, so a "Ping all"
-        // while the tunnel is up is answered by the core that is already
-        // running: it dials each server itself and no test traffic goes through
-        // the tunnel. The connection itself is untouched - these outbounds are
-        // only reachable by tag through the stats endpoint below.
-        vpn::with_test_outbounds(&mut cfg, &self.st.servers, self.st.selected);
-        if self.st.allow_insecure {
-            vpn::apply_insecure(&mut cfg);
-        }
-        vpn::set_log_level(&mut cfg, self.st.detailed_log);
-        // the repaint counter costs one atomic load per request when this is
-        // off, and nothing else; it is turned on here because this is where the
-        // setting becomes real for the session
-        // The stack this connection is carrying traffic with, kept so a
-        // measurement is filed under the stack that produced it rather than
-        // under whatever the settings page happens to say.
-        // said once per connection, because both of them are per server and
-        // both of them are the first thing to suspect when a connection that
-        // used to work starts dying
-        // Said only when it is not the default: a comparison is only a
-        // comparison if the log says which stack built the config.
-        if route_opts.stack != vpn::TunStack::Gvisor {
-            self.log(format!("tunnel stack: {}", route_opts.stack.key()));
-        }
-        if srv.mux {
-            self.log("multiplexing is on for this server (smux, 8 streams)");
-        }
-        if srv.fragment {
-            self.log("the TLS handshake is fragmented for this server");
-        }
-
-        // Where the config goes, and what has to be true of the folder before it
-        // is written. In VPN mode the core that reads this file runs with
-        // administrator rights, so the folder is asked to be administrator-only
-        // first, and a folder that cannot be made so stops the connection: the
-        // digest check below catches a file swapped while it is being written,
-        // and the DACL is what stops one being swapped after the check. In Proxy
-        // mode the core runs as the user, a folder the user can write is no step
-        // up, and nothing is asked of Windows.
-        let cfg_mode = if self.mode == Mode::Vpn {
-            lockdir::Mode::Vpn
-        } else {
-            lockdir::Mode::Proxy
-        };
-        let path = lockdir::config_path(&store::data_dir(), cfg_mode);
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if lockdir::needs_lock(cfg_mode) {
-            let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-            if let Err(e) = folder_guard::lock(&dir) {
-                // the detail in the log, the sentence in the window: what went
-                // wrong is a Windows error code, and what to do about it is not
-                self.log(format!("warning: {e}"));
-                // the sentence stays English here and the window draws it in the
-                // window's language: the log is the diagnostic record, and the
-                // Home card translates what it shows
-                return self.fail_connect(lockdir::REFUSED.to_string());
-            }
-            // a config left by an older build was created before the lock and
-            // keeps the entries it inherited then, so it is written fresh
-            let _ = std::fs::remove_file(&path);
-        }
-        // the per-app view needs the core's connection table on loopback
-        let stats_port = free_loopback_port();
-        let stats_secret = session_secret();
-        // a core that refused the endpoint once is never asked again
-        let mut stats_on = !self.st.stats_off;
-        if stats_on {
-            vpn::with_stats(&mut cfg, stats_port, &stats_secret);
-        }
-        // The text handed to the core is kept: the check cache is keyed on
-        // exactly these bytes, and they are what the key describes.
-        let mut cfg_text = String::new();
-        let write_cfg = |cfg: &serde_json::Value, txt: &mut String| -> Result<(), String> {
-            *txt = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
-            v2rayrust::cfgfile::write(&path, txt).map(|_| ())
-        };
-        if let Err(e) = write_cfg(&cfg, &mut cfg_text) {
-            return self.fail_core(e);
-        }
-        lap("write");
-        // The check is a whole second core process, so it runs only when one of
-        // the inputs changed: the same inputs build the same config, and a
-        // config that passed once in this run passes again.
-        let check_key = format!(
-            "{}|{}",
-            vpn::route_opts_key(&route_opts, &dns_opts),
-            vpn::config_check_key(
-                &srv,
-                self.st.ipv6,
-                self.st.allow_quic,
-                self.st.allow_insecure,
-                self.st.detailed_log,
-                self.st.socks_port,
-                self.st.http_port,
-                &self.st.dns,
-                matches!(self.mode, Mode::Vpn),
-            )
-        );
-        // A whole second core process, so it runs only when the question is new:
-        // the same inputs in this run, or - across runs - the same text for the
-        // same core, which cannot answer differently and whose answer was
-        // already yes for a config that connected.
-        let core_id = v2rayrust::checkcache::core_id(&core);
-        let cache_key = v2rayrust::checkcache::key(&cfg_text, core_id.0, core_id.1);
-        let cached = v2rayrust::checkcache::known(&v2rayrust::checkcache::path(), &cache_key);
-        if self.checked_cfg.as_deref() == Some(check_key.as_str()) || cached {
-            // already validated in this run, or by this core on a config that
-            // connected before
-        } else if let Err(e) = core_proc::check_singbox(&core, &path) {
-            // a core that does not know rule sets must not cost the user his
-            // connection: the ads section is dropped, the rest is checked again,
-            // and the switch is turned off so it is not silently ignored
-            if vpn::ads_refused(&e) && route_opts.ads.is_some() {
-                self.st.block_ads = false;
-                self.save();
-                self.log(
-                    "warning: this core refused the ad rule set, so it was left out. The tunnel runs normally without it.",
-                );
-                let mut without = route_opts.clone();
-                without.ads = None;
-                let rebuilt = match self.mode {
-                    Mode::Vpn => vpn::build_config_opts(
-                        &srv,
-                        &resolver,
-                        self.st.ipv6,
-                        self.st.allow_quic,
-                        &without,
-                        &dns_opts,
-                    ),
-                    Mode::Proxy => {
-                        vpn::build_proxy_config(&srv, self.st.socks_port, self.st.http_port, &resolver)
-                    }
-                };
-                match rebuilt {
-                    Ok(mut c) => {
-                        vpn::with_test_outbounds(&mut c, &self.st.servers, self.st.selected);
-                        if self.st.allow_insecure {
-                            vpn::apply_insecure(&mut c);
-                        }
-                        vpn::set_log_level(&mut c, self.st.detailed_log);
-                        if stats_on {
-                            vpn::with_stats(&mut c, stats_port, &stats_secret);
-                        }
-                        if let Err(e2) = write_cfg(&c, &mut cfg_text) {
-                            return self.fail_core(e2);
-                        }
-                        if let Err(e2) = core_proc::check_singbox(&core, &path) {
-                            return self.fail_core(e2);
-                        }
-                        cfg = c;
-                    }
-                    Err(e2) => return self.fail_core(e2),
+        let prepared = match prepare_config(
+            &self.st,
+            self.mode,
+            &srv,
+            &core,
+            self.checked_cfg.as_deref(),
+            &self.logs,
+        ) {
+            Ok(p) => p,
+            Err((message, from_core)) => {
+                if from_core {
+                    self.fail_core(message);
+                } else {
+                    self.fail_connect(message);
                 }
-            } else if !(stats_on && v2rayrust::vpn::stats_refused(&e)) {
-                // not our section's fault: this is a real config problem
-                return self.fail_core(e);
+                return;
             }
-            // this core has no clash api. Drop the section for good, write the
-            // config it can accept, and run that - never retry with a config
-            // the core has already refused.
-            vpn::without_stats(&mut cfg);
+        };
+        let path = prepared.path;
+        let digest = prepared.digest;
+        let stats_port = prepared.stats_port;
+        let stats_secret = prepared.stats_secret;
+        let stats_on = prepared.stats_on;
+        if prepared.block_ads_off {
+            self.st.block_ads = false;
+            self.save();
+        }
+        if prepared.stats_off {
             self.st.stats_off = true;
             self.save();
-            stats_on = false;
-            if let Err(e2) = write_cfg(&cfg, &mut cfg_text) {
-                return self.fail_core(e2);
-            }
-            if let Err(e2) = core_proc::check_singbox(&core, &path) {
-                return self.fail_core(e2);
-            }
-            self.log(
-                "warning: this core has no stats endpoint, so per-app traffic is unavailable. The tunnel runs normally.",
-            );
         }
-        self.checked_cfg = Some(check_key);
-        lap("check");
-        // the text that is about to run, held until the tunnel is up
-        self.check_ok_key = Some(v2rayrust::checkcache::key(&cfg_text, core_id.0, core_id.1));
-
+        self.checked_cfg = prepared.checked_cfg;
+        self.check_ok_key = prepared.check_ok_key;
+        // the lookup this thread still pays for, then the config's own timings
+        let mut phases: Vec<(&'static str, f64)> = vec![("lookup", lookup_ms)];
+        phases.extend(prepared.phases);
+        let mut mark = std::time::Instant::now();
+        let mut lap = |name: &'static str| {
+            phases.push((name, mark.elapsed().as_secs_f64() * 1000.0));
+            mark = std::time::Instant::now();
+        };
         // Only now do we touch the network.
         if self.mode == Mode::Vpn {
             if let Some(b) = self.proxy_backup.take() {
@@ -1018,11 +1120,7 @@ impl App {
         // process running as this user can write, and this process is elevated,
         // so the bytes are read back and compared with what was written. A file
         // that changed stops here instead of running.
-        let want = match serde_json::to_string_pretty(&cfg) {
-            Ok(t) => v2rayrust::cfgfile::Digest::of(t.as_bytes()),
-            Err(e) => return self.fail_core(e.to_string()),
-        };
-        if let Err(e) = v2rayrust::cfgfile::verify(&path, want) {
+        if let Err(e) = v2rayrust::cfgfile::verify(&path, digest) {
             self.log(format!("warning: {e}"));
             return self.fail_core(e);
         }
