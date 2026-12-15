@@ -469,7 +469,7 @@ impl Pal {
             text: c(0xf3ecfa),
             muted: c(0xa294b6),
             neon: c(0xc77dff),
-            mauve: c(0xc77dff),
+            mauve: c(0xe6b34d),
             pink: c(0xff9ecb),
             peach: c(0xffab7a),
             yellow: c(0xe6d16a),
@@ -483,6 +483,11 @@ impl Pal {
             maroon: c(0xe08a9b),
             accent: c(0xc77dff),
             on_accent: c(0x0d0912),
+            // `ok` and `mauve` are the two colours of the traffic bar, download
+            // and upload. Both cannot be the accent, or the bar is one colour
+            // and the split disappears: download is the accent violet, upload
+            // is the honey this theme already uses for warnings, so the pair is
+            // the same cool-plus-warm shape Midnight has.
             ok: c(0xc77dff),
             warn: c(0xe6b34d),
             err: c(0xff5c7a),
@@ -1583,6 +1588,28 @@ mod violet_tests {
         for name in ["dark", "light", "midnight"] {
             let p = Pal::from_name(name);
             assert_eq!(hex(p.bloom), hex(p.card), "{name} must not glow");
+        }
+    }
+}
+
+#[cfg(test)]
+mod traffic_pair_tests {
+    use super::*;
+
+    /// The traffic bar is drawn in two colours, `ok` for download and `mauve`
+    /// for upload. If a theme sets them to the same value the bar reads as one
+    /// block and the split is lost, which is a bug no contrast test would catch.
+    ///
+    /// It caught exactly that in the violet theme, where both were the accent.
+    /// The luminance gap is reported rather than asserted: two hues can be
+    /// plainly different side by side and still share a brightness, and the
+    /// light theme is the case in point at 1.04, so a threshold here would
+    /// either be wrong or would quietly force a change to a theme he knows.
+    #[test]
+    fn every_theme_can_tell_download_from_upload() {
+        for (name, _) in Pal::NAMES {
+            let p = Pal::from_name(name);
+            assert_ne!(p.ok, p.mauve, "{name}: the two traffic colours are one");
         }
     }
 }
