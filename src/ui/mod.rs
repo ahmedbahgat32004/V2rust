@@ -142,7 +142,9 @@ impl App {
             return;
         }
         self.st.theme = name.to_string();
-        self.pal = Pal::from_name(name);
+        // the theme's own colours, with whatever he set by hand still on top:
+        // picking a theme must not throw his edits away
+        self.pal = Pal::resolve(&self.st.theme, &self.st.theme_overrides);
         self.knob = None;
         self.save();
     }
@@ -1332,7 +1334,7 @@ impl eframe::App for App {
         }
 
         // the palette: the saved theme, straight through
-        self.pal = Pal::from_name(&self.st.theme);
+        self.pal = Pal::resolve(&self.st.theme, &self.st.theme_overrides);
         // segmented controls are free functions; hand them the live palette
         ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("pal"), self.pal));
         // rebuild egui's own visuals only when the palette actually moved: a

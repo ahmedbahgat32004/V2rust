@@ -213,9 +213,9 @@ impl App {
                         // the reference's own band, not a tint: a band that is
                         // lighter than the page does not read as a level
                         let band = if matches!(r.ink, Ink::Err) {
-                            v2rayrust::theme::BAND_ERR
+                            p.band_err
                         } else {
-                            v2rayrust::theme::BAND_WARN
+                            p.band_warn
                         };
                         ui.painter().rect_filled(row, Rounding::same(2.0), band);
                     }

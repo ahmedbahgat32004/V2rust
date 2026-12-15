@@ -38,6 +38,40 @@ fn luminance(c: Color32) -> f32 {
 }
 
 /// WCAG contrast ratio between two colours, 1.0 (same) to 21.0 (black/white).
+/// `#rrggbb` for a colour, the form the editor shows and the state file stores.
+pub fn hex_of(c: Color32) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+}
+
+/// The other direction. Accepts `#rrggbb`, `rrggbb`, `#rgb` and an optional
+/// alpha pair, because a colour typed by hand should not have to be exact.
+pub fn parse_hex(s: &str) -> Option<Color32> {
+    let t = s.trim().trim_start_matches('#');
+    let digits: Vec<u8> = t
+        .chars()
+        .map(|ch| ch.to_digit(16).map(|d| d as u8))
+        .collect::<Option<Vec<u8>>>()?;
+    match digits.len() {
+        3 => Some(Color32::from_rgb(
+            digits[0] * 17,
+            digits[1] * 17,
+            digits[2] * 17,
+        )),
+        6 => Some(Color32::from_rgb(
+            digits[0] * 16 + digits[1],
+            digits[2] * 16 + digits[3],
+            digits[4] * 16 + digits[5],
+        )),
+        8 => Some(Color32::from_rgba_unmultiplied(
+            digits[0] * 16 + digits[1],
+            digits[2] * 16 + digits[3],
+            digits[4] * 16 + digits[5],
+            digits[6] * 16 + digits[7],
+        )),
+        _ => None,
+    }
+}
+
 pub fn contrast(a: Color32, b: Color32) -> f32 {
     let (la, lb) = (luminance(a), luminance(b));
     let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
@@ -56,8 +90,6 @@ pub fn tint(fg: Color32, bg: Color32, alpha: f32) -> Color32 {
 /// alpha cannot make a colour darker in green and blue than the base is, and the
 /// reference's bands are darker. So these are the reference's values, kept here
 /// beside the palette rather than mixed at the call site.
-pub const BAND_WARN: Color32 = Color32::from_rgb(0x23, 0x1f, 0x14);
-pub const BAND_ERR: Color32 = Color32::from_rgb(0x24, 0x15, 0x1a);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pal {
@@ -125,6 +157,11 @@ pub struct Pal {
     pub state_working: Color32,
     pub state_down: Color32,
     pub state_bad: Color32,
+    /// The log's alert bands: the row fill behind a warning line and behind an
+    /// error line. They lived as two constants outside the palette, which meant
+    /// no theme could reach them and the light theme inherited the dark ones.
+    pub band_warn: Color32,
+    pub band_err: Color32,
 }
 
 impl Pal {
@@ -182,6 +219,8 @@ impl Pal {
             state_working: m(a.state_working, b.state_working),
             state_down: m(a.state_down, b.state_down),
             state_bad: m(a.state_bad, b.state_bad),
+            band_warn: m(a.band_warn, b.band_warn),
+            band_err: m(a.band_err, b.band_err),
         }
     }
 
@@ -237,6 +276,8 @@ impl Pal {
             state_working: c(0xf38ba8),
             state_down: c(0xa6e3a1),
             state_bad: c(0xf9e2af),
+            band_warn: c(0x231f14),
+            band_err: c(0x24151a),
         }
     }
 
@@ -307,6 +348,10 @@ impl Pal {
             state_working: c(0xb0142f),
             state_down: c(0x186b35),
             state_bad: c(0x8a6100),
+            // the same values the two constants carried, so the light theme
+            // looks exactly as it did; the editor is where he can change them
+            band_warn: c(0x231f14),
+            band_err: c(0x24151a),
         }
     }
 
@@ -378,6 +423,8 @@ impl Pal {
             state_working: c(0x7ee2b8),
             state_down: c(0x9aa4b2),
             state_bad: c(0xff5c7a),
+            band_warn: c(0x26200f),
+            band_err: c(0x2a1620),
         }
     }
 
@@ -414,6 +461,183 @@ impl Pal {
     /// The label to show for a stored name.
     pub fn label_of(s: &str) -> &'static str {
         Pal::NAMES[Pal::index_of(s)].1
+    }
+
+    /// Every colour role in the palette, in the order the struct declares them.
+    /// The editor lists these and nothing else, so a role that is added here is
+    /// offered there without a second list to keep in step.
+    pub const ROLE_NAMES: [&'static str; 47] = [
+    "bg",
+    "crust",
+    "side",
+    "card",
+    "card_hi",
+    "border",
+    "overlay0",
+    "text",
+    "muted",
+    "mauve",
+    "pink",
+    "peach",
+    "yellow",
+    "green",
+    "teal",
+    "sky",
+    "sapphire",
+    "blue",
+    "lavender",
+    "red",
+    "maroon",
+    "neon",
+    "accent",
+    "on_accent",
+    "ok",
+    "warn",
+    "err",
+    "pill",
+    "pill_hi",
+    "pill_border",
+    "pill_fg",
+    "on_warn",
+    "dim_text",
+    "dim_icon",
+    "sel_fill",
+    "sel_border",
+    "sel_bar",
+    "ping_good",
+    "ping_fair",
+    "ping_slow",
+    "ping_bad",
+    "state_up",
+    "state_working",
+    "state_down",
+    "state_bad",
+    "band_warn",
+    "band_err",
+    ];
+
+    /// One role's current value, by the name the editor and the state file use.
+    pub fn get(&self, name: &str) -> Option<Color32> {
+        match name {
+            "bg" => Some(self.bg),
+            "crust" => Some(self.crust),
+            "side" => Some(self.side),
+            "card" => Some(self.card),
+            "card_hi" => Some(self.card_hi),
+            "border" => Some(self.border),
+            "overlay0" => Some(self.overlay0),
+            "text" => Some(self.text),
+            "muted" => Some(self.muted),
+            "mauve" => Some(self.mauve),
+            "pink" => Some(self.pink),
+            "peach" => Some(self.peach),
+            "yellow" => Some(self.yellow),
+            "green" => Some(self.green),
+            "teal" => Some(self.teal),
+            "sky" => Some(self.sky),
+            "sapphire" => Some(self.sapphire),
+            "blue" => Some(self.blue),
+            "lavender" => Some(self.lavender),
+            "red" => Some(self.red),
+            "maroon" => Some(self.maroon),
+            "neon" => Some(self.neon),
+            "accent" => Some(self.accent),
+            "on_accent" => Some(self.on_accent),
+            "ok" => Some(self.ok),
+            "warn" => Some(self.warn),
+            "err" => Some(self.err),
+            "pill" => Some(self.pill),
+            "pill_hi" => Some(self.pill_hi),
+            "pill_border" => Some(self.pill_border),
+            "pill_fg" => Some(self.pill_fg),
+            "on_warn" => Some(self.on_warn),
+            "dim_text" => Some(self.dim_text),
+            "dim_icon" => Some(self.dim_icon),
+            "sel_fill" => Some(self.sel_fill),
+            "sel_border" => Some(self.sel_border),
+            "sel_bar" => Some(self.sel_bar),
+            "ping_good" => Some(self.ping_good),
+            "ping_fair" => Some(self.ping_fair),
+            "ping_slow" => Some(self.ping_slow),
+            "ping_bad" => Some(self.ping_bad),
+            "state_up" => Some(self.state_up),
+            "state_working" => Some(self.state_working),
+            "state_down" => Some(self.state_down),
+            "state_bad" => Some(self.state_bad),
+            "band_warn" => Some(self.band_warn),
+            "band_err" => Some(self.band_err),
+            _ => None,
+        }
+    }
+
+    /// Set one role. Returns false for a name this build does not know, so a
+    /// state file written by a newer build cannot silently do nothing.
+    pub fn set(&mut self, name: &str, c: Color32) -> bool {
+        match name {
+            "bg" => self.bg = c,
+            "crust" => self.crust = c,
+            "side" => self.side = c,
+            "card" => self.card = c,
+            "card_hi" => self.card_hi = c,
+            "border" => self.border = c,
+            "overlay0" => self.overlay0 = c,
+            "text" => self.text = c,
+            "muted" => self.muted = c,
+            "mauve" => self.mauve = c,
+            "pink" => self.pink = c,
+            "peach" => self.peach = c,
+            "yellow" => self.yellow = c,
+            "green" => self.green = c,
+            "teal" => self.teal = c,
+            "sky" => self.sky = c,
+            "sapphire" => self.sapphire = c,
+            "blue" => self.blue = c,
+            "lavender" => self.lavender = c,
+            "red" => self.red = c,
+            "maroon" => self.maroon = c,
+            "neon" => self.neon = c,
+            "accent" => self.accent = c,
+            "on_accent" => self.on_accent = c,
+            "ok" => self.ok = c,
+            "warn" => self.warn = c,
+            "err" => self.err = c,
+            "pill" => self.pill = c,
+            "pill_hi" => self.pill_hi = c,
+            "pill_border" => self.pill_border = c,
+            "pill_fg" => self.pill_fg = c,
+            "on_warn" => self.on_warn = c,
+            "dim_text" => self.dim_text = c,
+            "dim_icon" => self.dim_icon = c,
+            "sel_fill" => self.sel_fill = c,
+            "sel_border" => self.sel_border = c,
+            "sel_bar" => self.sel_bar = c,
+            "ping_good" => self.ping_good = c,
+            "ping_fair" => self.ping_fair = c,
+            "ping_slow" => self.ping_slow = c,
+            "ping_bad" => self.ping_bad = c,
+            "state_up" => self.state_up = c,
+            "state_working" => self.state_working = c,
+            "state_down" => self.state_down = c,
+            "state_bad" => self.state_bad = c,
+            "band_warn" => self.band_warn = c,
+            "band_err" => self.band_err = c,
+            _ => return false,
+        }
+        true
+    }
+
+    /// The palette the window draws with: a theme's own colours with the user's
+    /// overrides applied on top. An override is a name from ROLE_NAMES and a
+    /// `#rrggbb` value; anything this build cannot parse is skipped, so a hand
+    /// edit to the state file cannot leave the window with no palette at all.
+    pub fn resolve(theme: &str, over: &[(String, String)]) -> Pal {
+        let mut p = Pal::from_name(theme);
+        for (name, hex) in over {
+            if let Some(c) = parse_hex(hex) {
+                p.set(name, c);
+            }
+        }
+        p
     }
 
     /// Yellow reads on a dark surface, not on Latte's light ones, so warning
@@ -1080,5 +1304,103 @@ mod picker_tests {
                 contrast(*hue, p.card)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod colour_editor_tests {
+    use super::*;
+
+    fn hex(c: Color32) -> String {
+        format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+    }
+
+    /// The editor lists ROLE_NAMES and nothing else, so every name in it has to
+    /// be readable and writable, and writing one must not touch another.
+    #[test]
+    fn every_role_can_be_read_and_written_by_name() {
+        for name in Pal::ROLE_NAMES {
+            let mut p = Pal::dark();
+            let was = p.get(name).unwrap_or_else(|| panic!("{name} cannot be read"));
+            assert_eq!(hex(was), hex(p.get(name).unwrap()));
+            assert!(p.set(name, Color32::from_rgb(0x12, 0x34, 0x56)), "{name}");
+            assert_eq!(hex(p.get(name).unwrap()), "#123456", "{name}");
+            // and nothing else moved
+            for other in Pal::ROLE_NAMES {
+                if other == name {
+                    continue;
+                }
+                assert_eq!(
+                    hex(p.get(other).unwrap()),
+                    hex(Pal::dark().get(other).unwrap()),
+                    "{other}"
+                );
+            }
+        }
+        // a name this build does not know is refused, not silently ignored
+        assert!(Pal::dark().get("not_a_colour").is_none());
+        assert!(!Pal::dark().set("not_a_colour", Color32::WHITE));
+        // no duplicates: two rows with one name would fight each other
+        let mut sorted = Pal::ROLE_NAMES.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), Pal::ROLE_NAMES.len());
+    }
+
+    /// The override layer: a theme, plus his edits on top, and nothing else.
+    #[test]
+    fn overrides_sit_on_top_of_a_theme_and_leave_the_rest_alone() {
+        let ov = vec![("accent".to_string(), "#ff0000".to_string())];
+        let p = Pal::resolve("dark", &ov);
+        assert_eq!(hex(p.accent), "#ff0000");
+        // every other role is the dark theme's own colour
+        let d = Pal::dark();
+        for name in Pal::ROLE_NAMES {
+            if name == "accent" {
+                continue;
+            }
+            assert_eq!(hex(p.get(name).unwrap()), hex(d.get(name).unwrap()), "{name}");
+        }
+        // the same override on another theme keeps that theme's other colours
+        let m = Pal::resolve("midnight", &ov);
+        assert_eq!(hex(m.accent), "#ff0000");
+        assert_eq!(hex(m.bg), hex(Pal::midnight().bg));
+        // no overrides at all is exactly the theme
+        assert_eq!(Pal::resolve("light", &[]), Pal::light());
+        // a hand-edited file with junk in it still opens: the junk is skipped
+        let junk = vec![
+            ("accent".to_string(), "not a colour".to_string()),
+            ("no_such_role".to_string(), "#123456".to_string()),
+        ];
+        assert_eq!(Pal::resolve("dark", &junk), Pal::dark());
+    }
+
+    /// A hex value typed by hand, in the forms a person actually types.
+    #[test]
+    fn a_colour_typed_by_hand_is_read_the_way_it_was_meant() {
+        assert_eq!(hex(parse_hex("#123456").unwrap()), "#123456");
+        assert_eq!(hex(parse_hex("123456").unwrap()), "#123456");
+        assert_eq!(hex(parse_hex(" #123456 ").unwrap()), "#123456");
+        assert_eq!(hex(parse_hex("#fff").unwrap()), "#ffffff");
+        assert_eq!(hex(parse_hex("#4CD492").unwrap()), "#4cd492");
+        assert!(parse_hex("").is_none());
+        assert!(parse_hex("#12345").is_none());
+        assert!(parse_hex("#gggggg").is_none());
+        // and out again, in the form the state file stores
+        assert_eq!(hex_of(Color32::from_rgb(0x4c, 0xd4, 0x92)), "#4cd492");
+    }
+
+    /// The two log bands were constants outside the palette until now, so the
+    /// light theme inherited the dark ones. They are roles now, and the values
+    /// did not move: nothing on screen changes until he changes it.
+    #[test]
+    fn the_log_bands_are_palette_roles_with_their_old_values() {
+        for p in [Pal::dark(), Pal::light()] {
+            assert_eq!(hex(p.band_warn), "#231f14");
+            assert_eq!(hex(p.band_err), "#24151a");
+        }
+        // and the editor can reach them like any other colour
+        assert!(Pal::ROLE_NAMES.contains(&"band_warn"));
+        assert!(Pal::ROLE_NAMES.contains(&"band_err"));
     }
 }

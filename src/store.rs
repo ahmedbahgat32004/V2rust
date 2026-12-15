@@ -215,9 +215,14 @@ pub struct AppState {
     /// auto | google | cloudflare | custom:<value>
     #[serde(default = "def_dns")]
     pub dns: String,
-    /// dark | light
+    /// dark | light | midnight
     #[serde(default = "def_theme")]
     pub theme: String,
+    /// The colours the user set himself, as (role name, #rrggbb). Empty means
+    /// the theme's own palette; the editor writes one entry per colour he
+    /// changed, so a theme change still moves everything he did not touch.
+    #[serde(default)]
+    pub theme_overrides: Vec<(String, String)>,
     /// gvisor | mixed | system: which way the core carries packets through the
     /// tunnel adapter. Empty or unknown is gvisor, which is what every build
     /// before this one did.
@@ -483,6 +488,7 @@ impl Default for AppState {
             mode: def_mode(),
             dns: def_dns(),
             theme: def_theme(),
+            theme_overrides: Vec::new(),
             allow_insecure: false,
             allow_insecure_ciphers: false,
             stats_off: false,
