@@ -1404,3 +1404,32 @@ mod colour_editor_tests {
         assert!(Pal::ROLE_NAMES.contains(&"band_err"));
     }
 }
+
+#[cfg(test)]
+mod palette_json {
+    use super::*;
+
+    /// `V2R_PALETTE_JSON` names a file, so an ordinary test run writes nothing.
+    /// It exists so a render of the window can use the app's own numbers
+    /// instead of a copy of them that can drift.
+    #[test]
+    fn the_three_palettes_as_json() {
+        let Some(path) = std::env::var_os("V2R_PALETTE_JSON") else {
+            return;
+        };
+        let mut out = String::from("{\n");
+        for (i, (name, _)) in Pal::NAMES.iter().enumerate() {
+            let p = Pal::from_name(name);
+            out.push_str(&format!("  \"{name}\": {{"));
+            for (j, role) in Pal::ROLE_NAMES.iter().enumerate() {
+                let c = p.get(role).unwrap();
+                let comma = if j + 1 == Pal::ROLE_NAMES.len() { "" } else { ", " };
+                out.push_str(&format!("\"{role}\": \"{}\"{comma}", hex_of(c)));
+            }
+            let comma = if i + 1 == Pal::NAMES.len() { "" } else { "," };
+            out.push_str(&format!("}}{comma}\n"));
+        }
+        out.push_str("}\n");
+        std::fs::write(path, out).expect("write the palette json");
+    }
+}
