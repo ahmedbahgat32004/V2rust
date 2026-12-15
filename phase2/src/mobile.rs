@@ -1329,7 +1329,12 @@ impl eframe::App for Mobile {
 
 impl Mobile {
     fn tab_bar(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // A fixed height keeps the bottom panel from growing to fill the screen.
+        let full = ui.available_width();
+        ui.allocate_ui_with_layout(
+            Vec2::new(full, 46.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
             let width = ((ui.available_width() - 10.0) / 2.0).max(80.0);
             // Home sits on the right in a right-to-left layout.
             for (name, target) in [("الرئيسية", 0u8), ("الإعدادات", 2u8)] {
@@ -1362,7 +1367,8 @@ impl Mobile {
                     );
                 }
             }
-        });
+            },
+        );
     }
 
     fn header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
@@ -1602,37 +1608,42 @@ impl Mobile {
             Some(server) => (server.name.clone(), protocol_line(server), true),
             None => ("لا يوجد خادم".to_string(), "أضف خادمًا من هنا".to_string(), false),
         };
+        // Drawn left to right in the order a right-to-left row reads: the chevron sits
+        // on the left, the globe on the right, the name hugs the globe.
         let inner = p.row().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (icon, _) = ui.allocate_exact_size(Vec2::new(46.0, 46.0), egui::Sense::hover());
-                ui.painter().circle_filled(icon.center(), 23.0, p.accent_soft);
-                ui.painter().circle_stroke(icon.center(), 23.0, Stroke::new(1.0_f32, p.accent_line));
-                self.globe(ui.painter(), icon.center(), 11.0, p.accent);
-                ui.add_space(2.0);
-                ui.vertical(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(label(name.clone(), 14.5, p.ink).strong()).truncate());
-                        if has_server {
-                            let (badge, _) = ui.allocate_exact_size(Vec2::new(15.0, 15.0), egui::Sense::hover());
-                            ui.painter().rect_filled(badge, 4.0, p.accent);
-                            let check = vec![
-                                badge.left_top() + Vec2::new(4.0, 8.0),
-                                badge.left_top() + Vec2::new(6.5, 10.5),
-                                badge.left_top() + Vec2::new(11.0, 4.5),
-                            ];
-                            ui.painter().add(egui::Shape::line(check, Stroke::new(1.8_f32, p.on)));
-                        }
-                    });
-                    ui.add_space(4.0);
-                    ui.label(label(protocol, 11.5, p.quiet));
-                });
+            ui.horizontal(|ui| {
                 let (chevron, _) = ui.allocate_exact_size(Vec2::new(18.0, 18.0), egui::Sense::hover());
                 let c = chevron.center();
                 ui.painter().add(egui::Shape::line(
                     vec![c + Vec2::new(3.0, -5.0), c + Vec2::new(-3.0, 0.0), c + Vec2::new(3.0, 5.0)],
                     Stroke::new(1.8_f32, p.quiet),
                 ));
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), 46.0),
+                    egui::Layout::top_down(egui::Align::RIGHT),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            if has_server {
+                                let (badge, _) = ui.allocate_exact_size(Vec2::new(15.0, 15.0), egui::Sense::hover());
+                                ui.painter().rect_filled(badge, 4.0, p.accent);
+                                let check = vec![
+                                    badge.left_top() + Vec2::new(4.0, 8.0),
+                                    badge.left_top() + Vec2::new(6.5, 10.5),
+                                    badge.left_top() + Vec2::new(11.0, 4.5),
+                                ];
+                                ui.painter().add(egui::Shape::line(check, Stroke::new(1.8_f32, p.on)));
+                            }
+                            ui.add(egui::Label::new(label(name.clone(), 14.5, p.ink).strong()).truncate());
+                        });
+                        ui.add_space(4.0);
+                        ui.label(label(protocol.clone(), 11.5, p.quiet));
+                    },
+                );
+                let (icon, _) = ui.allocate_exact_size(Vec2::new(46.0, 46.0), egui::Sense::hover());
+                ui.painter().circle_filled(icon.center(), 23.0, p.accent_soft);
+                ui.painter().circle_stroke(icon.center(), 23.0, Stroke::new(1.0_f32, p.accent_line));
+                self.globe(ui.painter(), icon.center(), 11.0, p.accent);
             });
         });
         if ui

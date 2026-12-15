@@ -91,7 +91,7 @@ tap_until() {
 tap_until 'mobile UI tab settings' $(( width / 4 )) tab-settings.png 55 70 85 100 120 140 40
 tap_until 'mobile UI tab home' $(( width * 3 / 4 )) tab-home-again.png 55 70 85 100 120 140 40
 # The server row sits just above the bar.
-tap_until 'mobile UI tab proxy' $(( width / 2 )) tab-proxy.png 165 190 215 240 270 300 140
+tap_until 'mobile UI tab proxy' $(( width / 2 )) tab-proxy.png 120 145 170 195 220 245 270 300 95
 # And its back button is at the top, on the right in a right-to-left layout.
 tap_until 'mobile UI tab home' $(( width - 70 )) tab-home-back.png 70 95 120 145 50 170
 
