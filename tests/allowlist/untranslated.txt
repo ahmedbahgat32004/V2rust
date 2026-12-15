@@ -303,3 +303,4 @@ intervals: p50 {p50} ms, p99 {p99} ms, worst {worst} ms, over budget {over} of {
 clock  |  a site name in the frame report, never drawn
 disc  |  a site name in the frame report, never drawn
 fab_attempt_at  |  a widget id salt for the disc attempt stamp, never drawn
+midnight  |  the name a theme is stored under in the state file, matched against Pal::NAMES, never drawn: the picker shows the table's label for it

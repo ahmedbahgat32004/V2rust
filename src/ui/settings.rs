@@ -452,18 +452,18 @@ impl App {
                         });
                     }
                     Self::hairline(ui, &p);
-                    let cur = if self.st.theme == "light" { 1 } else { 0 };
+                    let cur = Pal::index_of(&self.st.theme);
                     if let Some(i) = Self::choice_row(
                         ui,
                         &p,
                         "Theme",
                         "The switch is instant: the colours change in one frame.",
                         "seg:theme",
-                        &["Dark", "Light"],
+                        &["Dark", "Light", "Midnight"],
                         cur,
-                        200.0,
+                        270.0,
                     ) {
-                        self.set_theme(if i == 0 { "dark" } else { "light" });
+                        self.set_theme(Pal::NAMES[i].0);
                     }
                     Self::hairline(ui, &p);
                     let cur = match self.st.traffic_period_ms {

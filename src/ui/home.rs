@@ -1045,17 +1045,29 @@ impl App {
         // The colour switches in one frame, at the midpoint, and only the mark
         // carries the transition. A ring that lerped pink to green would spend a
         // frame in olive, and olive is not a state this app has.
-        let tone = if self.tunnel_bad.is_some() { p.warn } else { p.err };
         let paint =
             v2rayrust::design::disc::ring_paint(conn, v2rayrust::design::disc::RingColour::Cut);
         let towards_connected = paint.to_a > 0.5;
+        // The disc reads its colour from the palette's state roles, not from
+        // whichever accent was free: a dead tunnel, connected, still becoming,
+        // and stopped are four named things. In the dark and light themes those
+        // roles hold the colours the disc has always used, so nothing moves
+        // there. The midnight theme draws connected mint, which it cannot do
+        // while connected borrows the error colour.
+        let tone = if self.tunnel_bad.is_some() {
+            p.state_bad
+        } else if towards_connected && connected {
+            p.state_up
+        } else {
+            p.state_working
+        };
         let fill = if towards_connected {
             tint(tone, p.bg, 0.12)
         } else {
             p.overlay0
         };
         ui.painter().circle_filled(c, r, fill);
-        let ring_col = if towards_connected { tone } else { p.ok };
+        let ring_col = if towards_connected { tone } else { p.state_down };
         if f.ring >= 0.999 {
             ui.painter()
                 .circle_stroke(c, r - 1.0, Stroke::new(2.0_f32, ring_col));
@@ -1085,7 +1097,7 @@ impl App {
             ];
             ui.painter().add(egui::Shape::convex_polygon(
                 tri,
-                p.ok.gamma_multiply(f.triangle()),
+                p.state_down.gamma_multiply(f.triangle()),
                 Stroke::NONE,
             ));
         }

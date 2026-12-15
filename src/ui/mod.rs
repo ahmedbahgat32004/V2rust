@@ -738,13 +738,13 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                     3.4,
                     if k > 0.5 { p.lavender } else { p.yellow },
                 );
-                let tip = if self.st.theme == "light" {
-                    v2rayrust::lang::tr("Switch to dark")
-                } else {
-                    v2rayrust::lang::tr("Switch to light")
+                let tip = match Pal::next_name(&self.st.theme) {
+                    "light" => v2rayrust::lang::tr("Switch to light"),
+                    "midnight" => v2rayrust::lang::tr("Switch to midnight"),
+                    _ => v2rayrust::lang::tr("Switch to dark"),
                 };
                 if tresp.on_hover_text(tip).clicked() {
-                    let next = if self.st.theme == "light" { "dark" } else { "light" };
+                    let next = Pal::next_name(&self.st.theme);
                     self.set_theme(next);
                 }
                 ui.add_space(8.0);

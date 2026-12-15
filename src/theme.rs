@@ -62,6 +62,10 @@ pub const BAND_ERR: Color32 = Color32::from_rgb(0x24, 0x15, 0x1a);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pal {
     pub light: bool,
+    /// The midnight palette: a dark theme too, so `light` stays false, but it
+    /// is the one where connected is green. Anything that needs to know which
+    /// dark theme it is looking at reads this, not a colour.
+    pub midnight: bool,
     // surfaces
     pub bg: Color32,
     pub crust: Color32,
@@ -114,6 +118,13 @@ pub struct Pal {
     pub ping_fair: Color32,
     pub ping_slow: Color32,
     pub ping_bad: Color32,
+    // the disc's states as roles, not as whichever accent happened to be free:
+    // a theme where connected is green cannot also draw errors with `err` and
+    // stopped with `ok`, or every failure message turns green
+    pub state_up: Color32,
+    pub state_working: Color32,
+    pub state_down: Color32,
+    pub state_bad: Color32,
 }
 
 impl Pal {
@@ -125,6 +136,7 @@ impl Pal {
             // the widget chrome has to be one or the other. It flips at the
             // half-way frame, and the two ends stay exactly equal to a and b.
             light: if t < 0.5 { a.light } else { b.light },
+            midnight: if t < 0.5 { a.midnight } else { b.midnight },
             bg: m(a.bg, b.bg),
             crust: m(a.crust, b.crust),
             side: m(a.side, b.side),
@@ -166,12 +178,17 @@ impl Pal {
             ping_fair: m(a.ping_fair, b.ping_fair),
             ping_slow: m(a.ping_slow, b.ping_slow),
             ping_bad: m(a.ping_bad, b.ping_bad),
+            state_up: m(a.state_up, b.state_up),
+            state_working: m(a.state_working, b.state_working),
+            state_down: m(a.state_down, b.state_down),
+            state_bad: m(a.state_bad, b.state_bad),
         }
     }
 
     pub fn dark() -> Pal {
         Pal {
             light: false,
+            midnight: false,
             bg: c(0x1e1e2e),
             crust: c(0x11111b),
             side: c(0x181825),
@@ -213,6 +230,13 @@ impl Pal {
             ping_fair: c(0xf9e2af),
             ping_slow: c(0xfab387),
             ping_bad: c(0xf38ba8),
+            // this theme has drawn connected with the pink it also uses for
+            // errors since the first release, so the roles keep those values:
+            // nothing on screen moves
+            state_up: c(0xf38ba8),
+            state_working: c(0xf38ba8),
+            state_down: c(0xa6e3a1),
+            state_bad: c(0xf9e2af),
         }
     }
 
@@ -226,6 +250,7 @@ impl Pal {
     pub fn light() -> Pal {
         Pal {
             light: true,
+            midnight: false,
             // surfaces, light to dark: the page, the rail, a card, a hovered
             // card, a hairline
             bg: c(0xf5f7fc),
@@ -277,15 +302,118 @@ impl Pal {
             ping_fair: c(0x7e5400),
             ping_slow: c(0x98450a),
             ping_bad: c(0xb0142f),
+            // the same roles the dark palette uses, darkened for a white card
+            state_up: c(0xb0142f),
+            state_working: c(0xb0142f),
+            state_down: c(0x186b35),
+            state_bad: c(0x8a6100),
         }
     }
 
-    pub fn from_name(s: &str) -> Pal {
-        if s == "light" {
-            Pal::light()
-        } else {
-            Pal::dark()
+    /// The midnight palette: the mobile client's colours, so the two apps look
+    /// like one product. Mint on navy, sampled from the reference rather than
+    /// guessed: page #080c17, card #0a1121, accent #4cd492, brightest #2fe189,
+    /// text #eeeeee, secondary #9aa4b2, hairlines white at 8% over the navy.
+    ///
+    /// The one thing this theme cannot inherit is the dark palette's habit of
+    /// drawing connected with the error colour. Here connected is the mint the
+    /// reference uses for it, so the disc reads its four states from the state
+    /// roles: connected mint, connecting the paler mint, stopped the secondary
+    /// grey, and a dead tunnel the one red this theme has.
+    pub fn midnight() -> Pal {
+        Pal {
+            light: false,
+            midnight: true,
+            // surfaces: the page, the rail, a card, a hovered card, a hairline
+            bg: c(0x080c17),
+            crust: c(0x060911),
+            side: c(0x090e1a),
+            card: c(0x0a1121),
+            card_hi: c(0x111a2e),
+            border: c(0x1e2433),
+            overlay0: c(0x4a556b),
+            // text
+            text: c(0xeeeeee),
+            muted: c(0x9aa4b2),
+            // a section heading: the brightest mint in the reference
+            neon: c(0x2fe189),
+            // accents, each 6.3:1 or better on the card, so a program's hue is
+            // legible as text and not only as a chip
+            mauve: c(0xc3a6ff),
+            pink: c(0xff9ecb),
+            peach: c(0xffab7a),
+            yellow: c(0xe6d16a),
+            green: c(0x4cd492),
+            teal: c(0x5ee0cf),
+            sky: c(0x7fd4f5),
+            sapphire: c(0x6fb6ff),
+            blue: c(0x8fb4ff),
+            lavender: c(0xa9b6ff),
+            red: c(0xff5c7a),
+            maroon: c(0xe08a9b),
+            accent: c(0x4cd492),
+            on_accent: c(0x080c17),
+            ok: c(0x4cd492),
+            warn: c(0xe6b450),
+            err: c(0xff5c7a),
+            pill: c(0xffab7a),
+            pill_hi: c(0xffbd93),
+            pill_border: c(0xffab7a),
+            pill_fg: c(0x080c17),
+            on_warn: c(0x080c17),
+            // a row that is not the one you can press still has to be read
+            dim_text: c(0x9aa4b2),
+            dim_icon: c(0x6f7c8f),
+            // the picked row: a mint-lit navy, its edge, its bar
+            sel_fill: c(0x12302a),
+            sel_border: c(0x2f7a5e),
+            sel_bar: c(0x4cd492),
+            // the four latency inks
+            ping_good: c(0x4cd492),
+            ping_fair: c(0xe6d16a),
+            ping_slow: c(0xffab7a),
+            ping_bad: c(0xff5c7a),
+            // the disc
+            state_up: c(0x4cd492),
+            state_working: c(0x7ee2b8),
+            state_down: c(0x9aa4b2),
+            state_bad: c(0xff5c7a),
         }
+    }
+
+    /// The three themes the picker offers, in the order it lists them, with the
+    /// name the state file stores. One list, so the picker, the top-bar switch
+    /// and `from_name` cannot disagree about what exists.
+    pub const NAMES: [(&'static str, &'static str); 3] = [
+        ("dark", "Dark"),
+        ("light", "Light"),
+        ("midnight", "Midnight"),
+    ];
+
+    pub fn from_name(s: &str) -> Pal {
+        match s {
+            "light" => Pal::light(),
+            "midnight" => Pal::midnight(),
+            _ => Pal::dark(),
+        }
+    }
+
+    /// Which of `NAMES` this is, so a picker can show the current one.
+    pub fn index_of(s: &str) -> usize {
+        Pal::NAMES
+            .iter()
+            .position(|(k, _)| *k == s)
+            .unwrap_or(0)
+    }
+
+    /// The name after this one, for a switch that steps through all three.
+    pub fn next_name(s: &str) -> &'static str {
+        Pal::NAMES[(Pal::index_of(s) + 1) % Pal::NAMES.len()].0
+    }
+
+    /// The label to show for a stored name.
+    pub fn label_of(s: &str) -> &'static str {
+        Pal::NAMES[Pal::index_of(s)].1
     }
 
     /// Yellow reads on a dark surface, not on Latte's light ones, so warning
@@ -304,6 +432,10 @@ impl Pal {
     pub fn connect_gradient(&self) -> (Color32, Color32) {
         if self.light {
             (self.mauve, self.blue)
+        } else if self.midnight {
+            // the reference's button is mint, and a mint-to-brighter-mint ramp
+            // is the only one that stays inside this theme's one accent
+            (self.accent, self.neon)
         } else {
             (self.mauve, self.pink)
         }
@@ -836,6 +968,116 @@ mod palette_tests {
                     (want & 0xff) as u8
                 ),
                 "{name} is not {want:06x}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod picker_tests {
+    use super::*;
+
+    fn hex(c: Color32) -> String {
+        format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+    }
+
+    /// The picker, the top-bar switch and `from_name` all read `NAMES`, so the
+    /// only thing left to prove is that every name in it resolves and that the
+    /// switch comes back round to where it started.
+    #[test]
+    fn every_offered_theme_resolves_and_the_switch_cycles() {
+        let mut seen: Vec<&str> = Vec::new();
+        let mut name = Pal::NAMES[0].0;
+        for _ in 0..Pal::NAMES.len() {
+            assert_eq!(Pal::index_of(name), seen.len());
+            assert_eq!(Pal::label_of(name), Pal::NAMES[seen.len()].1);
+            // a stored name always builds a palette, and never the wrong one
+            let p = Pal::from_name(name);
+            assert_eq!(p.light, name == "light", "{name}");
+            assert_eq!(p.midnight, name == "midnight", "{name}");
+            seen.push(name);
+            name = Pal::next_name(name);
+        }
+        assert_eq!(name, Pal::NAMES[0].0, "the switch must come back round");
+        assert_eq!(seen.len(), 3);
+        // a state file from a build that did not know this theme, or a hand
+        // edit, lands on the dark theme rather than on a blank palette
+        assert_eq!(Pal::from_name("nonsense"), Pal::dark());
+        assert_eq!(Pal::index_of("nonsense"), 0);
+    }
+
+    /// The midnight theme is the one where connected is green, so its four
+    /// state roles have to be four different colours: a green error or a green
+    /// stopped mark is exactly the failure this test exists to catch.
+    #[test]
+    fn the_midnight_disc_has_four_distinct_states() {
+        let p = Pal::midnight();
+        let states = [
+            ("up", p.state_up),
+            ("working", p.state_working),
+            ("down", p.state_down),
+            ("bad", p.state_bad),
+        ];
+        for (i, (an, a)) in states.iter().enumerate() {
+            for (bn, b) in states.iter().skip(i + 1) {
+                assert_ne!(hex(*a), hex(*b), "{an} and {bn} are the same colour");
+            }
+            // and each one is legible on the surface the disc sits on
+            assert!(
+                contrast(*a, p.bg) >= 4.5,
+                "{an} on the page: {:.2}",
+                contrast(*a, p.bg)
+            );
+            assert!(
+                contrast(*a, p.card) >= 4.5,
+                "{an} on a card: {:.2}",
+                contrast(*a, p.card)
+            );
+        }
+        // the dark theme keeps the colours it shipped with: connected and the
+        // error share one pink there, on purpose, so nothing on screen moves
+        let d = Pal::dark();
+        assert_eq!(hex(d.state_up), hex(d.err));
+        assert_eq!(hex(d.state_down), hex(d.ok));
+    }
+
+    /// Nothing in the new theme may be unreadable: the same bar the light theme
+    /// is held to, on the midnight surfaces.
+    #[test]
+    fn every_text_role_is_readable_in_midnight() {
+        let p = Pal::midnight();
+        let surfaces = [
+            ("page", p.bg),
+            ("rail", p.side),
+            ("card", p.card),
+            ("hover", p.card_hi),
+            ("picked", p.sel_fill),
+        ];
+        for (name, s) in surfaces {
+            assert!(contrast(p.text, s) >= 7.0, "text on {name}: {:.2}", contrast(p.text, s));
+            assert!(contrast(p.muted, s) >= 4.5, "muted on {name}: {:.2}", contrast(p.muted, s));
+            if name != "picked" {
+                assert!(
+                    contrast(p.dim_text, s) >= 4.5,
+                    "dim text on {name}: {:.2}",
+                    contrast(p.dim_text, s)
+                );
+            }
+            assert!(
+                contrast(p.accent, s) >= 4.5,
+                "accent on {name}: {:.2}",
+                contrast(p.accent, s)
+            );
+        }
+        // the button's own text, on the accent it sits on
+        assert!(contrast(p.on_accent, p.accent) >= 4.5, "{:.2}", contrast(p.on_accent, p.accent));
+        // and every accent a program row can take is legible as text
+        for (i, hue) in p.cycle().iter().enumerate() {
+            assert!(
+                contrast(*hue, p.card) >= 4.5,
+                "accent {i} ({}) on the card: {:.2}",
+                hex(*hue),
+                contrast(*hue, p.card)
             );
         }
     }
