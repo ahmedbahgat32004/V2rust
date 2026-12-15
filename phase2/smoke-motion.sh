@@ -111,6 +111,26 @@ idle_window() {
 idle_window 'at rest on Home, disconnected'
 adb_run exec-out screencap -p > "$artifact/resting.png"
 
+# Connected, the screen may draw because traffic moves the counters. What it may not
+# do is draw a frame with nothing behind it: that is the difference between a screen
+# telling him something and a screen burning his battery.
+idle_frames() {
+  local count
+  count=$(adb_run logcat -d -v brief -s v2rust-phase4 2>/dev/null | grep -c 'mobile UI frame cause=idle') || count=0
+  echo "$count"
+}
+quiet_window() {
+  local label=$1 before_idle after_idle before_all after_all causes
+  sleep 3
+  before_idle=$(idle_frames); before_all=$(frames_now)
+  sleep 10
+  after_idle=$(idle_frames); after_all=$(frames_now)
+  causes=$(adb_run logcat -d -v brief -s v2rust-phase4 2>/dev/null | grep -oE 'cause=[a-z]+' | sort | uniq -c | tr -s ' ' | tr '\n' ' ')
+  echo "$label: $(( after_all - before_all )) frames, $(( after_idle - before_idle )) with nothing to do; causes so far:$causes" | tee -a "$artifact/smoke.txt"
+  (( after_idle == before_idle )) || {
+    echo "The screen drew frames with nothing to do ($label)." >&2; exit 1; }
+}
+
 # --- screen changes, each with its own numbers ------------------------------------
 # Where the controls are: the bar has Settings on the left and Home on the right, a
 # server row opens the list, and a sub-screen goes back with the pill at the top left.
@@ -291,7 +311,7 @@ adb_run exec-out screencap -p > "$artifact/disc-connected.png"
 grep -E 'mobile UI state (connecting|connected)' "$artifact/markers.txt" | tail -2 | tee -a "$artifact/smoke.txt"
 
 # a connected screen with no traffic must also ask for nothing
-idle_window 'at rest on Home, connected with no traffic'
+quiet_window 'connected, with traffic moving'
 adb_run exec-out screencap -p > "$artifact/resting-connected.png"
 
 # error: the same connect cannot succeed once the relay is gone

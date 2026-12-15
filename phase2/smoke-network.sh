@@ -206,11 +206,9 @@ fetch() {
     wget) adb_run shell "wget -q -O - -T 8 '$url' 2>&1" 2>&1 | tr -d '\r' ;;
     curl) adb_run shell "curl -s --max-time 8 '$url' 2>&1" 2>&1 | tr -d '\r' ;;
     nc)
-      if [[ $family == v6 ]]; then
-        adb_run shell "printf 'GET / HTTP/1.0\r\nHost: $host\r\n\r\n' | nc -w 8 $host 80 2>&1" 2>&1 | tr -d '\r'
-      else
-        adb_run shell "printf 'GET / HTTP/1.0\r\nHost: $host\r\n\r\n' | nc -w 8 $host 80 2>&1" 2>&1 | tr -d '\r'
-      fi
+      # The relay answers as soon as the stream opens, so connecting is the test: no
+      # request to compose on the device and no HTTP client to depend on.
+      adb_run shell "nc -w 8 $host 80 < /dev/null 2>&1" 2>&1 | tr -d '\r'
       ;;
   esac
 }

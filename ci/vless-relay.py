@@ -8,7 +8,9 @@ sends, and it answers two destinations itself so the test needs no internet.
   port 53  -> the DNS responder in this file, which answers every A query with
               127.0.0.1 and every AAAA query with no answer, so the core falls back
               to IPv4 exactly as it would on a v4-only network.
-  port 80  -> the HTTP responder in this file, which returns one known line.
+  port 80  -> the banner responder in this file, which writes one known line as soon
+              as a stream opens, so the test needs no working HTTP client on the
+              device: connecting is the whole test.
 
 Anything else is relayed to the address the client asked for. Every stream is logged
 so the smoke test can prove traffic really crossed the tunnel.
@@ -16,7 +18,6 @@ so the smoke test can prove traffic really crossed the tunnel.
 This is a test double. It is not shipped in the APK and it is not a VPN server.
 """
 import argparse
-import http.server
 import socket
 import socketserver
 import struct
@@ -91,17 +92,16 @@ class DnsOverTcp(socketserver.BaseRequestHandler):
                 return
 
 
-class Http(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        log(f"http request {self.path}")
-        self.send_response(200)
-        self.send_header("Content-Type", "text/plain")
-        self.send_header("Content-Length", str(len(BANNER)))
-        self.end_headers()
-        self.wfile.write(BANNER)
+class Banner(socketserver.BaseRequestHandler):
+    """Answers the moment a stream opens: the device needs no HTTP client to be tested."""
 
-    def log_message(self, *_):
-        return
+    def handle(self):
+        log("banner requested")
+        try:
+            self.request.sendall(BANNER)
+            self.request.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
 
 
 class Server(socketserver.ThreadingTCPServer):
@@ -183,7 +183,7 @@ def main():
 
     dns = Server(("127.0.0.1", args.dns_port), DnsOverTcp)
     threading.Thread(target=dns.serve_forever, daemon=True).start()
-    web = Server(("127.0.0.1", args.http_port), Http)
+    web = Server(("127.0.0.1", args.http_port), Banner)
     threading.Thread(target=web.serve_forever, daemon=True).start()
 
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
