@@ -1210,7 +1210,6 @@ impl Mobile {
                 if response.clicked() {
                     self.tab = target;
                     self.show_apps = false;
-                    #[cfg(feature = "ui-ci")]
                     crate::android_log_tag(
                         4,
                         "v2rust-phase4",
@@ -1334,9 +1333,9 @@ impl Mobile {
                 }
                 painter.add(egui::Shape::line(points, Stroke::new(2.0_f32, fade(0.55))));
             }
-            painter.circle_filled(center, 66.0 * unit, Color::WHITE);
-            painter.circle_stroke(center, 66.0 * unit, Stroke::new(9.0_f32, Color::from_rgba_unmultiplied(255, 255, 255, 9)));
-            self.shield(painter, center, 62.0 * unit, p);
+            painter.circle_filled(center, 62.0 * unit, Color::WHITE);
+            painter.circle_stroke(center, 62.0 * unit, Stroke::new(8.0_f32, Color::from_rgba_unmultiplied(255, 255, 255, 9)));
+            self.shield(painter, center, 58.0 * unit, p);
             if response.clicked() {
                 self.toggle();
             }
@@ -1347,36 +1346,39 @@ impl Mobile {
         let k = size / 62.0;
         let at = |x: f32, y: f32| center + Vec2::new(x * k, y * k);
         let glyph = if self.is_light() { p.accent } else { Color::from_rgb(0x12, 0xa8, 0x6e) };
-        let width = (2.5_f32 * k).max(1.4);
-        // Shield outline: two straight shoulders, then a curve down to the point.
-        let mut outline = Vec::new();
-        outline.push(at(0.0, -29.0));
-        outline.push(at(21.0, -19.0));
-        outline.push(at(21.0, 0.0));
-        for step in 0..=10 {
-            let t = step as f32 / 10.0;
-            let angle = t * std::f32::consts::FRAC_PI_2;
-            outline.push(at(21.0 * angle.cos(), 12.0 * angle.sin()));
+        let width = (2.4_f32 * k).max(1.3);
+        let curve = |a: f32, b: f32, c: f32, d: f32, t: f32| {
+            let u = 1.0 - t;
+            u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d
+        };
+        // Shoulders, then a rounded run down to the point and back up the other side.
+        let mut outline = vec![at(0.0, -27.0), at(20.0, -17.0), at(20.0, 1.0)];
+        for step in 1..=12 {
+            let t = step as f32 / 12.0;
+            let x = curve(20.0, 20.0, 12.0, 0.0, t);
+            let y = curve(1.0, 14.0, 23.0, 28.0, t);
+            outline.push(at(x, y));
         }
-        for step in (0..=10).rev() {
-            let t = step as f32 / 10.0;
-            let angle = t * std::f32::consts::FRAC_PI_2;
-            outline.push(at(-21.0 * angle.cos(), 12.0 * angle.sin()));
+        for step in (1..12).rev() {
+            let t = step as f32 / 12.0;
+            let x = -curve(20.0, 20.0, 12.0, 0.0, t);
+            let y = curve(1.0, 14.0, 23.0, 28.0, t);
+            outline.push(at(x, y));
         }
-        outline.push(at(-21.0, 0.0));
-        outline.push(at(-21.0, -19.0));
+        outline.push(at(-20.0, 1.0));
+        outline.push(at(-20.0, -17.0));
         painter.add(egui::Shape::closed_line(outline, Stroke::new(width, glyph)));
-        // Signal inside: two arcs over a dot, the same mark the app uses everywhere.
-        for (radius, spread, drop) in [(12.5_f32, 1.05_f32, 5.0_f32), (7.0_f32, 1.0_f32, 5.0_f32)] {
+        // The signal inside: two arcs over a dot.
+        for (radius, spread) in [(10.5_f32, 0.95_f32), (5.5_f32, 0.95_f32)] {
             let mut arc = Vec::new();
             for step in 0..=16 {
                 let t = step as f32 / 16.0 * 2.0 - 1.0;
                 let angle = t * spread;
-                arc.push(at(angle.sin() * radius, drop - angle.cos() * radius));
+                arc.push(at(angle.sin() * radius, 9.0 - angle.cos() * radius));
             }
-            painter.add(egui::Shape::line(arc, Stroke::new(width * 0.85, glyph)));
+            painter.add(egui::Shape::line(arc, Stroke::new(width * 0.8, glyph)));
         }
-        painter.circle_filled(at(0.0, 11.0), (1.9 * k).max(1.0), glyph);
+        painter.circle_filled(at(0.0, 12.0), (1.7 * k).max(0.9), glyph);
     }
 
     fn power_glyph(&self, painter: &egui::Painter, center: egui::Pos2, radius: f32, color: Color) {
@@ -1498,7 +1500,6 @@ impl Mobile {
         {
             self.tab = 1;
             self.show_apps = false;
-            #[cfg(feature = "ui-ci")]
             crate::android_log_tag(4, "v2rust-phase4", "mobile UI tab proxy");
         }
     }
@@ -1579,7 +1580,6 @@ impl Mobile {
                 .clicked()
             {
                 self.tab = 0;
-                #[cfg(feature = "ui-ci")]
                 crate::android_log_tag(4, "v2rust-phase4", "mobile UI tab home");
             }
             ui.label(label("الخوادم", 19.0, p.ink).strong());
