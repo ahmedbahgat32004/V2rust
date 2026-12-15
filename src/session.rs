@@ -2279,8 +2279,11 @@ impl App {
                 }
             }
         }
-        // the address this machine has with no tunnel up, learned while idle
-        if self.phase == Phase::Idle {
+        // the address this machine has with no tunnel up, learned while idle -
+        // and not while a stop is still putting the network back, because a
+        // lookup that leaves through the tunnel on its way down would record
+        // the tunnel's own exit address as this machine's
+        if self.phase == Phase::Idle && self.rx_release.is_none() {
             self.start_real_ip_lookup();
         }
         if let Some(rx) = &self.rx_real {
