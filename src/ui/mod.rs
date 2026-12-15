@@ -1008,21 +1008,36 @@ impl eframe::App for App {
         // A stop answering from its own thread: the click already drew Idle and
         // started the disc's stop burst, so this only says what the teardown did
         // and puts the window's own flags back in step.
-        if let Some(rx) = self.rx_release.take() {
+        // The channel stays open while any worker is alive, and more than one can
+        // answer on it: a cancel the bring-up outran, a failure that arrives
+        // while a stop is still finishing. It is closed only when the last
+        // sender is gone, which is when every worker has finished.
+        let mut done = None;
+        let mut gone = false;
+        if let Some(rx) = &self.rx_release {
             match rx.try_recv() {
-                Ok(done) => {
-                    self.apply_released(done.work, done.steps, done.hold);
-                    self.say_stopped(done.kind, done.clicked);
-                }
+                Ok(d) => done = Some(d),
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    self.rx_release = Some(rx);
-                    // the worker is still finishing: come back for its answer
-                    // even when nothing else in the window is moving
+                    // a worker is still finishing: come back for its answer even
+                    // when nothing else in the window is moving
                     ctx.request_repaint_after(std::time::Duration::from_millis(80));
                 }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.say_stop_lost();
-                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => gone = true,
+            }
+        }
+        if let Some(d) = done {
+            self.release_live = self.release_live.saturating_sub(1);
+            self.apply_released(d.work, d.steps, d.hold);
+            self.say_stopped(d.kind, d.clicked);
+        }
+        if gone {
+            self.rx_release = None;
+            self.release_tx = None;
+            if self.release_live > 0 {
+                // a worker ended without answering: the machine may be half
+                // released, and that is said rather than assumed away
+                self.release_live = 0;
+                self.say_stop_lost();
             }
         }
         // Counted before anything below can return early: this is the number

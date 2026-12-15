@@ -841,6 +841,8 @@ impl App {
             fonts_applied,
             rx_bringup: None,
             rx_release: None,
+            release_tx: None,
+            release_live: 0,
             bringup_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             mode,
             elevated,
@@ -1088,7 +1090,7 @@ impl App {
         } else {
             v2rayrust::teardown::Failure::Core
         };
-        self.release_network(f);
+        self.release_async(f);
         self.attempts = 0;
         self.reconnect_at = None;
         if self.config_error {
@@ -1122,7 +1124,7 @@ impl App {
     pub(crate) fn fail_connect(&mut self, msg: String) {
         self.log(format!("error: {msg}"));
         self.last_error = Some(msg);
-        self.release_network(v2rayrust::teardown::Failure::Connect);
+        self.release_async(v2rayrust::teardown::Failure::Connect);
     }
 
     /// Every connection counts from zero. The box on Home is this session, not
@@ -1208,10 +1210,23 @@ impl App {
         s: v2rayrust::teardown::Steps,
         hold: bool,
     ) {
-        if self.rx_release.is_some() {
-            // a stop is already finishing; a second click changes nothing
-            return;
-        }
+        let child = self.child.take();
+        let backup = self.proxy_backup.take();
+        self.stop_async_with(kind, s, hold, child, backup);
+    }
+
+    /// The same, for the teardowns that own a child the window does not: the
+    /// child a cancelled bring-up started, and the proxy backup it made. Two
+    /// stops can be in flight at once (a cancel that the bring-up outran), and
+    /// both answer on the channel that is already open.
+    pub(crate) fn stop_async_with(
+        &mut self,
+        kind: StopKind,
+        s: v2rayrust::teardown::Steps,
+        hold: bool,
+        child: Option<std::process::Child>,
+        proxy_backup: Option<sysproxy::ProxyBackup>,
+    ) {
         if s.stop_traffic {
             self.stop_traffic();
             self.stats_pending = None;
@@ -1229,10 +1244,13 @@ impl App {
             );
         }
         let clicked = Instant::now();
-        let (tx, rx) = channel();
-        self.rx_release = Some(rx);
-        let child = self.child.take();
-        let proxy_backup = self.proxy_backup.take();
+        if self.release_tx.is_none() {
+            let (tx, rx) = channel();
+            self.release_tx = Some(tx);
+            self.rx_release = Some(rx);
+        }
+        self.release_live += 1;
+        let tx = self.release_tx.as_ref().expect("just created").clone();
         std::thread::spawn(move || {
             let work = release_in(s, child, proxy_backup);
             let _ = tx.send(StopDone {
@@ -1243,6 +1261,28 @@ impl App {
                 clicked,
             });
         });
+    }
+
+    /// A failure path's teardown, on a worker: the decision table and the
+    /// sentences are `release_network`'s, only the machine work moves. Used by
+    /// the three branches of a bring-up that answers after the window already
+    /// drew its state, which used to kill the core and rewrite the routes inside
+    /// the frame.
+    pub(crate) fn release_async(&mut self, f: v2rayrust::teardown::Failure) {
+        let live = self.phase != Phase::Idle;
+        let hold = v2rayrust::teardown::holds_filters(f, live, self.st.fail_closed);
+        let s = v2rayrust::teardown::steps_with(f, live, self.mode == Mode::Vpn, self.st.fail_closed);
+        if hold {
+            self.holding = true;
+            self.notice = Some(
+                "The tunnel is down and the kill switch is still blocking: nothing leaves this machine until you retry or disconnect."
+                    .to_string(),
+            );
+            self.log(
+                "Fail closed: the tunnel is down and the kill switch is still blocking, so nothing leaves this machine until you retry or disconnect.",
+            );
+        }
+        self.stop_async(StopKind::Quiet, s, hold);
     }
 
     pub(crate) fn release_network(&mut self, f: v2rayrust::teardown::Failure) {
@@ -1440,16 +1480,25 @@ impl App {
     /// only corrects it, and the worker never touches the window.
     pub(crate) fn apply_brought(&mut self, b: Brought) {
         match b {
-            Brought::Up(mut u) => {
+            Brought::Up(u) => {
                 if self
                     .bringup_cancel
                     .load(std::sync::atomic::Ordering::Relaxed)
                 {
-                    // cancelled while it was starting: the child it started is
-                    // put down here, and the network is released again
-                    let _ = u.child.kill();
-                    let _ = u.child.wait();
-                    self.release_network(v2rayrust::teardown::Failure::Stop);
+                    // Cancelled while it was starting: the child it started and
+                    // the proxy backup it made go to a worker with the rest of
+                    // the teardown. Nothing in this branch waits on a process,
+                    // which is the rule this whole item exists for: a wait here
+                    // is a frozen frame.
+                    let f = v2rayrust::teardown::Failure::Stop;
+                    let s = v2rayrust::teardown::steps_with(
+                        f,
+                        true,
+                        self.mode == Mode::Vpn,
+                        self.st.fail_closed,
+                    );
+                    let hold = v2rayrust::teardown::holds_filters(f, true, self.st.fail_closed);
+                    self.stop_async_with(StopKind::Quiet, s, hold, Some(u.child), u.proxy_backup);
                     self.phase = Phase::Idle;
                     self.deadline = None;
                     return;
@@ -1499,6 +1548,9 @@ impl App {
                 message,
                 from_core,
             } => {
+                // the sentences and the state are the window's, the teardown is
+                // the worker's: both of these used to kill the core and rewrite
+                // the routes inside the frame that read the answer
                 if from_core {
                     self.fail_core(message);
                 } else {
@@ -1506,7 +1558,7 @@ impl App {
                 }
             }
             Brought::Cancelled => {
-                self.release_network(v2rayrust::teardown::Failure::Stop);
+                self.release_async(v2rayrust::teardown::Failure::Stop);
                 self.phase = Phase::Idle;
                 self.deadline = None;
             }

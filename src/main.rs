@@ -183,6 +183,15 @@ struct App {
     /// sets the state, the worker does the teardown, and this only carries what
     /// it did back to the frame that can say it.
     rx_release: Option<Receiver<session::StopDone>>,
+    /// The sending half of the same channel. Kept so a second worker (a
+    /// cancelled bring-up's child, a failure that arrives while a stop is still
+    /// finishing) can answer on the channel that is already open instead of
+    /// being refused one.
+    release_tx: Option<std::sync::mpsc::Sender<session::StopDone>>,
+    /// How many teardown workers have been started and not yet answered, so a
+    /// channel that closes with one still outstanding is reported as a lost
+    /// answer rather than as a clean finish.
+    release_live: usize,
     page: Page,
     to_copy: Option<String>,
     dns_custom: String,
