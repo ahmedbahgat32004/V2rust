@@ -76,28 +76,63 @@ public class Platform implements PlatformInterface {
         return p.getFd();
     }
 
+    /** The default network callback, so the core learns about a change of network. */
+    private volatile ConnectivityManager.NetworkCallback monitor;
+
+    /**
+     * The core starts with the interface list it is given here, so the first report has
+     * to arrive off the caller's thread: the core is still inside its own start when it
+     * asks, and calling back into it from there is what a deadlock looks like.
+     */
     @Override public void startDefaultInterfaceMonitor(final InterfaceUpdateListener listener) {
-        try {
-            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
-            Network n = cm.getActiveNetwork();
-            if (n != null) {
-                LinkProperties lp = cm.getLinkProperties(n);
-                if (lp != null && lp.getInterfaceName() != null) {
-                    String name = lp.getInterfaceName();
-                    int index = 0;
-                    try {
-                        NetworkInterface ni = NetworkInterface.getByName(name);
-                        if (ni != null) index = ni.getIndex();
-                    } catch (Exception ignored) {
-                    }
-                    listener.updateDefaultInterface(name, index, false, false);
-                }
+        final ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return;
+        closeDefaultInterfaceMonitor(listener);
+        ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network network) { reportInterface(cm, network, listener); }
+            @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
+                reportInterface(cm, network, listener);
             }
+        };
+        monitor = callback;
+        try {
+            cm.registerDefaultNetworkCallback(callback);
+        } catch (RuntimeException ignored) {
+        }
+        Thread first = new Thread(() -> {
+            Network network = cm.getActiveNetwork();
+            if (network != null) reportInterface(cm, network, listener);
+        }, "v2rust-interface");
+        first.setDaemon(true);
+        first.start();
+    }
+
+    private static void reportInterface(ConnectivityManager cm, Network network, InterfaceUpdateListener listener) {
+        try {
+            LinkProperties lp = cm.getLinkProperties(network);
+            if (lp == null || lp.getInterfaceName() == null) return;
+            String name = lp.getInterfaceName();
+            int index = 0;
+            try {
+                NetworkInterface ni = NetworkInterface.getByName(name);
+                if (ni != null) index = ni.getIndex();
+            } catch (Exception ignored) {
+            }
+            listener.updateDefaultInterface(name, index, false, false);
         } catch (Exception ignored) {
         }
     }
 
-    @Override public void closeDefaultInterfaceMonitor(InterfaceUpdateListener listener) { }
+    @Override public void closeDefaultInterfaceMonitor(InterfaceUpdateListener listener) {
+        ConnectivityManager.NetworkCallback callback = monitor;
+        monitor = null;
+        if (callback == null) return;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) cm.unregisterNetworkCallback(callback);
+        } catch (RuntimeException ignored) {
+        }
+    }
 
     @Override public io.nekohasekai.libbox.NetworkInterfaceIterator getInterfaces() {
         final List<io.nekohasekai.libbox.NetworkInterface> list = new ArrayList<>();
