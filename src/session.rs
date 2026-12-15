@@ -344,6 +344,161 @@ pub(crate) fn prepare_config(
     })
 }
 
+/// Everything a bring-up needs, owned, so it can run on a thread that is not
+/// the one drawing the window.
+pub(crate) struct BringUp {
+    pub st: store::AppState,
+    pub mode: Mode,
+    pub core: PathBuf,
+    pub srv: Server,
+    pub logs: core_proc::Logs,
+    pub proxy_backup: Option<sysproxy::ProxyBackup>,
+    pub checked_cfg: Option<String>,
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub session: std::sync::Arc<v2rayrust::startup::Gate>,
+}
+
+/// What the bring-up decided. The window applies it; the worker never draws and
+/// never touches the window's state.
+pub(crate) enum Brought {
+    Up(Box<BroughtUp>),
+    /// the sentence the window shows, and whether the core said it
+    Failed { message: String, from_core: bool },
+    /// the click that started this was cancelled before anything was dialled
+    Cancelled,
+}
+
+pub(crate) struct BroughtUp {
+    pub child: std::process::Child,
+    pub proxy_backup: Option<sysproxy::ProxyBackup>,
+    pub stat_port: u16,
+    pub stat_secret: String,
+    pub stats_on: bool,
+    pub checked_cfg: Option<String>,
+    pub check_ok_key: Option<String>,
+    pub block_ads_off: bool,
+    pub stats_off: bool,
+    pub ks: Option<v2rayrust::killswitch::Outcome>,
+}
+
+/// Bring the core up: claim the tunnel, pin the name, build and check the
+/// config, arm the filters and start the process.
+///
+/// This is everything the click used to do on the window's thread, and his own
+/// log is why it is here: 1802 ms, of which the arm was 1081 and the lookup 506.
+pub(crate) fn bring_up(w: BringUp) -> Brought {
+    let mut phases: Vec<(&'static str, f64)> = Vec::new();
+    let mut mark = std::time::Instant::now();
+    let mut lap = |name: &'static str, phases: &mut Vec<(&'static str, f64)>| {
+        phases.push((name, mark.elapsed().as_secs_f64() * 1000.0));
+        mark = std::time::Instant::now();
+    };
+    let waited = w.session.claim();
+    if waited >= Duration::from_millis(50) {
+        log_to(
+            &w.logs,
+            format!(
+                "The connection waited {} ms for the launch sweep to finish.",
+                waited.as_millis()
+            ),
+        );
+    }
+    let lookup_t0 = std::time::Instant::now();
+    let (srv, note) = vpn::pin_dial_within(&w.srv, Duration::from_millis(1500));
+    let lookup_ms = lookup_t0.elapsed().as_secs_f64() * 1000.0;
+    log_to(&w.logs, note);
+    phases.push(("lookup", lookup_ms));
+    if w.cancel.load(Ordering::Relaxed) {
+        return Brought::Cancelled;
+    }
+    let prepared = match prepare_config(
+        &w.st,
+        w.mode,
+        &srv,
+        &w.core,
+        w.checked_cfg.as_deref(),
+        &w.logs,
+    ) {
+        Ok(p) => p,
+        Err((message, from_core)) => return Brought::Failed { message, from_core },
+    };
+    let path = prepared.path;
+    let digest = prepared.digest;
+    let stats_port = prepared.stats_port;
+    let stats_secret = prepared.stats_secret;
+    let stats_on = prepared.stats_on;
+    phases.extend(prepared.phases);
+    if w.cancel.load(Ordering::Relaxed) {
+        return Brought::Cancelled;
+    }
+    let mut proxy_backup = w.proxy_backup;
+    let mut ks = None;
+    let stat_port_out: u16;
+    let stat_secret_out: String;
+        // Only now do we touch the network.
+        if w.mode == Mode::Vpn {
+            if let Some(b) = proxy_backup.take() {
+                let _ = sysproxy::restore(&b);
+            }
+            let _ = std::fs::write(store::data_dir().join("tunnel-active"), b"1");
+            // the filters go on before the core dials, so there is no moment
+            // where the tunnel is up and nothing is blocked
+            ks = arm_kill_switch_for(&w.st, &srv, Some(&w.core));
+            lap("arm", &mut phases);
+        }
+        // The file was written, checked by a second core, and is about to be run
+        // by the one that keeps the tunnel. In between it sat in a folder any
+        // process running as this user can write, and this process is elevated,
+        // so the bytes are read back and compared with what was written. A file
+        // that changed stops here instead of running.
+        if let Err(e) = v2rayrust::cfgfile::verify(&path, digest) {
+            log_to(&w.logs, format!("warning: {e}"));
+            return Brought::Failed { message: e, from_core: true };
+        }
+        let child = match core_proc::start(&w.core, &path, w.logs.clone(), w.st.allow_insecure_ciphers) {
+            Ok(child) => {
+                log_to(&w.logs, format!(
+                    "Starting {} mode: {} ({})",
+                    w.mode.label(),
+                    srv.name,
+                    srv.summary()
+                ));
+                stat_port_out = stats_port;
+                stat_secret_out = stats_secret.clone();
+                child
+            }
+            Err(e) => return Brought::Failed { message: e, from_core: true },
+        };
+    // The click that started this may have been cancelled while the core was
+    // starting: a child this thread started is a child only this thread can put
+    // down, so it is killed here rather than left for the window to find.
+    if w.cancel.load(Ordering::Relaxed) {
+        let mut c = child;
+        let _ = c.kill();
+        let _ = c.wait();
+        return Brought::Cancelled;
+    }
+        lap("start", &mut phases);
+        // Said only when it is worth a line: a connection that cost the window
+        // fifty milliseconds or more names the parts, and one that cost less
+        // says nothing, because most of them do.
+        if let Some(line) = v2rayrust::cost::line(&phases) {
+            log_to(&w.logs, line);
+        }
+    Brought::Up(Box::new(BroughtUp {
+        child,
+        proxy_backup,
+        stat_port: stat_port_out,
+        stat_secret: stat_secret_out,
+        stats_on,
+        checked_cfg: prepared.checked_cfg,
+        check_ok_key: prepared.check_ok_key,
+        block_ads_off: prepared.block_ads_off,
+        stats_off: prepared.stats_off,
+        ks,
+    }))
+}
+
 impl App {
 
     pub(crate) fn new(
@@ -580,6 +735,8 @@ impl App {
             st,
             font_families,
             fonts_applied,
+            rx_bringup: None,
+            bringup_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             mode,
             elevated,
             core_path,
@@ -1052,111 +1209,113 @@ impl App {
 
         // The core would look the server's name up itself, with the system
         // resolver and outside the tunnel, and we would never see the answer.
-        // When that answer is wrong the core dials a machine we did not pick,
-        // and the only thing the user sees is whatever that machine says back.
-        // So the name is looked up here, once, and the core is handed the
-        // address; the name stays as the TLS name and as the Host header.
-        // The lookup is capped: a resolver that never answers must not hold the
-        // window. If it runs out of time the name goes to the core as it did
-        // before 1.46, and the log says so.
-        let lookup_t0 = std::time::Instant::now();
-        let (srv, note) = vpn::pin_dial_within(&srv, Duration::from_millis(1500));
-        let lookup_ms = lookup_t0.elapsed().as_secs_f64() * 1000.0;
-        self.log(note);
-        let prepared = match prepare_config(
-            &self.st,
-            self.mode,
-            &srv,
-            &core,
-            self.checked_cfg.as_deref(),
-            &self.logs,
-        ) {
-            Ok(p) => p,
-            Err((message, from_core)) => {
+        // The name is looked up once, by the bring-up, and the core is handed
+        // the address; the name stays as the TLS name and as the Host header.
+        // The lookup is capped at 1500 ms there, so a resolver that never
+        // answers cannot hold anything, and it is on the worker because 506 ms
+        // of his 1802 was this.
+        // The intent, on the frame that asked for it. The circle starts its
+        // burst here, and everything that can take a second - the claim, the
+        // name lookup, the config, the check, the kill switch and the core -
+        // happens on a worker. His log measured that at 1802 ms; none of it is
+        // drawing, and none of it may hold the frame that drew the click.
+        self.phase = Phase::Connecting;
+        self.connect_started = Some(Instant::now());
+        self.deadline = Some(Instant::now() + Duration::from_secs(30));
+        self.bringup_cancel
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        let plan = BringUp {
+            st: self.st.clone(),
+            mode: self.mode,
+            core,
+            srv,
+            logs: self.logs.clone(),
+            proxy_backup: self.proxy_backup.take(),
+            checked_cfg: self.checked_cfg.clone(),
+            cancel: self.bringup_cancel.clone(),
+            session: self.session_started.clone(),
+        };
+        let (tx, rx) = channel();
+        self.rx_bringup = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(bring_up(plan));
+        });
+    }
+
+    /// Apply what the bring-up answered. The click already drew the state; this
+    /// only corrects it, and the worker never touches the window.
+    pub(crate) fn apply_brought(&mut self, b: Brought) {
+        match b {
+            Brought::Up(mut u) => {
+                if self
+                    .bringup_cancel
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    // cancelled while it was starting: the child it started is
+                    // put down here, and the network is released again
+                    let _ = u.child.kill();
+                    let _ = u.child.wait();
+                    self.release_network(v2rayrust::teardown::Failure::Stop);
+                    self.phase = Phase::Idle;
+                    self.deadline = None;
+                    return;
+                }
+                self.child = Some(u.child);
+                self.proxy_backup = u.proxy_backup;
+                if u.block_ads_off {
+                    self.st.block_ads = false;
+                    self.save();
+                }
+                if u.stats_off {
+                    self.st.stats_off = true;
+                    self.save();
+                }
+                self.checked_cfg = u.checked_cfg;
+                self.check_ok_key = u.check_ok_key;
+                if u.stats_on {
+                    self.stat_port = u.stat_port;
+                    self.stat_secret = u.stat_secret.clone();
+                    self.stats_pending = Some((u.stat_port, u.stat_secret));
+                } else {
+                    self.stat_port = 0;
+                    self.stat_secret.clear();
+                    self.stats_pending = None;
+                }
+                if let Some(o) = u.ks {
+                    use v2rayrust::killswitch::Outcome;
+                    self.log(v2rayrust::killswitch::arm_line(&o));
+                    match o {
+                        Outcome::Armed(n) => {
+                            self.ks_filters = n;
+                            let _ = std::fs::write(
+                                store::data_dir().join("killswitch-active"),
+                                b"1",
+                            );
+                        }
+                        Outcome::Refused(why) => {
+                            self.ks_filters = 0;
+                            self.notice = Some(v2rayrust::killswitch::failure_sentence(&why));
+                        }
+                        Outcome::NoAddress => {}
+                    }
+                }
+                self.deadline = Some(Instant::now() + Duration::from_secs(30));
+            }
+            Brought::Failed {
+                message,
+                from_core,
+            } => {
                 if from_core {
                     self.fail_core(message);
                 } else {
                     self.fail_connect(message);
                 }
-                return;
             }
-        };
-        let path = prepared.path;
-        let digest = prepared.digest;
-        let stats_port = prepared.stats_port;
-        let stats_secret = prepared.stats_secret;
-        let stats_on = prepared.stats_on;
-        if prepared.block_ads_off {
-            self.st.block_ads = false;
-            self.save();
-        }
-        if prepared.stats_off {
-            self.st.stats_off = true;
-            self.save();
-        }
-        self.checked_cfg = prepared.checked_cfg;
-        self.check_ok_key = prepared.check_ok_key;
-        // the lookup this thread still pays for, then the config's own timings
-        let mut phases: Vec<(&'static str, f64)> = vec![("lookup", lookup_ms)];
-        phases.extend(prepared.phases);
-        let mut mark = std::time::Instant::now();
-        let mut lap = |name: &'static str| {
-            phases.push((name, mark.elapsed().as_secs_f64() * 1000.0));
-            mark = std::time::Instant::now();
-        };
-        // Only now do we touch the network.
-        if self.mode == Mode::Vpn {
-            if let Some(b) = self.proxy_backup.take() {
-                let _ = sysproxy::restore(&b);
+            Brought::Cancelled => {
+                self.release_network(v2rayrust::teardown::Failure::Stop);
+                self.phase = Phase::Idle;
+                self.deadline = None;
             }
-            let _ = std::fs::write(store::data_dir().join("tunnel-active"), b"1");
-            // the filters go on before the core dials, so there is no moment
-            // where the tunnel is up and nothing is blocked
-            self.arm_kill_switch(&srv);
-            lap("arm");
-        }
-        // The file was written, checked by a second core, and is about to be run
-        // by the one that keeps the tunnel. In between it sat in a folder any
-        // process running as this user can write, and this process is elevated,
-        // so the bytes are read back and compared with what was written. A file
-        // that changed stops here instead of running.
-        if let Err(e) = v2rayrust::cfgfile::verify(&path, digest) {
-            self.log(format!("warning: {e}"));
-            return self.fail_core(e);
-        }
-        match core_proc::start(&core, &path, self.logs.clone(), self.st.allow_insecure_ciphers) {
-            Ok(child) => {
-                self.child = Some(child);
-                self.phase = Phase::Connecting;
-                self.connect_started = Some(Instant::now());
-                self.deadline = Some(Instant::now() + Duration::from_secs(30));
-                self.log(format!(
-                    "Starting {} mode: {} ({})",
-                    self.mode.label(),
-                    srv.name,
-                    srv.summary()
-                ));
-                if stats_on {
-                    self.stat_port = stats_port;
-                    self.stat_secret = stats_secret.clone();
-                } else {
-                    self.stat_port = 0;
-                    self.stat_secret.clear();
-                }
-                self.stats_pending = if stats_on {
-                    Some((stats_port, stats_secret))
-                } else {
-                    None
-                };
-            }
-            Err(e) => self.fail_core(e),
-        }
-        lap("start");
-        // Said only when it is worth a line: a connection that cost the window
-        // fifty milliseconds or more names the parts, and one that cost less
-        // says nothing, because most of them do.
-        if let Some(line) = v2rayrust::cost::line(&phases) {
-            self.log(line);
         }
     }
 
@@ -1708,6 +1867,11 @@ impl App {
         if self.phase != Phase::Connecting {
             return;
         }
+        // The bring-up may be on a worker mid-flight. It is told to stop, and
+        // whatever it has started it puts down itself; the receiver stays so a
+        // late answer is still cleaned up rather than left running.
+        self.bringup_cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         self.attempts = 0;
         self.reconnect_at = None;
         self.stop_traffic();

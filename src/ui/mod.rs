@@ -942,6 +942,19 @@ impl eframe::App for App {
         // two values on every frame and a font rebuild on the frame something
         // moved, never a rebuild per frame.
         self.apply_fonts(ctx);
+        // A bring-up answering from its own thread: the click already drew the
+        // state, so the only thing this can do is correct it.
+        if let Some(rx) = self.rx_bringup.take() {
+            match rx.try_recv() {
+                Ok(b) => self.apply_brought(b),
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.rx_bringup = Some(rx),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.fail_connect(
+                        "The connection attempt stopped without an answer. Try again.".to_string(),
+                    );
+                }
+            }
+        }
         // Counted before anything below can return early: this is the number
         // that says whether the loop is reaching the body at all, and it is the
         // one that separates a spinning event loop from a busy frame body.

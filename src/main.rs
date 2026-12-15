@@ -173,6 +173,12 @@ struct App {
     /// What the context is drawing with right now, so a change of size or family
     /// is applied once, in the frame the setting changes.
     fonts_applied: (f32, String),
+    /// The bring-up's answer channel: the worker sends once, the window polls.
+    /// Nothing on the click path waits for it.
+    rx_bringup: Option<std::sync::mpsc::Receiver<session::Brought>>,
+    /// Set when the click that started a bring-up is cancelled, so the worker
+    /// puts down anything it has started instead of leaving it behind.
+    bringup_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     page: Page,
     to_copy: Option<String>,
     dns_custom: String,
