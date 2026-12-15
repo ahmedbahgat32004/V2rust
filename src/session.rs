@@ -2220,6 +2220,41 @@ impl App {
         }
         self.quitting = true;
         self.stop_traffic();
+        // A bring-up or a stop may be on a worker right now, and a quit is the
+        // one path where leaving it running is unrecoverable: the worker would
+        // arm the kill switch and spawn the core after this function has already
+        // released the network, and the core it leaves behind holds the fixed
+        // ports, so the next connect fails with "Port N is already in use by
+        // another program". The flag goes first, the drain second, and both
+        // inside the two-second watchdog armed below.
+        self.bringup_cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let hard_deadline = Instant::now() + Duration::from_millis(2000);
+        let up_budget = v2rayrust::worker_gate::budget_before(hard_deadline, 0.35);
+        if let Some(rx) = self.rx_bringup.take() {
+            match rx.recv_timeout(up_budget) {
+                Ok(Brought::Up(mut u)) => {
+                    // it finished before it saw the flag: the child is ours now
+                    // and it dies here rather than being dropped and left running
+                    let _ = u.child.kill();
+                    let _ = u.child.wait();
+                    self.log(
+                        "Quit: the core had just started, so it was killed on the way out.",
+                    );
+                }
+                Ok(_) => self.log(
+                    "Quit while a connection was still coming up: the worker was told to stop and it put its own core down.",
+                ),
+                Err(_) => self.log(
+                    "Quit while a connection was still coming up: the worker did not answer in time, so the job object takes its core down.",
+                ),
+            }
+        }
+        if let Some(rx) = self.rx_release.take() {
+            if v2rayrust::worker_gate::drain(rx, up_budget) {
+                self.log("Quit while a stop was still finishing: it was waited for before exiting.");
+            }
+        }
         // where the window was, before anything is torn down, and anything a
         // deferred save was still holding
         if self.save_due.take().is_some() || self.win_last.is_some() {

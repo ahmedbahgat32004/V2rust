@@ -27,8 +27,15 @@ fn the_loop_waits_when_nothing_is_scheduled_and_the_window_is_hidden() {
 fn the_wait_branch_is_guarded_on_a_window_that_is_not_visible() {
     let run = vendored("src/native/run.rs");
     assert!(
-        run.contains("if window.is_visible().unwrap_or(true) {"),
+        run.contains("window.is_visible().unwrap_or(true)"),
         "the visibility guard is gone: the branch would now run for a shown window too"
+    );
+    // A minimized window is still WS_VISIBLE, so the guard has to ask the second
+    // question too. Without this clause the minimize case silently goes back to
+    // polling on the next eframe bump, which is the bug this release fixes.
+    assert!(
+        run.contains("!window.is_minimized().unwrap_or(false)"),
+        "the minimize clause is gone from the hidden-window guard: a minimized window would spin the loop again"
     );
     // the dispatch that sets Poll is upstream's and must stay, the patch only adds
     assert!(

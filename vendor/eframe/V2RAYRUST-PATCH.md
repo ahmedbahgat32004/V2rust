@@ -32,9 +32,11 @@ is due and nothing will be painted, so the loop sleeps until an event actually
 arrives (the tick thread's request, a tray click, the window being shown, the core
 dying).
 
-**It is scoped to hidden windows on purpose.** The branch is only reached when the
-window that was just asked to redraw reports `is_visible() == false`; a window whose
-visibility cannot be read counts as visible. While the window is shown the branch is
+**It is scoped to windows nobody can see, on purpose.** The branch is only reached
+when the window that was just asked to redraw is not visible, or is minimized: a
+minimized Windows window is still `WS_VISIBLE`, so visibility alone answers the wrong
+question and the loop keeps polling at full rate for a frame that never comes. A
+window whose visibility cannot be read counts as visible. While the window is shown the branch is
 unreachable and the loop runs upstream's code unchanged: same `Poll` after a due
 repaint, same `WaitUntil` for a future one, same frame pacing, same timers, same
 animations.

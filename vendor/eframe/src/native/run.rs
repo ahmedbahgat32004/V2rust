@@ -169,9 +169,14 @@ impl<T: WinitApp> WinitAppWrapper<T> {
                     // V2RayRust patch: the OS does not paint a hidden window, so
                     // this redraw never comes back as a frame. A window whose
                     // visibility cannot be read counts as visible, which keeps the
-                    // upstream path.
+                    // upstream path. A minimized window is WS_VISIBLE, so
+                    // visibility alone is not enough: it sits in the taskbar all
+                    // day, never answers a redraw either, and would keep the loop
+                    // polling at full rate for a frame nobody sees.
                     dispatched = true;
-                    if window.is_visible().unwrap_or(true) {
+                    let shown = window.is_visible().unwrap_or(true)
+                        && !window.is_minimized().unwrap_or(false);
+                    if shown {
                         dispatched_all_hidden = false;
                     }
                     window.request_redraw();

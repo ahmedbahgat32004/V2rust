@@ -95,6 +95,72 @@ pub fn find_wintun(exe_dir: &Path) -> Option<PathBuf> {
     find_exe(exe_dir, "wintun.dll")
 }
 
+/// The core dies with this process, however this process ends.
+///
+/// A child is not killed when its parent dies on Windows: it is re-parented and
+/// keeps running. That is how a quit during a connect, a crash, or a kill from
+/// Task Manager used to leave a sing-box holding the fixed ports, and the next
+/// connect then failed with "Port N is already in use by another program". The
+/// job object closes that door for every path at once, including the paths that
+/// do not exist yet: the job carries JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, so when
+/// the last handle to it closes, which happens when this process ends, every
+/// process in the job is killed.
+#[cfg(windows)]
+mod job {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::Mutex;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    /// The one job this process keeps. Held for the life of the process: the
+    /// handle closing is the signal that kills the members.
+    static JOB: Mutex<Option<usize>> = Mutex::new(None);
+
+    pub fn adopt(child: &std::process::Child) -> Result<(), String> {
+        let mut guard = JOB
+            .lock()
+            .map_err(|_| "the job object lock is poisoned".to_string())?;
+        if guard.is_none() {
+            unsafe {
+                let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if h == 0 {
+                    return Err("could not create the job object".to_string());
+                }
+                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let ok = SetInformationJobObject(
+                    h,
+                    JobObjectExtendedLimitInformation,
+                    &info as *const _ as *const std::ffi::c_void,
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+                if ok == 0 {
+                    CloseHandle(h);
+                    return Err("could not set the job's kill-on-close limit".to_string());
+                }
+                *guard = Some(h as usize);
+            }
+        }
+        let job = guard.unwrap_or(0) as HANDLE;
+        let ok = unsafe { AssignProcessToJobObject(job, child.as_raw_handle() as HANDLE) };
+        if ok == 0 {
+            return Err("could not put the core in the job object".to_string());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+mod job {
+    pub fn adopt(_child: &std::process::Child) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> Result<Child, String> {
     let mut cmd = Command::new(core);
     cmd.arg("run")
@@ -114,6 +180,13 @@ pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> 
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("could not start the core: {e}"))?;
+    // Before anything reads its output: a core that is not in the job is a core
+    // that can outlive this process, and that is the orphan the fixed ports
+    // belong to. A failure here is said rather than swallowed, because the
+    // guarantee is then only as good as the next quit path.
+    if let Err(e) = job::adopt(&child) {
+        push(&logs, format!("warning: {e}; the core will not be killed if this window dies."));
+    }
     if let Some(out) = child.stdout.take() {
         pump(out, logs.clone());
     }
