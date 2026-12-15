@@ -192,7 +192,9 @@ done
 (( restored == 1 )) || { echo 'The sealed store did not open after a restart.' >&2; exit 1; }
 sleep 3
 adb_run exec-out screencap -p > "$artifact/tab-home-unsealed.png"
-echo "PASS: the app opened the sealed store on this device after a restart" | tee -a "$artifact/smoke.txt"
+pid=$(adb_run shell pidof "$app" | tr -d '\r')
+[[ $pid =~ ^[0-9]+$ ]]
+echo "PASS: the app opened the sealed store on this device after a restart, PID $pid" | tee -a "$artifact/smoke.txt"
 
 sleep 15
 [[ $(adb_run shell pidof "$app" | tr -d '\r') == "$pid" ]]

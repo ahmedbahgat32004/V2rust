@@ -1735,7 +1735,9 @@ impl Mobile {
         // The arc turns while a connection is being made or dropped: a live state, not
         // a resting screen, and it stops the moment the state lands.
         let spinning = self.state_code == 1 || self.state_code == 4;
-        if animating || spinning || input || data {
+        // The first frame of a run is the app coming up, not a screen asking for frames.
+        let first = self.frames <= 1;
+        if animating || spinning || input || data || first {
             self.last_activity = self.now();
         }
         // Who asked for this frame? The causes belong to the pass that requested it, so
@@ -1754,6 +1756,8 @@ impl Mobile {
             "anim"
         } else if spinning {
             "spin"
+        } else if first {
+            "start"
         } else if widget {
             "widget"
         } else if tail {

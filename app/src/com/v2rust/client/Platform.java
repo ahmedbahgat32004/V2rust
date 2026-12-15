@@ -8,6 +8,8 @@ import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
 
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -173,7 +175,28 @@ public class Platform implements PlatformInterface {
         };
     }
 
-    @Override public ConnectionOwner findConnectionOwner(int p, String a, int b, String c, int d) { return null; }
+    /**
+     * Which app owns a connection. The core dereferences what it gets back without
+     * checking, so this must never return null: an unknown owner is a -1 user id, not
+     * a null, or the core takes the whole process down with a segfault.
+     */
+    @Override public ConnectionOwner findConnectionOwner(int ipProtocol, String sourceAddress, int sourcePort, String destinationAddress, int destinationPort) {
+        ConnectionOwner owner = new ConnectionOwner();
+        int uid = -1;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    uid = cm.getConnectionOwnerUid(ipProtocol,
+                        new InetSocketAddress(InetAddress.getByName(sourceAddress), sourcePort),
+                        new InetSocketAddress(InetAddress.getByName(destinationAddress), destinationPort));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        owner.setUserId(uid);
+        return owner;
+    }
     @Override public boolean underNetworkExtension() { return false; }
     @Override public boolean includeAllNetworks() { return false; }
     @Override public void clearDNSCache() { }

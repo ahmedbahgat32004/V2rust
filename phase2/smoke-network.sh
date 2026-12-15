@@ -141,7 +141,7 @@ connect() {
   local deadline=$((SECONDS + 150))
   while (( SECONDS < deadline )); do
     if [[ -z $(adb_run shell pidof "$app" | tr -d '\r') ]]; then
-      echo "The app died before it reached: $wanted" >&2
+      echo 'The app died before it reached the connected state.' >&2
       return 1
     fi
     markers
