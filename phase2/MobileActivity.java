@@ -1,5 +1,7 @@
 package com.v2rust.client.phase3;
 
+import com.v2rust.client.Vault;
+
 import android.app.NativeActivity;
 import android.view.View;
 import android.view.Window;

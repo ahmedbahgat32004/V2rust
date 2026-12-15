@@ -20,7 +20,7 @@ import javax.crypto.spec.GCMParameterSpec;
  * app's keystore entry is cleared (uninstall, factory reset, or a restored backup),
  * and the stored servers go with it.
  */
-final class Vault {
+public final class Vault {
 
     private static final String ALIAS = "v2rust-store";
     private static final String TRANSFORMATION = "AES/GCM/NoPadding";
@@ -48,7 +48,7 @@ final class Vault {
     }
 
     /** The nonce followed by the ciphertext, as base64, or null if it cannot be sealed. */
-    static String seal(String plain) {
+    public static String seal(String plain) {
         try {
             Cipher cipher = Cipher.getInstance(TRANSFORMATION);
             cipher.init(Cipher.ENCRYPT_MODE, key());
@@ -64,7 +64,7 @@ final class Vault {
     }
 
     /** The plaintext, or null when this device did not write it. */
-    static String open(String sealed) {
+    public static String open(String sealed) {
         try {
             byte[] all = Base64.decode(sealed, Base64.NO_WRAP);
             if (all.length <= NONCE) return null;
