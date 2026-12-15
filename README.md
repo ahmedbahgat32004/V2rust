@@ -1,47 +1,65 @@
 # V2rust
 
-This is the Phase 1 Android baseline for v2rust, not the Rust UI port. It uses the Android VPN service and sing-box libbox. The Windows client is separate and unchanged.
+v2rust for Android: the phone client for the same VPN servers as the Windows app. The interface is
+Rust (egui) over a small Java/C platform layer that owns Android's VPN service and the sing-box
+libbox core. The Windows client is separate and unchanged.
 
-## Build and smoke test
+Download the APK from the [android-v0.1.0 release](https://github.com/ahmedbahgat32004/V2rust/releases/tag/android-v0.1.0).
+arm64 phones only, Android 7.0 or later.
 
-In GitHub, open **Actions > Android APK and launch smoke test > Run workflow**. The workflow also runs on pushes of `v*` release tags. Ordinary branch pushes do not run it. It uses a standard Ubuntu runner and retains artifacts for seven days.
+## What it does
 
-The job builds separate APKs from the same Android source:
+- Imports a VLESS or VMess share link (WebSocket, TLS, path, host, SNI, fingerprint, ALPN), or takes
+  a server typed in by hand, and keeps the list on the device.
+- Connects through Android's own VPN service. The tunnel runs in a foreground service, and its
+  ongoing notification carries the session totals.
+- One screen: the connect circle with the state word and latency, download and upload now plus the
+  session totals, and the server row that opens the server list.
+- Arabic throughout, right to left, shaped by the app itself; dark by default, light optional.
+- Settings for theme, UI scale, IPv6 (off by default) and colours: twenty palette keys in four
+  groups, a live preview, and a reset. A picked colour is saved and comes back after a restart.
 
-| ABI | Evidence |
-| --- | --- |
-| `arm64-v8a` | Signature, DEX definitions and native ELF architecture are verified. This APK is not executed on the x86_64 emulator. |
-| `x86_64` | The same packaging checks, then Android 14 emulator install, cold launch, JNI initialization, visible app content and a screenshot. The original process must still be in the foreground after 30 seconds. |
+Limits: arm64 only. The colour picker popup is a stock widget and reads in English; everything
+around it is Arabic.
 
-`x86_64-android-launch-evidence` contains the screenshot, the tested APK's hash and launch logs. The screenshot is taken after app-specific content is visible, not during the system splash screen. APK artifacts are uploaded only after the x86_64 smoke test passes. The test does not connect a VPN or prove ARM64 runtime behavior. CI APKs use a throwaway test key and are not release-signed or compatible with upgrades from prior signed builds.
+## What CI proves
 
-The packaging check requires actual DEX class definitions for libbox and `go.Seq`, not just that the classes appear on the Java compiler's classpath. This guards against a previous launch crash caused by omitting the binding library from DEX.
+The **Release APK build and launch smoke test** workflow runs on `v*-release-ci*` tags and by hand.
+Before anything is built it checks the generated core config against the share-link cases, the
+Arabic shaper, the palette keys and saved overrides, and that no source file writes a colour of its
+own. It then builds both APKs and checks the deliverable's packaging: package name, launchable
+activity, `classes.dex`, both native libraries, arm64 only, no x86_64 slice.
 
-## Local reproduction
+The x86_64 build then runs on an Android 14 emulator: install, cold launch, the home screen,
+Settings, the colour editor, the server list, and back from each; a colour changed through the
+picker; then the app restarted to show the saved colour. Every tap has to produce a marker the
+screen itself writes, so a tap that lands nowhere fails the run. Screenshots, markers and logs are in
+the `v2rust-arm64-release` artifact.
 
-Use Linux x86_64, JDK 17, Go 1.26.6, Python 3, Git, zip/unzip, and Android SDK platform 34, build-tools 34.0.0 and NDK 26.3.11579264. Set `ANDROID_HOME` to the SDK directory. No vault item or GitHub token is used by the workflow.
+The emulator run does not prove a connection to a real server, and it cannot exercise arm64 at
+runtime: the arm64 APK is verified for packaging only.
+
+## Build locally
+
+Linux x86_64, JDK 17, Go 1.26.6, Rust 1.100.1 with the `aarch64-linux-android` and
+`x86_64-linux-android` targets, Python 3, zip/unzip, and Android SDK platform 34, build-tools 34.0.0
+and NDK 26.3.11579264. Set `ANDROID_HOME` to the SDK directory.
 
 ```sh
 ./ci/build-libbox.sh build/libbox-arm64.aar android/arm64
-./build.sh build/libbox-arm64.aar arm64-v8a build/v2rust-arm64-v8a.apk
+LIBBOX_AAR=build/libbox-arm64.aar bash phase2/build.sh arm64-v8a build/v2rust-arm64.apk release
 ./ci/build-libbox.sh build/libbox-x86_64.aar android/amd64
-./build.sh build/libbox-x86_64.aar x86_64 build/v2rust-x86_64.apk
+LIBBOX_AAR=build/libbox-x86_64.aar bash phase2/build.sh x86_64 build/v2rust-x86_64.apk release
 # With a running Android 14 x86_64 emulator:
-ANDROID_SERIAL=emulator-5554 ./ci/smoke.sh build/v2rust-x86_64.apk evidence
+bash phase2/smoke-tabs.sh build/v2rust-x86_64.apk evidence-release
 ```
 
-## Phase 2: Rust launch gate
+CI APKs are built with a throwaway key, so they are not upgrade-compatible with a build signed by a
+different key.
 
-`phase2/` packages a separate test-only NativeActivity (`com.v2rust.client.phase2`) without a Java activity, VPN service or core. Android calls `ANativeActivity_onCreate`, android-activity enters `android_main`, and winit/eframe renders with OpenGL ES. The test checks native startup logs, takes screenshots, and verifies that the same process is still in the foreground after 30 seconds. The frame counter in the screenshots is a rendering check, not part of the finished design.
+## Licence
 
-The **Android Rust and OpenGL smoke test** workflow runs on `v*-phase2-ci*` tags; those tags do not trigger the Phase 1 build. It builds both ABI variants but only the x86_64 variant executes in CI. Screenshots and logs are in the `phase2-rust-gl-evidence` artifact. This does not test a VPN connection or the final mobile UI.
-
-## Phase 3: mobile UI
-
-The **Android mobile UI smoke test** workflow runs on `v*-phase3-ci*` tags. Its x86_64 emulator build seeds clearly marked sample servers with illustrative latency values. It captures the dark default and light option and verifies the same process remains in the foreground after 30 seconds. The ARM64 build has no sample fixtures and is checked for packaging only.
-
-This phase covers the single-screen layout, theme switch and link entry. The app can store VLESS and VMess entries locally, but does not connect or measure latency in this preview.
-
-## Core license
-
-sing-box is GPL-3.0-or-later. Its upstream notice is in `SING-BOX-LICENSE` and the GPL text is in `COPYING`. The exact upstream source is pinned in `ci/build-libbox.sh`, which builds the core without local changes. The APK About section identifies the core. This project is not affiliated with the upstream project.
+sing-box is GPL-3.0-or-later. Its upstream notice is in `SING-BOX-LICENSE`, the GPL text is in
+`COPYING`, and the exact upstream source is pinned in `ci/build-libbox.sh`, which builds the core
+without local changes. The APK's About block names the core. This project is not affiliated with the
+upstream project.
