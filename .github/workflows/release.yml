@@ -38,6 +38,10 @@ jobs:
         run: bash ci/test-config.sh
       - name: Check the Arabic shaping
         run: bash ci/test-arabic.sh
+      - name: Check the palette keys, themes and saved overrides
+        run: bash ci/test-palette.sh
+      - name: Check that nothing writes a colour of its own
+        run: bash ci/test-colours.sh
       - name: Build the deliverable arm64 APK and the x86_64 smoke APK
         run: |
           ./ci/build-libbox.sh build/libbox-arm64.aar android/arm64

@@ -6,6 +6,7 @@ use std::ffi::{c_char, c_int, CString};
 use std::time::Duration;
 mod arabic;
 mod arabic_table;
+mod palette;
 #[cfg(feature = "mobile-ui")]
 mod mobile;
 use winit::platform::android::{activity::AndroidApp, EventLoopBuilderExtAndroid};
@@ -79,11 +80,8 @@ impl eframe::App for Bootstrap {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(80.0);
-                ui.heading(
-                    egui::RichText::new("v2rust")
-                        .size(42.0)
-                        .color(egui::Color32::from_rgb(130, 226, 171)),
-                );
+                // The stub screen takes no colour of its own: the palette owns them all.
+                ui.heading(egui::RichText::new("v2rust").size(42.0));
                 ui.add_space(16.0);
                 ui.label(egui::RichText::new("Phase 2: Rust / OpenGL").size(20.0));
                 ui.add_space(8.0);

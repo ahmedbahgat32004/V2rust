@@ -103,6 +103,21 @@ public class ConnectedActivity extends MobileActivity {
         return bottom / getResources().getDisplayMetrics().density;
     }
 
+    /** Top system inset in dp, so the title clears the status bar. */
+    public float topInsetDp() {
+        android.view.WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
+        if (insets == null) return 0f;
+        int top;
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets bars = insets.getInsets(
+                android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+            top = bars.top;
+        } else {
+            top = insets.getSystemWindowInsetTop();
+        }
+        return top / getResources().getDisplayMetrics().density;
+    }
+
     /** Whether the device is in dark mode, for the "System" theme choice. */
     public boolean systemDark() {
         return (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)

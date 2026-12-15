@@ -8,6 +8,7 @@ use jni::{
     sys::jobject,
     JavaVM,
 };
+use crate::palette as pal;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -38,33 +39,33 @@ struct Settings {
     ipv6: bool,
     /// Index into UI_SCALES.
     scale: u8,
-    /// Colour overrides by palette key. Empty means the theme defaults.
-    colors: std::collections::BTreeMap<String, u32>,
+    /// Colour overrides by palette key, as [r, g, b, a]. Empty means the theme defaults.
+    colors: std::collections::BTreeMap<String, [u8; 4]>,
 }
 
 fn server_from_link(input: &str) -> Result<Server, &'static str> {
     let raw = input.trim();
     if raw.is_empty() || raw.len() > 16384 || raw.chars().any(char::is_whitespace) {
-        return Err("Paste one valid VLESS or VMess link.");
+        return Err("الصق رابط VLESS أو VMess صحيحًا.");
     }
     if let Some(rest) = raw.strip_prefix("vmess://") {
         let bytes = [&STANDARD, &STANDARD_NO_PAD, &URL_SAFE, &URL_SAFE_NO_PAD]
             .into_iter()
             .find_map(|e| e.decode(rest).ok())
-            .ok_or("Invalid VMess link encoding.")?;
+            .ok_or("ترميز رابط VMess غير صالح.")?;
         let value: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|_| "Invalid VMess link data.")?;
+            serde_json::from_slice(&bytes).map_err(|_| "بيانات رابط VMess غير صالحة.")?;
         let host = value["add"]
             .as_str()
             .filter(|s| !s.is_empty() && !s.chars().any(char::is_whitespace) && s.len() <= 253)
-            .ok_or("VMess link is missing a valid host.")?;
+            .ok_or("رابط VMess ينقصه عنوان صالح.")?;
         let port = value["port"]
             .as_u64()
             .or_else(|| value["port"].as_str().and_then(|s| s.parse().ok()))
             .filter(|p| (1..=65535).contains(p))
-            .ok_or("VMess link is missing a valid port.")?;
+            .ok_or("رابط VMess ينقصه منفذ صالح.")?;
         if value["id"].as_str().is_none_or(str::is_empty) {
-            return Err("VMess link is missing its user ID.");
+            return Err("رابط VMess ينقصه معرّف المستخدم.");
         }
         let name = value["ps"]
             .as_str()
@@ -79,19 +80,19 @@ fn server_from_link(input: &str) -> Result<Server, &'static str> {
         });
     }
     if !raw.starts_with("vless://") {
-        return Err("Only VLESS and VMess links are supported here.");
+        return Err("الروابط المدعومة هنا VLESS و VMess فقط.");
     }
-    let url = Url::parse(raw).map_err(|_| "Invalid VLESS link.")?;
+    let url = Url::parse(raw).map_err(|_| "رابط VLESS غير صالح.")?;
     let host = url
         .host_str()
         .filter(|s| !s.is_empty())
-        .ok_or("VLESS link is missing a host.")?;
+        .ok_or("رابط VLESS ينقصه العنوان.")?;
     let port = url
         .port()
         .filter(|&p| p > 0)
-        .ok_or("VLESS link is missing a valid port.")?;
+        .ok_or("رابط VLESS ينقصه منفذ صالح.")?;
     if url.username().is_empty() {
-        return Err("VLESS link is missing its user ID.");
+        return Err("رابط VLESS ينقصه معرّف المستخدم.");
     }
     let name = url
         .fragment()
@@ -289,7 +290,7 @@ impl Default for Settings {
 }
 
 const UI_SCALES: [f32; 3] = [0.85, 1.0, 1.15];
-const UI_SCALE_NAMES: [&str; 3] = ["Small", "Normal", "Large"];
+const UI_SCALE_NAMES: [&str; 3] = ["صغير", "عادي", "كبير"];
 
 /// Every colour the app draws comes from here, and nothing in the UI may write a
 /// colour of its own. Keys are stable: the settings screen lists them by name,
@@ -301,6 +302,8 @@ pub struct Palette {
     pub card: Color,
     pub card_hi: Color,
     pub line: Color,
+    /// A hairline the drawing code has not needed yet; the editor still lists it.
+    #[allow(dead_code)]
     pub line_soft: Color,
     pub tint: Color,
     // text
@@ -323,112 +326,58 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// The groups a colour editor shows, in the order he asked for.
-    pub const GROUPS: [(&'static str, &'static [&'static str]); 4] = [
-        ("surfaces", &["bg", "card", "card_hi", "line", "line_soft", "tint"]),
-        ("text", &["ink", "quiet", "on"]),
-        ("state", &["connected", "connecting", "idle", "error", "stopped"]),
-        ("accent", &["accent", "accent_soft", "accent_line", "disc", "disc_halo", "shield"]),
-    ];
-
     /// Dark is the reference palette he approved: a navy page, cards one step
-    /// lighter, and one green accent. Light inverts the same roles.
-    fn dark() -> Self {
-        let c = |hex: u32| Color::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
-        let a = |hex: u32, alpha: u8| {
-            Color::from_rgba_unmultiplied((hex >> 16) as u8, (hex >> 8) as u8, hex as u8, alpha)
-        };
-        Self {
-            bg: c(0x080c17),
-            card: c(0x0a1121),
-            card_hi: c(0x0d1628),
-            line: c(0x1c2537),
-            line_soft: a(0xffffff, 14),
-            tint: c(0x101a2c),
-            ink: c(0xeeeeee),
-            quiet: c(0x9aa4b2),
-            on: c(0x08111f),
-            connected: c(0x4cd492),
-            connecting: a(0x4cd492, 140),
-            idle: c(0xe6b34d),
-            error: c(0xf2637e),
-            stopped: c(0x9aa4b2),
-            accent: c(0x4cd492),
-            accent_soft: a(0x4cd492, 26),
-            accent_line: a(0x4cd492, 90),
-            disc: c(0xffffff),
-            disc_halo: a(0xffffff, 9),
-            shield: c(0x12a86e),
-        }
-    }
-
-    fn light() -> Self {
-        let c = |hex: u32| Color::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
-        let a = |hex: u32, alpha: u8| {
-            Color::from_rgba_unmultiplied((hex >> 16) as u8, (hex >> 8) as u8, hex as u8, alpha)
-        };
-        Self {
-            bg: c(0xf5f7fb),
-            card: c(0xffffff),
-            card_hi: c(0xf9fbfd),
-            line: c(0xdde3ec),
-            line_soft: a(0x0e1523, 12),
-            tint: c(0xe9eef6),
-            ink: c(0x0e1523),
-            quiet: c(0x5d6878),
-            on: c(0xffffff),
-            connected: c(0x11a86a),
-            connecting: a(0x11a86a, 150),
-            idle: c(0xb8791f),
-            error: c(0xc9384f),
-            stopped: c(0x5d6878),
-            accent: c(0x11a86a),
-            accent_soft: a(0x11a86a, 24),
-            accent_line: a(0x11a86a, 80),
-            disc: c(0xffffff),
-            disc_halo: a(0x0e1523, 10),
-            shield: c(0x0f8f5b),
-        }
+    /// lighter, and one green accent. Light keeps the same roles on a pale page.
+    /// Both come from `palette`, the one place a colour value is written down.
+    fn theme(light: bool) -> Self {
+        Self::build(&pal::resolve(light, &std::collections::BTreeMap::new()))
     }
 
     /// The theme defaults with his overrides laid on top. Overrides are keyed by the
     /// same names as the fields, so the editor only has to store a name and a colour.
-    fn new(light: bool, overrides: &std::collections::BTreeMap<String, u32>) -> Self {
-        let mut palette = if light { Self::light() } else { Self::dark() };
-        for (key, value) in overrides {
-            let colour = Color::from_rgb((value >> 16) as u8, (value >> 8) as u8, *value as u8);
-            palette.set(key, colour);
+    fn new(light: bool, overrides: &std::collections::BTreeMap<String, [u8; 4]>) -> Self {
+        let mut palette = Self::theme(light);
+        for (key, [r, g, b, a]) in overrides {
+            if !palette.set(key, Color::from_rgba_unmultiplied(*r, *g, *b, *a)) {
+                crate::android_log_tag(6, "v2rust-phase4", &format!("palette key missing: {key}"));
+            }
         }
         palette
     }
 
-    fn get(&self, key: &str) -> Option<Color> {
-        Some(match key {
-            "bg" => self.bg,
-            "card" => self.card,
-            "card_hi" => self.card_hi,
-            "line" => self.line,
-            "line_soft" => self.line_soft,
-            "tint" => self.tint,
-            "ink" => self.ink,
-            "quiet" => self.quiet,
-            "on" => self.on,
-            "connected" => self.connected,
-            "connecting" => self.connecting,
-            "idle" => self.idle,
-            "error" => self.error,
-            "stopped" => self.stopped,
-            "accent" => self.accent,
-            "accent_soft" => self.accent_soft,
-            "accent_line" => self.accent_line,
-            "disc" => self.disc,
-            "disc_halo" => self.disc_halo,
-            "shield" => self.shield,
-            _ => return None,
-        })
+    fn build(resolved: &[(&'static str, [u8; 4])]) -> Self {
+        let pick = |key: &str| {
+            let (_, [r, g, b, a]) = *resolved
+                .iter()
+                .find(|(name, _)| *name == key)
+                .expect("every palette key resolves");
+            Color::from_rgba_unmultiplied(r, g, b, a)
+        };
+        Self {
+            bg: pick("bg"),
+            card: pick("card"),
+            card_hi: pick("card_hi"),
+            line: pick("line"),
+            line_soft: pick("line_soft"),
+            tint: pick("tint"),
+            ink: pick("ink"),
+            quiet: pick("quiet"),
+            on: pick("on"),
+            connected: pick("connected"),
+            connecting: pick("connecting"),
+            idle: pick("idle"),
+            error: pick("error"),
+            stopped: pick("stopped"),
+            accent: pick("accent"),
+            accent_soft: pick("accent_soft"),
+            accent_line: pick("accent_line"),
+            disc: pick("disc"),
+            disc_halo: pick("disc_halo"),
+            shield: pick("shield"),
+        }
     }
 
-    /// True when the key is one the editor knows.
+    /// Writes one key. False means the theme has no such key.
     fn set(&mut self, key: &str, colour: Color) -> bool {
         match key {
             "bg" => self.bg = colour,
@@ -458,8 +407,7 @@ impl Palette {
 
     /// The colour a key has in the theme defaults, for a reset of one row.
     fn default_for(key: &str, light: bool) -> Option<Color> {
-        let palette = if light { Self::light() } else { Self::dark() };
-        palette.get(key)
+        pal::default_for(key, light).map(|[r, g, b, a]| Color::from_rgba_unmultiplied(r, g, b, a))
     }
 
     fn card(&self) -> Frame {
@@ -519,8 +467,8 @@ fn rate_text(bytes_per_second: f64) -> String {
 /// themes, so a rename cannot quietly leave a dead row in his settings.
 fn palette_keys_resolve() -> usize {
     let mut count = 0;
-    for (_, keys) in Palette::GROUPS {
-        for key in keys {
+    for group in pal::GROUPS.iter() {
+        for key in group.keys.iter() {
             if Palette::default_for(key, false).is_none() || Palette::default_for(key, true).is_none() {
                 crate::android_log_tag(6, "v2rust-phase4", &format!("palette key missing: {key}"));
                 return count;
@@ -552,6 +500,9 @@ pub struct Mobile {
     form: Option<Form>,
     dark_system: bool,
     bottom_inset: f32,
+    top_inset: f32,
+    /// The colour editor is open over the settings screen.
+    colors_open: bool,
     fonts_ready: bool,
     /// Session counters from the core, and the rates worked out from them.
     down: i64,
@@ -615,6 +566,7 @@ impl Mobile {
         }
         let dark_system = system_dark(&app);
         let bottom_inset = bottom_inset(&app);
+        let top_inset = top_inset(&app);
         let ui = Self {
             app,
             file,
@@ -634,6 +586,8 @@ impl Mobile {
             form: None,
             dark_system,
             bottom_inset,
+            top_inset,
+            colors_open: false,
             fonts_ready: false,
             down: -1,
             up: -1,
@@ -652,8 +606,18 @@ impl Mobile {
         crate::android_log_tag(
             4,
             "v2rust-phase4",
-            &format!("mobile UI bottom inset {:.0} dp", bottom_inset),
+            &format!(
+                "mobile UI insets top {:.0} dp bottom {:.0} dp",
+                top_inset, bottom_inset
+            ),
         );
+        if !ui.state.colors.is_empty() {
+            crate::android_log_tag(
+                4,
+                "v2rust-phase4",
+                &format!("palette overrides loaded: {}", ui.state.colors.len()),
+            );
+        }
         ui
     }
     fn apply_system_theme(&self) {
@@ -756,6 +720,7 @@ impl Mobile {
                 "theme": self.state.theme,
                 "ipv6": self.state.ipv6,
                 "scale": self.state.scale,
+                "colors": self.state.colors,
                 "selected": selected,
                 "servers": real,
             }))
@@ -776,7 +741,7 @@ impl Mobile {
             Some(())
         })();
         if result.is_none() {
-            self.notice = Some("Couldn't save changes on this device.".into());
+            self.notice = Some("تعذّر حفظ التغييرات على هذا الجهاز.".into());
         }
     }
     fn add(&mut self) {
@@ -786,14 +751,14 @@ impl Mobile {
                 if let Some(i) = self.state.servers.iter().position(|s| s.raw == server.raw) {
                     self.state.selected = i;
                 } else if self.state.servers.len() >= 128 {
-                    self.notice = Some("The server list is full.".into());
+                    self.notice = Some("قائمة الخوادم ممتلئة.".into());
                     return;
                 } else {
                     self.state.selected = self.state.servers.len();
                     self.state.servers.push(server);
                 }
                 self.input.clear();
-                self.notice = Some("Server selected.".into());
+                self.notice = Some("تم اختيار الخادم.".into());
                 self.save();
                 #[cfg(feature = "ui-ci")]
                 crate::android_log(4, "mobile UI link added");
@@ -886,13 +851,13 @@ impl Mobile {
                     if let Some(server) = self.state.servers.get_mut(index) {
                         server.latency = result as u32;
                     }
-                    self.connect_note = Some(format!("Latency: {result} ms"));
+                    self.connect_note = Some(format!("زمن الاستجابة {result} ms"));
                     self.save();
                 } else {
                     self.connect_note = Some(if result == -2 {
-                        "Disconnect first, then test.".into()
+                        "افصل الاتصال أولًا ثم اختبر.".into()
                     } else {
-                        "The latency test failed for that server.".into()
+                        "فشل اختبار زمن الاستجابة لهذا الخادم.".into()
                     });
                 }
             }
@@ -909,7 +874,7 @@ impl Mobile {
         match self.state_code {
             2 => {
                 request_disconnect(&self.app);
-                self.connect_note = Some("Disconnecting.".into());
+                self.connect_note = Some("جارٍ فصل الاتصال.".into());
             }
             0 | 3 => {
                 let link = self
@@ -921,9 +886,9 @@ impl Mobile {
                 if link.is_empty() {
                     self.connect_note = Some(
                         if self.state.servers.is_empty() {
-                            "Add a server link first."
+                            "أضف رابط خادم أولًا."
                         } else {
-                            "That entry is a sample. Add your own link first."
+                            "هذا العنصر تجريبي. أضف رابطك أولًا."
                         }
                         .into(),
                     );
@@ -945,11 +910,11 @@ impl Mobile {
             .map(|s| s.raw.clone())
             .unwrap_or_default();
         if link.is_empty() {
-            self.connect_note = Some("Sample entries have no link to test.".into());
+            self.connect_note = Some("العناصر التجريبية بلا رابط لاختباره.".into());
             return;
         }
         if self.state_code != 0 {
-            self.connect_note = Some("Disconnect first, then test.".into());
+            self.connect_note = Some("افصل الاتصال أولًا ثم اختبر.".into());
             return;
         }
         self.state.selected = index;
@@ -1005,7 +970,7 @@ impl Mobile {
                 self.state.selected = index;
             }
             _ if self.state.servers.len() >= 128 => {
-                self.notice = Some("The server list is full.".into());
+                self.notice = Some("قائمة الخوادم ممتلئة.".into());
                 return;
             }
             _ => {
@@ -1014,7 +979,7 @@ impl Mobile {
             }
         }
         self.form = None;
-        self.notice = Some("Server saved.".into());
+        self.notice = Some("تم حفظ الخادم.".into());
         self.save();
         #[cfg(feature = "ui-ci")]
         crate::android_log_tag(4, "v2rust-phase4", "mobile UI server saved");
@@ -1028,7 +993,7 @@ impl Mobile {
             self.state.selected = 0;
         }
         self.form = None;
-        self.notice = Some("Server removed.".into());
+        self.notice = Some("تم حذف الخادم.".into());
         self.save();
     }
 }
@@ -1061,6 +1026,15 @@ fn app_usage(app: &AndroidApp) -> Option<Vec<AppUse>> {
 fn bottom_inset(app: &AndroidApp) -> f32 {
     with_activity(app, |env, activity| {
         env.call_method(activity, "bottomInsetDp", "()F", &[])
+            .and_then(|value| value.f())
+    })
+    .unwrap_or(0.0)
+    .clamp(0.0, 96.0)
+}
+
+fn top_inset(app: &AndroidApp) -> f32 {
+    with_activity(app, |env, activity| {
+        env.call_method(activity, "topInsetDp", "()F", &[])
             .and_then(|value| value.f())
     })
     .unwrap_or(0.0)
@@ -1152,19 +1126,19 @@ impl Form {
     fn link(&self) -> Result<String, &'static str> {
         let address = self.address.trim();
         if address.is_empty() || address.chars().any(char::is_whitespace) || address.len() > 253 {
-            return Err("Enter the server address.");
+            return Err("أدخل عنوان الخادم.");
         }
         let port: u16 = self
             .port
             .trim()
             .parse()
-            .map_err(|_| "Enter a port between 1 and 65535.")?;
+            .map_err(|_| "أدخل منفذًا بين 1 و 65535.")?;
         if port == 0 {
-            return Err("Enter a port between 1 and 65535.");
+            return Err("أدخل منفذًا بين 1 و 65535.");
         }
         let uuid = self.uuid.trim();
         if uuid.is_empty() || uuid.chars().any(char::is_whitespace) || uuid.len() > 128 {
-            return Err("Enter the user ID (UUID).");
+            return Err("أدخل معرّف المستخدم (UUID).");
         }
         let name = if self.name.trim().is_empty() {
             address.to_string()
@@ -1189,7 +1163,7 @@ impl Form {
                 "fp": self.fingerprint.trim(),
                 "alpn": self.alpn.trim(),
             });
-            let bytes = serde_json::to_vec(&value).map_err(|_| "Could not build the link.")?;
+            let bytes = serde_json::to_vec(&value).map_err(|_| "تعذّر بناء الرابط.")?;
             return Ok(format!("vmess://{}", STANDARD_NO_PAD.encode(bytes)));
         }
         let mut parts = vec![
@@ -1233,7 +1207,9 @@ fn text_field(ui: &mut egui::Ui, caption: &str, value: &mut String, hint: &str, 
     ui.label(label(caption, 12.0, p.quiet).strong());
     ui.add_sized(
         [ui.available_width(), 38.0],
-        egui::TextEdit::singleline(value).hint_text(hint).char_limit(512),
+        egui::TextEdit::singleline(value)
+            .hint_text(crate::arabic::shape(hint))
+            .char_limit(512),
     );
 }
 
@@ -1242,7 +1218,7 @@ fn toggle_row(ui: &mut egui::Ui, caption: &str, on: &mut bool, p: &Palette) -> b
     ui.horizontal(|ui| {
         ui.label(label(caption, 14.0, p.ink));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let text = if *on { "On" } else { "Off" };
+            let text = if *on { "مفعّل" } else { "متوقف" };
             if ui
                 .add(egui::Button::new(label(text, 13.0, p.ink)).fill(p.tint).rounding(10.0))
                 .clicked()
@@ -1313,13 +1289,19 @@ impl eframe::App for Mobile {
                 }
             });
         egui::CentralPanel::default()
-            .frame(Frame::none().fill(p.bg).inner_margin(14.0))
+            .frame(Frame::none().fill(p.bg).inner_margin(egui::Margin {
+                left: 14.0,
+                right: 14.0,
+                top: 14.0 + self.top_inset,
+                bottom: 14.0,
+            }))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| match self.tab {
                         1 => self.proxy_view(ui, &p),
+                        2 if self.colors_open => self.colors_view(ui, &p),
                         2 => self.settings_view(ui, ctx, &p),
                         _ => self.home_view(ui, ctx, &p),
                     });
@@ -1360,6 +1342,7 @@ impl Mobile {
                 if response.clicked() {
                     self.tab = target;
                     self.show_apps = false;
+                    self.colors_open = false;
                     crate::android_log_tag(
                         4,
                         "v2rust-phase4",
@@ -1727,56 +1710,46 @@ impl Mobile {
         ));
     }
 
+    /// The servers screen: the title and the count on the right, the back control on
+    /// the left, each in its own half of one fixed-height row.
     fn proxy_view(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        ui.horizontal(|ui| {
-            if ui
-                .add(
-                    egui::Button::new(label("رجوع", 13.0, p.ink))
-                        .fill(p.tint)
-                        .rounding(10.0),
-                )
-                .clicked()
-            {
-                self.tab = 0;
-                crate::android_log_tag(4, "v2rust-phase4", "mobile UI tab home");
-            }
-            ui.label(label("الخوادم", 19.0, p.ink).strong());
-        });
+        if self.sub_header(ui, "الخوادم", Some(self.state.servers.len()), p) {
+            self.tab = 0;
+            crate::android_log_tag(4, "v2rust-phase4", "mobile UI tab home");
+        }
         ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.label(label("Servers", 25.0, p.ink).strong());
-            ui.label(label(format!("{}", self.state.servers.len()), 14.0, p.quiet));
-        });
         let mut action = 0;
         if let Some(form) = self.form.as_mut() {
             p.card().show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(
                     label(
-                        if form.editing.is_some() {
-                            "EDIT SERVER"
-                        } else {
-                            "NEW SERVER"
-                        },
+                        if form.editing.is_some() { "تعديل خادم" } else { "خادم جديد" },
                         12.0,
                         p.quiet,
                     )
                     .strong(),
                 );
-                text_field(ui, "Name", &mut form.name, "Work", p);
-                text_field(ui, "Address", &mut form.address, "example.com", p);
-                text_field(ui, "Port", &mut form.port, "443", p);
-                text_field(ui, "UUID", &mut form.uuid, "00000000-0000-0000-0000-000000000000", p);
-                segment(ui, "Protocol", &["VLESS", "VMess"], &mut form.protocol, p);
-                segment(ui, "Transport", &["TCP", "WebSocket"], &mut form.transport, p);
+                text_field(ui, "الاسم", &mut form.name, "العمل", p);
+                text_field(ui, "العنوان", &mut form.address, "example.com", p);
+                text_field(ui, "المنفذ", &mut form.port, "443", p);
+                text_field(
+                    ui,
+                    "معرّف المستخدم (UUID)",
+                    &mut form.uuid,
+                    "00000000-0000-0000-0000-000000000000",
+                    p,
+                );
+                segment(ui, "البروتوكول", &["VLESS", "VMess"], &mut form.protocol, p);
+                segment(ui, "النقل", &["TCP", "WebSocket"], &mut form.transport, p);
                 if form.transport == 1 {
-                    text_field(ui, "Path", &mut form.path, "/ws", p);
-                    text_field(ui, "Host header", &mut form.host, "example.com", p);
+                    text_field(ui, "المسار", &mut form.path, "/ws", p);
+                    text_field(ui, "ترويسة المضيف", &mut form.host, "example.com", p);
                 }
                 toggle_row(ui, "TLS", &mut form.tls, p);
                 if form.tls {
                     text_field(ui, "SNI", &mut form.sni, "example.com", p);
-                    text_field(ui, "Fingerprint", &mut form.fingerprint, "chrome", p);
+                    text_field(ui, "البصمة", &mut form.fingerprint, "chrome", p);
                     text_field(ui, "ALPN", &mut form.alpn, "h2,http/1.1", p);
                 }
                 ui.horizontal(|ui| {
@@ -1784,7 +1757,7 @@ impl Mobile {
                     if ui
                         .add_sized(
                             [width, 42.0],
-                            egui::Button::new(label("Save", 15.0, p.on).strong())
+                            egui::Button::new(label("حفظ", 15.0, p.on).strong())
                                 .fill(p.accent)
                                 .rounding(10.0),
                         )
@@ -1795,7 +1768,7 @@ impl Mobile {
                     if ui
                         .add_sized(
                             [width, 42.0],
-                            egui::Button::new(label("Cancel", 15.0, p.ink))
+                            egui::Button::new(label("إلغاء", 15.0, p.ink))
                                 .fill(p.tint)
                                 .rounding(10.0),
                         )
@@ -1807,7 +1780,7 @@ impl Mobile {
                         && ui
                             .add_sized(
                                 [width, 42.0],
-                                egui::Button::new(label("Delete", 15.0, p.ink))
+                                egui::Button::new(label("حذف", 15.0, p.ink))
                                     .fill(p.tint)
                                     .rounding(10.0),
                             )
@@ -1855,9 +1828,9 @@ impl Mobile {
                         let latency = if server.latency > 0 {
                             format!("{} ms", server.latency)
                         } else if server.raw.is_empty() {
-                            "Sample".to_string()
+                            "تجريبي".to_string()
                         } else {
-                            "Not tested".to_string()
+                            "لم يُختبر".to_string()
                         };
                         ui.label(label(latency, 13.0, if selected { p.ink } else { p.quiet }).strong());
                         if !server.raw.is_empty() {
@@ -1892,7 +1865,7 @@ impl Mobile {
                     if !server.raw.is_empty()
                         && ui
                             .add(
-                                egui::Button::new(label("Edit", 12.0, p.ink))
+                                egui::Button::new(label("تعديل", 12.0, p.ink))
                                     .fill(p.card)
                                     .rounding(9.0),
                             )
@@ -1919,21 +1892,17 @@ impl Mobile {
         if self.state.servers.is_empty() {
             p.card().show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.label(label(
-                    "No servers yet. Paste a link or add one below.",
-                    15.0,
-                    p.quiet,
-                ));
+                ui.label(label("لا توجد خوادم بعد. الصق رابطًا أو أضف خادمًا من هنا.", 15.0, p.quiet));
             });
         }
         ui.add_space(3.0);
         p.card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(label("Paste a link", 18.0, p.ink).strong());
+            ui.label(label("الصق رابطًا", 18.0, p.ink).strong());
             ui.add_sized(
                 [ui.available_width(), 41.0],
                 egui::TextEdit::singleline(&mut self.input)
-                    .hint_text("vless:// or vmess://")
+                    .hint_text(crate::arabic::shape("vless:// أو vmess://"))
                     .password(true)
                     .char_limit(16384),
             );
@@ -1942,7 +1911,7 @@ impl Mobile {
                 if ui
                     .add_sized(
                         [width, 43.0],
-                        egui::Button::new(label("Paste from clipboard", 14.0, p.ink))
+                        egui::Button::new(label("لصق من الحافظة", 14.0, p.ink))
                             .fill(p.tint)
                             .rounding(10.0),
                     )
@@ -1953,13 +1922,13 @@ impl Mobile {
                             self.input = text;
                             self.notice = None;
                         }
-                        _ => self.notice = Some("No server link on the clipboard.".into()),
+                        _ => self.notice = Some("لا يوجد رابط خادم في الحافظة.".into()),
                     }
                 }
                 if ui
                     .add_sized(
                         [width, 43.0],
-                        egui::Button::new(label("Add server", 14.0, p.on).strong())
+                        egui::Button::new(label("إضافة الخادم", 14.0, p.on).strong())
                             .fill(p.accent)
                             .rounding(10.0),
                     )
@@ -1971,7 +1940,7 @@ impl Mobile {
             if ui
                 .add_sized(
                     [ui.available_width(), 43.0],
-                    egui::Button::new(label("Add new server", 14.0, p.ink))
+                    egui::Button::new(label("خادم جديد", 14.0, p.ink))
                         .fill(p.tint)
                         .rounding(10.0),
                 )
@@ -1981,34 +1950,116 @@ impl Mobile {
                 self.notice = None;
             }
             if let Some(notice) = &self.notice {
-                ui.label(label(notice, 13.0, p.quiet));
+                ui.label(label(notice.clone(), 13.0, p.quiet));
             }
         });
     }
 
+    /// The title on the right, the back control on the left, and the room between
+    /// them: they sit in one fixed-height row, one against each edge.
+    fn sub_header(&mut self, ui: &mut egui::Ui, title: &str, count: Option<usize>, p: &Palette) -> bool {
+        let mut back = false;
+        let full = ui.available_width();
+        ui.allocate_ui_with_layout(
+            Vec2::new(full, 46.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.label(label(title, 22.0, p.ink).strong());
+                if let Some(count) = count {
+                    ui.label(label(format!("{count}"), 14.0, p.quiet));
+                }
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), 42.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        let pill = egui::Button::new(label("رجوع", 14.0, p.ink))
+                            .fill(p.tint)
+                            .rounding(12.0)
+                            .min_size(Vec2::new(86.0, 38.0));
+                        if ui.add(pill).clicked() {
+                            back = true;
+                        }
+                    },
+                );
+            },
+        );
+        back
+    }
+
     fn settings_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
-        ui.label(label("Settings", 25.0, p.ink).strong());
+        let light = self.is_light();
+        ui.label(label("الإعدادات", 25.0, p.ink).strong());
         let mut theme = self.state.theme;
         let mut scale = self.state.scale;
         let mut ipv6 = self.state.ipv6;
         p.card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(label("APPEARANCE", 12.0, p.quiet).strong());
-            segment(ui, "Theme", &["Dark", "Light", "System"], &mut theme, p);
-            segment(ui, "UI scale", &UI_SCALE_NAMES, &mut scale, p);
+            ui.label(label("المظهر", 12.0, p.quiet).strong());
+            segment(ui, "الثيم", &["داكن", "فاتح", "النظام"], &mut theme, p);
+            segment(ui, "حجم الواجهة", &UI_SCALE_NAMES, &mut scale, p);
+        });
+        ui.add_space(3.0);
+        let overrides = self.state.colors.len();
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(label("الألوان", 12.0, p.quiet).strong());
+            // The twenty colours at a glance, in editor order.
+            let (strip, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), egui::Sense::hover());
+            let painter = ui.painter();
+            let step = strip.width() / 20.0;
+            for (index, (_, [r, g, b, a])) in pal::resolve(light, &self.state.colors).iter().enumerate() {
+                let cell = egui::Rect::from_min_size(
+                    strip.min + Vec2::new(step * index as f32, 0.0),
+                    Vec2::new(step - 2.0, 22.0),
+                );
+                painter.rect_filled(cell, 4.0, Color::from_rgba_unmultiplied(*r, *g, *b, (*a).max(60)));
+            }
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        egui::Button::new(label("تعديل الألوان", 14.0, p.ink))
+                            .fill(p.tint)
+                            .rounding(10.0)
+                            .min_size(Vec2::new(160.0, 42.0)),
+                    )
+                    .clicked()
+                {
+                    self.colors_open = true;
+                    crate::android_log_tag(4, "v2rust-phase4", "mobile UI colours open");
+                }
+                if overrides > 0
+                    && ui
+                        .add(
+                            egui::Button::new(label("إعادة الضبط", 14.0, p.ink))
+                                .fill(p.tint)
+                                .rounding(10.0)
+                                .min_size(Vec2::new(130.0, 42.0)),
+                        )
+                        .clicked()
+                {
+                    self.state.colors.clear();
+                    self.save();
+                    crate::android_log_tag(4, "v2rust-phase4", "mobile UI colours reset");
+                }
+                if overrides > 0 {
+                    ui.label(label(format!("{overrides} معدّل"), 12.0, p.quiet));
+                }
+            });
         });
         ui.add_space(3.0);
         p.card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(label("NETWORK", 12.0, p.quiet).strong());
-            toggle_row(ui, "Allow IPv6", &mut ipv6, p);
+            ui.label(label("الشبكة", 12.0, p.quiet).strong());
+            toggle_row(ui, "السماح بـ IPv6", &mut ipv6, p);
             ui.label(label(
-                if ipv6 { "IPv6 traffic is allowed through the tunnel." } else { "IPv6 is blocked." },
+                if ipv6 { "يمرّ IPv6 عبر النفق." } else { "IPv6 محجوب." },
                 12.0,
                 p.quiet,
             ));
             ui.label(label(
-                "Blocked by default: the tunnel drops IPv6 until you allow it.",
+                "محجوب افتراضيًا: يُسقط النفق IPv6 حتى تسمح به.",
                 12.0,
                 p.quiet,
             ));
@@ -2016,13 +2067,11 @@ impl Mobile {
         ui.add_space(3.0);
         p.card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(label("ABOUT", 12.0, p.quiet).strong());
+            ui.label(label("حول", 12.0, p.quiet).strong());
             ui.label(label("v2rust 0.1.0", 15.0, p.ink));
-            ui.label(label(
-                "Core: sing-box (GPLv3). Source and licence: github.com/ahmedbahgat32004/V2rust",
-                12.0,
-                p.quiet,
-            ));
+            ui.label(label("النواة sing-box", 12.0, p.quiet));
+            ui.label(label("الرخصة GPLv3", 12.0, p.quiet));
+            ui.label(label("المصدر github.com/ahmedbahgat32004/V2rust", 12.0, p.quiet));
         });
         if theme != self.state.theme {
             self.state.theme = theme;
@@ -2036,5 +2085,182 @@ impl Mobile {
             self.state.ipv6 = ipv6;
             self.save();
         }
+    }
+
+    /// The colour editor: every key in its group, with the colour it resolves to, and
+    /// a preview of the screen the colour will be painted on. The preview's space is
+    /// reserved first and painted last, so a tap on a swatch shows in it in the same
+    /// frame as the tap.
+    fn colors_view(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        if self.sub_header(ui, "الألوان", None, p) {
+            self.colors_open = false;
+            crate::android_log_tag(4, "v2rust-phase4", "mobile UI colours closed");
+            return;
+        }
+        let light = self.is_light();
+        let preview =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 300.0), egui::Sense::hover()).0;
+        let mut changed = false;
+        for group in pal::GROUPS.iter() {
+            // The group id scopes the widget ids, so equal names in two groups cannot clash.
+            ui.push_id(group.name, |ui| {
+            ui.add_space(2.0);
+            ui.label(label(group.label, 12.0, p.quiet).strong());
+            for key in group.keys.iter().copied() {
+                let current = self
+                    .state
+                    .colors
+                    .get(key)
+                    .copied()
+                    .or_else(|| pal::default_for(key, light))
+                    .unwrap_or([0, 0, 0, 255]);
+                let mut pick =
+                    Color::from_rgba_unmultiplied(current[0], current[1], current[2], current[3]);
+                let mut edited = false;
+                let mut reset = false;
+                let overridden = self.state.colors.contains_key(key);
+                p.row().show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(label(pal::key_label(key).unwrap_or(key), 14.0, p.ink));
+                            ui.label(label(pal::hex_label(current), 11.0, p.quiet));
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(ui.available_width(), 40.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.spacing_mut().interact_size = Vec2::new(56.0, 36.0);
+                                    edited = ui.color_edit_button_srgba(&mut pick).changed();
+                                    if overridden
+                                        && ui
+                                            .add(
+                                                egui::Button::new(label("افتراضي", 11.0, p.ink))
+                                                    .fill(p.card)
+                                                    .rounding(9.0)
+                                                    .min_size(Vec2::new(78.0, 36.0)),
+                                            )
+                                            .clicked()
+                                    {
+                                        reset = true;
+                                    }
+                                },
+                            );
+                        });
+                    });
+                });
+                if edited {
+                    self.state.colors.insert(key.to_string(), pick.to_srgba_unmultiplied());
+                    changed = true;
+                }
+                if reset {
+                    self.state.colors.remove(key);
+                    changed = true;
+                }
+            }
+            });
+        }
+        ui.add_space(4.0);
+        let width = ui.available_width();
+        if ui
+            .add(
+                egui::Button::new(label("إعادة ضبط كل الألوان", 14.0, p.ink))
+                    .fill(p.tint)
+                    .rounding(12.0)
+                    .min_size(Vec2::new(width, 44.0)),
+            )
+            .clicked()
+        {
+            self.state.colors.clear();
+            changed = true;
+        }
+        if changed {
+            self.save();
+            ui.ctx().request_repaint();
+            crate::android_log_tag(
+                4,
+                "v2rust-phase4",
+                &format!("mobile UI colours changed: {}", self.state.colors.len()),
+            );
+        }
+        // The colours as they stand after this frame's taps.
+        let live = Palette::new(light, &self.state.colors);
+        let mut area = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(preview)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        self.palette_preview(&mut area, &live);
+    }
+
+    /// One card that shows every role at once: both text levels, the disc, a picked
+    /// row, a chip, a button, and a log line in each of its two bands.
+    fn palette_preview(&self, ui: &mut egui::Ui, p: &Palette) {
+        Frame::none()
+            .fill(p.bg)
+            .stroke(Stroke::new(1.0_f32, p.line))
+            .rounding(16.0)
+            .inner_margin(14.0)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(label("نص أساسي", 15.0, p.ink));
+                    ui.label(label("ونص ثانوي", 12.0, p.quiet));
+                });
+                let (rect, _) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), 64.0),
+                    egui::Sense::hover(),
+                );
+                let center = rect.min + Vec2::new(32.0, rect.height() / 2.0);
+                let painter = ui.painter();
+                painter.circle_filled(center, 30.0, p.disc_halo);
+                painter.circle_filled(center, 23.0, p.disc);
+                self.shield(painter, center, 25.0, p);
+                Frame::none()
+                    .fill(p.tint)
+                    .stroke(Stroke::new(1.0_f32, p.line))
+                    .rounding(12.0)
+                    .inner_margin(10.0)
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(label("خادم مختار", 14.0, p.ink));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(label("vless · ws", 12.0, p.quiet));
+                                },
+                            );
+                        });
+                    });
+                ui.horizontal(|ui| {
+                    Frame::none()
+                        .fill(p.accent_soft)
+                        .stroke(Stroke::new(1.0_f32, p.accent_line))
+                        .rounding(9.0)
+                        .inner_margin(egui::Margin::symmetric(10.0, 5.0))
+                        .show(ui, |ui| {
+                            ui.label(label("متصل", 11.0, p.connected));
+                        });
+                    ui.add(
+                        egui::Button::new(label("اتصال", 13.0, p.on).strong())
+                            .fill(p.accent)
+                            .rounding(10.0)
+                            .min_size(Vec2::new(96.0, 34.0)),
+                    );
+                });
+                for (level, tone, text) in [
+                    ("INFO", p.connected, "النفق جاهز"),
+                    ("WARN", p.idle, "لم يصل رد من الخادم"),
+                ] {
+                    ui.horizontal(|ui| {
+                        let (band, _) =
+                            ui.allocate_exact_size(Vec2::new(3.0, 15.0), egui::Sense::hover());
+                        ui.painter().rect_filled(band, 1.5, tone);
+                        ui.label(label("17:12:03", 11.0, p.quiet));
+                        ui.label(label(level, 10.5, tone).strong());
+                        ui.label(label(text, 12.0, p.ink));
+                    });
+                }
+            });
     }
 }
