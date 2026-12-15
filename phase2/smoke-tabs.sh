@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Safety net for the mobile build: it installs, launches, renders the Rust UI, walks
-# Home -> Settings -> the colour editor -> back -> Home -> the server list -> back.
-# A tap only counts when the screen it opens writes a marker it had not written
-# before, so a tap that lands nowhere fails instead of passing on a stale marker.
+# Home -> Settings -> the colour editor -> back -> Home -> the server list -> back,
+# then changes a colour through the picker and restarts the app to prove the colour
+# was saved. A tap only counts when the screen it opens writes a marker it had not
+# written before, so a tap that lands nowhere fails instead of passing on a stale one.
 set -euo pipefail
 apk=${1:?Pass the x86_64 APK built from the same source as the arm64 one}
 artifact=${2:-evidence-tabs}
@@ -14,7 +15,7 @@ adb_run() { timeout 45 adb "$@"; }
 markers() { adb_run logcat -d -v brief -s v2rust-phase2 v2rust-phase4 > "$artifact/markers.txt" 2>&1 || true; }
 marker_count() {
   local count
-  count=$(grep -Fc "$1" "$artifact/markers.txt" 2>/dev/null) || count=0
+  count=$(grep -Ec "$1" "$artifact/markers.txt" 2>/dev/null) || count=0
   echo "$count"
 }
 finish() {
@@ -94,13 +95,13 @@ tap_until() {
 }
 
 # The bar has two items: Home on the right, Settings on the left.
-tab_y=("$(( height - 60 ))" "$(( height - 90 ))" "$(( height - 40 ))" "$(( height - 130 ))" "$(( height - 170 ))")
+tab_y=("$(( height - 130 ))" "$(( height - 90 ))" "$(( height - 170 ))" "$(( height - 60 ))" "$(( height - 210 ))")
 # The server row sits just above the bar.
-row_y=("$(( height - 320 ))" "$(( height - 290 ))" "$(( height - 350 ))" "$(( height - 260 ))" "$(( height - 380 ))" "$(( height - 230 ))" "$(( height - 200 ))" "$(( height - 170 ))" "$(( height - 140 ))" "$(( height - 110 ))" "$(( height - 400 ))" "$(( height - 430 ))" "$(( height - 460 ))" "$(( height - 500 ))" "$(( height - 540 ))" "$(( height - 580 ))" "$(( height - 620 ))" "$(( height - 660 ))" "$(( height - 700 ))")
+row_y=("$(( height - 320 ))" "$(( height - 340 ))" "$(( height - 300 ))" "$(( height - 360 ))" "$(( height - 280 ))" "$(( height - 380 ))" "$(( height - 260 ))" "$(( height - 400 ))" "$(( height - 240 ))" "$(( height - 420 ))" "$(( height - 450 ))" "$(( height - 510 ))" "$(( height - 540 ))" "$(( height - 270 ))" "$(( height - 240 ))" "$(( height - 210 ))" "$(( height - 580 ))" "$(( height - 620 ))" "$(( height - 660 ))" "$(( height - 700 ))" "$(( height - 740 ))" "$(( height - 780 ))" "$(( height - 820 ))" "$(( height - 860 ))" "$(( height - 900 ))" "$(( height - 940 ))" "$(( height - 980 ))" "$(( height - 1020 ))")
 # A sub-screen back control is the pill at the top left, under the status bar.
-back_y=(90 120 70 150 180 210 60 240)
+back_y=(120 90 150 70 180 210 240 60)
 # The colours card sits under Appearance in Settings; its button is on the left.
-colours_y=(560 590 530 620 500 650 470 680 440 710 410 380 350)
+colours_y=(680 620 740 560 800 500 860 440 380)
 
 tap_until 'mobile UI tab settings' $(( width / 4 )) tab-settings.png "${tab_y[@]}"
 tap_until 'mobile UI colours open' $(( width / 5 )) tab-colours.png "${colours_y[@]}"
@@ -109,7 +110,50 @@ tap_until 'mobile UI tab home' $(( width * 3 / 4 )) tab-home-again.png "${tab_y[
 tap_until 'mobile UI tab proxy' $(( width / 2 )) tab-proxy.png "${row_y[@]}"
 tap_until 'mobile UI tab home' 70 tab-home-back.png "${back_y[@]}"
 
-sleep 20
+# --- the picker, and that a colour he picks is still there after a restart -------
+# The editor opens at the top of its list, so the first swatch is at a known height.
+tap_until 'mobile UI colours open' $(( width / 5 )) tab-colours-again.png "${colours_y[@]}"
+changed='mobile UI colours changed: [1-9]'
+markers
+before=$(marker_count "$changed")
+found=0
+for swatch_y in 1140 1180 1220 1100 1260 1300 1060; do
+  # Back to the top of the list first: a swipe that misses the popup scrolls the page.
+  adb_run shell input swipe $(( width / 2 )) 700 $(( width / 2 )) 1500 150
+  sleep 1
+  adb_run shell input tap 140 "$swatch_y"
+  sleep 1
+  if (( found == 0 )); then adb_run exec-out screencap -p > "$artifact/tab-colours-picker.png"; fi
+  for swipe in "250 1300 450 1300" "250 1340 450 1340" "300 1280 500 1280" "400 1320 600 1320" "250 1380 450 1380" "300 1420 500 1420"; do
+    adb_run shell input swipe $swipe 250
+    sleep 1
+    markers
+    if (( $(marker_count "$changed") > before )); then found=1; break 2; fi
+  done
+done
+(( found == 1 )) || { echo 'The colour picker never changed a colour.' >&2; exit 1; }
+sleep 2
+adb_run exec-out screencap -p > "$artifact/tab-colours-changed.png"
+echo "PASS: a swipe inside the picker changed a palette colour" | tee -a "$artifact/smoke.txt"
+
+adb_run shell am force-stop "$app"
+sleep 1
+adb_run shell am start -n "$entry" > /dev/null
+saved=0
+deadline=$((SECONDS + 60))
+while (( SECONDS < deadline )); do
+  markers
+  if grep -Eq 'palette overrides loaded: [1-9]' "$artifact/markers.txt"; then saved=1; break; fi
+  sleep 2
+done
+(( saved == 1 )) || { echo 'The changed colour did not come back after a restart.' >&2; exit 1; }
+sleep 4
+adb_run exec-out screencap -p > "$artifact/tab-home-saved-colour.png"
+pid=$(adb_run shell pidof "$app" | tr -d '\r')
+[[ $pid =~ ^[0-9]+$ ]]
+echo "PASS: the changed colour was saved and came back after a restart, PID $pid" | tee -a "$artifact/smoke.txt"
+
+sleep 15
 [[ $(adb_run shell pidof "$app" | tr -d '\r') == "$pid" ]]
 markers
 ! grep -Eq 'event loop (exited|failed)' "$artifact/markers.txt"
@@ -117,5 +161,5 @@ markers
 grep -Fq 'palette keys ready: 20' "$artifact/markers.txt"
 adb_run logcat -b crash -d -v brief > "$artifact/crash-log.txt"
 ! grep -Eq "Process: $app([,: ]|$)|>>> $app <<<" "$artifact/crash-log.txt"
-echo "PASS: the build installs, renders the home screen, opens Settings and the colour editor, comes back, opens the server list, comes back, and holds PID $pid." | tee -a "$artifact/smoke.txt"
+echo "PASS: the build installs, renders the home screen, opens Settings, the colour editor and the server list, comes back from each, changes a colour in the picker, and keeps it across a restart." | tee -a "$artifact/smoke.txt"
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then cat "$artifact/smoke.txt" >> "$GITHUB_STEP_SUMMARY"; fi

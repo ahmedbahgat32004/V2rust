@@ -2098,8 +2098,10 @@ impl Mobile {
             return;
         }
         let light = self.is_light();
+        // The preview's own height, measured from the card it draws: a taller
+        // reservation would leave dead space above the first group.
         let preview =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 300.0), egui::Sense::hover()).0;
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 252.0), egui::Sense::hover()).0;
         let mut changed = false;
         for group in pal::GROUPS.iter() {
             // The group id scopes the widget ids, so equal names in two groups cannot clash.
