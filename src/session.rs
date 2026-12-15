@@ -346,6 +346,110 @@ pub(crate) fn prepare_config(
 
 /// Everything a bring-up needs, owned, so it can run on a thread that is not
 /// the one drawing the window.
+/// What the machine-side half of a teardown did, so the window can say it.
+/// Everything in here was produced off the UI thread when a click started the
+/// stop, and on it when a failure path releases the network.
+pub(crate) struct ReleaseWork {
+    pub lines: Vec<String>,
+    pub removed_routes: usize,
+    pub cleanup_ms: u128,
+    pub disarmed: bool,
+}
+
+/// Who asked for the stop, which decides the sentence the log gets when the
+/// worker answers: a manual stop is a clean disconnect, a cancel is an attempt
+/// that never became a tunnel, and a quiet one says nothing at all.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum StopKind {
+    Manual,
+    Cancel,
+    Quiet,
+}
+
+/// What a finished stop sends back: what the teardown did, the decision it was
+/// run under, and when the click was, so the window can say how long the
+/// machine took without timing anything itself.
+pub(crate) struct StopDone {
+    pub work: ReleaseWork,
+    pub steps: v2rayrust::teardown::Steps,
+    pub hold: bool,
+    pub kind: StopKind,
+    pub clicked: Instant,
+}
+
+/// Every step a teardown takes on the machine, in the order it has always
+/// taken them, as one call that a worker can own. This is the slow half: the
+/// core is killed and waited on, the proxy goes back through the registry, two
+/// netsh runs put the routes and the filters back, and the files a run leaves
+/// behind are removed.
+pub(crate) fn release_in(
+    s: v2rayrust::teardown::Steps,
+    child: Option<std::process::Child>,
+    proxy_backup: Option<sysproxy::ProxyBackup>,
+) -> ReleaseWork {
+    let mut w = ReleaseWork {
+        lines: Vec::new(),
+        removed_routes: 0,
+        cleanup_ms: 0,
+        disarmed: false,
+    };
+    if s.stop_core {
+        if let Some(mut c) = child {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+    if s.restore_proxy {
+        if let Some(b) = proxy_backup {
+            if let Err(e) = sysproxy::restore(&b) {
+                w.lines
+                    .push(format!("warning: could not restore the system proxy: {e}"));
+            }
+        }
+    }
+    if s.cleanup_tunnel {
+        let (n, ms) = tunnel_cleanup();
+        w.removed_routes = n;
+        w.cleanup_ms = ms;
+    }
+    if s.remove_markers {
+        for m in ["tunnel-active", "killswitch-active"] {
+            let _ = std::fs::remove_file(store::data_dir().join(m));
+        }
+    }
+    // The config the core was running is the server's credentials in clear. It
+    // is not needed once the core is gone, so it does not stay in a folder any
+    // process running as this user can read. Both modes' files: a run that
+    // connected in VPN mode and then in Proxy mode would leave the first one
+    // behind.
+    for mode in [lockdir::Mode::Vpn, lockdir::Mode::Proxy] {
+        let _ = std::fs::remove_file(lockdir::config_path(&store::data_dir(), mode));
+    }
+    if s.disarm {
+        w.disarmed = true;
+        match v2rayrust::killswitch::disarm() {
+            Ok(0) => {}
+            Ok(n) => {
+                let _ = std::fs::remove_file(store::data_dir().join("killswitch-active"));
+                w.lines.push(v2rayrust::killswitch::line(false, n));
+            }
+            Err(e) => w
+                .lines
+                .push(format!("warning: the kill switch filters could not be removed: {e}")),
+        }
+    }
+    w
+}
+
+/// Remove the adapter and its routes. Free, so the worker and the exit path
+/// run one copy of it rather than two that can drift.
+pub(crate) fn tunnel_cleanup() -> (usize, u128) {
+    let t0 = Instant::now();
+    let removed = v2rayrust::netfix::cleanup_routes_direct(vpn::TUN_NAME).unwrap_or(0);
+    netfix::cleanup_tunnel_detached(vpn::TUN_NAME);
+    (removed, t0.elapsed().as_millis())
+}
+
 pub(crate) struct BringUp {
     pub st: store::AppState,
     pub mode: Mode,
@@ -736,6 +840,7 @@ impl App {
             font_families,
             fonts_applied,
             rx_bringup: None,
+            rx_release: None,
             bringup_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             mode,
             elevated,
@@ -1028,6 +1133,118 @@ impl App {
     /// Everything a session can leave behind, in one place, so no failure path
     /// can forget a step. A failure that leaves the kill switch armed is a
     /// machine with no internet and a window that says Idle.
+    /// The sentence a finished stop gets, in one place and next to the
+    /// teardown: the worker only says what kind of stop it was, so the words
+    /// live with the code that did the work rather than in the frame that
+    /// happened to read the answer.
+    pub(crate) fn say_stopped(&mut self, kind: StopKind, clicked: Instant) {
+        // The number the connect half reports, for the other half: the click
+        // returned in the frame it landed in, and this is how long the machine
+        // work took on the worker behind it.
+        if self.st.detailed_log {
+            self.log(format!(
+                "Stop took {} ms off the window thread.",
+                clicked.elapsed().as_millis()
+            ));
+        }
+        match kind {
+            StopKind::Manual => {
+                self.log("Disconnected. Your network settings are back to normal.")
+            }
+            StopKind::Cancel => {
+                // a cancel is not a failure: no red text, no retry, no error line
+                self.last_error = None;
+                self.config_error = false;
+                self.log(
+                    "Cancelled before the tunnel came up. Your network settings are back to normal.",
+                );
+            }
+            StopKind::Quiet => {}
+        }
+    }
+
+    /// The worker died without answering, so the machine may be half released.
+    /// Said rather than hidden: the user needs to know where to go if the
+    /// network looks wrong.
+    pub(crate) fn say_stop_lost(&mut self) {
+        self.log(
+            "warning: the stop did not report back. If the network looks wrong, use Restore network.",
+        );
+    }
+
+    /// Apply what a teardown did: the lines it produced, the filter count, and
+    /// whether the kill switch is deliberately still holding. Called on the
+    /// frame the worker answers, or straight after `release_in` on a failure
+    /// path, so both ends of the app say the same thing about the same work.
+    pub(crate) fn apply_released(
+        &mut self,
+        w: ReleaseWork,
+        s: v2rayrust::teardown::Steps,
+        hold: bool,
+    ) {
+        for l in w.lines {
+            self.log(l);
+        }
+        if s.cleanup_tunnel && self.st.detailed_log {
+            self.log(format!(
+                "Tunnel cleanup: {} route(s) removed directly in {} ms, the rest follows detached.",
+                w.removed_routes, w.cleanup_ms
+            ));
+        }
+        if w.disarmed {
+            self.ks_filters = 0;
+        }
+        self.holding = hold;
+    }
+
+    /// The stop path, the way the connect path works: the click sets the state
+    /// in the frame it lands in, and the machine work runs on a worker that
+    /// only sends back what it did. Nothing here blocks the window, so the disc
+    /// starts its stop burst on the click instead of after a second or two of
+    /// frozen window.
+    pub(crate) fn stop_async(
+        &mut self,
+        kind: StopKind,
+        s: v2rayrust::teardown::Steps,
+        hold: bool,
+    ) {
+        if self.rx_release.is_some() {
+            // a stop is already finishing; a second click changes nothing
+            return;
+        }
+        if s.stop_traffic {
+            self.stop_traffic();
+            self.stats_pending = None;
+        }
+        self.phase = Phase::Idle;
+        self.deadline = None;
+        self.holding = hold;
+        if hold {
+            self.notice = Some(
+                "The tunnel is down and the kill switch is still blocking: nothing leaves this machine until you retry or disconnect."
+                    .to_string(),
+            );
+            self.log(
+                "Fail closed: the tunnel is down and the kill switch is still blocking, so nothing leaves this machine until you retry or disconnect.",
+            );
+        }
+        let clicked = Instant::now();
+        let (tx, rx) = channel();
+        self.rx_release = Some(rx);
+        let child = self.child.take();
+        let proxy_backup = self.proxy_backup.take();
+        std::thread::spawn(move || {
+            let work = release_in(s, child, proxy_backup);
+            let _ = tx.send(StopDone {
+                work,
+                steps: s,
+                hold,
+                kind,
+                clicked,
+            });
+        });
+    }
+
     pub(crate) fn release_network(&mut self, f: v2rayrust::teardown::Failure) {
         let live = self.phase != Phase::Idle;
         // Fail closed, when the user asked for it, keeps the filters armed for
@@ -1052,39 +1269,8 @@ impl App {
             self.stop_traffic();
             self.stats_pending = None;
         }
-        if s.stop_core {
-            if let Some(mut c) = self.child.take() {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
-        }
-        if s.restore_proxy {
-            if let Some(b) = self.proxy_backup.take() {
-                if let Err(e) = sysproxy::restore(&b) {
-                    self.log(format!("warning: could not restore the system proxy: {e}"));
-                }
-            }
-        }
-        if s.cleanup_tunnel {
-            self.cleanup_tunnel();
-        }
-        if s.remove_markers {
-            for m in ["tunnel-active", "killswitch-active"] {
-                let _ = std::fs::remove_file(store::data_dir().join(m));
-            }
-        }
-        // The config the core was running is the server's credentials in clear.
-        // It is not needed once the core is gone, so it does not stay in a
-        // folder any process running as this user can read. Both modes' files:
-        // a run that connected in VPN mode and then in Proxy mode would leave
-        // the first one behind.
-        for mode in [lockdir::Mode::Vpn, lockdir::Mode::Proxy] {
-            let _ = std::fs::remove_file(lockdir::config_path(&store::data_dir(), mode));
-        }
-        if s.disarm {
-            self.disarm_kill_switch();
-            self.holding = false;
-        }
+        let w = release_in(s, self.child.take(), self.proxy_backup.take());
+        self.apply_released(w, s, hold);
         self.phase = Phase::Idle;
         self.deadline = None;
     }
@@ -1121,6 +1307,14 @@ impl App {
 
     pub(crate) fn connect(&mut self) {
         if self.phase != Phase::Idle {
+            return;
+        }
+        // The last stop may still be putting the machine back on its own
+        // thread. Connecting now would race it for the proxy and the adapter,
+        // so this waits for the worker's answer instead of starting a second
+        // teardown's worth of work underneath it.
+        if self.rx_release.is_some() {
+            self.log("warning: the last stop is still finishing. Try again in a moment.");
             return;
         }
         // From here on this run has claimed the tunnel, so the launch-time
@@ -1433,13 +1627,10 @@ impl App {
     /// The duration is only said when the detailed log is on, because it is a
     /// number for diagnosing, not for using.
     pub(crate) fn cleanup_tunnel(&mut self) {
-        let t0 = Instant::now();
-        let removed = v2rayrust::netfix::cleanup_routes_direct(vpn::TUN_NAME).unwrap_or(0);
-        netfix::cleanup_tunnel_detached(vpn::TUN_NAME);
+        let (removed, ms) = tunnel_cleanup();
         if self.st.detailed_log {
             self.log(format!(
-                "Tunnel cleanup: {removed} route(s) removed directly in {} ms, the rest follows detached.",
-                t0.elapsed().as_millis()
+                "Tunnel cleanup: {removed} route(s) removed directly in {ms} ms, the rest follows detached."
             ));
         }
     }
@@ -1464,7 +1655,7 @@ impl App {
         if self.core_update_rx.is_some() {
             return;
         }
-        if self.phase != Phase::Idle || self.child.is_some() {
+        if self.phase != Phase::Idle || self.child.is_some() || self.rx_release.is_some() {
             self.log(
                 "warning: the core can only be replaced while nothing is running. Disconnect first.",
             );
@@ -1838,7 +2029,6 @@ impl App {
     }
 
     pub(crate) fn disconnect(&mut self, manual: bool) {
-        self.release_network(v2rayrust::teardown::Failure::Stop);
         self.probed = false;
         self.rx_probe = None;
         // The address this machine has with no tunnel up is learned while idle
@@ -1849,11 +2039,16 @@ impl App {
         // looked like one that never left. Forgetting it here makes the next
         // idle period re-learn it with the network actually restored.
         self.real_ip = None;
-        if manual {
-            self.attempts = 0;
-            self.reconnect_at = None;
-            self.log("Disconnected. Your network settings are back to normal.");
-        }
+        self.attempts = 0;
+        self.reconnect_at = None;
+        let live = self.phase != Phase::Idle;
+        let f = v2rayrust::teardown::Failure::Stop;
+        let hold = v2rayrust::teardown::holds_filters(f, live, self.st.fail_closed);
+        let s = v2rayrust::teardown::steps_with(f, live, self.mode == Mode::Vpn, self.st.fail_closed);
+        let kind = if manual { StopKind::Manual } else { StopKind::Quiet };
+        // "Your network settings are back to normal" is said when they are, by
+        // the frame that reads the worker's answer, not by the click.
+        self.stop_async(kind, s, hold);
     }
 
     /// Stop an attempt that is still coming up. The click that started it is
@@ -1874,28 +2069,19 @@ impl App {
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.attempts = 0;
         self.reconnect_at = None;
-        self.stop_traffic();
-        self.stats_pending = None;
-        if let Some(mut c) = self.child.take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
-        if let Some(b) = self.proxy_backup.take() {
-            if let Err(e) = sysproxy::restore(&b) {
-                self.log(format!("warning: could not restore the system proxy: {e}"));
-            }
-        }
-        self.cleanup_tunnel();
-        let _ = std::fs::remove_file(store::data_dir().join("tunnel-active"));
-        self.disarm_kill_switch();
-        self.phase = Phase::Idle;
-        self.deadline = None;
         self.probed = false;
         self.rx_probe = None;
-        // a cancel is not a failure: no red text, no retry, no error line
-        self.last_error = None;
-        self.config_error = false;
-        self.log("Cancelled before the tunnel came up. Your network settings are back to normal.");
+        // a cancel releases everything, in both modes: an attempt that never
+        // became a tunnel may still have armed the switch or made the adapter
+        let s = v2rayrust::teardown::Steps {
+            stop_traffic: true,
+            stop_core: true,
+            restore_proxy: true,
+            cleanup_tunnel: true,
+            disarm: true,
+            remove_markers: true,
+        };
+        self.stop_async(StopKind::Cancel, s, false);
     }
 
     /// Measure the accounting instead of trusting it: pull a file of known size

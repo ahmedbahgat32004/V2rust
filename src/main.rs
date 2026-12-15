@@ -179,6 +179,10 @@ struct App {
     /// Set when the click that started a bring-up is cancelled, so the worker
     /// puts down anything it has started instead of leaving it behind.
     bringup_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The stop's answer channel, the same shape as the bring-up's: the click
+    /// sets the state, the worker does the teardown, and this only carries what
+    /// it did back to the frame that can say it.
+    rx_release: Option<Receiver<session::StopDone>>,
     page: Page,
     to_copy: Option<String>,
     dns_custom: String,
