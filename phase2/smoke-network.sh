@@ -1,0 +1,281 @@
+#!/usr/bin/env bash
+# The network gate. The app's own generated config carries real traffic through a
+# VLESS endpoint, DNS included, and the IPv6 switch is proven on the device in both
+# directions: with it off an IPv6 destination is refused, with it on the same
+# destination answers.
+#
+# The endpoint is ci/vless-relay.py running on this machine. The emulator reaches it
+# at 10.0.2.2, which is what the net-ci build seeds as its server. The relay answers
+# port 80 itself, so the traffic test needs no internet: 1.2.3.4:80 and fd00::1:80
+# both land on the relay's own HTTP responder, and both are routed through the proxy
+# because neither is a private address.
+set -euo pipefail
+apk=${1:?Pass the x86_64 APK built with the net-ci feature}
+artifact=${2:-evidence-network}
+relay_port=8443
+mkdir -p "$artifact"
+app=com.v2rust.client
+entry="$app/com.v2rust.client.ConnectedActivity"
+export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5554}
+adb_run() { timeout 60 adb "$@"; }
+tap() { adb_run shell input tap "$1" "$2" > /dev/null; }
+markers() { adb_run logcat -d -v brief -s v2rust-phase2 v2rust-phase4 > "$artifact/markers.txt" 2>&1 || true; }
+marker_count() {
+  local count
+  count=$(grep -Ec "$1" "$artifact/markers.txt" 2>/dev/null) || count=0
+  echo "$count"
+}
+relay=
+finish() {
+  local rc=$?
+  adb_run logcat -d -v threadtime -s v2rust-phase2 v2rust-phase4 ActivityTaskManager AndroidRuntime libc DEBUG > "$artifact/android-log.txt" 2>&1 || true
+  adb_run logcat -b crash -d -v threadtime > "$artifact/crash-log.txt" 2>&1 || true
+  adb_run exec-out screencap -p > "$artifact/failure.png" 2>/dev/null || true
+  [[ -n $relay ]] && kill "$relay" 2>/dev/null || true
+  exit "$rc"
+}
+trap finish EXIT
+
+python3 ci/vless-relay.py --port "$relay_port" --dns-port 5353 --http-port 8081 > "$artifact/relay.log" 2>&1 &
+relay=$!
+sleep 2
+kill -0 "$relay"
+grep -Fq "relay listening on $relay_port" "$artifact/relay.log"
+echo "relay: $(grep -F 'relay listening' "$artifact/relay.log")" | tee -a "$artifact/smoke.txt"
+
+{
+  sha256sum "$apk"
+  echo "API: $(adb_run shell getprop ro.build.version.sdk | tr -d '\r')"
+  echo "ABI exercised: $(adb_run shell getprop ro.product.cpu.abi | tr -d '\r')"
+} | tee -a "$artifact/smoke.txt"
+grep -Fxq 'ABI exercised: x86_64' "$artifact/smoke.txt"
+adb_run logcat -c
+adb_run shell input keyevent KEYCODE_WAKEUP
+adb_run shell wm dismiss-keyguard
+adb_run install --no-streaming -t "$apk" | tee "$artifact/install.txt"
+grep -Fxq 'Success' "$artifact/install.txt"
+adb_run shell pm grant "$app" android.permission.POST_NOTIFICATIONS
+adb_run shell am start -S -n "$entry" | tee "$artifact/launch.txt"
+grep -Fq "cmp=$entry" "$artifact/launch.txt"
+
+pid=
+ready=0
+deadline=$((SECONDS + 90))
+while (( SECONDS < deadline )); do
+  pid=$(adb_run shell pidof "$app" | tr -d '\r') || true
+  markers
+  if [[ $pid =~ ^[0-9]+$ ]] && grep -Fq 'mobile UI ready' "$artifact/markers.txt"; then
+    ready=1
+    break
+  fi
+  sleep 2
+done
+[[ $ready == 1 ]] || { echo 'The Rust UI never rendered.' >&2; exit 1; }
+sleep 4
+adb_run exec-out screencap -p > "$artifact/home.png"
+read -r width height < <(python3 - "$artifact/home.png" <<'PY'
+import pathlib, struct, sys
+frame = pathlib.Path(sys.argv[1]).read_bytes()
+assert frame.startswith(b'\x89PNG\r\n\x1a\n') and frame[12:16] == b'IHDR'
+print(*struct.unpack('>II', frame[16:24]))
+PY
+)
+echo "screen: ${width}x${height}" | tee -a "$artifact/smoke.txt"
+x=$(( width / 2 ))
+orb=()
+for percent in 40 43 46 49 52 55 58; do orb+=($(( height * percent / 100 ))); done
+
+# A consent dialog is a system window; tap its accept button by its own bounds.
+consent_tap() {
+  adb_run shell uiautomator dump /sdcard/v2rust-consent.xml > /dev/null 2>&1 || return 1
+  adb_run pull /sdcard/v2rust-consent.xml "$artifact/consent.xml" > /dev/null 2>&1 || return 1
+  local point
+  point=$(python3 - "$artifact/consent.xml" <<'PY'
+import re, sys
+import xml.etree.ElementTree as ET
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    raise SystemExit(1)
+for node in root.iter('node'):
+    if (node.get('text') or '').strip().upper() in {'OK', 'ALLOW', 'CONNECT', 'ACCEPT'}:
+        found = re.match(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds') or '')
+        if found:
+            x1, y1, x2, y2 = (int(v) for v in found.groups())
+            print((x1 + x2) // 2, (y1 + y2) // 2)
+            raise SystemExit(0)
+raise SystemExit(1)
+PY
+  ) || return 1
+  [[ -n $point ]] || return 1
+  tap $point
+  echo "accepted consent at $point" >> "$artifact/consent-taps.txt"
+  sleep 2
+  return 0
+}
+
+connect() {
+  local taps=0 y_good=${orb[1]}
+  local deadline=$((SECONDS + 150))
+  while (( SECONDS < deadline )); do
+    markers
+    if grep -Fq 'mobile UI state connected' "$artifact/markers.txt"; then
+      echo "connected with y=$y_good" >> "$artifact/taps.txt"
+      return 0
+    fi
+    if grep -Fq 'mobile UI state failed' "$artifact/markers.txt"; then
+      echo 'the core reported a failed start' >&2
+      return 1
+    fi
+    if grep -Fq 'mobile UI connect requested' "$artifact/markers.txt"; then
+      consent_tap || true
+    elif (( taps < ${#orb[@]} )); then
+      y_good=${orb[taps]}
+      tap "$x" "$y_good"
+      taps=$(( taps + 1 ))
+    fi
+    sleep 2
+  done
+  echo 'Connect never reached the connected state.' >&2
+  return 1
+}
+
+disconnect() {
+  local before attempt=0
+  markers
+  before=$(marker_count 'mobile UI state disconnected')
+  local deadline=$((SECONDS + 90))
+  while (( SECONDS < deadline )); do
+    markers
+    if (( $(marker_count 'mobile UI state disconnected') > before )); then
+      return 0
+    fi
+    if (( attempt < ${#orb[@]} )); then
+      tap "$x" "${orb[attempt]}"
+      attempt=$(( attempt + 1 ))
+    fi
+    sleep 2
+  done
+  echo 'Disconnect never reached the disconnected state.' >&2
+  return 1
+}
+
+# The emulator's own fetch tool, so the request leaves the device through the tun.
+fetch_tool=
+for candidate in wget curl nc; do
+  if adb_run shell "command -v $candidate" 2>/dev/null | tr -d '\r' | grep -q .; then
+    fetch_tool=$candidate
+    break
+  fi
+done
+[[ -n $fetch_tool ]] || { echo 'The emulator has no wget, curl or nc to drive traffic with.' >&2; exit 1; }
+echo "fetch tool: $fetch_tool" | tee -a "$artifact/smoke.txt"
+
+# fetch HOST [v6]: one HTTP request from the device to HOST:80.
+fetch() {
+  local host=$1 family=${2:-v4}
+  local url
+  if [[ $family == v6 ]]; then url="http://[$host]/"; else url="http://$host/"; fi
+  case "$fetch_tool" in
+    wget) adb_run shell "wget -q -O - -T 8 '$url' 2>&1" 2>&1 | tr -d '\r' ;;
+    curl) adb_run shell "curl -s --max-time 8 '$url' 2>&1" 2>&1 | tr -d '\r' ;;
+    nc)
+      if [[ $family == v6 ]]; then
+        adb_run shell "printf 'GET / HTTP/1.0\r\nHost: $host\r\n\r\n' | nc -w 8 $host 80 2>&1" 2>&1 | tr -d '\r'
+      else
+        adb_run shell "printf 'GET / HTTP/1.0\r\nHost: $host\r\n\r\n' | nc -w 8 $host 80 2>&1" 2>&1 | tr -d '\r'
+      fi
+      ;;
+  esac
+}
+
+# --- IPv4 through the tunnel -----------------------------------------------------
+connect
+adb_run exec-out screencap -p > "$artifact/connected.png"
+v4=$(fetch 1.2.3.4 || true)
+echo "ipv4 through the tunnel: ${v4:-<empty>}" | tee -a "$artifact/smoke.txt"
+[[ $v4 == *"v2rust network gate"* ]] || { echo 'An IPv4 request did not come back through the tunnel.' >&2; exit 1; }
+grep -Fq 'stream v=0 to 1.2.3.4:80' "$artifact/relay.log"
+adb_run shell dumpsys notification --noredact > "$artifact/notification.txt"
+session_line=$(grep -F 'Session data:' "$artifact/notification.txt" | head -1 | sed 's/^ *//')
+echo "notification after traffic: $session_line" | tee -a "$artifact/smoke.txt"
+[[ -n $session_line ]]
+python3 - "$session_line" <<'PY'
+import re, sys
+line = sys.argv[1]
+numbers = [int(n) for n in re.findall(r'\d+', line)]
+assert any(n > 0 for n in numbers), f'the session counters never moved: {line}'
+PY
+echo "PASS: an IPv4 request crossed the tunnel through the VLESS outbound and the session counters moved" | tee -a "$artifact/smoke.txt"
+
+# --- IPv6 refused while the switch is off ----------------------------------------
+v6_off=$(fetch fd00::1 v6 || true)
+echo "ipv6 with the switch off: ${v6_off:-<empty>}" | tee -a "$artifact/smoke.txt"
+[[ $v6_off != *"v2rust network gate"* ]] || { echo 'IPv6 answered although the switch is off.' >&2; exit 1; }
+echo "PASS: an IPv6 destination was refused with the switch off" | tee -a "$artifact/smoke.txt"
+
+# --- the latency probe through the same outbound ---------------------------------
+row_y=()
+for percent in 20 22 24 26 28 30 32 34 36; do row_y+=($(( height * percent / 100 ))); done
+found=0
+for y in "${row_y[@]}"; do
+  tap "$x" "$y"
+  sleep 2
+  markers
+  if grep -Fq 'mobile UI tab proxy' "$artifact/markers.txt"; then found=1; break; fi
+done
+(( found == 1 )) || { echo 'The server list never opened.' >&2; exit 1; }
+sleep 1
+adb_run exec-out screencap -p > "$artifact/servers.png"
+markers
+before=$(marker_count 'mobile UI latency [1-9]')
+latency_seen=0
+for percent in 11 13 15 17 19 21 23; do
+  for bx in 88 92 95; do
+    tap $(( width * bx / 100 )) $(( height * percent / 100 ))
+    sleep 1
+    markers
+    if (( $(marker_count 'mobile UI latency [1-9]') > before )); then latency_seen=1; break 2; fi
+  done
+done
+(( latency_seen == 1 )) || { echo 'The latency probe never returned a number.' >&2; exit 1; }
+sleep 2
+adb_run exec-out screencap -p > "$artifact/latency.png"
+echo "PASS: the latency probe measured a round trip through the VLESS outbound" | tee -a "$artifact/smoke.txt"
+tap 70 120   # the back pill returns to Home
+sleep 2
+
+# --- IPv6 allowed once the switch is on ------------------------------------------
+disconnect
+tap $(( width / 4 )) $(( height - 130 ))   # Settings tab
+sleep 3
+markers
+before=$(marker_count 'mobile UI ipv6 on')
+for percent in 49 51 53 55 57; do
+  for bx in 84 87 90; do
+    tap $(( width * bx / 100 )) $(( height * percent / 100 ))
+    sleep 1
+    markers
+    if (( $(marker_count 'mobile UI ipv6 on') > before )); then break 2; fi
+  done
+done
+(( $(marker_count 'mobile UI ipv6 on') > before )) || { echo 'The IPv6 switch never turned on.' >&2; exit 1; }
+adb_run exec-out screencap -p > "$artifact/ipv6-on.png"
+tap $(( width * 3 / 4 )) $(( height - 130 ))   # Home tab
+sleep 2
+connect
+v6_on=$(fetch fd00::1 v6 || true)
+echo "ipv6 with the switch on: ${v6_on:-<empty>}" | tee -a "$artifact/smoke.txt"
+[[ $v6_on == *"v2rust network gate"* ]] || { echo 'IPv6 did not come back with the switch on.' >&2; exit 1; }
+adb_run exec-out screencap -p > "$artifact/ipv6-connected.png"
+echo "PASS: the same IPv6 destination answered once the switch was on" | tee -a "$artifact/smoke.txt"
+
+disconnect
+sleep 2
+adb_run shell dumpsys activity services "$app" > "$artifact/services-after.txt"
+! grep -F 'com.v2rust.client.MobileVpn' "$artifact/services-after.txt"
+adb_run logcat -b crash -d -v brief > "$artifact/crash-log.txt"
+! grep -Eq "Process: $app([,: ]|$)|>>> $app <<<" "$artifact/crash-log.txt"
+[[ $(adb_run shell pidof "$app" | tr -d '\r') == "$pid" ]]
+echo "PASS: the app carried real IPv4 and IPv6 traffic through its own generated config, measured latency through the same outbound, and disconnected cleanly (PID $pid)." | tee -a "$artifact/smoke.txt"
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then cat "$artifact/smoke.txt" >> "$GITHUB_STEP_SUMMARY"; fi

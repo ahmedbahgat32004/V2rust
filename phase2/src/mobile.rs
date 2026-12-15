@@ -525,7 +525,7 @@ impl Mobile {
         if state.selected >= state.servers.len() {
             state.selected = 0;
         }
-        #[cfg(all(feature = "ui-ci", not(feature = "vpn-ci")))]
+        #[cfg(all(feature = "ui-ci", not(feature = "vpn-ci"), not(feature = "net-ci")))]
         if state.servers.is_empty() {
             for (name, host, protocol) in [
                 ("Sample / Amsterdam", "ams.example", "VLESS"),
@@ -540,6 +540,22 @@ impl Mobile {
                     latency: 0,
                 });
             }
+        }
+        #[cfg(feature = "net-ci")]
+        if state.servers.is_empty() {
+            // The network gate's own endpoint: the test relay runs on the runner, and
+            // the emulator reaches it at 10.0.2.2. Plain VLESS over TCP, no TLS.
+            state.servers.push(Server {
+                name: "CI relay".into(),
+                address: "10.0.2.2:8443".into(),
+                protocol: "VLESS".into(),
+                raw: concat!(
+                    "vless://11111111-2222-3333-4444-555555555555@10.0.2.2:8443",
+                    "?type=tcp&security=none&encryption=none#CI%20relay"
+                )
+                .into(),
+                latency: 0,
+            });
         }
         #[cfg(feature = "vpn-ci")]
         if state.servers.is_empty() {
@@ -852,6 +868,11 @@ impl Mobile {
                         server.latency = result as u32;
                     }
                     self.connect_note = Some(format!("زمن الاستجابة {result} ms"));
+                    crate::android_log_tag(
+                        4,
+                        "v2rust-phase4",
+                        &format!("mobile UI latency {result} ms"),
+                    );
                     self.save();
                 } else {
                     self.connect_note = Some(if result == -2 {
@@ -2084,6 +2105,11 @@ impl Mobile {
         if ipv6 != self.state.ipv6 {
             self.state.ipv6 = ipv6;
             self.save();
+            crate::android_log_tag(
+                4,
+                "v2rust-phase4",
+                if ipv6 { "mobile UI ipv6 on" } else { "mobile UI ipv6 off" },
+            );
         }
     }
 

@@ -26,6 +26,7 @@ case "${3:-}" in
   '') ;;
   mobile-ui|ui-ci) features=(--features "$3"); manifest=MobileManifest.xml ;;
   vpn-ci) features=(--features vpn-ci); manifest=Phase4Manifest.xml ;;
+  net-ci) features=(--features net-ci); manifest=ReleaseManifest.xml ;;
   release) features=(--features release); manifest=ReleaseManifest.xml ;;
   *) exit 2 ;;
 esac
