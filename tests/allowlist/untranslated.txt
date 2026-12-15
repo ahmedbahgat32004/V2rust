@@ -227,6 +227,7 @@ seg:lang  |  a widget id, not a label: the same, for the language control
 seg:period  |  a widget id, not a label: the same, for the per-app panel period control
 seg:fontsize  |  a widget id, not a label: the same, for the text size control
 seg:fontface  |  a widget id, not a label: the same, for the font family control
+{d} down {dn} up {up} total {}  |  a line in the diagnostics file, not on a screen: the bundle is the diagnostic record and stays English
 ping_open  |  a widget id, not a label: it scopes the test mark's open and close animation so nothing else shares it
 {exe}: {}. The tunnel is up, so the core that is running still has the rule it started with: this applies when you reconnect.  |  an app log line: the log is the diagnostic record and stays English
 Copied {copied} server link(s) to the clipboard, one per line.  |  an app log line: the log is the diagnostic record and stays English
