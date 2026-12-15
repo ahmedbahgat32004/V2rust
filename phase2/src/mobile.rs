@@ -1567,7 +1567,11 @@ impl Mobile {
         let up_total = self.up;
         let inner = p.card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let full = ui.available_width();
+            ui.allocate_ui_with_layout(
+                Vec2::new(full, 42.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
                 let width = ui.available_width();
                 let column = (width - 24.0) / 4.0;
                 let cells = [
@@ -1592,7 +1596,8 @@ impl Mobile {
                         },
                     );
                 }
-            });
+                },
+            );
         });
         if ui
             .interact(inner.response.rect, ui.id().with("stats"), egui::Sense::click())
