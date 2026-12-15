@@ -145,12 +145,20 @@ public class Platform implements PlatformInterface {
                 try { n.setMTU(ni.getMTU()); } catch (Exception e) { n.setMTU(1500); }
                 List<String> addrs = new ArrayList<>();
                 for (java.net.InterfaceAddress ia : ni.getInterfaceAddresses()) {
-                    if (ia.getAddress() != null) {
-                        addrs.add(ia.getAddress().getHostAddress() + "/" + ia.getNetworkPrefixLength());
-                    }
+                    if (ia.getAddress() == null) continue;
+                    String text = ia.getAddress().getHostAddress();
+                    // A link-local address carries its scope id, as in fe80::1%dummy0, and
+                    // a scope id inside a prefix is not a prefix: the core refuses to parse
+                    // one, and a panic in the core takes the whole app down with it.
+                    int percent = text.indexOf('%');
+                    if (percent >= 0) text = text.substring(0, percent);
+                    addrs.add(text + "/" + ia.getNetworkPrefixLength());
                 }
                 n.setAddresses(new Strings(addrs));
-                n.setFlags(1);
+                int flags = 1; // up
+                if (ni.isLoopback()) flags |= 4;
+                if (ni.isPointToPoint()) flags |= 8;
+                n.setFlags(flags);
                 n.setType(Libbox.InterfaceTypeOther);
                 n.setDNSServer(new Strings(new ArrayList<String>()));
                 n.setGateway(new Strings(new ArrayList<String>()));
