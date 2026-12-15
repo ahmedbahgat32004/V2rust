@@ -98,6 +98,9 @@ pub struct Pal {
     /// is the one where connected is green. Anything that needs to know which
     /// dark theme it is looking at reads this, not a colour.
     pub midnight: bool,
+    /// The violet theme: a dark theme too, and the one with a glow behind the
+    /// disc. Read where a dark theme needs to know which dark theme it is.
+    pub violet: bool,
     // surfaces
     pub bg: Color32,
     pub crust: Color32,
@@ -162,6 +165,9 @@ pub struct Pal {
     /// no theme could reach them and the light theme inherited the dark ones.
     pub band_warn: Color32,
     pub band_err: Color32,
+    /// The glow a theme may put behind the disc. A theme with no glow sets it
+    /// to its own card colour, which draws nothing visible.
+    pub bloom: Color32,
 }
 
 impl Pal {
@@ -174,6 +180,7 @@ impl Pal {
             // half-way frame, and the two ends stay exactly equal to a and b.
             light: if t < 0.5 { a.light } else { b.light },
             midnight: if t < 0.5 { a.midnight } else { b.midnight },
+            violet: if t < 0.5 { a.violet } else { b.violet },
             bg: m(a.bg, b.bg),
             crust: m(a.crust, b.crust),
             side: m(a.side, b.side),
@@ -221,6 +228,7 @@ impl Pal {
             state_bad: m(a.state_bad, b.state_bad),
             band_warn: m(a.band_warn, b.band_warn),
             band_err: m(a.band_err, b.band_err),
+            bloom: m(a.bloom, b.bloom),
         }
     }
 
@@ -228,6 +236,7 @@ impl Pal {
         Pal {
             light: false,
             midnight: false,
+            violet: false,
             bg: c(0x1e1e2e),
             crust: c(0x11111b),
             side: c(0x181825),
@@ -278,6 +287,7 @@ impl Pal {
             state_bad: c(0xf9e2af),
             band_warn: c(0x231f14),
             band_err: c(0x24151a),
+            bloom: c(0x313244),
         }
     }
 
@@ -292,6 +302,7 @@ impl Pal {
         Pal {
             light: true,
             midnight: false,
+            violet: false,
             // surfaces, light to dark: the page, the rail, a card, a hovered
             // card, a hairline
             bg: c(0xf5f7fc),
@@ -352,6 +363,7 @@ impl Pal {
             // looks exactly as it did; the editor is where he can change them
             band_warn: c(0x231f14),
             band_err: c(0x24151a),
+            bloom: c(0xffffff),
         }
     }
 
@@ -369,6 +381,7 @@ impl Pal {
         Pal {
             light: false,
             midnight: true,
+            violet: false,
             // surfaces: the page, the rail, a card, a hovered card, a hairline
             bg: c(0x080c17),
             crust: c(0x060911),
@@ -425,22 +438,93 @@ impl Pal {
             state_bad: c(0xff5c7a),
             band_warn: c(0x26200f),
             band_err: c(0x2a1620),
+            bloom: c(0x0a1121),
+        }
+    }
+
+    /// The violet palette, from the mobile mock he approved: near-black plum,
+    /// cards a step up from it, and his own neon as the one accent. Sampled,
+    /// not invented: page #0d0912, bloom behind the disc #1b1230, cards #171022
+    /// to #1d142b, text #f3ecfa and #a294b6, accent #c77dff, and hairlines that
+    /// are the accent at 16% over the card.
+    ///
+    /// Two values moved off the mock for contrast, and only these two: the
+    /// secondary text is #a294b6 (the mock's own) but the dimmed icon is a step
+    /// darker at #8b7c9e, because the mock's secondary at icon weight on a
+    /// picked row came out at 4.9 and the icon has no word beside it to carry
+    /// the meaning; and the log bands are mixes rather than flat colours, since
+    /// a flat band cannot sit on two different card colours.
+    pub fn violet() -> Pal {
+        Pal {
+            light: false,
+            midnight: false,
+            violet: true,
+            bg: c(0x0d0912),
+            crust: c(0x090610),
+            side: c(0x0b0715),
+            card: c(0x171022),
+            card_hi: c(0x1d142b),
+            border: c(0x332145),
+            overlay0: c(0x5b4a70),
+            text: c(0xf3ecfa),
+            muted: c(0xa294b6),
+            neon: c(0xc77dff),
+            mauve: c(0xc77dff),
+            pink: c(0xff9ecb),
+            peach: c(0xffab7a),
+            yellow: c(0xe6d16a),
+            green: c(0x7ee0a8),
+            teal: c(0x5ee0cf),
+            sky: c(0x7fd4f5),
+            sapphire: c(0x6fb6ff),
+            blue: c(0x8fb4ff),
+            lavender: c(0xd9c2ff),
+            red: c(0xff5c7a),
+            maroon: c(0xe08a9b),
+            accent: c(0xc77dff),
+            on_accent: c(0x0d0912),
+            ok: c(0xc77dff),
+            warn: c(0xe6b34d),
+            err: c(0xff5c7a),
+            pill: c(0xc77dff),
+            pill_hi: c(0xd79bff),
+            pill_border: c(0xc77dff),
+            pill_fg: c(0x0d0912),
+            on_warn: c(0x0d0912),
+            dim_text: c(0xa294b6),
+            dim_icon: c(0x8b7c9e),
+            sel_fill: c(0x37244a),
+            sel_border: c(0x664185),
+            sel_bar: c(0xc77dff),
+            ping_good: c(0xc77dff),
+            ping_fair: c(0xe6d16a),
+            ping_slow: c(0xffab7a),
+            ping_bad: c(0xff5c7a),
+            state_up: c(0xc77dff),
+            state_working: c(0xdcc2ff),
+            state_down: c(0x9aa4b2),
+            state_bad: c(0xff5c7a),
+            band_warn: c(0x342728),
+            band_err: c(0x3c1c30),
+            bloom: c(0x1b1230),
         }
     }
 
     /// The three themes the picker offers, in the order it lists them, with the
     /// name the state file stores. One list, so the picker, the top-bar switch
     /// and `from_name` cannot disagree about what exists.
-    pub const NAMES: [(&'static str, &'static str); 3] = [
+    pub const NAMES: [(&'static str, &'static str); 4] = [
         ("dark", "Dark"),
         ("light", "Light"),
         ("midnight", "Midnight"),
+        ("violet", "Violet"),
     ];
 
     pub fn from_name(s: &str) -> Pal {
         match s {
             "light" => Pal::light(),
             "midnight" => Pal::midnight(),
+            "violet" => Pal::violet(),
             _ => Pal::dark(),
         }
     }
@@ -463,10 +547,7 @@ impl Pal {
         Pal::NAMES[Pal::index_of(s)].1
     }
 
-    /// Every colour role in the palette, in the order the struct declares them.
-    /// The editor lists these and nothing else, so a role that is added here is
-    /// offered there without a second list to keep in step.
-    pub const ROLE_NAMES: [&'static str; 47] = [
+    pub const ROLE_NAMES: [&'static str; 48] = [
     "bg",
     "crust",
     "side",
@@ -514,6 +595,7 @@ impl Pal {
     "state_bad",
     "band_warn",
     "band_err",
+    "bloom",
     ];
 
     /// One role's current value, by the name the editor and the state file use.
@@ -566,6 +648,7 @@ impl Pal {
             "state_bad" => Some(self.state_bad),
             "band_warn" => Some(self.band_warn),
             "band_err" => Some(self.band_err),
+            "bloom" => Some(self.bloom),
             _ => None,
         }
     }
@@ -621,6 +704,7 @@ impl Pal {
             "state_bad" => self.state_bad = c,
             "band_warn" => self.band_warn = c,
             "band_err" => self.band_err = c,
+            "bloom" => self.bloom = c,
             _ => return false,
         }
         true
@@ -656,6 +740,8 @@ impl Pal {
     pub fn connect_gradient(&self) -> (Color32, Color32) {
         if self.light {
             (self.mauve, self.blue)
+        } else if self.violet {
+            (self.accent, self.lavender)
         } else if self.midnight {
             // the reference's button is mint, and a mint-to-brighter-mint ramp
             // is the only one that stays inside this theme's one accent
@@ -1219,11 +1305,12 @@ mod picker_tests {
             let p = Pal::from_name(name);
             assert_eq!(p.light, name == "light", "{name}");
             assert_eq!(p.midnight, name == "midnight", "{name}");
+            assert_eq!(p.violet, name == "violet", "{name}");
             seen.push(name);
             name = Pal::next_name(name);
         }
         assert_eq!(name, Pal::NAMES[0].0, "the switch must come back round");
-        assert_eq!(seen.len(), 3);
+        assert_eq!(seen.len(), Pal::NAMES.len());
         // a state file from a build that did not know this theme, or a hand
         // edit, lands on the dark theme rather than on a blank palette
         assert_eq!(Pal::from_name("nonsense"), Pal::dark());
@@ -1431,5 +1518,71 @@ mod palette_json {
         }
         out.push_str("}\n");
         std::fs::write(path, out).expect("write the palette json");
+    }
+}
+
+#[cfg(test)]
+mod violet_tests {
+    use super::*;
+
+    fn hex(c: Color32) -> String {
+        format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+    }
+
+    /// The violet theme is the second one where connected is the accent, so it
+    /// has to hold the same bar as midnight: four distinct states and every
+    /// text role readable on every surface it can land on.
+    #[test]
+    fn every_text_role_is_readable_in_violet() {
+        let p = Pal::violet();
+        for (name, s) in [
+            ("page", p.bg),
+            ("rail", p.side),
+            ("card", p.card),
+            ("hover", p.card_hi),
+            ("picked", p.sel_fill),
+        ] {
+            assert!(contrast(p.text, s) >= 7.0, "text on {name}: {:.2}", contrast(p.text, s));
+            assert!(contrast(p.muted, s) >= 4.5, "muted on {name}: {:.2}", contrast(p.muted, s));
+            if name != "picked" {
+                assert!(
+                    contrast(p.dim_text, s) >= 4.5,
+                    "dim text on {name}: {:.2}",
+                    contrast(p.dim_text, s)
+                );
+            }
+            assert!(
+                contrast(p.accent, s) >= 4.5,
+                "accent on {name}: {:.2}",
+                contrast(p.accent, s)
+            );
+        }
+        assert!(contrast(p.on_accent, p.accent) >= 4.5, "{:.2}", contrast(p.on_accent, p.accent));
+        for (i, hue) in p.cycle().iter().enumerate() {
+            assert!(
+                contrast(*hue, p.card) >= 4.5,
+                "accent {i} ({}) on the card: {:.2}",
+                hex(*hue),
+                contrast(*hue, p.card)
+            );
+        }
+        let states = [p.state_up, p.state_working, p.state_down, p.state_bad];
+        for (i, a) in states.iter().enumerate() {
+            for b in states.iter().skip(i + 1) {
+                assert_ne!(hex(*a), hex(*b), "two states share a colour");
+            }
+            assert!(contrast(*a, p.card) >= 4.5, "{:.2}", contrast(*a, p.card));
+        }
+    }
+
+    /// The bloom is what gives the violet theme its glow, and the other three
+    /// must not draw one: their bloom is their own card colour.
+    #[test]
+    fn only_violet_has_a_bloom() {
+        assert_ne!(Pal::violet().bloom, Pal::violet().card);
+        for name in ["dark", "light", "midnight"] {
+            let p = Pal::from_name(name);
+            assert_eq!(hex(p.bloom), hex(p.card), "{name} must not glow");
+        }
     }
 }

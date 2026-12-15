@@ -453,15 +453,18 @@ impl App {
                     }
                     Self::hairline(ui, &p);
                     let cur = Pal::index_of(&self.st.theme);
+                    // the labels come from the one list the palette keeps, so a
+                    // theme added there is offered here without a second edit
+                    let names: Vec<&str> = Pal::NAMES.iter().map(|(_, l)| *l).collect();
                     if let Some(i) = Self::choice_row(
                         ui,
                         &p,
                         "Theme",
                         "The switch is instant: the colours change in one frame.",
                         "seg:theme",
-                        &["Dark", "Light", "Midnight"],
+                        &names,
                         cur,
-                        270.0,
+                        340.0,
                     ) {
                         self.set_theme(Pal::NAMES[i].0);
                     }

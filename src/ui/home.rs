@@ -1066,6 +1066,16 @@ impl App {
         } else {
             p.overlay0
         };
+        // The theme's bloom, if it has one: a few soft rings behind the disc in
+        // the bloom colour, so a theme with a glow gets it without a second
+        // drawing path. The other three themes set their bloom to their own card
+        // colour, which draws nothing visible.
+        if p.bloom != p.card {
+            for (k, a) in [(1.25_f32, 0.10_f32), (1.16, 0.16), (1.07, 0.24)] {
+                ui.painter()
+                    .circle_filled(c, r * k, p.bloom.gamma_multiply(a));
+            }
+        }
         ui.painter().circle_filled(c, r, fill);
         let ring_col = if towards_connected { tone } else { p.state_down };
         if f.ring >= 0.999 {
