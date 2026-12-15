@@ -38,6 +38,8 @@ struct Settings {
     ipv6: bool,
     /// Index into UI_SCALES.
     scale: u8,
+    /// Colour overrides by palette key. Empty means the theme defaults.
+    colors: std::collections::BTreeMap<String, u32>,
 }
 
 fn server_from_link(input: &str) -> Result<Server, &'static str> {
@@ -281,6 +283,7 @@ impl Default for Settings {
             servers: Vec::new(),
             ipv6: false,
             scale: 1,
+            colors: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -288,54 +291,175 @@ impl Default for Settings {
 const UI_SCALES: [f32; 3] = [0.85, 1.0, 1.15];
 const UI_SCALE_NAMES: [&str; 3] = ["Small", "Normal", "Large"];
 
-struct Palette {
-    bg: Color,
-    card: Color,
-    card_hi: Color,
-    ink: Color,
-    quiet: Color,
-    line: Color,
-    accent: Color,
-    honey: Color,
-    red: Color,
-    on: Color,
-    tint: Color,
+/// Every colour the app draws comes from here, and nothing in the UI may write a
+/// colour of its own. Keys are stable: the settings screen lists them by name,
+/// stores overrides under the same name, and resetting is dropping the overrides.
+#[derive(Clone)]
+pub struct Palette {
+    // surfaces
+    pub bg: Color,
+    pub card: Color,
+    pub card_hi: Color,
+    pub line: Color,
+    pub line_soft: Color,
+    pub tint: Color,
+    // text
+    pub ink: Color,
+    pub quiet: Color,
+    pub on: Color,
+    // state roles
+    pub connected: Color,
+    pub connecting: Color,
+    pub idle: Color,
+    pub error: Color,
+    pub stopped: Color,
+    // accent and the marks built from it
+    pub accent: Color,
+    pub accent_soft: Color,
+    pub accent_line: Color,
+    pub disc: Color,
+    pub disc_halo: Color,
+    pub shield: Color,
 }
 
 impl Palette {
+    /// The groups a colour editor shows, in the order he asked for.
+    pub const GROUPS: [(&'static str, &'static [&'static str]); 4] = [
+        ("surfaces", &["bg", "card", "card_hi", "line", "line_soft", "tint"]),
+        ("text", &["ink", "quiet", "on"]),
+        ("state", &["connected", "connecting", "idle", "error", "stopped"]),
+        ("accent", &["accent", "accent_soft", "accent_line", "disc", "disc_halo", "shield"]),
+    ];
+
     /// Dark is the reference palette he approved: a navy page, cards one step
     /// lighter, and one green accent. Light inverts the same roles.
-    fn new(light: bool) -> Self {
+    fn dark() -> Self {
         let c = |hex: u32| Color::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
-        if light {
-            Self {
-                bg: c(0xf5f7fb),
-                card: c(0xffffff),
-                card_hi: c(0xf9fbfd),
-                ink: c(0x0e1523),
-                quiet: c(0x5d6878),
-                line: c(0xdde3ec),
-                accent: c(0x11a86a),
-                honey: c(0xb8791f),
-                red: c(0xc9384f),
-                on: c(0xffffff),
-                tint: c(0xe9eef6),
-            }
-        } else {
-            Self {
-                bg: c(0x080c17),
-                card: c(0x0a1121),
-                card_hi: c(0x0d1628),
-                ink: c(0xeeeeee),
-                quiet: c(0x9aa4b2),
-                line: c(0x1c2537),
-                accent: c(0x4cd492),
-                honey: c(0xe6b34d),
-                red: c(0xf2637e),
-                on: c(0x08111f),
-                tint: c(0x101a2c),
-            }
+        let a = |hex: u32, alpha: u8| {
+            Color::from_rgba_unmultiplied((hex >> 16) as u8, (hex >> 8) as u8, hex as u8, alpha)
+        };
+        Self {
+            bg: c(0x080c17),
+            card: c(0x0a1121),
+            card_hi: c(0x0d1628),
+            line: c(0x1c2537),
+            line_soft: a(0xffffff, 14),
+            tint: c(0x101a2c),
+            ink: c(0xeeeeee),
+            quiet: c(0x9aa4b2),
+            on: c(0x08111f),
+            connected: c(0x4cd492),
+            connecting: a(0x4cd492, 140),
+            idle: c(0xe6b34d),
+            error: c(0xf2637e),
+            stopped: c(0x9aa4b2),
+            accent: c(0x4cd492),
+            accent_soft: a(0x4cd492, 26),
+            accent_line: a(0x4cd492, 90),
+            disc: c(0xffffff),
+            disc_halo: a(0xffffff, 9),
+            shield: c(0x12a86e),
         }
+    }
+
+    fn light() -> Self {
+        let c = |hex: u32| Color::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
+        let a = |hex: u32, alpha: u8| {
+            Color::from_rgba_unmultiplied((hex >> 16) as u8, (hex >> 8) as u8, hex as u8, alpha)
+        };
+        Self {
+            bg: c(0xf5f7fb),
+            card: c(0xffffff),
+            card_hi: c(0xf9fbfd),
+            line: c(0xdde3ec),
+            line_soft: a(0x0e1523, 12),
+            tint: c(0xe9eef6),
+            ink: c(0x0e1523),
+            quiet: c(0x5d6878),
+            on: c(0xffffff),
+            connected: c(0x11a86a),
+            connecting: a(0x11a86a, 150),
+            idle: c(0xb8791f),
+            error: c(0xc9384f),
+            stopped: c(0x5d6878),
+            accent: c(0x11a86a),
+            accent_soft: a(0x11a86a, 24),
+            accent_line: a(0x11a86a, 80),
+            disc: c(0xffffff),
+            disc_halo: a(0x0e1523, 10),
+            shield: c(0x0f8f5b),
+        }
+    }
+
+    /// The theme defaults with his overrides laid on top. Overrides are keyed by the
+    /// same names as the fields, so the editor only has to store a name and a colour.
+    fn new(light: bool, overrides: &std::collections::BTreeMap<String, u32>) -> Self {
+        let mut palette = if light { Self::light() } else { Self::dark() };
+        for (key, value) in overrides {
+            let colour = Color::from_rgb((value >> 16) as u8, (value >> 8) as u8, *value as u8);
+            palette.set(key, colour);
+        }
+        palette
+    }
+
+    fn get(&self, key: &str) -> Option<Color> {
+        Some(match key {
+            "bg" => self.bg,
+            "card" => self.card,
+            "card_hi" => self.card_hi,
+            "line" => self.line,
+            "line_soft" => self.line_soft,
+            "tint" => self.tint,
+            "ink" => self.ink,
+            "quiet" => self.quiet,
+            "on" => self.on,
+            "connected" => self.connected,
+            "connecting" => self.connecting,
+            "idle" => self.idle,
+            "error" => self.error,
+            "stopped" => self.stopped,
+            "accent" => self.accent,
+            "accent_soft" => self.accent_soft,
+            "accent_line" => self.accent_line,
+            "disc" => self.disc,
+            "disc_halo" => self.disc_halo,
+            "shield" => self.shield,
+            _ => return None,
+        })
+    }
+
+    /// True when the key is one the editor knows.
+    fn set(&mut self, key: &str, colour: Color) -> bool {
+        match key {
+            "bg" => self.bg = colour,
+            "card" => self.card = colour,
+            "card_hi" => self.card_hi = colour,
+            "line" => self.line = colour,
+            "line_soft" => self.line_soft = colour,
+            "tint" => self.tint = colour,
+            "ink" => self.ink = colour,
+            "quiet" => self.quiet = colour,
+            "on" => self.on = colour,
+            "connected" => self.connected = colour,
+            "connecting" => self.connecting = colour,
+            "idle" => self.idle = colour,
+            "error" => self.error = colour,
+            "stopped" => self.stopped = colour,
+            "accent" => self.accent = colour,
+            "accent_soft" => self.accent_soft = colour,
+            "accent_line" => self.accent_line = colour,
+            "disc" => self.disc = colour,
+            "disc_halo" => self.disc_halo = colour,
+            "shield" => self.shield = colour,
+            _ => return false,
+        }
+        true
+    }
+
+    /// The colour a key has in the theme defaults, for a reset of one row.
+    fn default_for(key: &str, light: bool) -> Option<Color> {
+        let palette = if light { Self::light() } else { Self::dark() };
+        palette.get(key)
     }
 
     fn card(&self) -> Frame {
@@ -389,6 +513,22 @@ fn rate_text(bytes_per_second: f64) -> String {
     } else {
         format!("{:.2} MB/s", value / 1_000_000.0)
     }
+}
+
+/// Checks that every key the colour editor will list resolves to a colour in both
+/// themes, so a rename cannot quietly leave a dead row in his settings.
+fn palette_keys_resolve() -> usize {
+    let mut count = 0;
+    for (_, keys) in Palette::GROUPS {
+        for key in keys {
+            if Palette::default_for(key, false).is_none() || Palette::default_for(key, true).is_none() {
+                crate::android_log_tag(6, "v2rust-phase4", &format!("palette key missing: {key}"));
+                return count;
+            }
+            count += 1;
+        }
+    }
+    count
 }
 
 pub struct Mobile {
@@ -503,6 +643,11 @@ impl Mobile {
             idle: false,
             idle_since: None,
         };
+        crate::android_log_tag(
+            4,
+            "v2rust-phase4",
+            &format!("palette keys ready: {}", palette_keys_resolve()),
+        );
         ui.apply_system_theme();
         crate::android_log_tag(
             4,
@@ -517,7 +662,7 @@ impl Mobile {
             let vm = unsafe { JavaVM::from_raw(self.app.vm_as_ptr().cast())? };
             let mut env = vm.attach_current_thread()?;
             let activity = unsafe { JObject::from_raw(self.app.activity_as_ptr() as jobject) };
-            let color = Palette::new(self.is_light()).bg;
+            let color = Palette::new(self.is_light(), &self.state.colors).bg;
             let argb = u32::from_be_bytes([255, color.r(), color.g(), color.b()]) as i32;
             let result = env.call_method(
                 &activity,
@@ -564,11 +709,11 @@ impl Mobile {
 
     fn phase_color(&self, p: &Palette) -> Color {
         match self.phase() {
-            Phase::Connected => p.accent,
-            Phase::Connecting => Color::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 140),
-            Phase::Idle => p.honey,
-            Phase::Error => p.red,
-            Phase::Stopping | Phase::Stopped => p.quiet,
+            Phase::Connected => p.connected,
+            Phase::Connecting => p.connecting,
+            Phase::Idle => p.idle,
+            Phase::Error => p.error,
+            Phase::Stopping | Phase::Stopped => p.stopped,
         }
     }
 
@@ -1143,7 +1288,7 @@ impl eframe::App for Mobile {
         } else {
             egui::Visuals::dark()
         };
-        let p = Palette::new(light);
+        let p = Palette::new(light, &self.state.colors);
         visual.override_text_color = Some(p.ink);
         let scale = UI_SCALES[(self.state.scale as usize).min(UI_SCALES.len() - 1)];
         if (ctx.zoom_factor() - scale).abs() > f32::EPSILON {
@@ -1333,8 +1478,8 @@ impl Mobile {
                 }
                 painter.add(egui::Shape::line(points, Stroke::new(2.0_f32, fade(0.55))));
             }
-            painter.circle_filled(center, 62.0 * unit, Color::WHITE);
-            painter.circle_stroke(center, 62.0 * unit, Stroke::new(8.0_f32, Color::from_rgba_unmultiplied(255, 255, 255, 9)));
+            painter.circle_filled(center, 62.0 * unit, p.disc);
+            painter.circle_stroke(center, 62.0 * unit, Stroke::new(8.0_f32, p.disc_halo));
             self.shield(painter, center, 58.0 * unit, p);
             if response.clicked() {
                 self.toggle();
@@ -1345,7 +1490,7 @@ impl Mobile {
     fn shield(&self, painter: &egui::Painter, center: egui::Pos2, size: f32, p: &Palette) {
         let k = size / 62.0;
         let at = |x: f32, y: f32| center + Vec2::new(x * k, y * k);
-        let glyph = if self.is_light() { p.accent } else { Color::from_rgb(0x12, 0xa8, 0x6e) };
+        let glyph = p.shield;
         let width = (2.4_f32 * k).max(1.3);
         let curve = |a: f32, b: f32, c: f32, d: f32, t: f32| {
             let u = 1.0 - t;
@@ -1461,10 +1606,8 @@ impl Mobile {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 let (icon, _) = ui.allocate_exact_size(Vec2::new(46.0, 46.0), egui::Sense::hover());
-                ui.painter().circle_filled(icon.center(), 23.0, Color::from_rgba_unmultiplied(
-                    p.accent.r(), p.accent.g(), p.accent.b(), 26));
-                ui.painter().circle_stroke(icon.center(), 23.0, Stroke::new(1.0_f32,
-                    Color::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 90)));
+                ui.painter().circle_filled(icon.center(), 23.0, p.accent_soft);
+                ui.painter().circle_stroke(icon.center(), 23.0, Stroke::new(1.0_f32, p.accent_line));
                 self.globe(ui.painter(), icon.center(), 11.0, p.accent);
                 ui.add_space(2.0);
                 ui.vertical(|ui| {
