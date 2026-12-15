@@ -44,12 +44,35 @@ jobs:
         run: bash ci/test-colours.sh
       - name: Check the motion rules on the host
         run: bash ci/test-motion.sh
+      - name: Unlock the app's own signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.V2RUST_KEYSTORE }}
+          STOREPASS: ${{ secrets.V2RUST_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.V2RUST_KEY_ALIAS }}
+          KEYPASS: ${{ secrets.V2RUST_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_B64" || -z "$STOREPASS" || -z "$ALIAS" || -z "$KEYPASS" ]]; then
+            echo "::error::No app signing key. Add the repository secrets V2RUST_KEYSTORE (base64 of the keystore), V2RUST_KEYSTORE_PASSWORD, V2RUST_KEY_ALIAS and V2RUST_KEY_PASSWORD. Without it every build gets a fresh throwaway key, which cannot update an installed app in place."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/v2rust-release.p12"
+          {
+            echo "SIGN_KEYSTORE=$RUNNER_TEMP/v2rust-release.p12"
+            echo "SIGN_STOREPASS=$STOREPASS"
+            echo "SIGN_KEYALIAS=$ALIAS"
+            echo "SIGN_KEYPASS=$KEYPASS"
+            echo "REQUIRE_RELEASE_KEY=1"
+          } >> "$GITHUB_ENV"
       - name: Build the deliverable arm64 APK and the x86_64 smoke APK
         run: |
           ./ci/build-libbox.sh build/libbox-arm64.aar android/arm64
           LIBBOX_AAR=build/libbox-arm64.aar bash phase2/build.sh arm64-v8a build/v2rust-arm64.apk release
           ./ci/build-libbox.sh build/libbox-x86_64.aar android/amd64
           LIBBOX_AAR=build/libbox-x86_64.aar bash phase2/build.sh x86_64 build/v2rust-x86_64.apk release
+      - name: Remove the signing key from the runner
+        if: ${{ always() }}
+        run: rm -f "$RUNNER_TEMP/v2rust-release.p12"
       - name: Check the deliverable APK packaging
         run: |
           set -euo pipefail

@@ -294,6 +294,7 @@ v6_on=$(fetch fd00::1 v6 || true)
 echo "ipv6 with the switch on: ${v6_on:-<empty>}" | tee -a "$artifact/smoke.txt"
 [[ $v6_on == *"v2rust network gate"* ]] || { echo 'IPv6 did not come back with the switch on.' >&2; exit 1; }
 adb_run exec-out screencap -p > "$artifact/ipv6-connected.png"
+
 echo "PASS: the same IPv6 destination answered once the switch was on" | tee -a "$artifact/smoke.txt"
 
 disconnect
@@ -304,4 +305,60 @@ adb_run logcat -b crash -d -v brief > "$artifact/crash-log.txt"
 ! grep -Eq "Process: $app([,: ]|$)|>>> $app <<<" "$artifact/crash-log.txt"
 [[ $(adb_run shell pidof "$app" | tr -d '\r') == "$pid" ]]
 echo "PASS: the app carried real IPv4 and IPv6 traffic through its own generated config, measured latency through the same outbound, and disconnected cleanly (PID $pid)." | tee -a "$artifact/smoke.txt"
+
+# --- the core's log stays on the device, and stays small -------------------------
+if adb root > /dev/null 2>&1; then
+  sleep 2
+  adb_run shell cat "/data/data/$app/files/core.log" > "$artifact/core-final.log" 2>&1 || true
+  adb_run shell cat "/data/data/$app/files/core.log.1" > "$artifact/core-final.log.1" 2>&1 || true
+  for log in "$artifact/core-final.log" "$artifact/core-final.log.1"; do
+    [[ -f $log ]] || continue
+    size=$(wc -c < "$log")
+    echo "$(basename "$log"): $size bytes" | tee -a "$artifact/smoke.txt"
+    (( size <= 65536 )) || { echo "The core log grew past its cap: $size bytes." >&2; exit 1; }
+    ! grep -q 'outbound connection to' "$log" || {
+      echo 'The core log still records destinations.' >&2; exit 1; }
+  done
+  echo "PASS: the core log is capped and carries no destinations" | tee -a "$artifact/smoke.txt"
+fi
+! grep -q 'v2rust-core' "$artifact/markers.txt" || {
+  echo 'Core log content reached logcat.' >&2; exit 1; }
+echo "PASS: no core log content was written to logcat" | tee -a "$artifact/smoke.txt"
+# --- the store on disk is sealed, and it is the only copy ------------------------
+# Toggling IPv6 has just made the app save, so there is a store to look at.
+adb_run shell am force-stop "$app"
+sleep 1
+if adb root > /dev/null 2>&1; then
+  sleep 2
+  adb_run shell cat "/data/data/$app/files/phase3-ui.json" > "$artifact/state-on-disk.txt" 2>&1 || true
+  size=$(wc -c < "$artifact/state-on-disk.txt")
+  echo "the stored state is $size bytes on disk" | tee -a "$artifact/smoke.txt"
+  (( size > 0 )) || { echo 'The app saved nothing, so the store was not tested.' >&2; exit 1; }
+  ! grep -q 'vless://' "$artifact/state-on-disk.txt" || {
+    echo 'The server links are on disk in plain text.' >&2; exit 1; }
+  ! grep -q '"servers"' "$artifact/state-on-disk.txt" || {
+    echo 'The stored state is readable JSON.' >&2; exit 1; }
+  python3 - "$artifact/state-on-disk.txt" <<'PY'
+import base64, sys
+raw = open(sys.argv[1], 'rb').read().strip()
+assert raw and b' ' not in raw, 'the store is not one sealed blob'
+body = base64.b64decode(raw, validate=True)
+assert len(body) > 28, 'the sealed blob is too short to hold a nonce and a tag'
+print(f'sealed store: {len(raw)} base64 bytes, {len(body)} sealed bytes, nonce and tag included')
+PY
+  echo "PASS: the stored state on disk is a sealed blob with no server link in it" | tee -a "$artifact/smoke.txt"
+  adb_run logcat -c
+  adb_run shell am start -n "$entry" > /dev/null
+  unsealed=0
+  deadline=$((SECONDS + 90))
+  while (( SECONDS < deadline )); do
+    markers
+    if grep -Fq 'mobile UI ready' "$artifact/markers.txt"; then unsealed=1; break; fi
+    sleep 2
+  done
+  (( unsealed == 1 )) || { echo 'The app did not come back with its sealed store.' >&2; exit 1; }
+  adb_run exec-out screencap -p > "$artifact/home-unsealed.png"
+  echo "PASS: the app opened its sealed store on this device after a restart" | tee -a "$artifact/smoke.txt"
+fi
+
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then cat "$artifact/smoke.txt" >> "$GITHUB_STEP_SUMMARY"; fi

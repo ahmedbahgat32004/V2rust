@@ -6,6 +6,12 @@ import android.view.Window;
 import android.view.WindowInsetsController;
 
 public class MobileActivity extends NativeActivity {
+    /** The app's own store, sealed with a key the device keeps and no backup carries. */
+    public String sealState(String plain) { return Vault.seal(plain); }
+
+    /** The plaintext of that store, or null when this device did not write it. */
+    public String openState(String sealed) { return Vault.open(sealed); }
+
     public void applySystemTheme(boolean light, int color) {
         runOnUiThread(() -> {
             Window window = getWindow();

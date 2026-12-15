@@ -48,7 +48,9 @@ public final class Builder {
             if (serverName == null || serverName.isEmpty()) serverName = s.hostHeader;
             if (serverName == null || serverName.isEmpty()) serverName = s.host;
             tls.put("server_name", serverName);
-            tls.put("insecure", s.insecure);
+            // Never relaxed, whatever the link says: a share link cannot switch off
+            // certificate checking. There is no switch for it in the app either.
+            tls.put("insecure", false);
             if (s.fp != null && !s.fp.isEmpty()) {
                 tls.put("utls", new JSONObject().put("enabled", true).put("fingerprint", s.fp));
             }

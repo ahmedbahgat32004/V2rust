@@ -155,6 +155,45 @@ pid=$(adb_run shell pidof "$app" | tr -d '\r')
 [[ $pid =~ ^[0-9]+$ ]]
 echo "PASS: the changed colour was saved and came back after a restart, PID $pid" | tee -a "$artifact/smoke.txt"
 
+# --- what is on disk: the store is sealed, and it is the only copy ---------------
+adb_run shell am force-stop "$app"
+sleep 1
+if adb root > /dev/null 2>&1; then
+  sleep 2
+  adb_run shell cat "/data/data/$app/files/phase3-ui.json" > "$artifact/state-on-disk.txt" 2>&1 || true
+  size=$(wc -c < "$artifact/state-on-disk.txt")
+  echo "the stored state is $size bytes on disk" | tee -a "$artifact/smoke.txt"
+  (( size > 0 )) || { echo 'The state file is missing, so the restart proved nothing.' >&2; exit 1; }
+  ! grep -q 'vless://' "$artifact/state-on-disk.txt" || {
+    echo 'The server links are on disk in plain text.' >&2; exit 1; }
+  ! grep -q '"servers"' "$artifact/state-on-disk.txt" || {
+    echo 'The stored state is readable JSON.' >&2; exit 1; }
+  python3 - "$artifact/state-on-disk.txt" <<'PY'
+import base64, sys
+raw = open(sys.argv[1], 'rb').read().strip()
+assert raw and b' ' not in raw, 'the store is not one sealed blob'
+body = base64.b64decode(raw, validate=True)
+assert len(body) > 28, 'the sealed blob is too short to hold a nonce and a tag'
+print(f'sealed store: {len(raw)} base64 bytes, {len(body)} sealed bytes, nonce and tag included')
+PY
+  echo "PASS: the stored state on disk is a sealed blob with no server link in it" | tee -a "$artifact/smoke.txt"
+else
+  echo 'adb root is unavailable, so the on-disk store was not inspected' | tee -a "$artifact/smoke.txt"
+fi
+adb_run logcat -c
+adb_run shell am start -n "$entry" > /dev/null
+restored=0
+deadline=$((SECONDS + 60))
+while (( SECONDS < deadline )); do
+  markers
+  if grep -Eq 'palette overrides loaded: [1-9]' "$artifact/markers.txt"; then restored=1; break; fi
+  sleep 2
+done
+(( restored == 1 )) || { echo 'The sealed store did not open after a restart.' >&2; exit 1; }
+sleep 3
+adb_run exec-out screencap -p > "$artifact/tab-home-unsealed.png"
+echo "PASS: the app opened the sealed store on this device after a restart" | tee -a "$artifact/smoke.txt"
+
 sleep 15
 [[ $(adb_run shell pidof "$app" | tr -d '\r') == "$pid" ]]
 markers

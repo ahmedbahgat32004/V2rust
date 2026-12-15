@@ -10,9 +10,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileReader;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import io.nekohasekai.libbox.*;
@@ -145,17 +143,29 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
     }
 
     /**
-     * The core's own log, in the app's private storage and capped, so a start that
-     * fails or hangs can say why. The rest of the config is the Windows client's.
+     * The core's own log. It records where traffic went, so it says only what went
+     * wrong, it is capped, and it never leaves private storage: not to a backup, and
+     * not to logcat. The rest of the config is the Windows client's.
      */
     private String withCoreLog(String config) throws Exception {
         JSONObject root = new JSONObject(config);
         JSONObject log = new JSONObject()
-                .put("level", "info")
+                .put("level", "warn")
                 .put("timestamp", true)
-                .put("output", new File(getFilesDir(), "core.log").getAbsolutePath());
+                .put("output", rotateCoreLog().getAbsolutePath());
         root.put("log", log);
         return root.toString(2);
+    }
+
+    /** One file of at most 64 KB and the one before it: nothing grows without a cap. */
+    private File rotateCoreLog() {
+        File current = new File(getFilesDir(), "core.log");
+        File previous = new File(getFilesDir(), "core.log.1");
+        if (current.isFile() && current.length() > 64 * 1024) {
+            if (previous.isFile()) previous.delete();
+            if (!current.renameTo(previous)) current.delete();
+        }
+        return current;
     }
 
     /** If the start has not landed in twenty seconds, log where it is stuck. */
@@ -170,24 +180,18 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         watcher.start();
     }
 
-    /** The core writes its log to a file only the app can read, so copy it to logcat. */
+    /**
+     * Says where the core's log is and how big it is, and nothing about its contents:
+     * the log records where traffic went, and logcat is readable by every tool on the
+     * device.
+     */
     private void dumpCoreLog(String why) {
         File file = new File(getFilesDir(), "core.log");
         if (!file.isFile()) {
-            Log.e("v2rust-core", "no core log after " + why);
+            Log.w("v2rust-phase4", "no core log after " + why);
             return;
         }
-        Log.i("v2rust-core", "core log after " + why);
-        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
-            String line;
-            int lines = 0;
-            while ((line = reader.readLine()) != null && lines < 400) {
-                Log.i("v2rust-core", line);
-                lines++;
-            }
-        } catch (Exception ex) {
-            Log.e("v2rust-core", "core log unreadable: " + ex.getClass().getSimpleName());
-        }
+        Log.w("v2rust-phase4", "core log after " + why + ": " + file.length() + " bytes, kept on the device");
     }
 
     private Notification notification(String text) {
@@ -228,7 +232,12 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
                 if (id == 0) stopSelf(); else stopSelf(id);
                 Log.i("v2rust-phase4", "VPN disconnected");
             });
-        }); } catch (RuntimeException ignored) { state = 0; }
+        }); } catch (RuntimeException ex) {
+            // The executor is gone, because the service was destroyed under us. Say so
+            // instead of leaving the state looking like a clean stop.
+            state = 0;
+            Log.w("v2rust-phase4", "disconnect could not be scheduled: " + ex.getClass().getSimpleName());
+        }
     }
 
     private void closeSession() {
@@ -250,7 +259,9 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         bytes = -1;
         down = -1;
         up = -1;
-        try { worker.execute(this::closeSession); } catch (RuntimeException ignored) { }
+        try { worker.execute(this::closeSession); } catch (RuntimeException ex) {
+            Log.w("v2rust-phase4", "close could not be scheduled: " + ex.getClass().getSimpleName());
+        }
         worker.shutdown();
         super.onDestroy();
     }

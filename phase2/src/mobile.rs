@@ -196,6 +196,48 @@ fn with_activity<R>(
     result.ok()
 }
 
+/// The app's own store is sealed with a key the Android keystore keeps: the file on
+/// disk is ciphertext, and the key cannot be read out of the app or backed up with it.
+fn seal_state(bridge: Bridge, plain: &str) -> Option<String> {
+    with_activity(bridge, |env, activity| -> jni::errors::Result<String> {
+        let text = env.new_string(plain)?;
+        let value = env.call_method(
+            activity,
+            "sealState",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            &[(&text).into()],
+        )?;
+        let sealed = match value.l() {
+            Ok(sealed) if !sealed.is_null() => sealed,
+            _ => return Ok(String::new()),
+        };
+        let sealed = JString::from(sealed);
+        let text: String = env.get_string(&sealed)?.into();
+        Ok(text)
+    })
+    .filter(|sealed| !sealed.is_empty())
+}
+
+fn open_state(bridge: Bridge, sealed: &str) -> Option<String> {
+    with_activity(bridge, |env, activity| -> jni::errors::Result<Option<String>> {
+        let text = env.new_string(sealed)?;
+        let value = env.call_method(
+            activity,
+            "openState",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            &[(&text).into()],
+        )?;
+        let plain = match value.l() {
+            Ok(plain) if !plain.is_null() => plain,
+            _ => return Ok(None),
+        };
+        let plain = JString::from(plain);
+        let text: String = env.get_string(&plain)?.into();
+        Ok(Some(text))
+    })
+    .flatten()
+}
+
 fn connection_state(bridge: Bridge) -> i32 {
     with_activity(bridge, |env, activity| {
         env.call_method(activity, "connectionState", "()I", &[])
@@ -754,11 +796,13 @@ pub struct Mobile {
 }
 impl Mobile {
     pub fn new(app: AndroidApp, context: egui::Context) -> Self {
+        let bridge = Bridge::of(&app);
         let file = app.internal_data_path().map(|p| p.join("phase3-ui.json"));
         let mut state: Settings = file
             .as_ref()
-            .and_then(|p| fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|sealed| open_state(bridge, &sealed))
+            .and_then(|plain| serde_json::from_str(&plain).ok())
             .unwrap_or_default();
         if state.selected >= state.servers.len() {
             state.selected = 0;
@@ -818,7 +862,6 @@ impl Mobile {
                 latency: 0,
             });
         }
-        let bridge = Bridge::of(&app);
         let dark_system = system_dark(bridge);
         let bottom_inset = bottom_inset(bridge);
         let top_inset = top_inset(bridge);
@@ -1028,6 +1071,7 @@ impl Mobile {
     }
 
     fn save(&mut self) {
+        let bridge = self.bridge;
         let result = (|| -> Option<()> {
             let path = self.file.as_ref()?;
             // Example-only rows are never persisted or eligible for a VPN connection.
@@ -1044,7 +1088,7 @@ impl Mobile {
                 .iter()
                 .filter(|s| !s.raw.is_empty())
                 .collect();
-            let blob = serde_json::to_vec(&serde_json::json!({
+            let blob = serde_json::to_string(&serde_json::json!({
                 "theme": self.state.theme,
                 "ipv6": self.state.ipv6,
                 "scale": self.state.scale,
@@ -1053,6 +1097,7 @@ impl Mobile {
                 "servers": real,
             }))
             .ok()?;
+            let blob = seal_state(bridge, &blob)?;
             let temp = path.with_extension("tmp");
             use std::io::Write;
             use std::os::unix::fs::OpenOptionsExt;
@@ -1063,7 +1108,7 @@ impl Mobile {
                 .mode(0o600)
                 .open(&temp)
                 .ok()?;
-            out.write_all(&blob).ok()?;
+            out.write_all(blob.as_bytes()).ok()?;
             out.sync_all().ok()?;
             fs::rename(temp, path).ok()?;
             Some(())
@@ -2577,6 +2622,24 @@ impl Mobile {
             ));
             ui.label(label(
                 "محجوب افتراضيًا: يُسقط النفق IPv6 حتى تسمح به.",
+                12.0,
+                p.quiet,
+            ));
+        });
+        ui.add_space(3.0);
+        // The one protection this app cannot give: the platform owns it, and it works
+        // before the app is even running. Say so and point at it rather than imply a
+        // kill switch the app does not have.
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(label("الحماية عند الانقطاع", 12.0, p.quiet).strong());
+            ui.label(label("لا يوقف التطبيق الإنترنت إذا سقط النفق.", 13.0, p.ink));
+            ui.label(label("أندرويد يوفّرها أفضل من التطبيق.", 12.0, p.quiet));
+            ui.label(label("الإعدادات ثم الشبكة ثم VPN ثم إعدادات v2rust", 12.0, p.quiet));
+            ui.label(label("شغّل «VPN دائم التشغيل».", 12.0, p.quiet));
+            ui.label(label("شغّل «حظر الاتصالات بدون VPN».", 12.0, p.quiet));
+            ui.label(label(
+                "النظام يمنع الحركة قبل أن يعمل التطبيق، وهذا ما لا يستطيعه التطبيق.",
                 12.0,
                 p.quiet,
             ));

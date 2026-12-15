@@ -36,6 +36,10 @@ public final class ConfigTest {
         JSONObject fromAddress = proxy(base + "443?encryption=none&type=ws&path=%2Fws&security=tls#t");
         check("no sni and no Host header falls back to the address", "example.com", serverName(fromAddress));
 
+        JSONObject relaxed = proxy(base + "443?encryption=none&type=ws&security=tls&allowInsecure=1#t");
+        check("a link cannot switch off certificate checks",
+            Boolean.FALSE, relaxed.getJSONObject("tls").get("insecure"));
+
         JSONObject plain = proxy(base + "80?encryption=none&type=ws&host=" + host
             + "&headerType=none&path=%2Fws#t");
         check("port 80 carries no TLS block", null, plain.optJSONObject("tls"));

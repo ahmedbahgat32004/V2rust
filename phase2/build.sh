@@ -48,7 +48,7 @@ cp "$lib" "$work/stage/lib/$abi/"
 if [[ $manifest == MobileManifest.xml ]]; then
   mkdir -p "$work/classes" "$work/dex"
   aj="$sdk/platforms/android-34/android.jar"
-  javac --release 8 -classpath "$aj" -d "$work/classes" MobileActivity.java
+  javac --release 8 -classpath "$aj" -d "$work/classes" MobileActivity.java Vault.java
   jar --create --file "$work/activity.jar" -C "$work/classes" .
   "$bt/d8" --lib "$aj" --min-api 24 --output "$work/dex" "$work/activity.jar"
   (cd "$work/dex" && zip -q "$work/raw.apk" classes.dex)
@@ -58,7 +58,7 @@ if [[ $manifest == Phase4Manifest.xml || $manifest == ReleaseManifest.xml ]]; th
   aj="$sdk/platforms/android-34/android.jar"
   libjars="$work/aar/classes.jar"
   javac --release 8 -classpath "$aj:$libjars" -d "$work/classes" \
-    MobileActivity.java ConnectedActivity.java MobileVpn.java LatencyProbe.java AppUsage.java \
+    MobileActivity.java ConnectedActivity.java MobileVpn.java LatencyProbe.java AppUsage.java Vault.java \
     "$root/../app/src/com/v2rust/client/Config.java" \
     "$root/../app/src/com/v2rust/client/Builder.java" \
     "$root/../app/src/com/v2rust/client/Platform.java"
@@ -69,11 +69,27 @@ if [[ $manifest == Phase4Manifest.xml || $manifest == ReleaseManifest.xml ]]; th
 fi
 (cd "$work/stage" && zip -qr "$work/raw.apk" lib)
 "$bt/zipalign" -f 4 "$work/raw.apk" "$work/aligned.apk"
-keytool -genkeypair -keystore "$work/test.jks" -storepass android -keypass android \
-  -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 90 -dname 'CN=v2rust CI'
-"$bt/apksigner" sign --ks "$work/test.jks" --ks-pass pass:android --key-pass pass:android \
-  --v4-signing-enabled false --out "$apk" "$work/aligned.apk"
+# A release build is signed with the app's own key, so an install can update in place.
+# Anything built for the emulator is signed with a throwaway key: it is installed on a
+# fresh image every run and must never look like the app he runs.
+if [[ -n ${SIGN_KEYSTORE:-} ]]; then
+  : "${SIGN_STOREPASS:?Set SIGN_STOREPASS with SIGN_KEYSTORE}"
+  : "${SIGN_KEYALIAS:?Set SIGN_KEYALIAS with SIGN_KEYSTORE}"
+  : "${SIGN_KEYPASS:?Set SIGN_KEYPASS with SIGN_KEYSTORE}"
+  "$bt/apksigner" sign --ks "$SIGN_KEYSTORE" --ks-pass "pass:$SIGN_STOREPASS" \
+    --ks-key-alias "$SIGN_KEYALIAS" --key-pass "pass:$SIGN_KEYPASS" \
+    --v4-signing-enabled false --out "$apk" "$work/aligned.apk"
+elif [[ ${REQUIRE_RELEASE_KEY:-} == 1 ]]; then
+  echo 'This build must be signed with the app key: set SIGN_KEYSTORE, SIGN_STOREPASS, SIGN_KEYALIAS and SIGN_KEYPASS.' >&2
+  exit 1
+else
+  keytool -genkeypair -keystore "$work/test.jks" -storepass android -keypass android \
+    -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 90 -dname 'CN=v2rust CI'
+  "$bt/apksigner" sign --ks "$work/test.jks" --ks-pass pass:android --key-pass pass:android \
+    --v4-signing-enabled false --out "$apk" "$work/aligned.apk"
+fi
 "$bt/apksigner" verify "$apk"
+"$bt/apksigner" verify --print-certs "$apk" | grep -E 'Signer #1 certificate (DN|SHA-256)' | tee "$(dirname -- "$apk")/signer.txt"
 "$bt/aapt2" dump badging "$apk" > "$work/badging.txt"
 grep -F "native-code: '$abi'" "$work/badging.txt"
 if [[ $manifest == MobileManifest.xml ]]; then

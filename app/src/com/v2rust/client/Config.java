@@ -33,7 +33,6 @@ public final class Config {
         public String alpn = "";
         public String serviceName = "";
         public boolean tls = false;
-        public boolean insecure = false;
         public String raw = "";
 
         public String title() {
@@ -53,7 +52,7 @@ public final class Config {
             o.put("uuid", uuid); o.put("alterId", alterId); o.put("security", security);
             o.put("net", net); o.put("path", path); o.put("hostHeader", hostHeader);
             o.put("sni", sni); o.put("fp", fp); o.put("alpn", alpn);
-            o.put("serviceName", serviceName); o.put("tls", tls); o.put("insecure", insecure);
+            o.put("serviceName", serviceName); o.put("tls", tls);
             o.put("raw", raw);
             return o;
         }
@@ -67,7 +66,7 @@ public final class Config {
             s.path = o.optString("path", "/"); s.hostHeader = o.optString("hostHeader");
             s.sni = o.optString("sni"); s.fp = o.optString("fp"); s.alpn = o.optString("alpn");
             s.serviceName = o.optString("serviceName");
-            s.tls = o.optBoolean("tls"); s.insecure = o.optBoolean("insecure");
+            s.tls = o.optBoolean("tls");
             s.raw = o.optString("raw");
             return s;
         }
@@ -123,7 +122,8 @@ public final class Config {
         s.security = q.containsKey("encryption") ? q.get("encryption") : "none";
         String sec = q.containsKey("security") ? q.get("security") : "none";
         s.tls = "tls".equals(sec) || "reality".equals(sec) || "xtls".equals(sec);
-        s.insecure = "1".equals(q.get("allowInsecure")) || "true".equals(q.get("allowInsecure"));
+        // allowInsecure in a link is ignored on purpose: a link must never be able to
+        // switch off certificate checking. The Windows client ignores it too.
         if (s.host.isEmpty()) throw new Exception("the link has no server address");
         if (s.uuid.isEmpty()) throw new Exception("the link has no uuid");
         s.name = u.getFragment() == null ? "" : dec(u.getFragment());

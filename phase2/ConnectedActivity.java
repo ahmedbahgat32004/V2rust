@@ -50,7 +50,15 @@ public class ConnectedActivity extends MobileActivity {
         try {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(start);
             else startService(start);
-            getWindow().getDecorView().postDelayed(() -> { if (requestState == 1) requestState = 0; }, 1500);
+            // A service that never answers is a failure, not a stop: showing "stopped"
+            // and then flipping back to "connecting" when it finally wakes up is worse
+            // than saying plainly that the start did not land.
+            getWindow().getDecorView().postDelayed(() -> {
+                if (requestState == 1 && MobileVpn.state == 0) {
+                    requestState = 3;
+                    Log.e("v2rust-phase4", "no answer from the VPN service in 8 s");
+                }
+            }, 8000);
         } catch (RuntimeException e) {
             requestState = 3;
             Log.e("v2rust-phase4","service request failed: " + e.getClass().getSimpleName());
@@ -72,6 +80,7 @@ public class ConnectedActivity extends MobileActivity {
 
     public int connectionState() {
         int active = MobileVpn.state;
+        if (active != 0 && requestState != 0) requestState = 0; // the service answered
         if (active == 3) return 3;
         if (active == 0 && !MobileVpn.error.isEmpty()) return 3;
         return active == 0 ? requestState : active;
