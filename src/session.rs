@@ -1357,17 +1357,18 @@ impl App {
             self.log("warning: the last stop is still finishing. Try again in a moment.");
             return;
         }
-        // From here on this run has claimed the tunnel, so the launch-time
-        // sweep of a dead run's leftovers cannot remove the adapter the core is
-        // about to create. The claim and the removal share one lock, so the two
-        // cannot interleave: a sweep already removing finishes first, and one
-        // that arrives later stands down. The check-then-remove version of this
-        // killed a live tunnel at 14:30:30 on his machine.
-        let waited = self.session_started.claim();
+        // The claim is taken by the worker, as its first step, not here: the
+        // launch-time sweep of a dead run's leftovers can hold that gate for
+        // about a second of PowerShell, and waiting for it in the frame is the
+        // same freeze the rest of this path was moved out to remove. The
+        // ordering stays safe because the claim and the sweep share one lock:
+        // a sweep already removing finishes first, one that arrives later stands
+        // down, and the core is only started after the claim returns.
         // What a connection costs the window before the core is asked for. The
         // review called this path a place where the UI thread blocks through a
         // name lookup, a config check and the firewall arm; the parts are timed
-        // here so the answer is a number rather than a reading of the code.
+        // in the worker now, so the answer is a number rather than a reading of
+        // the code.
         // a reconnect after a drop is the same session and keeps its log: the
         // lines that explain the drop are the ones worth having. A connection
         // the user starts is a new session, and it starts clean.
@@ -1386,16 +1387,8 @@ impl App {
             self.handshake_probe_len = 0;
             self.reset_session_traffic();
         }
-        // A launch with something to sweep can hold the gate for about a second
-        // of PowerShell, and this connection waited for it. Said after the log
-        // above so a new session's own log is where it lands; a launch with
-        // nothing to sweep has no sweep and never prints it.
-        if waited >= Duration::from_millis(50) {
-            self.log(format!(
-                "The connection waited {} ms for the launch sweep to finish.",
-                waited.as_millis()
-            ));
-        }
+        // The line about waiting for the launch sweep is printed by the worker
+        // that did the waiting, so the number and the wait are in one place.
         // a batch picked before connecting is meaningless once a tunnel is up
         self.ms_clear();
         self.reconnect_at = None;
