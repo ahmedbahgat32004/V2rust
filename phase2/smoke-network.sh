@@ -56,7 +56,7 @@ adb_run install --no-streaming -t "$apk" | tee "$artifact/install.txt"
 grep -Fxq 'Success' "$artifact/install.txt"
 adb_run shell pm grant "$app" android.permission.POST_NOTIFICATIONS
 adb_run shell am start -S -n "$entry" | tee "$artifact/launch.txt"
-grep -Fq "cmp=$entry" "$artifact/launch.txt"
+grep -Eq "cmp=$app/(\.|com\.v2rust\.client\.)ConnectedActivity" "$artifact/launch.txt"
 
 pid=
 ready=0

@@ -108,12 +108,12 @@ fn server_from_link(input: &str) -> Result<Server, &'static str> {
     })
 }
 
-fn clipboard(app: &AndroidApp) -> Result<Option<String>, jni::errors::Error> {
-    // The activity reference is owned by Android. The AndroidApp borrow outlives all JNI calls.
-    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast())? };
+fn clipboard(bridge: Bridge) -> Result<Option<String>, jni::errors::Error> {
+    // The activity reference is owned by Android and outlives every JNI call.
+    let vm = unsafe { JavaVM::from_raw(bridge.vm as *mut jni::sys::JavaVM)? };
     let mut env = vm.attach_current_thread()?;
     let result = env.with_local_frame(16, |env| {
-        let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jobject) };
+        let activity = unsafe { JObject::from_raw(bridge.activity as jobject) };
         let key = env.new_string("clipboard")?;
         let manager = env
             .call_method(
@@ -166,13 +166,29 @@ fn clipboard(app: &AndroidApp) -> Result<Option<String>, jni::errors::Error> {
 
 /// Runs `call` against the live activity. Android owns the activity reference, so this
 /// borrow is only valid for the duration of the call.
+///
+/// The two pointers never change for the life of the process, so they travel as plain
+/// numbers: the sampler thread calls the activity through this handle, and the frame
+/// callback never touches JNI.
+#[derive(Clone, Copy)]
+struct Bridge {
+    vm: usize,
+    activity: usize,
+}
+
+impl Bridge {
+    fn of(app: &AndroidApp) -> Self {
+        Self { vm: app.vm_as_ptr() as usize, activity: app.activity_as_ptr() as usize }
+    }
+}
+
 fn with_activity<R>(
-    app: &AndroidApp,
+    bridge: Bridge,
     call: impl FnOnce(&mut jni::JNIEnv, &JObject) -> jni::errors::Result<R>,
 ) -> Option<R> {
-    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;
+    let vm = unsafe { JavaVM::from_raw(bridge.vm as *mut jni::sys::JavaVM) }.ok()?;
     let mut env = vm.attach_current_thread().ok()?;
-    let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jobject) };
+    let activity = unsafe { JObject::from_raw(bridge.activity as jobject) };
     let result = call(&mut env, &activity);
     if result.is_err() && env.exception_check().unwrap_or(false) {
         let _ = env.exception_clear();
@@ -180,40 +196,40 @@ fn with_activity<R>(
     result.ok()
 }
 
-fn connection_state(app: &AndroidApp) -> i32 {
-    with_activity(app, |env, activity| {
+fn connection_state(bridge: Bridge) -> i32 {
+    with_activity(bridge, |env, activity| {
         env.call_method(activity, "connectionState", "()I", &[])
             .and_then(|value| value.i())
     })
     .unwrap_or(-1)
 }
 
-fn session_bytes(app: &AndroidApp) -> i64 {
-    with_activity(app, |env, activity| {
+fn session_bytes(bridge: Bridge) -> i64 {
+    with_activity(bridge, |env, activity| {
         env.call_method(activity, "sessionBytes", "()J", &[])
             .and_then(|value| value.j())
     })
     .unwrap_or(-1)
 }
 
-fn session_down(app: &AndroidApp) -> i64 {
-    with_activity(app, |env, activity| {
+fn session_down(bridge: Bridge) -> i64 {
+    with_activity(bridge, |env, activity| {
         env.call_method(activity, "sessionDown", "()J", &[])
             .and_then(|value| value.j())
     })
     .unwrap_or(-1)
 }
 
-fn session_up(app: &AndroidApp) -> i64 {
-    with_activity(app, |env, activity| {
+fn session_up(bridge: Bridge) -> i64 {
+    with_activity(bridge, |env, activity| {
         env.call_method(activity, "sessionUp", "()J", &[])
             .and_then(|value| value.j())
     })
     .unwrap_or(-1)
 }
 
-fn request_vpn(app: &AndroidApp, link: &str, allow_ipv6: bool) {
-    let sent = with_activity(app, |env, activity| {
+fn request_vpn(bridge: Bridge, link: &str, allow_ipv6: bool) {
+    let sent = with_activity(bridge, |env, activity| {
         let link = env.new_string(link)?;
         env.call_method(
             activity,
@@ -228,8 +244,8 @@ fn request_vpn(app: &AndroidApp, link: &str, allow_ipv6: bool) {
     }
 }
 
-fn request_disconnect(app: &AndroidApp) {
-    let sent = with_activity(app, |env, activity| {
+fn request_disconnect(bridge: Bridge) {
+    let sent = with_activity(bridge, |env, activity| {
         env.call_method(activity, "requestDisconnect", "()V", &[])
             .map(|_| ())
     });
@@ -238,8 +254,8 @@ fn request_disconnect(app: &AndroidApp) {
     }
 }
 
-fn start_latency(app: &AndroidApp, link: &str) {
-    let sent = with_activity(app, |env, activity| {
+fn start_latency(bridge: Bridge, link: &str) {
+    let sent = with_activity(bridge, |env, activity| {
         let link = env.new_string(link)?;
         env.call_method(
             activity,
@@ -254,8 +270,8 @@ fn start_latency(app: &AndroidApp, link: &str) {
     }
 }
 
-fn latency_result(app: &AndroidApp) -> i32 {
-    with_activity(app, |env, activity| {
+fn latency_result(bridge: Bridge) -> i32 {
+    with_activity(bridge, |env, activity| {
         env.call_method(activity, "latencyResult", "()I", &[])
             .and_then(|value| value.i())
     })
@@ -427,6 +443,72 @@ impl Palette {
     }
 }
 
+/// Which screen is on show. The sub-screens are one step deeper than the tabs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Screen {
+    Home,
+    Servers,
+    Settings,
+    Colors,
+}
+
+impl Screen {
+    /// The screen a tap is heading for, given the tab and the editor flag.
+    fn of(tab: u8, colors_open: bool) -> Self {
+        match tab {
+            1 => Self::Servers,
+            2 if colors_open => Self::Colors,
+            2 => Self::Settings,
+            _ => Self::Home,
+        }
+    }
+}
+
+/// A screen arriving over the one being left. Short, directional, and it never blocks
+/// the tap that started it: the tap only sets the target.
+struct Transition {
+    from: Screen,
+    to: Screen,
+    started: f64,
+    /// -1 comes in from the left, +1 from the right.
+    direction: f32,
+    frames: u32,
+    worst_ms: f32,
+}
+
+impl Transition {
+    fn new(from: Screen, to: Screen, now: f64) -> Self {
+        Self { from, to, started: now, direction: direction(from, to), frames: 0, worst_ms: 0.0 }
+    }
+
+    fn progress(&self, now: f64) -> f32 {
+        let t = ((now - self.started) as f32 / crate::motion::SCREEN).clamp(0.0, 1.0);
+        crate::motion::ease_out_cubic(t)
+    }
+
+    fn done(&self, now: f64) -> bool {
+        (now - self.started) as f32 >= crate::motion::SCREEN
+    }
+}
+
+/// In a right-to-left app the next screen comes in from the left, and going back comes
+/// in from the right. The tabs follow the same rule: Settings sits left of Home.
+fn direction(from: Screen, to: Screen) -> f32 {
+    match (from, to) {
+        (Screen::Home, Screen::Settings) => -1.0,
+        (Screen::Settings, Screen::Home) => 1.0,
+        (Screen::Home, Screen::Servers) => -1.0,
+        (Screen::Servers, Screen::Home) => 1.0,
+        (Screen::Settings, Screen::Colors) => -1.0,
+        (Screen::Colors, Screen::Settings) => 1.0,
+        (Screen::Servers, Screen::Settings) => -1.0,
+        (Screen::Settings, Screen::Servers) => 1.0,
+        (Screen::Servers, Screen::Colors) => -1.0,
+        (Screen::Colors, Screen::Servers) => 1.0,
+        (_, _) => -1.0,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Stopped,
@@ -479,8 +561,151 @@ fn palette_keys_resolve() -> usize {
     count
 }
 
+/// What the sampler last read from the service. The frame callback only ever reads a
+/// copy of this and never calls into Java, so a slow bridge cannot stretch a frame.
+#[derive(Clone, Default, PartialEq)]
+struct Sample {
+    state_code: i32,
+    session: i64,
+    down: i64,
+    up: i64,
+    rate_down: f64,
+    rate_up: f64,
+    idle: bool,
+    dark: bool,
+    latency: i32,
+    apps: Vec<AppUse>,
+    apps_ok: bool,
+}
+
+struct Shared {
+    sample: Sample,
+    wants_apps: bool,
+    quit: bool,
+    version: u64,
+}
+
+/// One sampler thread decides when the screen needs a new frame: it reads the service
+/// every 250 ms off the drawing thread and wakes the UI only when a value changed.
+/// Nothing else arms a repaint; a screen with nothing moving asks for no frames.
+fn spawn_sampler(
+    bridge: Bridge,
+    context: egui::Context,
+    shared: std::sync::Arc<std::sync::Mutex<Shared>>,
+) {
+    std::thread::spawn(move || {
+        let mut previous = Sample::default();
+        let mut window: Option<(Instant, i64, i64)> = None;
+        let mut quiet_since: Option<Instant> = None;
+        loop {
+            let (quit, wants_apps) = {
+                let shared = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                (shared.quit, shared.wants_apps)
+            };
+            if quit {
+                break;
+            }
+            let mut sample = Sample {
+                state_code: connection_state(bridge),
+                latency: latency_result(bridge),
+                dark: system_dark(bridge),
+                ..Default::default()
+            };
+            if sample.state_code == 2 {
+                sample.session = session_bytes(bridge);
+                let down = session_down(bridge);
+                let up = session_up(bridge);
+                if down >= 0 && up >= 0 {
+                    sample.down = down;
+                    sample.up = up;
+                    let now = Instant::now();
+                    sample.rate_down = previous.rate_down;
+                    sample.rate_up = previous.rate_up;
+                    if let Some((then, last_down, last_up)) = window {
+                        let seconds = now.duration_since(then).as_secs_f64();
+                        if seconds >= 0.2 {
+                            let down_rate = (down - last_down).max(0) as f64 / seconds;
+                            let up_rate = (up - last_up).max(0) as f64 / seconds;
+                            sample.rate_down = previous.rate_down * 0.45 + down_rate * 0.55;
+                            sample.rate_up = previous.rate_up * 0.45 + up_rate * 0.55;
+                            // A rate that has decayed to nothing snaps to zero, so a quiet
+                            // tunnel settles on one sample and stops waking the screen.
+                            if sample.rate_down < 1.0 {
+                                sample.rate_down = 0.0;
+                            }
+                            if sample.rate_up < 1.0 {
+                                sample.rate_up = 0.0;
+                            }
+                            if down_rate + up_rate < 200.0 {
+                                if quiet_since.is_none() {
+                                    quiet_since = Some(now);
+                                }
+                            } else {
+                                quiet_since = None;
+                            }
+                            window = Some((now, down, up));
+                        }
+                    } else {
+                        window = Some((now, down, up));
+                    }
+                    sample.idle = quiet_since
+                        .is_some_and(|since| now.duration_since(since) >= Duration::from_secs(3));
+                }
+            } else {
+                sample.session = -1;
+                sample.down = -1;
+                sample.up = -1;
+                window = None;
+                quiet_since = None;
+            }
+            if wants_apps && sample.state_code == 2 {
+                match app_usage(bridge) {
+                    Some(mut apps) => {
+                        apps.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+                        sample.apps = apps;
+                        sample.apps_ok = true;
+                    }
+                    None => sample.apps_ok = false,
+                }
+            } else {
+                sample.apps_ok = previous.apps_ok;
+            }
+            if sample != previous {
+                {
+                    let mut shared = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    shared.version += 1;
+                    shared.sample = sample.clone();
+                }
+                context.request_repaint();
+                previous = sample;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    });
+}
+
 pub struct Mobile {
-    app: AndroidApp,
+    bridge: Bridge,
+    shared: std::sync::Arc<std::sync::Mutex<Shared>>,
+    sample_version: u64,
+    /// The screen on show, the one leaving, and the motion's own clock.
+    screen: Screen,
+    transition: Option<Transition>,
+    clock: Instant,
+    dt_ms: f32,
+    /// The disc blends from the colour it was showing to the colour of the new state.
+    disc_from: [f32; 4],
+    disc_to: [f32; 4],
+    disc: crate::motion::Tween,
+    phase_seen: Phase,
+    /// The four figures roll to their new values instead of jumping.
+    figures: [crate::motion::Roller; 4],
+    /// List rows arrive in order.
+    rows: crate::motion::Tween,
+    /// Frame bookkeeping for the motion gate: what drew this frame and how long it took.
+    last_frame: Instant,
+    frames: u64,
+    burst: Option<(u64, f32, &'static str)>,
     file: Option<PathBuf>,
     state: Settings,
     input: String,
@@ -488,7 +713,6 @@ pub struct Mobile {
     connect_note: Option<String>,
     state_code: i32,
     session: i64,
-    polled: Instant,
     probe: Option<usize>,
     /// 0 Home, 1 Proxy, 2 Settings.
     tab: u8,
@@ -496,7 +720,6 @@ pub struct Mobile {
     show_apps: bool,
     apps: Vec<AppUse>,
     apps_ok: bool,
-    apps_polled: Instant,
     form: Option<Form>,
     dark_system: bool,
     bottom_inset: f32,
@@ -509,13 +732,11 @@ pub struct Mobile {
     up: i64,
     rate_down: f64,
     rate_up: f64,
-    sample: Option<(Instant, i64, i64)>,
     /// Connected but nothing has moved for a few seconds: the ring goes honey.
     idle: bool,
-    idle_since: Option<Instant>,
 }
 impl Mobile {
-    pub fn new(app: AndroidApp) -> Self {
+    pub fn new(app: AndroidApp, context: egui::Context) -> Self {
         let file = app.internal_data_path().map(|p| p.join("phase3-ui.json"));
         let mut state: Settings = file
             .as_ref()
@@ -580,11 +801,34 @@ impl Mobile {
                 latency: 0,
             });
         }
-        let dark_system = system_dark(&app);
-        let bottom_inset = bottom_inset(&app);
-        let top_inset = top_inset(&app);
+        let bridge = Bridge::of(&app);
+        let dark_system = system_dark(bridge);
+        let bottom_inset = bottom_inset(bridge);
+        let top_inset = top_inset(bridge);
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(Shared {
+            sample: Sample::default(),
+            wants_apps: false,
+            quit: false,
+            version: 0,
+        }));
+        spawn_sampler(bridge, context, shared.clone());
         let ui = Self {
-            app,
+            bridge,
+            shared,
+            sample_version: 0,
+            screen: Screen::Home,
+            transition: None,
+            clock: Instant::now(),
+            dt_ms: 0.0,
+            disc_from: [0.0, 0.0, 0.0, 0.0],
+            disc_to: [0.0, 0.0, 0.0, 0.0],
+            disc: crate::motion::Tween::settled_at(1.0),
+            phase_seen: Phase::Stopped,
+            figures: [crate::motion::Roller::settled_at(0.0); 4],
+            rows: crate::motion::Tween::settled_at(1.0),
+            last_frame: Instant::now(),
+            frames: 0,
+            burst: None,
             file,
             state,
             input: String::new(),
@@ -592,13 +836,11 @@ impl Mobile {
             connect_note: None,
             state_code: 0,
             session: -1,
-            polled: Instant::now() - Duration::from_secs(1),
             probe: None,
             tab: 0,
             show_apps: false,
             apps: Vec::new(),
             apps_ok: true,
-            apps_polled: Instant::now(),
             form: None,
             dark_system,
             bottom_inset,
@@ -609,9 +851,7 @@ impl Mobile {
             up: -1,
             rate_down: 0.0,
             rate_up: 0.0,
-            sample: None,
             idle: false,
-            idle_since: None,
         };
         crate::android_log_tag(
             4,
@@ -638,10 +878,10 @@ impl Mobile {
     }
     fn apply_system_theme(&self) {
         let result = (|| -> jni::errors::Result<()> {
-            // Android owns this JNI reference; `self.app` keeps it valid for the call.
-            let vm = unsafe { JavaVM::from_raw(self.app.vm_as_ptr().cast())? };
+            // Android owns this JNI reference; the bridge keeps it valid for the call.
+            let vm = unsafe { JavaVM::from_raw(self.bridge.vm as *mut jni::sys::JavaVM)? };
             let mut env = vm.attach_current_thread()?;
-            let activity = unsafe { JObject::from_raw(self.app.activity_as_ptr() as jobject) };
+            let activity = unsafe { JObject::from_raw(self.bridge.activity as jobject) };
             let color = Palette::new(self.is_light(), &self.state.colors).bg;
             let argb = u32::from_be_bytes([255, color.r(), color.g(), color.b()]) as i32;
             let result = env.call_method(
@@ -684,6 +924,59 @@ impl Mobile {
             Phase::Error => "خطأ",
             Phase::Stopping => "جارٍ الإيقاف",
             Phase::Stopped => "غير متصل",
+        }
+    }
+
+    /// The disc's colour right now: the blend between the colour it was showing and the
+    /// colour of the state it is in. Retargeted from what is on screen, so a state that
+    /// changes mid-blend bends instead of snapping.
+    fn disc_colour(&self, now: f64) -> Color {
+        let [r, g, b, a] = crate::motion::blend(self.disc_from, self.disc_to, self.disc.value(now));
+        Color::from_rgba_unmultiplied(
+            (r * 255.0).round() as u8,
+            (g * 255.0).round() as u8,
+            (b * 255.0).round() as u8,
+            (a * 255.0).round() as u8,
+        )
+    }
+
+    /// Starts a blend towards the current state's colour when the state changes.
+    fn retarget_disc(&mut self, p: &Palette) {
+        let phase = self.phase();
+        if phase == self.phase_seen && self.disc.target() > 0.5 {
+            return;
+        }
+        let now = self.now();
+        let showing = self.disc_colour(now);
+        self.disc_from = [
+            showing.r() as f32 / 255.0,
+            showing.g() as f32 / 255.0,
+            showing.b() as f32 / 255.0,
+            showing.a() as f32 / 255.0,
+        ];
+        let next = self.phase_color(p);
+        self.disc_to = [
+            next.r() as f32 / 255.0,
+            next.g() as f32 / 255.0,
+            next.b() as f32 / 255.0,
+            next.a() as f32 / 255.0,
+        ];
+        self.phase_seen = phase;
+        self.disc = crate::motion::Tween::settled_at(0.0);
+        self.disc.retarget(1.0, now, crate::motion::STATE);
+    }
+
+    /// The four figures roll towards the values the sampler just read.
+    fn retarget_figures(&mut self) {
+        let now = self.now();
+        let targets = [
+            self.rate_down.max(0.0),
+            self.rate_up.max(0.0),
+            self.down.max(0) as f64,
+            self.up.max(0) as f64,
+        ];
+        for (figure, target) in self.figures.iter_mut().zip(targets) {
+            figure.retarget(target, now, crate::motion::FIGURE);
         }
     }
 
@@ -781,19 +1074,24 @@ impl Mobile {
             }
         }
     }
-    fn poll(&mut self, context: &egui::Context) {
-        if self.polled.elapsed() < Duration::from_millis(400) {
-            return;
+    /// Reads the sampler's latest copy of the service. True means something changed,
+    /// which is the only data-driven reason to draw a frame.
+    fn apply_sample(&mut self) -> bool {
+        let (sample, version) = {
+            let shared = self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            (shared.sample.clone(), shared.version)
+        };
+        if version == self.sample_version {
+            return false;
         }
-        self.polled = Instant::now();
-        let code = connection_state(&self.app);
-        if code >= 0 && code != self.state_code {
-            self.state_code = code;
+        self.sample_version = version;
+        if sample.state_code >= 0 && sample.state_code != self.state_code {
+            self.state_code = sample.state_code;
             #[cfg(feature = "ui-ci")]
             crate::android_log_tag(
                 4,
                 "v2rust-phase4",
-                match code {
+                match sample.state_code {
                     1 => "mobile UI state connecting",
                     2 => "mobile UI state connected",
                     3 => "mobile UI state failed",
@@ -802,80 +1100,31 @@ impl Mobile {
                 },
             );
         }
-        if self.state_code == 2 {
-            let bytes = session_bytes(&self.app);
-            if bytes >= 0 {
-                self.session = bytes;
-            }
-            let down = session_down(&self.app);
-            let up = session_up(&self.app);
-            if down >= 0 && up >= 0 {
-                self.down = down;
-                self.up = up;
-                let now = Instant::now();
-                if let Some((then, last_down, last_up)) = self.sample {
-                    let seconds = now.duration_since(then).as_secs_f64();
-                    if seconds >= 0.2 {
-                        let down_rate = (down - last_down).max(0) as f64 / seconds;
-                        let up_rate = (up - last_up).max(0) as f64 / seconds;
-                        // Smooth the sample so the figures do not flicker.
-                        self.rate_down = self.rate_down * 0.45 + down_rate * 0.55;
-                        self.rate_up = self.rate_up * 0.45 + up_rate * 0.55;
-                        if down_rate + up_rate < 200.0 {
-                            if self.sample.is_some() && self.idle_since.is_none() {
-                                self.idle_since = Some(now);
-                            }
-                        } else {
-                            self.idle_since = None;
-                        }
-                        self.sample = Some((now, down, up));
-                    }
-                } else {
-                    self.sample = Some((now, down, up));
-                }
-                self.idle = self
-                    .idle_since
-                    .is_some_and(|since| now.duration_since(since) >= Duration::from_secs(3));
-            }
-        } else {
-            self.session = -1;
-            self.down = -1;
-            self.up = -1;
-            self.rate_down = 0.0;
-            self.rate_up = 0.0;
-            self.sample = None;
-            self.idle_since = None;
-            self.idle = false;
-        }
-        if self.show_apps && self.state_code == 2 && self.apps_polled.elapsed() >= Duration::from_secs(2) {
-            self.apps_polled = Instant::now();
-            match app_usage(&self.app) {
-                Some(mut apps) => {
-                    apps.sort_by(|a, b| b.bytes.cmp(&a.bytes));
-                    self.apps = apps;
-                    self.apps_ok = true;
-                }
-                None => self.apps_ok = false,
-            }
-        }
-        self.dark_system = system_dark(&self.app);
+        self.session = sample.session;
+        self.down = sample.down;
+        self.up = sample.up;
+        self.rate_down = sample.rate_down;
+        self.rate_up = sample.rate_up;
+        self.idle = sample.idle;
+        self.dark_system = sample.dark;
+        self.apps = sample.apps;
+        self.apps_ok = sample.apps_ok;
         if let Some(index) = self.probe {
-            let result = latency_result(&self.app);
-            if result != -3 {
+            if sample.latency != -3 {
                 self.probe = None;
-                if result > 0 {
+                if sample.latency > 0 {
                     if let Some(server) = self.state.servers.get_mut(index) {
-                        server.latency = result as u32;
+                        server.latency = sample.latency as u32;
                     }
-                    self.connect_note = Some(format!("زمن الاستجابة {result} ms"));
+                    self.connect_note = Some(format!("زمن الاستجابة {} ms", sample.latency));
                     crate::android_log_tag(
                         4,
                         "v2rust-phase4",
-                        &format!("mobile UI latency {result} ms"),
+                        &format!("mobile UI latency {} ms", sample.latency),
                     );
                     self.save();
                 } else {
-                    self.connect_note = Some(if result == -2 {
+                    self.connect_note = Some(if sample.latency == -2 {
                         "افصل الاتصال أولًا ثم اختبر.".into()
                     } else {
                         "فشل اختبار زمن الاستجابة لهذا الخادم.".into()
@@ -883,18 +1132,13 @@ impl Mobile {
                 }
             }
         }
-        context.request_repaint_after(Duration::from_millis(
-            if self.state_code == 1 || self.state_code == 4 || self.probe.is_some() {
-                250
-            } else {
-                700
-            },
-        ));
+        true
     }
+
     fn toggle(&mut self) {
         match self.state_code {
             2 => {
-                request_disconnect(&self.app);
+                request_disconnect(self.bridge);
                 self.connect_note = Some("جارٍ فصل الاتصال.".into());
             }
             0 | 3 => {
@@ -915,7 +1159,7 @@ impl Mobile {
                     );
                     return;
                 }
-                request_vpn(&self.app, &link, self.state.ipv6);
+                request_vpn(self.bridge, &link, self.state.ipv6);
                 self.connect_note = None;
                 #[cfg(feature = "ui-ci")]
                 crate::android_log_tag(4, "v2rust-phase4", "mobile UI connect requested");
@@ -939,7 +1183,7 @@ impl Mobile {
             return;
         }
         self.state.selected = index;
-        start_latency(&self.app, &link);
+        start_latency(self.bridge, &link);
         self.probe = Some(index);
         self.connect_note = None;
         self.save();
@@ -1019,15 +1263,15 @@ impl Mobile {
     }
 }
 
-#[derive(Deserialize, Clone, Default)]
+#[derive(Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
 struct AppUse {
     bytes: i64,
     label: String,
 }
 
-fn app_usage(app: &AndroidApp) -> Option<Vec<AppUse>> {
-    let raw = with_activity(app, |env, activity| {
+fn app_usage(bridge: Bridge) -> Option<Vec<AppUse>> {
+    let raw = with_activity(bridge, |env, activity| {
         let value = env
             .call_method(activity, "appUsageJson", "()Ljava/lang/String;", &[])?
             .l()?;
@@ -1044,8 +1288,8 @@ fn app_usage(app: &AndroidApp) -> Option<Vec<AppUse>> {
     serde_json::from_str(&raw).ok()
 }
 
-fn bottom_inset(app: &AndroidApp) -> f32 {
-    with_activity(app, |env, activity| {
+fn bottom_inset(bridge: Bridge) -> f32 {
+    with_activity(bridge, |env, activity| {
         env.call_method(activity, "bottomInsetDp", "()F", &[])
             .and_then(|value| value.f())
     })
@@ -1053,8 +1297,8 @@ fn bottom_inset(app: &AndroidApp) -> f32 {
     .clamp(0.0, 96.0)
 }
 
-fn top_inset(app: &AndroidApp) -> f32 {
-    with_activity(app, |env, activity| {
+fn top_inset(bridge: Bridge) -> f32 {
+    with_activity(bridge, |env, activity| {
         env.call_method(activity, "topInsetDp", "()F", &[])
             .and_then(|value| value.f())
     })
@@ -1062,8 +1306,8 @@ fn top_inset(app: &AndroidApp) -> f32 {
     .clamp(0.0, 96.0)
 }
 
-fn system_dark(app: &AndroidApp) -> bool {
-    with_activity(app, |env, activity| {
+fn system_dark(bridge: Bridge) -> bool {
+    with_activity(bridge, |env, activity| {
         env.call_method(activity, "systemDark", "()Z", &[])
             .and_then(|value| value.z())
     })
@@ -1234,16 +1478,31 @@ fn text_field(ui: &mut egui::Ui, caption: &str, value: &mut String, hint: &str, 
     );
 }
 
+/// Pressed feedback for one control: a soft tint over its own rect, eased in and back
+/// out over PRESS seconds. Paint only, so a press never re-lays out a screen.
+fn press_tint(ui: &egui::Ui, response: &egui::Response, rounding: f32, p: &Palette) {
+    let t = ui.ctx().animate_bool_with_time(
+        response.id.with("v2rust-press"),
+        response.is_pointer_button_down_on(),
+        crate::motion::PRESS,
+    );
+    if t <= 0.01 {
+        return;
+    }
+    let tint =
+        Color::from_rgba_unmultiplied(p.ink.r(), p.ink.g(), p.ink.b(), (22.0 * t).round() as u8);
+    ui.painter().rect_filled(response.rect.expand(1.0), rounding, tint);
+}
+
 fn toggle_row(ui: &mut egui::Ui, caption: &str, on: &mut bool, p: &Palette) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(label(caption, 14.0, p.ink));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let text = if *on { "مفعّل" } else { "متوقف" };
-            if ui
-                .add(egui::Button::new(label(text, 13.0, p.ink)).fill(p.tint).rounding(10.0))
-                .clicked()
-            {
+            let button = ui.add(egui::Button::new(label(text, 13.0, p.ink)).fill(p.tint).rounding(10.0));
+            press_tint(ui, &button, 10.0, p);
+            if button.clicked() {
                 *on = !*on;
                 changed = true;
             }
@@ -1263,7 +1522,9 @@ fn segment(ui: &mut egui::Ui, caption: &str, names: &[&str], value: &mut u8, p: 
                     egui::Button::new(label(names[index], 12.0, if chosen { p.on } else { p.ink }))
                         .fill(if chosen { p.accent } else { p.tint })
                         .rounding(10.0);
-                if ui.add(button).clicked() && !chosen {
+                let response = ui.add(button);
+                press_tint(ui, &response, 10.0, p);
+                if response.clicked() && !chosen {
                     *value = index as u8;
                     changed = true;
                 }
@@ -1279,6 +1540,17 @@ fn label(text: impl Into<String>, size: f32, color: Color) -> RichText {
 }
 impl eframe::App for Mobile {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        // Frame bookkeeping first: the motion gate reads these lines to see what drew
+        // each frame and how long it took.
+        let started = Instant::now();
+        let dt_ms = started.duration_since(self.last_frame).as_secs_f32() * 1000.0;
+        self.last_frame = started;
+        self.dt_ms = dt_ms;
+        self.frames = self.frames.saturating_add(1);
+        let data = self.apply_sample();
+        let input = ctx.input(|i| !i.events.is_empty() || i.pointer.any_down());
+        self.retarget_disc(&Palette::new(self.is_light(), &self.state.colors));
+        self.retarget_figures();
         let light = self.is_light();
         let mut visual = if light {
             egui::Visuals::light()
@@ -1292,7 +1564,6 @@ impl eframe::App for Mobile {
             ctx.set_zoom_factor(scale);
         }
         self.install_fonts(ctx);
-        self.poll(ctx);
         visual.extreme_bg_color = p.bg;
         visual.selection.bg_fill = p.tint;
         visual.selection.stroke = Stroke::new(1.0_f32, p.ink);
@@ -1318,19 +1589,155 @@ impl eframe::App for Mobile {
             }))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| match self.tab {
-                        1 => self.proxy_view(ui, &p),
-                        2 if self.colors_open => self.colors_view(ui, &p),
-                        2 => self.settings_view(ui, ctx, &p),
-                        _ => self.home_view(ui, ctx, &p),
-                    });
+                let now = self.now();
+                let full = ui.available_rect_before_wrap();
+                let leaving_screen =
+                    self.transition.as_ref().map(|t| (t.from, t.direction, t.progress(now)));
+                match leaving_screen {
+                    Some((from, direction, progress)) => {
+                        // The screen being left is held still and cannot take input.
+                        let mut leaving = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(full)
+                                .layout(egui::Layout::top_down(egui::Align::Min)),
+                        );
+                        leaving.disable();
+                        self.draw_screen(&mut leaving, from, ctx, &p);
+                        // The screen arriving slides in from its side and fades up.
+                        let shift = (1.0 - progress) * full.width() * 0.16 * direction;
+                        let mut arriving = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(full.translate(Vec2::new(shift, 0.0)))
+                                .layout(egui::Layout::top_down(egui::Align::Min)),
+                        );
+                        arriving.set_clip_rect(full);
+                        arriving.set_opacity(0.45 + 0.55 * progress);
+                        let to = self.screen;
+                        self.draw_screen(&mut arriving, to, ctx, &p);
+                    }
+                    None => {
+                        let screen = self.screen;
+                        self.draw_screen(ui, screen, ctx, &p);
+                    }
+                }
             });
+        self.schedule(ctx, dt_ms, data, input);
     }
 }
 
 impl Mobile {
+
+    /// Seconds since the app started: the only clock the motion uses.
+    fn now(&self) -> f64 {
+        self.clock.elapsed().as_secs_f64()
+    }
+
+    /// Moves to a screen. The tap only sets the target and the motion's start, so the
+    /// first animated frame is the one the tap lands in.
+    fn go_to(&mut self, to: Screen) {
+        let from = self.screen;
+        if from == to {
+            return;
+        }
+        let now = self.now();
+        self.transition = Some(Transition::new(from, to, now));
+        self.screen = to;
+        // Lists arrive in order every time their screen comes in.
+        if matches!(to, Screen::Servers | Screen::Colors) {
+            self.rows = crate::motion::Tween::settled_at(0.0);
+            self.rows.retarget(1.0, now, crate::motion::ROWS + 0.14);
+        }
+    }
+
+    /// One screen, with its own scroll area so a transition can clip and offset it.
+    fn draw_screen(&mut self, ui: &mut egui::Ui, screen: Screen, ctx: &egui::Context, p: &Palette) {
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .id_salt(screen as u8)
+            .show(ui, |ui| match screen {
+                Screen::Home => self.home_view(ui, ctx, p),
+                Screen::Servers => self.proxy_view(ui, p),
+                Screen::Settings => self.settings_view(ui, ctx, p),
+                Screen::Colors => self.colors_view(ui, p),
+            });
+    }
+
+    /// Who asks for the next frame, and why. One rule: the sampler wakes the UI when
+    /// data changed, and the UI keeps asking only while something is actually moving.
+    /// A screen with nothing moving asks for nothing, so it draws no frames at all.
+    fn schedule(&mut self, ctx: &egui::Context, dt_ms: f32, data: bool, input: bool) {
+        let animating = self.animating();
+        let cause = if animating {
+            "anim"
+        } else if input {
+            "input"
+        } else if data {
+            "data"
+        } else {
+            "idle"
+        };
+        if let Some(transition) = self.transition.as_mut() {
+            transition.frames += 1;
+            transition.worst_ms = transition.worst_ms.max(dt_ms);
+        }
+        if animating {
+            match self.burst.as_mut() {
+                Some((frames, worst, _)) => {
+                    *frames += 1;
+                    *worst = worst.max(dt_ms);
+                }
+                None => self.burst = Some((1, dt_ms, cause)),
+            }
+            ctx.request_repaint();
+        } else if let Some((frames, worst, label)) = self.burst.take() {
+            crate::android_log_tag(
+                4,
+                "v2rust-phase4",
+                &format!("mobile UI burst cause={label} frames={frames} worst={worst:.1} ms"),
+            );
+        }
+        let now = self.now();
+        if self.transition.as_ref().is_some_and(|transition| transition.done(now)) {
+            if let Some(transition) = self.transition.take() {
+                crate::android_log_tag(
+                    4,
+                    "v2rust-phase4",
+                    &format!(
+                        "mobile UI transition {:?}->{:?} frames={} worst={:.1} ms",
+                        transition.from, transition.to, transition.frames, transition.worst_ms
+                    ),
+                );
+            }
+        }
+        // The connecting arc is the one motion that belongs to a state rather than to a
+        // tap: it turns while the handshake is in flight and stops the moment it lands.
+        if self.state_code == 1 || self.state_code == 4 {
+            ctx.request_repaint();
+        }
+        #[cfg(feature = "ui-ci")]
+        crate::android_log_tag(
+            4,
+            "v2rust-phase4",
+            &format!("mobile UI frame cause={cause} dt={dt_ms:.1}"),
+        );
+    }
+
+    /// Asks the sampler for the per-app list until it is no longer needed.
+    fn want_apps(&mut self) {
+        let mut shared = self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        shared.wants_apps = true;
+    }
+
+    /// True while anything the app owns is still moving. egui's own widget animations
+    /// ask for their own repaints, so they are not counted here.
+    fn animating(&self) -> bool {
+        let now = self.now();
+        self.transition.is_some()
+            || !self.disc.settled(now)
+            || !self.rows.settled(now)
+            || self.figures.iter().any(|figure| !figure.settled(now))
+    }
+
     fn tab_bar(&mut self, ui: &mut egui::Ui, p: &Palette) {
         // A fixed height keeps the bottom panel from growing to fill the screen.
         let full = ui.available_width();
@@ -1347,11 +1754,18 @@ impl Mobile {
                 };
                 let color = if chosen { p.accent } else { p.quiet };
                 let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 46.0), egui::Sense::click());
+                let press = ui.ctx().animate_bool_with_time(
+                    response.id.with("tab-press"),
+                    response.is_pointer_button_down_on(),
+                    crate::motion::PRESS,
+                );
+                let color = if press > 0.0 { color.lerp_to_gamma(p.ink, press * 0.5) } else { color };
+                let lift = -7.0 + press * 1.5;
                 let painter = ui.painter();
                 if target == 0 {
-                    self.power_glyph(painter, rect.center() + Vec2::new(0.0, -7.0), 9.0, color);
+                    self.power_glyph(painter, rect.center() + Vec2::new(0.0, lift), 9.0 - press * 0.6, color);
                 } else {
-                    self.gear_glyph(painter, rect.center() + Vec2::new(0.0, -7.0), 9.0, color);
+                    self.gear_glyph(painter, rect.center() + Vec2::new(0.0, lift), 9.0 - press * 0.6, color);
                 }
                 painter.text(
                     rect.center() + Vec2::new(0.0, 12.0),
@@ -1364,6 +1778,7 @@ impl Mobile {
                     self.tab = target;
                     self.show_apps = false;
                     self.colors_open = false;
+                    self.go_to(Screen::of(target, false));
                     crate::android_log_tag(
                         4,
                         "v2rust-phase4",
@@ -1424,13 +1839,14 @@ impl Mobile {
         self.orb_block(ui, p);
         ui.add_space(2.0);
         ui.vertical_centered(|ui| {
-            ui.label(label(self.phase_word(), 33.0, self.phase_color(p)).strong());
+            let now = self.now();
+            ui.label(label(self.phase_word(), 33.0, self.disc_colour(now)).strong());
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let width = ui.available_width();
                 ui.add_space((width - 120.0).max(0.0) / 2.0);
                 let (dot, _) = ui.allocate_exact_size(Vec2::new(10.0, 16.0), egui::Sense::hover());
-                ui.painter().circle_filled(dot.center(), 4.0, self.phase_color(p));
+                ui.painter().circle_filled(dot.center(), 4.0, self.disc_colour(self.now()));
                 let latency = match self.phase() {
                     Phase::Connected | Phase::Idle => self
                         .state
@@ -1457,8 +1873,13 @@ impl Mobile {
         ui.vertical_centered(|ui| {
             let (rect, response) = ui.allocate_exact_size(Vec2::new(size, size), egui::Sense::click());
             let center = rect.center();
-            let unit = size / 322.0;
-            let color = self.phase_color(p);
+            let press = ui.ctx().animate_bool_with_time(
+                ui.id().with("orb-press"),
+                response.is_pointer_button_down_on(),
+                crate::motion::PRESS,
+            );
+            let unit = size / 322.0 * (1.0 - 0.022 * press);
+            let color = self.disc_colour(self.now());
             let fade = |alpha: f32| {
                 Color::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (alpha * 255.0) as u8)
             };
@@ -1565,10 +1986,18 @@ impl Mobile {
     }
 
     fn stats_card(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let now = self.now();
+        // A value that is not there yet stays a dash; a real one rolls.
         let down_rate = self.rate_down;
         let up_rate = self.rate_up;
         let down_total = self.down;
         let up_total = self.up;
+        let rolled: [f64; 4] = [
+            self.figures[0].value(now),
+            self.figures[1].value(now),
+            self.figures[2].value(now),
+            self.figures[3].value(now),
+        ];
         let inner = p.card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             let full = ui.available_width();
@@ -1579,10 +2008,22 @@ impl Mobile {
                 let width = ui.available_width();
                 let column = (width - 24.0) / 4.0;
                 let cells = [
-                    (rate_text(down_rate), "التحميل الآن"),
-                    (rate_text(up_rate), "الرفع الآن"),
-                    (size_text(down_total), "إجمالي التحميل"),
-                    (size_text(up_total), "إجمالي الرفع"),
+                    (
+                        if down_rate < 0.0 { "—".to_string() } else { rate_text(rolled[0]) },
+                        "التحميل الآن",
+                    ),
+                    (
+                        if up_rate < 0.0 { "—".to_string() } else { rate_text(rolled[1]) },
+                        "الرفع الآن",
+                    ),
+                    (
+                        if down_total < 0 { "—".to_string() } else { size_text(rolled[2] as i64) },
+                        "إجمالي التحميل",
+                    ),
+                    (
+                        if up_total < 0 { "—".to_string() } else { size_text(rolled[3] as i64) },
+                        "إجمالي الرفع",
+                    ),
                 ];
                 // Right to left: download now first, so it sits on the right.
                 for (index, (value, caption)) in cells.iter().enumerate() {
@@ -1608,7 +2049,7 @@ impl Mobile {
             .clicked()
         {
             self.show_apps = true;
-            self.apps_polled = Instant::now() - Duration::from_secs(5);
+            self.want_apps();
         }
     }
 
@@ -1661,6 +2102,7 @@ impl Mobile {
             .clicked()
         {
             self.tab = 1;
+            self.go_to(Screen::Servers);
             self.show_apps = false;
             crate::android_log_tag(4, "v2rust-phase4", "mobile UI tab proxy");
         }
@@ -1683,14 +2125,13 @@ impl Mobile {
 
     fn apps_panel(&mut self, ui: &mut egui::Ui, p: &Palette) {
         ui.horizontal(|ui| {
-            if ui
-                .add(
-                    egui::Button::new(label("Back", 13.0, p.ink))
-                        .fill(p.tint)
-                        .rounding(10.0),
-                )
-                .clicked()
-            {
+            let back = ui.add(
+                egui::Button::new(label("رجوع", 13.0, p.ink))
+                    .fill(p.tint)
+                    .rounding(10.0),
+            );
+            press_tint(ui, &back, 10.0, p);
+            if back.clicked() {
                 self.show_apps = false;
             }
             ui.label(label("Data by app", 19.0, p.ink).strong());
@@ -1736,6 +2177,7 @@ impl Mobile {
     fn proxy_view(&mut self, ui: &mut egui::Ui, p: &Palette) {
         if self.sub_header(ui, "الخوادم", Some(self.state.servers.len()), p) {
             self.tab = 0;
+            self.go_to(Screen::Home);
             crate::android_log_tag(4, "v2rust-phase4", "mobile UI tab home");
         }
         ui.add_space(2.0);
@@ -1775,39 +2217,37 @@ impl Mobile {
                 }
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 18.0) / 3.0;
-                    if ui
-                        .add_sized(
-                            [width, 42.0],
-                            egui::Button::new(label("حفظ", 15.0, p.on).strong())
-                                .fill(p.accent)
-                                .rounding(10.0),
-                        )
-                        .clicked()
-                    {
+                    let save = ui.add_sized(
+                        [width, 42.0],
+                        egui::Button::new(label("حفظ", 15.0, p.on).strong())
+                            .fill(p.accent)
+                            .rounding(10.0),
+                    );
+                    press_tint(ui, &save, 10.0, p);
+                    if save.clicked() {
                         action = 1;
                     }
-                    if ui
-                        .add_sized(
-                            [width, 42.0],
-                            egui::Button::new(label("إلغاء", 15.0, p.ink))
-                                .fill(p.tint)
-                                .rounding(10.0),
-                        )
-                        .clicked()
-                    {
+                    let cancel = ui.add_sized(
+                        [width, 42.0],
+                        egui::Button::new(label("إلغاء", 15.0, p.ink))
+                            .fill(p.tint)
+                            .rounding(10.0),
+                    );
+                    press_tint(ui, &cancel, 10.0, p);
+                    if cancel.clicked() {
                         action = 2;
                     }
-                    if form.editing.is_some()
-                        && ui
-                            .add_sized(
-                                [width, 42.0],
-                                egui::Button::new(label("حذف", 15.0, p.ink))
-                                    .fill(p.tint)
-                                    .rounding(10.0),
-                            )
-                            .clicked()
-                    {
-                        action = 3;
+                    if form.editing.is_some() {
+                        let delete = ui.add_sized(
+                            [width, 42.0],
+                            egui::Button::new(label("حذف", 15.0, p.ink))
+                                .fill(p.tint)
+                                .rounding(10.0),
+                        );
+                        press_tint(ui, &delete, 10.0, p);
+                        if delete.clicked() {
+                            action = 3;
+                        }
                     }
                 });
             });
@@ -1829,6 +2269,7 @@ impl Mobile {
         let mut picked = None;
         let mut tested = None;
         let mut edit = None;
+        let arrive = self.rows.value(self.now());
         for (index, server) in self.state.servers.iter().enumerate() {
             let selected = self.state.selected == index;
             let probe_here = self.probe == Some(index);
@@ -1837,12 +2278,19 @@ impl Mobile {
                 .card()
                 .inner_margin(10.0)
                 .fill(if selected { p.tint } else { p.card });
+            let step = crate::motion::stagger(index, arrive);
+            if step < 1.0 {
+                ui.add_space((1.0 - step) * 6.0);
+            }
             row.show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
+                ui.set_opacity(0.15 + 0.85 * step);
                 ui.horizontal(|ui| {
                     let name_width = (ui.available_width() - 118.0).max(80.0);
                     let button = egui::Button::new(label(title, 15.0, p.ink)).wrap().frame(false);
-                    if ui.add_sized([name_width, 44.0], button).clicked() {
+                    let name = ui.add_sized([name_width, 44.0], button);
+                    press_tint(ui, &name, 10.0, p);
+                    if name.clicked() {
                         picked = Some(index);
                     }
                     ui.vertical(|ui| {
@@ -1883,16 +2331,16 @@ impl Mobile {
                             }
                         }
                     });
-                    if !server.raw.is_empty()
-                        && ui
-                            .add(
-                                egui::Button::new(label("تعديل", 12.0, p.ink))
-                                    .fill(p.card)
-                                    .rounding(9.0),
-                            )
-                            .clicked()
-                    {
-                        edit = Some(index);
+                    if !server.raw.is_empty() {
+                        let edit_button = ui.add(
+                            egui::Button::new(label("تعديل", 12.0, p.ink))
+                                .fill(p.card)
+                                .rounding(9.0),
+                        );
+                        press_tint(ui, &edit_button, 9.0, p);
+                        if edit_button.clicked() {
+                            edit = Some(index);
+                        }
                     }
                 });
             });
@@ -1929,16 +2377,15 @@ impl Mobile {
             );
             ui.horizontal(|ui| {
                 let width = (ui.available_width() - 9.0) * 0.5;
-                if ui
-                    .add_sized(
-                        [width, 43.0],
-                        egui::Button::new(label("لصق من الحافظة", 14.0, p.ink))
-                            .fill(p.tint)
-                            .rounding(10.0),
-                    )
-                    .clicked()
-                {
-                    match clipboard(&self.app) {
+                let paste = ui.add_sized(
+                    [width, 43.0],
+                    egui::Button::new(label("لصق من الحافظة", 14.0, p.ink))
+                        .fill(p.tint)
+                        .rounding(10.0),
+                );
+                press_tint(ui, &paste, 10.0, p);
+                if paste.clicked() {
+                    match clipboard(self.bridge) {
                         Ok(Some(text)) if text.len() <= 16384 => {
                             self.input = text;
                             self.notice = None;
@@ -1946,27 +2393,25 @@ impl Mobile {
                         _ => self.notice = Some("لا يوجد رابط خادم في الحافظة.".into()),
                     }
                 }
-                if ui
-                    .add_sized(
-                        [width, 43.0],
-                        egui::Button::new(label("إضافة الخادم", 14.0, p.on).strong())
-                            .fill(p.accent)
-                            .rounding(10.0),
-                    )
-                    .clicked()
-                {
+                let add = ui.add_sized(
+                    [width, 43.0],
+                    egui::Button::new(label("إضافة الخادم", 14.0, p.on).strong())
+                        .fill(p.accent)
+                        .rounding(10.0),
+                );
+                press_tint(ui, &add, 10.0, p);
+                if add.clicked() {
                     self.add();
                 }
             });
-            if ui
-                .add_sized(
-                    [ui.available_width(), 43.0],
-                    egui::Button::new(label("خادم جديد", 14.0, p.ink))
-                        .fill(p.tint)
-                        .rounding(10.0),
-                )
-                .clicked()
-            {
+            let fresh = ui.add_sized(
+                [ui.available_width(), 43.0],
+                egui::Button::new(label("خادم جديد", 14.0, p.ink))
+                    .fill(p.tint)
+                    .rounding(10.0),
+            );
+            press_tint(ui, &fresh, 10.0, p);
+            if fresh.clicked() {
                 self.form = Some(Form::default());
                 self.notice = None;
             }
@@ -1997,7 +2442,9 @@ impl Mobile {
                             .fill(p.tint)
                             .rounding(12.0)
                             .min_size(Vec2::new(86.0, 38.0));
-                        if ui.add(pill).clicked() {
+                        let pill = ui.add(pill);
+                        press_tint(ui, &pill, 12.0, p);
+                        if pill.clicked() {
                             back = true;
                         }
                     },
@@ -2038,28 +2485,31 @@ impl Mobile {
             }
             ui.add_space(2.0);
             ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(label("تعديل الألوان", 14.0, p.ink))
-                            .fill(p.tint)
-                            .rounding(10.0)
-                            .min_size(Vec2::new(160.0, 42.0)),
-                    )
-                    .clicked()
-                {
+                let edit = ui.add(
+                    egui::Button::new(label("تعديل الألوان", 14.0, p.ink))
+                        .fill(p.tint)
+                        .rounding(10.0)
+                        .min_size(Vec2::new(160.0, 42.0)),
+                );
+                press_tint(ui, &edit, 10.0, p);
+                if edit.clicked() {
                     self.colors_open = true;
+                    self.go_to(Screen::Colors);
                     crate::android_log_tag(4, "v2rust-phase4", "mobile UI colours open");
                 }
-                if overrides > 0
-                    && ui
-                        .add(
-                            egui::Button::new(label("إعادة الضبط", 14.0, p.ink))
-                                .fill(p.tint)
-                                .rounding(10.0)
-                                .min_size(Vec2::new(130.0, 42.0)),
-                        )
-                        .clicked()
-                {
+                let reset_all = if overrides > 0 {
+                    let button = ui.add(
+                        egui::Button::new(label("إعادة الضبط", 14.0, p.ink))
+                            .fill(p.tint)
+                            .rounding(10.0)
+                            .min_size(Vec2::new(130.0, 42.0)),
+                    );
+                    press_tint(ui, &button, 10.0, p);
+                    button.clicked()
+                } else {
+                    false
+                };
+                if reset_all {
                     self.state.colors.clear();
                     self.save();
                     crate::android_log_tag(4, "v2rust-phase4", "mobile UI colours reset");
@@ -2120,6 +2570,7 @@ impl Mobile {
     fn colors_view(&mut self, ui: &mut egui::Ui, p: &Palette) {
         if self.sub_header(ui, "الألوان", None, p) {
             self.colors_open = false;
+            self.go_to(Screen::Settings);
             crate::android_log_tag(4, "v2rust-phase4", "mobile UI colours closed");
             return;
         }
@@ -2189,15 +2640,14 @@ impl Mobile {
         }
         ui.add_space(4.0);
         let width = ui.available_width();
-        if ui
-            .add(
-                egui::Button::new(label("إعادة ضبط كل الألوان", 14.0, p.ink))
-                    .fill(p.tint)
-                    .rounding(12.0)
-                    .min_size(Vec2::new(width, 44.0)),
-            )
-            .clicked()
-        {
+        let reset_all = ui.add(
+            egui::Button::new(label("إعادة ضبط كل الألوان", 14.0, p.ink))
+                .fill(p.tint)
+                .rounding(12.0)
+                .min_size(Vec2::new(width, 44.0)),
+        );
+        press_tint(ui, &reset_all, 12.0, p);
+        if reset_all.clicked() {
             self.state.colors.clear();
             changed = true;
         }

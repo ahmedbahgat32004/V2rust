@@ -42,6 +42,8 @@ jobs:
         run: bash ci/test-palette.sh
       - name: Check that nothing writes a colour of its own
         run: bash ci/test-colours.sh
+      - name: Check the motion rules on the host
+        run: bash ci/test-motion.sh
       - name: Build the emulator APK with the network fixture
         run: |
           ./ci/build-libbox.sh build/libbox-x86_64.aar android/amd64

@@ -6,6 +6,7 @@ use std::ffi::{c_char, c_int, CString};
 use std::time::Duration;
 mod arabic;
 mod arabic_table;
+mod motion;
 mod palette;
 #[cfg(feature = "mobile-ui")]
 mod mobile;
@@ -51,7 +52,7 @@ fn android_main(app: AndroidApp) {
             #[cfg(feature = "mobile-ui")]
             {
                 android_log(4, "mobile UI ready");
-                Ok(Box::new(mobile::Mobile::new(ui_app)))
+                Ok(Box::new(mobile::Mobile::new(ui_app, ctx.egui_ctx.clone())))
             }
             #[cfg(not(feature = "mobile-ui"))]
             {
