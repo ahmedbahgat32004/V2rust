@@ -77,6 +77,9 @@ const ALLOWED: &[&str] = &[
     "xtls.github.io",
     "v2fly.org",
     "sing-box.sagernet.org",
+    // the notice names where the bundled adapter library comes from, and it has
+    // to: a notice that does not say where the code came from is not a notice
+    "wintun.net",
     // what the app talks to at run time, and the public resolvers it names
     "cloudflare.com",
     "cloudflare-dns.com",
