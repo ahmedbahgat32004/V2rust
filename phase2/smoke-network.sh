@@ -28,9 +28,12 @@ marker_count() {
 relay=
 finish() {
   local rc=$?
-  adb_run logcat -d -v threadtime -s v2rust-phase2 v2rust-phase4 ActivityTaskManager AndroidRuntime libc DEBUG > "$artifact/android-log.txt" 2>&1 || true
+  adb_run logcat -d -v threadtime -s v2rust-phase2 v2rust-phase4 v2rust-core ActivityTaskManager AndroidRuntime libc DEBUG > "$artifact/android-log.txt" 2>&1 || true
   adb_run logcat -b crash -d -v threadtime > "$artifact/crash-log.txt" 2>&1 || true
   adb_run exec-out screencap -p > "$artifact/failure.png" 2>/dev/null || true
+  if [[ -f $artifact/relay.log ]] && ! grep -qE 'stream|dns query|http request' "$artifact/relay.log"; then
+    echo "the relay saw no traffic at all" >> "$artifact/smoke.txt"
+  fi
   [[ -n $relay ]] && kill "$relay" 2>/dev/null || true
   exit "$rc"
 }

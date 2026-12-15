@@ -474,11 +474,22 @@ struct Transition {
     direction: f32,
     frames: u32,
     worst_ms: f32,
+    /// The most work one of those frames did in the app itself, layout and paint
+    /// commands together: the part the phone's CPU has to fit in a frame.
+    worst_work_ms: f32,
 }
 
 impl Transition {
     fn new(from: Screen, to: Screen, now: f64) -> Self {
-        Self { from, to, started: now, direction: direction(from, to), frames: 0, worst_ms: 0.0 }
+        Self {
+            from,
+            to,
+            started: now,
+            direction: direction(from, to),
+            frames: 0,
+            worst_ms: 0.0,
+            worst_work_ms: 0.0,
+        }
     }
 
     fn progress(&self, now: f64) -> f32 {
@@ -704,6 +715,9 @@ pub struct Mobile {
     rows: crate::motion::Tween,
     /// Frame bookkeeping for the motion gate: what drew this frame and how long it took.
     last_frame: Instant,
+    /// Set when the motion itself asked for the next frame, so the frame that draws
+    /// the settled state is not counted as a frame nobody wanted.
+    pending_anim: bool,
     frames: u64,
     burst: Option<(u64, f32, &'static str)>,
     file: Option<PathBuf>,
@@ -827,6 +841,7 @@ impl Mobile {
             figures: [crate::motion::Roller::settled_at(0.0); 4],
             rows: crate::motion::Tween::settled_at(1.0),
             last_frame: Instant::now(),
+            pending_anim: false,
             frames: 0,
             burst: None,
             file,
@@ -1621,7 +1636,8 @@ impl eframe::App for Mobile {
                     }
                 }
             });
-        self.schedule(ctx, dt_ms, data, input);
+        // The app's own cost for this frame: layout and the paint commands it built.
+        self.schedule(ctx, dt_ms, started.elapsed().as_secs_f32() * 1000.0, data, input);
     }
 }
 
@@ -1665,20 +1681,24 @@ impl Mobile {
     /// Who asks for the next frame, and why. One rule: the sampler wakes the UI when
     /// data changed, and the UI keeps asking only while something is actually moving.
     /// A screen with nothing moving asks for nothing, so it draws no frames at all.
-    fn schedule(&mut self, ctx: &egui::Context, dt_ms: f32, data: bool, input: bool) {
+    fn schedule(&mut self, ctx: &egui::Context, dt_ms: f32, work_ms: f32, data: bool, input: bool) {
         let animating = self.animating();
+        let carried = std::mem::take(&mut self.pending_anim);
         let cause = if animating {
             "anim"
         } else if input {
             "input"
         } else if data {
             "data"
+        } else if carried {
+            "anim"
         } else {
             "idle"
         };
         if let Some(transition) = self.transition.as_mut() {
             transition.frames += 1;
             transition.worst_ms = transition.worst_ms.max(dt_ms);
+            transition.worst_work_ms = transition.worst_work_ms.max(work_ms);
         }
         if animating {
             match self.burst.as_mut() {
@@ -1688,6 +1708,7 @@ impl Mobile {
                 }
                 None => self.burst = Some((1, dt_ms, cause)),
             }
+            self.pending_anim = true;
             ctx.request_repaint();
         } else if let Some((frames, worst, label)) = self.burst.take() {
             crate::android_log_tag(
@@ -1703,8 +1724,12 @@ impl Mobile {
                     4,
                     "v2rust-phase4",
                     &format!(
-                        "mobile UI transition {:?}->{:?} frames={} worst={:.1} ms",
-                        transition.from, transition.to, transition.frames, transition.worst_ms
+                        "mobile UI transition {:?}->{:?} frames={} worst={:.1} ms work={:.1} ms",
+                        transition.from,
+                        transition.to,
+                        transition.frames,
+                        transition.worst_ms,
+                        transition.worst_work_ms
                     ),
                 );
             }
@@ -1718,7 +1743,7 @@ impl Mobile {
         crate::android_log_tag(
             4,
             "v2rust-phase4",
-            &format!("mobile UI frame cause={cause} dt={dt_ms:.1}"),
+            &format!("mobile UI frame cause={cause} dt={dt_ms:.1} work={work_ms:.1}"),
         );
     }
 

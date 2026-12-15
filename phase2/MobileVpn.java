@@ -10,10 +10,13 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import io.nekohasekai.libbox.*;
+import org.json.JSONObject;
 
 /** The service owns the tunnel, libbox, and the connected-session notification. */
 public final class MobileVpn extends VpnService implements CommandServerHandler {
@@ -37,6 +40,8 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
     private Platform platform;
     private long lastShown = -1;
     private boolean totalShown;
+    /** How far the last start got, so a start that hangs says where. */
+    private volatile String stage = "idle";
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
         if (intent == null || STOP.equals(intent.getAction())) {
@@ -86,22 +91,30 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
 
     private void startSession(String link, int token, int id) {
         if (token != generation) return;
-        String stage = "setup";
+        watch(token);
         try {
+            stage = "setup";
+            Log.i("v2rust-phase4", "vpn stage setup");
             ensureSetup(this);
             stage = "config";
+            Log.i("v2rust-phase4", "vpn stage config");
             String config = com.v2rust.client.Builder.build(Config.parse(link), allowIpv6);
+            config = withCoreLog(config);
             Libbox.checkConfig(config);
             stage = "command server";
+            Log.i("v2rust-phase4", "vpn stage command server");
             platform = new Platform(this, this);
             server = Libbox.newCommandServer(this, platform);
             server.start();
-            stage = "VPN service";
+            stage = "vpn service";
+            Log.i("v2rust-phase4", "vpn stage vpn service");
             server.startOrReloadService(config, new OverrideOptions());
             if (platform.tun == null || !platform.tun.getFileDescriptor().valid()) throw new IllegalStateException("Missing tun");
             stage = "usage baseline";
+            Log.i("v2rust-phase4", "vpn stage usage baseline");
             AppUsage.reset(this);
             stage = "traffic status";
+            Log.i("v2rust-phase4", "vpn stage traffic status");
             CommandClientOptions options = new CommandClientOptions();
             options.setStatusInterval(5_000_000_000L); // libbox expects Go duration nanoseconds
             options.addCommand(Libbox.CommandStatus);
@@ -110,12 +123,14 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
             main.post(() -> {
                 if (token != generation) return;
                 state = 2;
+                stage = "connected";
                 if (!publishUsage(token)) getSystemService(NotificationManager.class).notify(NOTIFICATION, notification("Waiting for usage"));
                 Log.i("v2rust-phase4", "tun and core connected");
             });
         } catch (Throwable ex) {
             error = "start failed at " + stage + ": " + ex.getClass().getSimpleName();
             Log.e("v2rust-phase4", "VPN " + error);
+            dumpCoreLog("the start failed");
             closeSession();
             main.post(() -> {
                 if (token != generation) return;
@@ -126,6 +141,53 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
                 stopForeground(true);
                 stopSelf(id);
             });
+        }
+    }
+
+    /**
+     * The core's own log, in the app's private storage and capped, so a start that
+     * fails or hangs can say why. The rest of the config is the Windows client's.
+     */
+    private String withCoreLog(String config) throws Exception {
+        JSONObject root = new JSONObject(config);
+        JSONObject log = new JSONObject()
+                .put("level", "info")
+                .put("timestamp", true)
+                .put("max_lines", 400)
+                .put("output", new File(getFilesDir(), "core.log").getAbsolutePath());
+        root.put("log", log);
+        return root.toString(2);
+    }
+
+    /** If the start has not landed in twenty seconds, log where it is stuck. */
+    private void watch(int token) {
+        Thread watcher = new Thread(() -> {
+            try { Thread.sleep(20_000); } catch (InterruptedException ignored) { return; }
+            if (token != generation || state == 2) return;
+            Log.e("v2rust-phase4", "vpn stuck at stage " + stage + " after 20 s");
+            dumpCoreLog("the start hung at " + stage);
+        }, "v2rust-watch");
+        watcher.setDaemon(true);
+        watcher.start();
+    }
+
+    /** The core writes its log to a file only the app can read, so copy it to logcat. */
+    private void dumpCoreLog(String why) {
+        File file = new File(getFilesDir(), "core.log");
+        if (!file.isFile()) {
+            Log.e("v2rust-core", "no core log after " + why);
+            return;
+        }
+        Log.i("v2rust-core", "core log after " + why);
+        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
+            String line;
+            int lines = 0;
+            while ((line = reader.readLine()) != null && lines < 400) {
+                Log.i("v2rust-core", line);
+                lines++;
+            }
+        } catch (Exception ex) {
+            Log.e("v2rust-core", "core log unreadable: " + ex.getClass().getSimpleName());
         }
     }
 
