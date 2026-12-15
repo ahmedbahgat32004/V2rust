@@ -149,6 +149,54 @@ impl App {
         self.save();
     }
 
+    /// One colour, set by hand. The override is stored as a role name and a
+    /// `#rrggbb` value and the palette is rebuilt from the theme plus every
+    /// override, so a theme change still moves everything he did not touch.
+    pub(crate) fn set_colour(&mut self, name: &str, hex: &str) {
+        let Some(c) = v2rayrust::theme::parse_hex(hex) else {
+            return;
+        };
+        if !Pal::ROLE_NAMES.contains(&name) {
+            return;
+        }
+        let v = v2rayrust::theme::hex_of(c);
+        match self.st.theme_overrides.iter_mut().find(|(n, _)| n == name) {
+            Some(slot) => slot.1 = v,
+            None => self.st.theme_overrides.push((name.to_string(), v)),
+        }
+        self.pal = Pal::resolve(&self.st.theme, &self.st.theme_overrides);
+        self.knob = None;
+        self.save();
+    }
+
+    /// Drop one override: that colour goes back to whatever the theme says.
+    pub(crate) fn reset_colour(&mut self, name: &str) {
+        let before = self.st.theme_overrides.len();
+        self.st.theme_overrides.retain(|(n, _)| n != name);
+        if self.st.theme_overrides.len() == before {
+            return;
+        }
+        self.pal = Pal::resolve(&self.st.theme, &self.st.theme_overrides);
+        self.knob = None;
+        self.save();
+    }
+
+    /// Drop them all: the theme's own colours, exactly as it shipped.
+    pub(crate) fn reset_colours(&mut self) {
+        if self.st.theme_overrides.is_empty() {
+            return;
+        }
+        self.st.theme_overrides.clear();
+        self.pal = Pal::resolve(&self.st.theme, &self.st.theme_overrides);
+        self.knob = None;
+        self.save();
+    }
+
+    /// Whether a colour is currently set by hand rather than by the theme.
+    pub(crate) fn overridden(&self, name: &str) -> bool {
+        self.st.theme_overrides.iter().any(|(n, _)| n == name)
+    }
+
     /// The text size: one of the steps `fonts::SCALES` names. Nothing is rebuilt
     /// here - the state changes and `apply_fonts` picks it up in this frame, so
     /// the window never draws a frame at a size it was not laid out for.

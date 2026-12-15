@@ -362,6 +362,237 @@ impl App {
         });
     }
 
+/// The colour editor: every colour the window draws with, under its own
+    /// heading, with a picker per row, the value it holds now, how readable it
+    /// is on the page and the card, and a way back to the theme's own colour.
+    /// Above the list, a preview drawn with the colours as they stand, so a
+    /// change is judged on the thing it lands on rather than on a swatch.
+    fn colour_editor(&mut self, ui: &mut egui::Ui, p: &Pal) {
+        self.colour_preview(ui, p);
+        Self::hairline(ui, p);
+        // One way back for the whole set, and it says how many colours are his.
+        let changed = self.st.theme_overrides.len();
+        if changed > 0 {
+            let hint = v2rayrust::lang::trf("{} set by you", &[&changed]);
+            let mut go = false;
+            Self::row(
+                ui,
+                p,
+                "Reset all",
+                Some(&hint),
+                "Every colour goes back to the theme's own values. The theme itself does not change.",
+                150.0,
+                |ui, cr| {
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
+                    go = child
+                        .button(RichText::new(v2rayrust::lang::tr("Reset all")).size(px(12.0)))
+                        .clicked();
+                    go
+                },
+            );
+            if go {
+                self.reset_colours();
+            }
+        }
+        for (group, roles) in Pal::GROUPS {
+            Self::hairline(ui, p);
+            ui.add_space(6.0);
+            Self::lead_row(ui, 0.0, |ui| {
+                ui.label(
+                    RichText::new(v2rayrust::lang::tr_any_shaped(group))
+                        .size(px(11.0))
+                        .strong()
+                        .color(p.muted),
+                );
+            });
+            for role in roles {
+                let cur = p.get(role).unwrap_or(p.text);
+                let mine = self.overridden(role);
+                let ratio = p.readability(role).unwrap_or(0.0);
+                // The row says the value it holds and how readable it is; when
+                // it is below the line the sentence is on the row, not hidden in
+                // a hover, because a colour that cannot be read is the one thing
+                // he needs to see without asking.
+                let hex = v2rayrust::theme::hex_of(cur);
+                let hint = if ratio < 4.5 {
+                    format!(
+                        "{hex}  ·  {ratio:.1}  ·  {}",
+                        v2rayrust::lang::tr("hard to read on the page or the card")
+                    )
+                } else if mine {
+                    format!("{hex}  ·  {ratio:.1}  ·  {}", v2rayrust::lang::tr("set by you"))
+                } else {
+                    format!("{hex}  ·  {ratio:.1}")
+                };
+                let mut pick = cur;
+                let mut reset = false;
+                let mut moved = false;
+                Self::row(ui, p, role, Some(&hint), "", 168.0, |ui, cr| {
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
+                    child.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if ui.color_edit_button_srgba(&mut pick).changed() {
+                            moved = true;
+                        }
+                        if mine
+                            && ui
+                                .small_button(v2rayrust::lang::tr("Reset"))
+                                .clicked()
+                        {
+                            reset = true;
+                        }
+                    });
+                    moved || reset
+                });
+                if reset {
+                    self.reset_colour(role);
+                } else if moved {
+                    self.set_colour(role, &v2rayrust::theme::hex_of(pick));
+                }
+            }
+        }
+    }
+
+    /// The preview: the same pieces the colours land on, drawn with the palette
+    /// as it stands this frame, so changing a colour changes this in the same
+    /// frame. It is a specimen of the real thing, not a picture of it: every
+    /// colour below is read from the palette, and the disc is the same shape the
+    /// window draws.
+    fn colour_preview(&mut self, ui: &mut egui::Ui, p: &Pal) {
+        let w = ui.available_width().min(420.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 176.0), egui::Sense::hover());
+        let d = ui.painter().with_clip_rect(rect);
+        // the card, and the text that lands on it
+        d.rect_filled(rect, Rounding::same(10.0), p.card);
+        d.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, p.border));
+        let pad = 14.0;
+        let x = rect.left() + pad;
+        // the disc, at a third of the window's size, with the theme's bloom
+        let c = egui::pos2(x + 26.0, rect.top() + 40.0);
+        if p.bloom != p.card {
+            for (k, a) in [(1.25_f32, 0.10_f32), (1.16, 0.16), (1.07, 0.24)] {
+                d.circle_filled(c, 22.0 * k, p.bloom.gamma_multiply(a));
+            }
+        }
+        d.circle_filled(c, 22.0, v2rayrust::theme::tint(p.state_up, p.card, 0.12));
+        d.circle_stroke(c, 21.0, Stroke::new(2.0_f32, p.state_up));
+        d.rect_filled(
+            egui::Rect::from_center_size(c, egui::vec2(11.0, 11.0)),
+            Rounding::same(2.0),
+            p.state_up,
+        );
+        // the two text roles
+        d.text(
+            egui::pos2(x + 62.0, rect.top() + 26.0),
+            Align2::LEFT_TOP,
+            "Connected",
+            FontId::proportional(px(13.5)),
+            p.text,
+        );
+        d.text(
+            egui::pos2(x + 62.0, rect.top() + 44.0),
+            Align2::LEFT_TOP,
+            "ams1.example.net  ·  42 ms",
+            FontId::monospace(px(10.5)),
+            p.muted,
+        );
+        // a picked row, with its bar and its edge
+        let row = egui::Rect::from_min_size(
+            egui::pos2(x, rect.top() + 66.0),
+            egui::vec2(w - pad * 2.0, 26.0),
+        );
+        d.rect_filled(row, Rounding::same(6.0), p.sel_fill);
+        d.rect_stroke(row, Rounding::same(6.0), Stroke::new(1.0_f32, p.sel_border));
+        d.rect_filled(
+            egui::Rect::from_min_size(row.min, egui::vec2(3.0, row.height())),
+            Rounding::same(2.0),
+            p.sel_bar,
+        );
+        d.text(
+            egui::pos2(row.left() + 12.0, row.center().y),
+            Align2::LEFT_CENTER,
+            "Amsterdam · NL",
+            FontId::proportional(px(12.0)),
+            p.text,
+        );
+        // a chip, and the button with its two palette ends
+        let chip = egui::Rect::from_min_size(
+            egui::pos2(row.right() - 62.0, row.center().y - 9.0),
+            egui::vec2(52.0, 18.0),
+        );
+        d.rect_filled(chip, Rounding::same(5.0), v2rayrust::theme::tint(p.ping_good, p.card, 0.16));
+        d.rect_stroke(chip, Rounding::same(5.0), Stroke::new(1.0_f32, p.ping_good));
+        d.text(
+            chip.center(),
+            Align2::CENTER_CENTER,
+            "42 ms",
+            FontId::monospace(px(9.5)),
+            p.ping_good,
+        );
+        let (g0, g1) = p.connect_gradient();
+        let btn = egui::Rect::from_min_size(
+            egui::pos2(x, rect.top() + 100.0),
+            egui::vec2(120.0, 26.0),
+        );
+        let steps = 24;
+        for i in 0..steps {
+            let t = i as f32 / (steps - 1) as f32;
+            let seg = egui::Rect::from_min_size(
+                egui::pos2(btn.left() + btn.width() * t, btn.top()),
+                egui::vec2(btn.width() / steps as f32 + 0.5, btn.height()),
+            );
+            d.rect_filled(seg, Rounding::ZERO, v2rayrust::theme::lerp(g0, g1, t));
+        }
+        d.text(
+            btn.center(),
+            Align2::CENTER_CENTER,
+            "Connect",
+            FontId::proportional(px(11.5)),
+            p.on_accent,
+        );
+        // the log: one plain line, one warning band, one error band
+        let lx = btn.right() + 14.0;
+        let lw = rect.right() - pad - lx;
+        d.text(
+            egui::pos2(lx, rect.top() + 96.0),
+            Align2::LEFT_TOP,
+            "20:41:07  Connected.",
+            FontId::monospace(px(9.5)),
+            p.text,
+        );
+        let warn = egui::Rect::from_min_size(
+            egui::pos2(lx - 4.0, rect.top() + 112.0),
+            egui::vec2(lw + 4.0, 15.0),
+        );
+        d.rect_filled(warn, Rounding::same(2.0), p.band_warn);
+        d.text(
+            egui::pos2(lx, warn.center().y),
+            Align2::LEFT_CENTER,
+            "warning: the resolver answered slowly",
+            FontId::monospace(px(9.5)),
+            p.warn,
+        );
+        let err = egui::Rect::from_min_size(
+            egui::pos2(lx - 4.0, rect.top() + 131.0),
+            egui::vec2(lw + 4.0, 15.0),
+        );
+        d.rect_filled(err, Rounding::same(2.0), p.band_err);
+        d.text(
+            egui::pos2(lx, err.center().y),
+            Align2::LEFT_CENTER,
+            "error: the core refused the config",
+            FontId::monospace(px(9.5)),
+            p.err,
+        );
+        d.text(
+            egui::pos2(x, rect.bottom() - 12.0),
+            Align2::LEFT_CENTER,
+            v2rayrust::lang::tr("the pieces these colours land on"),
+            FontId::proportional(px(9.5)),
+            p.muted,
+        );
+    }
+
     pub(crate) fn draw_settings(&mut self, ui: &mut egui::Ui) {
         let ads_before = self.st.ads_url.clone();
         let p = self.pal;
@@ -496,6 +727,14 @@ impl App {
                             self.log("Per-app refresh changed. It takes effect on the next connection.");
                         }
                     }
+                });
+                ui.add_space(18.0);
+            }
+
+            // ---- Colours: every colour the window draws with, one row each.
+            if Self::section_on(&q, "Colours") {
+                Self::group(ui, &p, "Colours", &[], |ui| {
+                    self.colour_editor(ui, &p);
                 });
                 ui.add_space(18.0);
             }

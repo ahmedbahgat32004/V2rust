@@ -603,6 +603,44 @@ impl Pal {
     "bloom",
     ];
 
+    /// The editor's headings, and the roles under each. The order here is the
+    /// order on screen: the surfaces first, because every other colour is seen
+    /// against them, then text, then the things that carry meaning.
+    pub const GROUPS: [(&'static str, &'static [&'static str]); 9] = [
+        (
+            "Surfaces",
+            &["bg", "crust", "side", "card", "card_hi", "border", "overlay0", "bloom"],
+        ),
+        ("Text", &["text", "muted", "dim_text", "dim_icon"]),
+        (
+            "The disc",
+            &["state_up", "state_working", "state_down", "state_bad"],
+        ),
+        ("Primary", &["accent", "on_accent", "neon", "ok"]),
+        ("A picked row", &["sel_fill", "sel_border", "sel_bar"]),
+        ("Pills and badges", &["pill", "pill_hi", "pill_border", "pill_fg", "on_warn"]),
+        (
+            "Program colours",
+            &[
+                "mauve", "pink", "peach", "yellow", "green", "teal", "sky", "sapphire", "blue",
+                "lavender", "red", "maroon",
+            ],
+        ),
+        (
+            "Latency",
+            &["ping_good", "ping_fair", "ping_slow", "ping_bad"],
+        ),
+        ("Warnings and errors", &["warn", "err", "band_warn", "band_err"]),
+    ];
+
+    /// The worse of the two surfaces a colour most often lands on: the page and
+    /// the card. One number per role, so a row can say how readable it is
+    /// without a second table of pairs to keep in step.
+    pub fn readability(&self, name: &str) -> Option<f32> {
+        let c = self.get(name)?;
+        Some(contrast(c, self.card).min(contrast(c, self.bg)))
+    }
+
     /// One role's current value, by the name the editor and the state file use.
     pub fn get(&self, name: &str) -> Option<Color32> {
         match name {
@@ -1611,5 +1649,43 @@ mod traffic_pair_tests {
             let p = Pal::from_name(name);
             assert_ne!(p.ok, p.mauve, "{name}: the two traffic colours are one");
         }
+    }
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+
+    /// The editor shows every role under exactly one heading. A role that is in
+    /// no group cannot be reached; a role in two would be drawn twice.
+    #[test]
+    fn every_role_is_in_exactly_one_group() {
+        let mut seen: Vec<&str> = Vec::new();
+        for (group, roles) in Pal::GROUPS {
+            assert!(!roles.is_empty(), "group {group} is empty");
+            for r in roles {
+                assert!(Pal::ROLE_NAMES.contains(r), "{r} is not a role");
+                assert!(!seen.contains(r), "{r} is in two groups");
+                seen.push(r);
+            }
+        }
+        assert_eq!(seen.len(), Pal::ROLE_NAMES.len());
+        for r in Pal::ROLE_NAMES {
+            assert!(seen.contains(&r), "{r} is in no group, so the editor cannot show it");
+        }
+    }
+
+    /// What the editor says about a colour's readability: the worse of the two
+    /// surfaces it lands on, page and card.
+    #[test]
+    fn the_readability_number_is_the_worse_of_the_two_surfaces() {
+        let p = Pal::dark();
+        for r in Pal::ROLE_NAMES {
+            let c = p.get(r).unwrap();
+            let want = contrast(c, p.card).min(contrast(c, p.bg));
+            let got = p.readability(r).unwrap();
+            assert!((got - want).abs() < 0.001, "{r}: {got} vs {want}");
+        }
+        assert!(p.readability("not_a_role").is_none());
     }
 }

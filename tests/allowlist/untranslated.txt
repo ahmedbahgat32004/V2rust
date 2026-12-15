@@ -304,3 +304,11 @@ clock  |  a site name in the frame report, never drawn
 disc  |  a site name in the frame report, never drawn
 fab_attempt_at  |  a widget id salt for the disc attempt stamp, never drawn
 midnight  |  the name a theme is stored under in the state file, matched against Pal::NAMES, never drawn: the picker shows the table's label for it
+{hex}  ·  {ratio:.1}  ·  {}  |  the colour row's value line: a hex, a contrast ratio and one label, the format itself is not a sentence
+{hex}  ·  {ratio:.1}  |  the colour row's value line: a hex and a contrast ratio, not a sentence
+ams1.example.net  ·  42 ms  |  a specimen line inside the colour preview: it shows the secondary text colour
+Amsterdam · NL  |  a specimen server row inside the colour preview: it shows the text colour on a picked row
+42 ms  |  a specimen chip inside the colour preview: it shows the good-latency colour
+20:41:07  Connected.  |  a specimen log line inside the colour preview: it shows the primary text colour
+warning: the resolver answered slowly  |  a specimen warning line inside the colour preview: it shows the warning ink on its band
+error: the core refused the config  |  a specimen error line inside the colour preview: it shows the error ink on its band
