@@ -1,0 +1,54 @@
+V2RayRust bundles one unmodified-at-runtime third-party binary:
+
+  sing-box.exe  sing-box v1.14.9, GPL-3.0-or-later
+                https://github.com/SagerNet/sing-box
+                Built from tag v1.14.9 (commit 45705f2) with:
+                  CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath \
+                    -buildvcs=false \
+                    -tags "with_gvisor,with_utls,with_clash_api" \
+                    -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.14.9" \
+                    -o sing-box.exe github.com/sagernet/sing-box/cmd/sing-box
+                with_clash_api provides the loopback stats endpoint the per-app
+                traffic view reads. Without that tag the core refuses such a
+                config outright, which is why it is in the tag list.
+                No source changes. The complete corresponding source is the
+                upstream tag v1.14.9 at the URL above, plus the build command
+                printed here; that is everything needed to rebuild this binary.
+                This file is the binary this build pins: 58,306,560 bytes,
+                sha256 02426fb25900d002b2ec1d42419b4c847a36abc707c196f14d0670642ef0a6c1.
+                The app checks that digest before it starts the core and refuses
+                any other file, so the notice, the package and the running
+                process are one binary.
+                License text: LICENSE-singbox.txt and LICENSE-GPL-3.0.txt.
+
+  wintun.dll    Wintun, WireGuard LLC
+                https://www.wintun.net/  (LICENSE-wintun.txt)
+
+V2RayRust.exe itself is a separate program that starts and stops sing-box.
+
+  JetBrains Mono  monospace face, subset to Latin-1 plus a few punctuation
+                marks. SIL Open Font License 1.1 (LICENSE-jetbrainsmono.txt).
+                Copyright 2020 The JetBrains Mono Project Authors.
+                https://github.com/JetBrains/JetBrainsMono
+
+  Nerd Fonts    SymbolsNerdFont-Regular, subset to 4 glyphs:
+                U+F233 fa-server, U+F120 fa-terminal, U+F013 fa-gear,
+                U+F080 fa-bar-chart.
+                Nerd Fonts is MIT (LICENSE-nerdfonts.txt, Copyright (c)
+                2014 Ryan L McIntyre); the three glyphs themselves are from
+                Font Awesome 4 Free (icons CC BY 4.0, font SIL OFL 1.1,
+                LICENSE-fontawesome.txt). https://www.nerdfonts.com
+
+  Catppuccin   colour palette, https://github.com/catppuccin/catppuccin
+                MIT License, Copyright (c) 2021 Catppuccin
+                (LICENSE-catppuccin.txt). Mocha and Latte values are used
+                exactly as published, except that labels drawn on the yellow
+                warning fill use #11111b (Mocha crust) in both themes, because
+                white on Latte's yellow does not read.
+
+  icons        12 glyphs from the Lucide icon set, https://lucide.dev
+                ISC License (LICENSE-lucide.txt). Embedded inside
+                V2RayRust.exe as a 5 KB TrueType subset, glyph outlines
+                unmodified: home, scroll-text, settings, share-2, pencil,
+                trash-2, sun, moon, shield-check, arrow-down, arrow-up, x.
+                Subsetted only to drop the ~2,200 glyphs the app never draws.

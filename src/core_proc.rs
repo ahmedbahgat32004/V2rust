@@ -162,6 +162,27 @@ mod job {
 }
 
 pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> Result<Child, String> {
+    // The file that runs is the file that was verified. Everything below this
+    // line ends in Administrator: this process creates the adapter, rewrites the
+    // routes and is the one thing on the machine allowed past the filters, and
+    // until now any sing-box.exe that happened to sit next to the app was started
+    // without a look at it. The check is the same pure `coresrc::check` the
+    // update path uses, so there is one rule and one set of sentences.
+    let (size, digest) = crate::hashfile::measure(core)
+        .map_err(|e| format!("the core at {} {e}", core.display()))?;
+    if let Err(why) = crate::coresrc::check(size, &digest) {
+        return Err(format!(
+            "{why} (found at {}, {size} bytes, sha256 {digest})",
+            core.display()
+        ));
+    }
+    push(
+        &logs,
+        format!(
+            "Core verified before starting: {size} bytes, sha256 {}.",
+            &digest[..16]
+        ),
+    );
     let mut cmd = Command::new(core);
     cmd.arg("run")
         .arg("--disable-color")
