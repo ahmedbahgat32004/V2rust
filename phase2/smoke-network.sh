@@ -30,6 +30,16 @@ finish() {
   local rc=$?
   adb_run logcat -d -v threadtime -s v2rust-phase2 v2rust-phase4 v2rust-core ActivityTaskManager AndroidRuntime libc DEBUG > "$artifact/android-log.txt" 2>&1 || true
   adb_run logcat -b crash -d -v threadtime > "$artifact/crash-log.txt" 2>&1 || true
+  adb_run logcat -d -v threadtime > "$artifact/full-logcat.txt" 2>&1 || true
+  # The core's own log lives in the app's private storage, so read it as root: on a
+  # debug emulator image this works, and it is the only place the core says why.
+  if adb root > /dev/null 2>&1; then
+    sleep 2
+    adb_run shell cat /data/data/com.v2rust.client/files/core.log > "$artifact/core.log" 2>&1 || true
+  fi
+  for pattern in 'Abort message' 'fatal error' 'panic:' 'goroutine '; do
+    grep -m3 -F "$pattern" "$artifact/full-logcat.txt" >> "$artifact/smoke.txt" 2>/dev/null || true
+  done
   adb_run exec-out screencap -p > "$artifact/failure.png" 2>/dev/null || true
   if [[ -f $artifact/relay.log ]] && ! grep -qE 'stream|dns query|http request' "$artifact/relay.log"; then
     echo "the relay saw no traffic at all" >> "$artifact/smoke.txt"
@@ -130,6 +140,10 @@ connect() {
   local taps=0 y_good=${orb[1]}
   local deadline=$((SECONDS + 150))
   while (( SECONDS < deadline )); do
+    if [[ -z $(adb_run shell pidof "$app" | tr -d '\r') ]]; then
+      echo "The app died before it reached: $wanted" >&2
+      return 1
+    fi
     markers
     if grep -Fq 'mobile UI state connected' "$artifact/markers.txt"; then
       echo "connected with y=$y_good" >> "$artifact/taps.txt"

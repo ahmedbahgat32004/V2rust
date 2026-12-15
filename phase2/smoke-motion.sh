@@ -34,6 +34,16 @@ finish() {
   local rc=$?
   adb_run logcat -d -v threadtime -s v2rust-phase2 v2rust-phase4 v2rust-core ActivityTaskManager AndroidRuntime libc DEBUG > "$artifact/android-log.txt" 2>&1 || true
   adb_run logcat -b crash -d -v threadtime > "$artifact/crash-log.txt" 2>&1 || true
+  adb_run logcat -d -v threadtime > "$artifact/full-logcat.txt" 2>&1 || true
+  # The core's own log lives in the app's private storage, so read it as root: on a
+  # debug emulator image this works, and it is the only place the core says why.
+  if adb root > /dev/null 2>&1; then
+    sleep 2
+    adb_run shell cat /data/data/com.v2rust.client/files/core.log > "$artifact/core.log" 2>&1 || true
+  fi
+  for pattern in 'Abort message' 'fatal error' 'panic:' 'goroutine '; do
+    grep -m3 -F "$pattern" "$artifact/full-logcat.txt" >> "$artifact/smoke.txt" 2>/dev/null || true
+  done
   adb_run exec-out screencap -p > "$artifact/failure.png" 2>/dev/null || true
   [[ -n $relay ]] && kill "$relay" 2>/dev/null || true
   exit "$rc"
@@ -206,14 +216,6 @@ if idle:
     raise SystemExit(f'{idle} frames were drawn with no input, no data, no motion and no widget')
 PY
 
-# The platform's own view of the same frames, kept as an independent reading.
-adb_run shell dumpsys gfxinfo com.v2rust.client reset > /dev/null
-change_screen 'Home->Settings' $(( width / 4 )) "${tab_y[@]}"
-sleep 2
-adb_run shell dumpsys gfxinfo com.v2rust.client > "$artifact/gfxinfo.txt"
-grep -E "Total frames rendered|Janky frames|50th percentile|90th percentile|95th percentile|99th percentile" "$artifact/gfxinfo.txt" | tee -a "$artifact/smoke.txt"
-change_screen 'Settings->Home' $(( width * 3 / 4 )) "${tab_y[@]}"
-
 # --- the disc through its states, with the relay up and then gone ------------------
 python3 ci/vless-relay.py --port "$relay_port" --dns-port 5353 --http-port 8081 > "$artifact/relay.log" 2>&1 &
 relay=$!
@@ -254,6 +256,10 @@ reach_state() {
   local wanted=$1 taps=0
   local deadline=$((SECONDS + 150))
   while (( SECONDS < deadline )); do
+    if [[ -z $(adb_run shell pidof "$app" | tr -d '\r') ]]; then
+      echo "The app died before it reached: $wanted" >&2
+      return 1
+    fi
     markers
     if grep -Fq "$wanted" "$artifact/markers.txt"; then
       return 0

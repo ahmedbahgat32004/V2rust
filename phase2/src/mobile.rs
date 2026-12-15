@@ -1687,7 +1687,10 @@ impl Mobile {
     /// A screen with nothing moving asks for nothing, so it draws no frames at all.
     fn schedule(&mut self, ctx: &egui::Context, dt_ms: f32, work_ms: f32, data: bool, input: bool) {
         let animating = self.animating();
-        if animating || input || data {
+        // The arc turns while a connection is being made or dropped: a live state, not
+        // a resting screen, and it stops the moment the state lands.
+        let spinning = self.state_code == 1 || self.state_code == 4;
+        if animating || spinning || input || data {
             self.last_activity = self.now();
         }
         // Who asked for this frame? The causes belong to the pass that requested it, so
@@ -1704,6 +1707,8 @@ impl Mobile {
             "data"
         } else if carried {
             "anim"
+        } else if spinning {
+            "spin"
         } else if widget {
             "widget"
         } else if tail {
@@ -1752,7 +1757,7 @@ impl Mobile {
         }
         // The connecting arc is the one motion that belongs to a state rather than to a
         // tap: it turns while the handshake is in flight and stops the moment it lands.
-        if self.state_code == 1 || self.state_code == 4 {
+        if spinning {
             ctx.request_repaint();
         }
         #[cfg(feature = "ui-ci")]
