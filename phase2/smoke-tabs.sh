@@ -88,12 +88,12 @@ tap_until() {
 }
 
 # Settings sits in the left half of the bar, Home in the right half.
-tap_until 'mobile UI tab settings' $(( width / 4 )) tab-settings.png 212 250 180 120 87 300 60 150 340
-tap_until 'mobile UI tab home' $(( width * 3 / 4 )) tab-home-again.png 212 250 180 120 87 300 60 150 340
+tap_until 'mobile UI tab settings' $(( width / 4 )) tab-settings.png 55 70 85 100 120 140 40
+tap_until 'mobile UI tab home' $(( width * 3 / 4 )) tab-home-again.png 55 70 85 100 120 140 40
 # The server row sits just above the bar.
-tap_until 'mobile UI tab proxy' $(( width / 2 )) tab-proxy.png 190 230 270 310 350 150 390
+tap_until 'mobile UI tab proxy' $(( width / 2 )) tab-proxy.png 165 190 215 240 270 300 140
 # And its back button is at the top, on the right in a right-to-left layout.
-tap_until 'mobile UI tab home' $(( width - 70 )) tab-home-back.png 90 120 150 60 180
+tap_until 'mobile UI tab home' $(( width - 70 )) tab-home-back.png 70 95 120 145 50 170
 
 sleep 20
 [[ $(adb_run shell pidof "$app" | tr -d '\r') == "$pid" ]]
