@@ -203,6 +203,8 @@ markers
 ! grep -Fq 'palette key missing' "$artifact/markers.txt"
 grep -Fq 'palette keys ready: 20' "$artifact/markers.txt"
 adb_run logcat -b crash -d -v brief > "$artifact/crash-log.txt"
+adb_run logcat -d -v brief | grep -E 'ANR in |not responding' > "$artifact/anr.txt" 2>&1 || true
+! grep -q 'ANR in ' "$artifact/anr.txt" || { echo 'The app stopped answering while the test ran.' >&2; exit 1; }
 ! grep -Eq "Process: $app([,: ]|$)|>>> $app <<<" "$artifact/crash-log.txt"
 echo "PASS: the build installs, renders the home screen, opens Settings, the colour editor and the server list, comes back from each, changes a colour in the picker, and keeps it across a restart." | tee -a "$artifact/smoke.txt"
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then cat "$artifact/smoke.txt" >> "$GITHUB_STEP_SUMMARY"; fi

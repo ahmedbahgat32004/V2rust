@@ -24,8 +24,10 @@ struct Server {
     address: String,
     protocol: String,
     raw: String,
-    /// Measured through the core, in milliseconds. Zero means not tested yet.
-    #[serde(default)]
+    /// Measured through the core, in milliseconds. Zero means not tested yet. It is
+    /// never stored: a probe result is live state, and writing the store on every
+    /// result would put a keystore round trip on the drawing thread.
+    #[serde(skip)]
     latency: u32,
 }
 #[derive(Serialize, Deserialize)]
@@ -1186,7 +1188,6 @@ impl Mobile {
                         "v2rust-phase4",
                         &format!("mobile UI latency {} ms", sample.latency),
                     );
-                    self.save();
                 } else {
                     self.connect_note = Some(if sample.latency == -2 {
                         "افصل الاتصال أولًا ثم اختبر.".into()

@@ -313,6 +313,8 @@ grep -E 'mobile UI state failed' "$artifact/markers.txt" | tail -1 | tee -a "$ar
 # --- resting again, then done ----------------------------------------------------
 idle_window 'at rest after the disc settled'
 adb_run logcat -b crash -d -v brief > "$artifact/crash-log.txt"
+adb_run logcat -d -v brief | grep -E 'ANR in |not responding' > "$artifact/anr.txt" 2>&1 || true
+! grep -q 'ANR in ' "$artifact/anr.txt" || { echo 'The app stopped answering while the test ran.' >&2; exit 1; }
 ! grep -Eq "Process: $app([,: ]|$)|>>> $app <<<" "$artifact/crash-log.txt"
 [[ $(adb_run shell pidof "$app" | tr -d '\r') == "$pid" ]]
 markers

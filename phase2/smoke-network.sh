@@ -218,6 +218,11 @@ fetch() {
 # --- IPv4 through the tunnel -----------------------------------------------------
 connect
 adb_run exec-out screencap -p > "$artifact/connected.png"
+# The core can only dial once the platform has told it which network to leave by.
+markers
+grep -E 'default interface' "$artifact/markers.txt" | tail -2 | tee -a "$artifact/smoke.txt"
+grep -q 'default interface' "$artifact/markers.txt" || {
+  echo 'The core was never given a default interface, so nothing it sends can leave.' >&2; exit 1; }
 v4=$(fetch 1.2.3.4 || true)
 echo "ipv4 through the tunnel: ${v4:-<empty>}" | tee -a "$artifact/smoke.txt"
 [[ $v4 == *"v2rust network gate"* ]] || { echo 'An IPv4 request did not come back through the tunnel.' >&2; exit 1; }
@@ -302,6 +307,8 @@ sleep 2
 adb_run shell dumpsys activity services "$app" > "$artifact/services-after.txt"
 ! grep -F 'com.v2rust.client.MobileVpn' "$artifact/services-after.txt"
 adb_run logcat -b crash -d -v brief > "$artifact/crash-log.txt"
+adb_run logcat -d -v brief | grep -E 'ANR in |not responding' > "$artifact/anr.txt" 2>&1 || true
+! grep -q 'ANR in ' "$artifact/anr.txt" || { echo 'The app stopped answering while the test ran.' >&2; exit 1; }
 ! grep -Eq "Process: $app([,: ]|$)|>>> $app <<<" "$artifact/crash-log.txt"
 [[ $(adb_run shell pidof "$app" | tr -d '\r') == "$pid" ]]
 echo "PASS: the app carried real IPv4 and IPv6 traffic through its own generated config, measured latency through the same outbound, and disconnected cleanly (PID $pid)." | tee -a "$artifact/smoke.txt"

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
@@ -91,9 +92,11 @@ public class Platform implements PlatformInterface {
         if (cm == null) return;
         closeDefaultInterfaceMonitor(listener);
         ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
-            @Override public void onAvailable(Network network) { reportInterface(cm, network, listener); }
+            @Override public void onAvailable(Network network) {
+                if (carriesTraffic(cm, network)) reportInterface(cm, network, listener);
+            }
             @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
-                reportInterface(cm, network, listener);
+                if (carriesTraffic(cm, network)) reportInterface(cm, network, listener);
             }
         };
         monitor = callback;
@@ -102,11 +105,30 @@ public class Platform implements PlatformInterface {
         } catch (RuntimeException ignored) {
         }
         Thread first = new Thread(() -> {
-            Network network = cm.getActiveNetwork();
-            if (network != null) reportInterface(cm, network, listener);
+            // Once this app is the VPN, the active network is the tunnel itself, and
+            // binding the core's sockets to its own tunnel is how "no available network
+            // interface" happens. Report the network underneath instead.
+            Network chosen = null;
+            for (Network network : cm.getAllNetworks()) {
+                if (carriesTraffic(cm, network)) {
+                    chosen = network;
+                    break;
+                }
+            }
+            if (chosen != null) reportInterface(cm, chosen, listener);
         }, "v2rust-interface");
         first.setDaemon(true);
         first.start();
+    }
+
+    /** True for a real network, never for this app's own tunnel. */
+    private static boolean carriesTraffic(ConnectivityManager cm, Network network) {
+        NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+        if (caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false;
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+            || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            || caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH);
     }
 
     private static void reportInterface(ConnectivityManager cm, Network network, InterfaceUpdateListener listener) {
@@ -121,7 +143,9 @@ public class Platform implements PlatformInterface {
             } catch (Exception ignored) {
             }
             listener.updateDefaultInterface(name, index, false, false);
-        } catch (Exception ignored) {
+            android.util.Log.i("v2rust-phase4", "default interface " + name + " index " + index);
+        } catch (Exception ex) {
+            android.util.Log.w("v2rust-phase4", "no default interface: " + ex.getClass().getSimpleName());
         }
     }
 
