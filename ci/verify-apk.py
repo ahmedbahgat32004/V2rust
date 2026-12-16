@@ -155,7 +155,11 @@ def main():
         fail(f'signed by {digest.group(1)}, expected {args.expect_cert}')
     if THROWAWAY_CERT_CN in certs:
         fail('signed with the throwaway CI key')
-    schemes = subprocess.check_output([apksigner, 'verify', '--verbose', args.apk], text=True)
+    # apksigner reports v1 as unused once the APK's minSdk is 24 or higher, even when the
+    # JAR signature is there and valid, so the scheme table is asked for the range where v1
+    # counts. v2 and v3 are still verified for the APK's own range.
+    schemes = subprocess.check_output(
+        [apksigner, 'verify', '--verbose', '--min-sdk-version', '21', args.apk], text=True)
     for scheme in ('v1 scheme (JAR signing)', 'v2 scheme (APK Signature Scheme v2)'):
         if f'Verified using {scheme}: true' not in schemes:
             fail(f'not signed with {scheme}')

@@ -263,11 +263,14 @@ adb_run exec-out screencap -p > "$artifact/servers.png"
 markers
 before=$(marker_count 'mobile UI latency [1-9]')
 latency_seen=0
-for percent in 16 17 18 19 15 20; do
-  for bx in 74 78 70 82; do
+for percent in 16 17 18 19 15 20 21; do
+  for bx in 74 78 70 82 72; do
+    seen=$(marker_count 'cause=input')
     tap $(( width * bx / 100 )) $(( height * percent / 100 ))
     sleep 2
     markers
+    after=$(marker_count 'cause=input')
+    echo "bolt tap at $(( width * bx / 100 )),$(( height * percent / 100 )): input frames +$(( after - seen ))" >> "$artifact/bolt-taps.txt"
     if (( $(marker_count 'mobile UI latency [1-9]') > before )); then latency_seen=1; break 2; fi
   done
 done

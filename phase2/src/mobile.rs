@@ -2525,6 +2525,12 @@ impl Mobile {
                                 Stroke::NONE,
                             ));
                             if response.clicked() {
+                                #[cfg(feature = "ui-ci")]
+                                crate::android_log_tag(
+                                    4,
+                                    "v2rust-phase4",
+                                    "mobile UI latency requested",
+                                );
                                 tested = Some(index);
                             }
                         }
