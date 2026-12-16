@@ -213,6 +213,37 @@ fetch() {
   esac
 }
 
+# --- the latency probe through the same outbound ---------------------------------
+# The probe needs a disconnected app, so it runs before the tunnel is brought up. On
+# the servers screen the first row carries the bolt that times one round trip.
+found=0
+for y in $(( height - 320 )) $(( height - 340 )) $(( height - 300 )) $(( height - 360 )) $(( height - 280 )) $(( height - 380 )); do
+  tap $(( width / 2 )) "$y"
+  sleep 2
+  markers
+  if grep -Fq 'mobile UI tab proxy' "$artifact/markers.txt"; then found=1; break; fi
+done
+(( found == 1 )) || { echo 'The server list never opened.' >&2; exit 1; }
+sleep 1
+adb_run exec-out screencap -p > "$artifact/servers.png"
+markers
+before=$(marker_count 'mobile UI latency [1-9]')
+latency_seen=0
+for percent in 16 17 18 19 15 20; do
+  for bx in 74 78 70 82; do
+    tap $(( width * bx / 100 )) $(( height * percent / 100 ))
+    sleep 1
+    markers
+    if (( $(marker_count 'mobile UI latency [1-9]') > before )); then latency_seen=1; break 2; fi
+  done
+done
+(( latency_seen == 1 )) || { echo 'The latency probe never returned a number.' >&2; exit 1; }
+sleep 2
+adb_run exec-out screencap -p > "$artifact/latency.png"
+echo "PASS: the latency probe measured a round trip through the VLESS outbound" | tee -a "$artifact/smoke.txt"
+tap 70 120   # the back pill returns to Home
+sleep 2
+
 # --- IPv4 through the tunnel -----------------------------------------------------
 connect
 adb_run exec-out screencap -p > "$artifact/connected.png"
@@ -243,36 +274,6 @@ echo "ipv6 with the switch off: ${v6_off:-<empty>}" | tee -a "$artifact/smoke.tx
 [[ $v6_off != *"v2rust network gate"* ]] || { echo 'IPv6 answered although the switch is off.' >&2; exit 1; }
 echo "PASS: an IPv6 destination was refused with the switch off" | tee -a "$artifact/smoke.txt"
 
-# --- the latency probe through the same outbound ---------------------------------
-row_y=()
-for percent in 20 22 24 26 28 30 32 34 36; do row_y+=($(( height * percent / 100 ))); done
-found=0
-for y in "${row_y[@]}"; do
-  tap "$x" "$y"
-  sleep 2
-  markers
-  if grep -Fq 'mobile UI tab proxy' "$artifact/markers.txt"; then found=1; break; fi
-done
-(( found == 1 )) || { echo 'The server list never opened.' >&2; exit 1; }
-sleep 1
-adb_run exec-out screencap -p > "$artifact/servers.png"
-markers
-before=$(marker_count 'mobile UI latency [1-9]')
-latency_seen=0
-for percent in 11 13 15 17 19 21 23; do
-  for bx in 88 92 95; do
-    tap $(( width * bx / 100 )) $(( height * percent / 100 ))
-    sleep 1
-    markers
-    if (( $(marker_count 'mobile UI latency [1-9]') > before )); then latency_seen=1; break 2; fi
-  done
-done
-(( latency_seen == 1 )) || { echo 'The latency probe never returned a number.' >&2; exit 1; }
-sleep 2
-adb_run exec-out screencap -p > "$artifact/latency.png"
-echo "PASS: the latency probe measured a round trip through the VLESS outbound" | tee -a "$artifact/smoke.txt"
-tap 70 120   # the back pill returns to Home
-sleep 2
 
 # --- IPv6 allowed once the switch is on ------------------------------------------
 disconnect

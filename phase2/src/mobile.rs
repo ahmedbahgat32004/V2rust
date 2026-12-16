@@ -1736,8 +1736,9 @@ impl Mobile {
         // The arc turns while a connection is being made or dropped: a live state, not
         // a resting screen, and it stops the moment the state lands.
         let spinning = self.state_code == 1 || self.state_code == 4;
-        // The first frame of a run is the app coming up, not a screen asking for frames.
-        let first = self.frames <= 1;
+        // The first frames of a run are the app setting itself up: the visuals, the
+        // fonts and the zoom are all applied there and each asks for one more frame.
+        let first = self.frames <= 2;
         if animating || spinning || input || data || first {
             self.last_activity = self.now();
         }
