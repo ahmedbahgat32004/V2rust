@@ -203,10 +203,10 @@ jobs:
       # config that loads is not a config that works. This starts the core on the
       # app's own dns block and resolves a real name through it, over a SOCKS
       # inbound and a direct outbound, so no server of his is involved.
-      - name: the core resolves a name with the app's dns block
+      - name: the core resolves a name with the app's dns block (the detour is the default route; a runner has no server behind it)
         shell: pwsh
         run: |
-          cargo run --release --example dnsprobe -- probe.json cloudflare 2>&1 | Write-Output
+          cargo run --example dnsprobe -- probe.json cloudflare 2>&1 | Write-Output
           if ($LASTEXITCODE -ne 0) {
             Write-Output "::error::the probe config was refused before the core saw it"
             exit 1

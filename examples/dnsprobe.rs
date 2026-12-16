@@ -22,7 +22,20 @@ fn main() {
         "custom" => v2rayrust::dns::Resolver::Custom("https://dns.quad9.net:443/dns-query".into()),
         _ => v2rayrust::dns::Resolver::Cloudflare,
     };
-    let block = v2rayrust::vpn::dns_block(&dns, &v2rayrust::dns::DnsOpts::default(), true);
+    let mut block = v2rayrust::vpn::dns_block(&dns, &v2rayrust::dns::DnsOpts::default(), true);
+    // One field is dropped, and only this one: the app points its DoH at the
+    // tunnel's own outbound (`detour: "proxy"`), and a runner has no server to
+    // put behind that name. The core refuses the whole config when the detour
+    // is a bare direct outbound - "detour to an empty direct outbound makes no
+    // sense" - so the probe lets the DoH take the default route instead. What
+    // the probe is guarding is the entry's shape, and that is unchanged.
+    if let Some(list) = block["servers"].as_array_mut() {
+        for entry in list.iter_mut() {
+            if entry["tag"] == "remote" {
+                entry.as_object_mut().map(|o| o.remove("detour"));
+            }
+        }
+    }
     // the server sing-box is handed, printed before anything runs: when the
     // probe fails, this line says whether the config or the network is the
     // problem
