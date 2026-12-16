@@ -434,15 +434,29 @@ impl App {
                             .get(self.edit_idx)
                             .map(|s| s.protocol.clone())
                             .unwrap_or_default();
-                        if v2rayrust::editor::needs_method(&protocol) {
+                        // The rows below come from one table: editor::rows()
+                        // says which ones this protocol's server actually has,
+                        // so a trojan server is never asked for a uuid and a
+                        // vless server is never asked for a method.
+                        let rows = v2rayrust::editor::rows(&protocol);
+                        let has = |r: v2rayrust::editor::Row| rows.contains(&r);
+                        if has(v2rayrust::editor::Row::Method) {
                             field(ui, "Method", &mut self.edit_method, "aes-256-gcm or chacha20-ietf-poly1305");
                         }
-                        field(
-                            ui,
-                            v2rayrust::editor::label(&protocol),
-                            &mut self.edit_uuid,
-                            v2rayrust::editor::hint(&protocol),
-                        );
+                        if has(v2rayrust::editor::Row::Uuid) || has(v2rayrust::editor::Row::Password) {
+                            field(
+                                ui,
+                                v2rayrust::editor::label(&protocol),
+                                &mut self.edit_uuid,
+                                v2rayrust::editor::hint(&protocol),
+                            );
+                        }
+                        if has(v2rayrust::editor::Row::Flow) {
+                            field(ui, "Flow", &mut self.edit_flow, "only if the server asks for it");
+                        }
+                        if has(v2rayrust::editor::Row::AlterId) {
+                            field(ui, "Alter ID", &mut self.edit_alter, "usually 0");
+                        }
                         // only the fields that mean something for the chosen
                         // transport are shown, so a tcp server never asks for a
                         // ws path and a plain one never asks for a fingerprint
@@ -634,6 +648,11 @@ impl App {
                                         cand.alpn = alpn;
                                         cand.mux = self.edit_mux;
                                         cand.fragment = self.edit_fragment;
+                                        cand.flow = self.edit_flow.trim().to_string();
+                                        cand.alter_id = self.edit_alter.trim().parse().unwrap_or(0);
+                                        // and nothing the protocol does not use
+                                        // is carried over from what was there
+                                        v2rayrust::editor::clear_unused(&mut cand);
                                         match vpn::check_supported(&cand, self.mode) {
                                             Ok(()) => {
                                                 // these fields are now the source of truth
@@ -940,6 +959,8 @@ impl App {
         self.edit_port = srv.port.to_string();
         self.edit_uuid = v2rayrust::editor::load(&srv);
         self.edit_method = srv.method.clone();
+        self.edit_flow = srv.flow.clone();
+        self.edit_alter = srv.alter_id.to_string();
         self.edit_path = srv.path.clone();
         self.edit_host = srv.host.clone();
         self.edit_network = if srv.network.is_empty() { "tcp".to_string() } else { srv.network.clone() };

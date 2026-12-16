@@ -893,6 +893,8 @@ impl App {
             edit_port: String::new(),
             edit_uuid: String::new(),
             edit_method: String::new(),
+            edit_flow: String::new(),
+            edit_alter: String::new(),
             edit_path: String::new(),
             edit_host: String::new(),
             edit_network: String::new(),

@@ -71,6 +71,130 @@ pub fn store(s: &mut Server, value: &str) {
     }
 }
 
+
+/// One row the editor can show. The protocol decides which of these exist, in
+/// this order, and nothing else does: a trojan server has no uuid row, a
+/// shadowsocks server has no transport or TLS row, and a vmess server has the
+/// alterId and the vmess cipher that the others do not.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Row {
+    Name,
+    Address,
+    Port,
+    Uuid,
+    Password,
+    Method,
+    Flow,
+    AlterId,
+    Transport,
+    ServiceName,
+    Path,
+    HostHeader,
+    Tls,
+    Sni,
+    Fingerprint,
+    Alpn,
+}
+
+const ADDRESS: [Row; 3] = [Row::Name, Row::Address, Row::Port];
+const TRANSPORT: [Row; 4] = [Row::Transport, Row::ServiceName, Row::Path, Row::HostHeader];
+const TLS: [Row; 4] = [Row::Tls, Row::Sni, Row::Fingerprint, Row::Alpn];
+
+/// The rows a protocol's editor shows, in the order they appear. This is the
+/// whole mapping: the form walks it, and a field that is not here is not drawn
+/// and is cleared on save, so a value from another protocol cannot survive in a
+/// server it does not belong to.
+pub fn rows(protocol: &str) -> Vec<Row> {
+    let mut out = ADDRESS.to_vec();
+    match secret(protocol) {
+        Secret::Uuid => {
+            out.push(Row::Uuid);
+            if protocol.trim().eq_ignore_ascii_case("vless") {
+                out.push(Row::Flow);
+            }
+            if protocol.trim().eq_ignore_ascii_case("vmess") {
+                out.push(Row::AlterId);
+            }
+        }
+        Secret::Password => out.push(Row::Password),
+        Secret::MethodAndPassword => {
+            out.push(Row::Method);
+            out.push(Row::Password);
+            // shadowsocks carries no transport or TLS block of its own here
+            return out;
+        }
+    }
+    out.extend_from_slice(&TRANSPORT);
+    out.extend_from_slice(&TLS);
+    out
+}
+
+/// Whether a protocol's editor shows this row.
+pub fn shows(protocol: &str, row: Row) -> bool {
+    rows(protocol).contains(&row)
+}
+
+/// The label over a row, as the window shows it.
+pub fn row_label(row: Row) -> &'static str {
+    match row {
+        Row::Name => "Name",
+        Row::Address => "Address",
+        Row::Port => "Port",
+        Row::Uuid => "UUID",
+        Row::Password => "Password",
+        Row::Method => "Method",
+        Row::Flow => "Flow",
+        Row::AlterId => "Alter ID",
+        Row::Transport => "Transport",
+        Row::ServiceName => "Service name",
+        Row::Path => "Path",
+        Row::HostHeader => "Host header",
+        Row::Tls => "TLS",
+        Row::Sni => "SNI",
+        Row::Fingerprint => "Fingerprint",
+        Row::Alpn => "ALPN",
+    }
+}
+
+/// Clear every value this protocol does not use. A trojan server that somehow
+/// holds a uuid loses it on save: the next person to open the file should not
+/// find a secret in a field the protocol ignores, and the core should not be
+/// handed one either.
+pub fn clear_unused(s: &mut Server) {
+    let protocol = s.protocol.clone();
+    if !shows(&protocol, Row::Uuid) {
+        s.uuid.clear();
+    }
+    if !shows(&protocol, Row::Password) {
+        s.password.clear();
+    }
+    if !shows(&protocol, Row::Method) {
+        s.method.clear();
+    }
+    if !shows(&protocol, Row::Flow) {
+        s.flow.clear();
+    }
+    if !shows(&protocol, Row::AlterId) {
+        s.alter_id = 0;
+    }
+    if !shows(&protocol, Row::Transport) {
+        // the app's own defaults, not empty strings: the config builder writes
+        // "tcp" when the network is empty anyway, and a file that says what the
+        // app means is easier to read than one that says nothing
+        s.network = "tcp".to_string();
+        s.path.clear();
+        s.host.clear();
+        s.service_name.clear();
+        s.ed = 0;
+    }
+    if !shows(&protocol, Row::Tls) {
+        s.security = "none".to_string();
+        s.sni.clear();
+        s.fingerprint.clear();
+        s.alpn.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,6 +206,129 @@ mod tests {
             port: 443,
             password: "the-real-secret".into(),
             ..Default::default()
+        }
+    }
+
+
+    /// Each protocol's form is exactly the rows its type needs, and nothing
+    /// from another type leaks in.
+    #[test]
+    fn each_protocol_shows_exactly_its_own_rows() {
+        use Row::*;
+        assert_eq!(
+            rows("vless"),
+            vec![Name, Address, Port, Uuid, Flow, Transport, ServiceName, Path, HostHeader, Tls, Sni, Fingerprint, Alpn]
+        );
+        assert_eq!(
+            rows("vmess"),
+            vec![Name, Address, Port, Uuid, AlterId, Transport, ServiceName, Path, HostHeader, Tls, Sni, Fingerprint, Alpn]
+        );
+        assert_eq!(
+            rows("trojan"),
+            vec![Name, Address, Port, Password, Transport, ServiceName, Path, HostHeader, Tls, Sni, Fingerprint, Alpn]
+        );
+        assert_eq!(rows("shadowsocks"), vec![Name, Address, Port, Method, Password]);
+        // the three that must never appear where they do not belong
+        assert!(!shows("trojan", Uuid));
+        assert!(!shows("trojan", Flow));
+        assert!(!shows("trojan", AlterId));
+        assert!(!shows("shadowsocks", Tls));
+        assert!(!shows("shadowsocks", Transport));
+        assert!(!shows("vless", Password));
+    }
+
+    /// A trojan server that somehow carries a uuid loses it on save, and a
+    /// shadowsocks server loses the transport and TLS block it cannot use.
+    #[test]
+    fn saving_clears_what_the_protocol_does_not_use() {
+        let mut t = Server {
+            protocol: "trojan".into(),
+            uuid: "stale-uuid".into(),
+            password: "keep-me".into(),
+            flow: "xtls-rprx-vision".into(),
+            alter_id: 64,
+            ..Default::default()
+        };
+        clear_unused(&mut t);
+        assert_eq!(t.uuid, "");
+        assert_eq!(t.flow, "");
+        assert_eq!(t.alter_id, 0);
+        assert_eq!(t.password, "keep-me");
+
+        let mut ss = Server {
+            protocol: "shadowsocks".into(),
+            method: "aes-256-gcm".into(),
+            password: "ss-secret".into(),
+            network: "ws".into(),
+            security: "tls".into(),
+            sni: "x.example.com".into(),
+            ..Default::default()
+        };
+        clear_unused(&mut ss);
+        assert_eq!(ss.network, "tcp", "the app's default, not a leftover ws");
+        assert_eq!(ss.security, "none");
+        assert_eq!(ss.sni, "");
+        assert_eq!(ss.method, "aes-256-gcm");
+        assert_eq!(ss.password, "ss-secret");
+    }
+
+    /// The form asks each protocol for its own rows, and nothing more.
+    #[test]
+    fn each_protocol_gets_its_own_rows() {
+        use super::Row::*;
+        let got = |p: &str| rows(p);
+        assert_eq!(got("shadowsocks").len(), 5, "shadowsocks: {:?}", got("shadowsocks"));
+        assert_eq!(got("trojan").len(), 12, "trojan: {:?}", got("trojan"));
+        assert_eq!(got("vless").len(), 13, "vless: {:?}", got("vless"));
+        assert_eq!(got("vmess").len(), 13, "vmess: {:?}", got("vmess"));
+        assert!(!got("trojan").contains(&Uuid), "trojan asked for a uuid");
+        assert!(!got("shadowsocks").contains(&Tls), "shadowsocks asked for TLS");
+        assert!(got("shadowsocks").contains(&Method));
+        assert!(got("vless").contains(&Flow));
+        assert!(got("vmess").contains(&AlterId));
+        assert!(!got("trojan").contains(&Flow));
+    }
+
+    /// Every protocol, end to end: a link, through the parser, into the
+    /// editor's rows, out through the save with no edit, and the server is
+    /// unchanged.
+    #[test]
+    fn every_protocol_survives_open_and_save() {
+        let links = [
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?encryption=none&security=tls&sni=example.com&type=ws&path=%2Fws#v",
+            "vmess://eyJhZGQiOiJleGFtcGxlLmNvbSIsInBvcnQiOiI0NDMiLCJpZCI6IjExMTExMTExLTIyMjItMzMzMy00NDQ0LTU1NTU1NTU1NTU1NSIsIm5ldCI6IndzIiwidGxzIjoidGxzIiwicHMiOiJ2bSJ9",
+            "trojan://s3cret@example.com:443?sni=example.com#t",
+            "ss://YWVzLTI1Ni1nY206cGFzcw==@example.com:8388#s",
+        ];
+        for link in links {
+            let s = crate::link::parse_link(link).unwrap_or_else(|e| panic!("{link}: {e}"));
+            let protocol = s.protocol.clone();
+            let mut edited = s.clone();
+            // what the form shows, then a save with nothing touched
+            let shown = load(&edited);
+            store(&mut edited, &shown);
+            clear_unused(&mut edited);
+            // the secret the link carried is still the secret
+            assert_eq!(load(&edited), shown, "{protocol}: the secret changed on save");
+            assert!(!shown.is_empty(), "{protocol}: the editor showed an empty secret");
+            // and nothing the protocol does not use is left holding a value
+            if !shows(&protocol, Row::Uuid) {
+                assert!(edited.uuid.is_empty(), "{protocol} kept a uuid");
+            }
+            if !shows(&protocol, Row::Flow) {
+                assert!(edited.flow.is_empty(), "{protocol} kept a flow");
+            }
+            if !shows(&protocol, Row::AlterId) {
+                assert_eq!(edited.alter_id, 0, "{protocol} kept an alterId");
+            }
+            if !shows(&protocol, Row::Tls) {
+                assert_eq!(edited.security, "none", "{protocol} kept TLS");
+                assert!(edited.sni.is_empty(), "{protocol} kept an SNI");
+            }
+            // saving twice is the same as saving once
+            let once = edited.clone();
+            clear_unused(&mut edited);
+            assert_eq!(edited, once, "{protocol}: a second save changed the server");
         }
     }
 

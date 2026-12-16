@@ -161,6 +161,9 @@ struct App {
     /// The shadowsocks method, which is asked for only by the protocol that
     /// needs it.
     edit_method: String,
+    /// vless flow, and vmess alterId: the two rows only their own protocol shows.
+    edit_flow: String,
+    edit_alter: String,
     edit_path: String,
     edit_host: String,
     edit_network: String,
