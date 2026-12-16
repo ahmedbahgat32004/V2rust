@@ -84,6 +84,8 @@ public class Platform implements PlatformInterface {
 
     /** The default network callback, so the core learns about a change of network. */
     private volatile ConnectivityManager.NetworkCallback monitor;
+    /** The interface the core was last told about, so the same one is not repeated. */
+    private static volatile String lastReported = "";
 
     /**
      * The core starts with the interface list it is given here, so the first report has
@@ -128,6 +130,10 @@ public class Platform implements PlatformInterface {
     private static boolean carriesTraffic(ConnectivityManager cm, Network network) {
         NetworkCapabilities caps = cm.getNetworkCapabilities(network);
         if (caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false;
+        // Only a network the system has validated actually reaches the internet. The
+        // emulator keeps a second interface that is up but not validated, and telling the
+        // core to dial on that one leaves traffic going out and nothing coming back.
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return false;
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
             || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
             || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
@@ -139,6 +145,11 @@ public class Platform implements PlatformInterface {
             LinkProperties lp = cm.getLinkProperties(network);
             if (lp == null || lp.getInterfaceName() == null) return;
             String name = lp.getInterfaceName();
+            // A link-property change on the same interface is noise: the core already
+            // knows where to dial, and telling it again mid-tunnel is what broke the
+            // return path once traffic was already flowing.
+            if (name.equals(lastReported)) return;
+            lastReported = name;
             int index = 0;
             try {
                 NetworkInterface ni = NetworkInterface.getByName(name);
