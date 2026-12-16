@@ -6,7 +6,7 @@
 #
 # The endpoint is ci/vless-relay.py running on this machine. The emulator reaches it
 # at 10.0.2.2, which is what the net-ci build seeds as its server. The relay answers
-# port 80 itself, so the traffic test needs no internet: 1.2.3.4:80 and fd00::1:80
+# port 80 itself, so the traffic test needs no internet: 1.2.3.4:80 and 2001:db8::1:80
 # both land on the relay's own HTTP responder, and both are routed through the proxy
 # because neither is a private address.
 set -euo pipefail
@@ -391,10 +391,14 @@ echo "ipv4 with the screen off: ${v4_screen_off:-<empty>}" | tee -a "$artifact/s
 echo "PASS: the tunnel stayed up and passed traffic through two minutes of screen off" | tee -a "$artifact/smoke.txt"
 
 # --- IPv6 refused while the switch is off ----------------------------------------
-v6_off=$(fetch fd00::1 v6 || true)
+v6_off=$(fetch 2001:db8::1 v6 || true)
 echo "ipv6 with the switch off: ${v6_off:-<empty>}" | tee -a "$artifact/smoke.txt"
 [[ $v6_off != *"v2rust network gate"* ]] || { echo 'IPv6 answered although the switch is off.' >&2; exit 1; }
-echo "PASS: an IPv6 destination was refused with the switch off" | tee -a "$artifact/smoke.txt"
+# An empty answer alone is not proof: the emulator has no IPv6 either, so a request that
+# slipped past the switch and dialled direct would also come back empty. The relay's own
+# log is the witness - with the switch off it must never have seen the destination.
+grep -Fq '2001:db8::1' "$artifact/relay.log" && { echo 'the relay saw the IPv6 destination with the switch off.' >&2; exit 1; }
+echo "PASS: an IPv6 destination was refused with the switch off, and the relay never saw it" | tee -a "$artifact/smoke.txt"
 
 
 # --- IPv6 allowed once the switch is on ------------------------------------------
@@ -416,9 +420,10 @@ adb_run exec-out screencap -p > "$artifact/ipv6-on.png"
 tap $(( width * 3 / 4 )) $(( height - 130 ))   # Home tab
 sleep 2
 connect
-v6_on=$(fetch fd00::1 v6 || true)
+v6_on=$(fetch 2001:db8::1 v6 || true)
 echo "ipv6 with the switch on: ${v6_on:-<empty>}" | tee -a "$artifact/smoke.txt"
 [[ $v6_on == *"v2rust network gate"* ]] || { echo 'IPv6 did not come back with the switch on.' >&2; exit 1; }
+grep -Fq '2001:db8::1' "$artifact/relay.log" || { echo 'the relay never saw the IPv6 destination with the switch on.' >&2; exit 1; }
 adb_run exec-out screencap -p > "$artifact/ipv6-connected.png"
 
 echo "PASS: the same IPv6 destination answered once the switch was on" | tee -a "$artifact/smoke.txt"
