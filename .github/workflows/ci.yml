@@ -216,9 +216,78 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: "1.88.0"
 
-# S2 of the 1.163 brief, the packaging job, is not here yet. It was written and
-# it failed on its first run at the link step: the llvm-mingw that was installed
-# in the job produced "lld: error: unable to find library -lgcc_eh / -lgcc" for
-# the same target the local build links cleanly, which points at which linker the
-# job picked up rather than at the code. It comes back once the toolchain step is
-# right, and it is reported as open rather than left red on the branch.
+  # The zip that ships, assembled by the same run that built everything in it.
+  # Until this job existed the package was put together by hand from whatever was
+  # in the previous one, and nothing tied the exe inside it to a commit: the
+  # release asset had no attestation at all. The exe here is the mingw build, the
+  # same toolchain as every build he has tested, and the core is the one the code
+  # pins - checked, not assumed, because a core that does not match the pin is a
+  # core the app refuses to start.
+  package:
+    runs-on: ubuntu-latest
+    needs: [core]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: core
+          path: pkg
+      - name: llvm-mingw, the toolchain the shipped exe is built with
+        run: |
+          set -eu
+          url=https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64.tar.xz
+          curl -sSLo /tmp/mingw.tar.xz "$url"
+          mkdir -p "$RUNNER_TEMP/mingw"
+          tar -xJf /tmp/mingw.tar.xz -C "$RUNNER_TEMP/mingw" --strip-components=1
+          echo "$RUNNER_TEMP/mingw/bin" >> "$GITHUB_PATH"
+          # What is about to do the linking, printed rather than assumed: the
+          # first run of this job picked up a linker that could not find its own
+          # libgcc, and the log said only that the link had failed.
+          ls "$RUNNER_TEMP/mingw/bin" | grep -c . | xargs echo "files in the toolchain bin:"
+          "$RUNNER_TEMP/mingw/bin/x86_64-w64-mingw32-gcc" --version | head -1
+          "$RUNNER_TEMP/mingw/bin/x86_64-w64-mingw32-gcc" -print-sysroot || true
+      - name: rust 1.100.1 with the windows-gnu target
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-pc-windows-gnu
+          rustup default 1.100.1
+      - name: build the exe that ships
+        env:
+          # Named by path, not found on PATH: the runner carries its own mingw,
+          # and the first attempt at this job linked with that one and failed on
+          # a missing libgcc_eh. This is the same wrapper the local build uses.
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: ${{ runner.temp }}/mingw/bin/x86_64-w64-mingw32-gcc
+          CC_x86_64_pc_windows_gnu: ${{ runner.temp }}/mingw/bin/x86_64-w64-mingw32-gcc
+        run: cargo build --release --target x86_64-pc-windows-gnu --features gui --bins
+      - name: the core is the pinned one, or this stops here
+        run: |
+          set -eu
+          size=$(wc -c < pkg/sing-box.exe)
+          sha=$(sha256sum pkg/sing-box.exe | cut -d' ' -f1)
+          echo "core built by this run: $size bytes, sha256 $sha" >> "$GITHUB_STEP_SUMMARY"
+          pin_size=$(grep -m1 'pub const SIZE' src/coresrc.rs | tr -dc '0-9')
+          pin_sha=$(grep -m1 'pub const SHA256' src/coresrc.rs | cut -d'"' -f2)
+          if [ "$size" != "$pin_size" ] || [ "$sha" != "$pin_sha" ]; then
+            echo "::error::this run built a core that is not the pin ($size bytes, sha256 $sha); the app would refuse to start it, so nothing is packaged"
+            exit 1
+          fi
+      - name: assemble the zip
+        run: |
+          set -eu
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2 | cut -d. -f1,2)
+          d=out/V2RayRust
+          mkdir -p "$d"
+          cp target/x86_64-pc-windows-gnu/release/V2RayRust.exe "$d/"
+          cp pkg/sing-box.exe "$d/"
+          cp dist/wintun.dll dist/NOTICE.txt dist/Fix-Network.bat "$d/"
+          cp dist/licenses/LICENSE-*.txt "$d/"
+          cp README.txt "$d/"
+          git rev-parse HEAD > "$d/SOURCE-COMMIT.txt"
+          git archive --format=zip -o "$d/V2RayRust-$v-source.zip" HEAD
+          (cd out && zip -qr -9 "../V2RayRust-$v-windows-x64.zip" V2RayRust)
+          ls -l "V2RayRust-$v-windows-x64.zip"
+          sha256sum "V2RayRust-$v-windows-x64.zip" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-zip
+          path: V2RayRust-*-windows-x64.zip
+          if-no-files-found: error
