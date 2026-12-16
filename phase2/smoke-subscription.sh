@@ -114,8 +114,10 @@ sleep 1
 before_fail=$(marker_count 'mobile UI subscription failed')
 before_nodes=$(grep -Fc 'mobile UI subscription refreshed' "$artifact/markers.txt")
 refreshed=0
-for y in $(( height * 40 / 100 )) $(( height * 42 / 100 )) $(( height * 38 / 100 )) $(( height * 44 / 100 )); do
-  tap $(( width / 6 )) "$y"
+# The refresh button sits at the bottom of the group card: the screenshot from the run
+# that made the group puts it at 63% of the height and a fifth of the width from the left.
+for y in $(( height * 63 / 100 )) $(( height * 61 / 100 )) $(( height * 65 / 100 )); do
+  tap $(( width * 19 / 100 )) "$y"
   for _ in 1 2 3 4 5 6; do
     sleep 2
     markers
