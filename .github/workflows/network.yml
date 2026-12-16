@@ -70,6 +70,9 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           sudo udevadm settle
           test -r /dev/kvm && test -w /dev/kvm
+      # Two gates on one emulator, in the order a failure is easiest to read: the
+      # subscription first, because it is the one that runs before any tunnel exists, then
+      # the tunnel. A red subscription gate is never confused with a broken tunnel.
       - name: Run the network, IPv6 and latency gate
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -80,7 +83,9 @@ jobs:
           emulator-boot-timeout: 300
           disable-linux-hw-accel: 'false'
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -accel on
-          script: bash phase2/smoke-network.sh build/v2rust-x86_64.apk evidence-network
+          script: |
+            bash phase2/smoke-subscription.sh build/v2rust-x86_64.apk evidence-subscription
+            bash phase2/smoke-network.sh build/v2rust-x86_64.apk evidence-network
       - name: Upload the network gate evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -88,5 +93,6 @@ jobs:
           name: v2rust-network-evidence
           path: |
             evidence-network/
+            evidence-subscription/
           if-no-files-found: warn
           retention-days: 7

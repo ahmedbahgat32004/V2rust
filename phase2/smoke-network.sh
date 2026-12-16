@@ -313,30 +313,6 @@ fi
 sleep 1
 adb_run exec-out screencap -p > "$artifact/servers.png"
 
-# --- a subscription by URL, fetched and parsed on the device ----------------------
-# The relay serves one on the HTTP port. The group, the account line and the count of
-# nodes this core cannot run all have to appear in the app, not in a log.
-markers
-before_sub=$(marker_count 'mobile UI subscription refreshed')
-hook "sub:http://10.0.2.2:8081/sub"
-sub_ok=0
-# A fetch can wait out a 15 s connect and a 20 s read before it gives up, so the gate
-# waits longer than the client's own timeouts before it calls the attempt dead.
-for _ in $(seq 1 20); do
-  sleep 2
-  markers
-  if (( $(marker_count 'mobile UI subscription refreshed') > before_sub )); then sub_ok=1; break; fi
-  if (( $(marker_count 'mobile UI subscription failed') > 0 )); then break; fi
-done
-echo "subscription fetched by URL: $sub_ok" | tee -a "$artifact/smoke.txt"
-grep -F 'mobile UI subscription refreshed' "$artifact/markers.txt" | tail -1 | tee -a "$artifact/smoke.txt" || true
-(( sub_ok == 1 )) || { echo 'The subscription URL was never fetched.' >&2; exit 1; }
-grep -Fq 'nodes=2 unsupported=1' "$artifact/markers.txt" || {
-  echo 'The subscription did not parse into two nodes and one unsupported line.' >&2; exit 1; }
-grep -Fq 'subscription served' "$artifact/relay.log" || {
-  echo 'The relay never served the subscription.' >&2; exit 1; }
-adb_run exec-out screencap -p > "$artifact/servers-subscription.png"
-echo "PASS: a subscription URL was fetched, parsed into 2 nodes with 1 unsupported line, and shown as its own group" | tee -a "$artifact/smoke.txt"
 markers
 before=$(marker_count 'mobile UI latency [1-9]')
 latency_seen=0
