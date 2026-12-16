@@ -396,6 +396,14 @@ fn took_resume(bridge: Bridge) -> bool {
     .unwrap_or(false)
 }
 
+/// The one plain-http prefix a gate build may fetch from: the emulator's alias for the
+/// machine running the relay. A release build passes None and carries no such string,
+/// which ci/verify-apk.py checks in the shipped library.
+#[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+const GATE_SUBSCRIPTION_PREFIX: Option<&str> = Some("http://10.0.2.2:");
+#[cfg(not(any(feature = "ui-ci", feature = "net-ci")))]
+const GATE_SUBSCRIPTION_PREFIX: Option<&str> = None;
+
 fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1460,7 +1468,12 @@ impl Mobile {
     fn add(&mut self) {
         let trimmed = self.input.trim().to_string();
         if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-            self.add_subscription(&trimmed);
+            // A subscription URL is a token: it opens the user's server list, so it goes
+            // over TLS and nothing else. The gate's own build is the one exception.
+            match crate::subscription::subscription_url(&trimmed, GATE_SUBSCRIPTION_PREFIX) {
+                Ok(()) => self.add_subscription(&trimmed),
+                Err(reason) => self.notice = Some(reason.into()),
+            }
             return;
         }
         // A pasted subscription is a list, not one link: read it as a payload first, and

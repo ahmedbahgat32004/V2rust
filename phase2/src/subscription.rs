@@ -55,6 +55,31 @@ const SCHEMES: [&str; 2] = ["vless", "vmess"];
 /// The transports it can build. Anything else is reported, never guessed at.
 const TRANSPORTS: [&str; 3] = ["tcp", "ws", "grpc"];
 
+/// Whether a subscription URL may be fetched at all.
+///
+/// The address of a subscription is a token: anyone who reads it can pull the user's
+/// server list, so it travels over TLS and nothing else. `allow_prefix` is the one
+/// exception a gate build may pass - the emulator's own alias for the machine running the
+/// relay - and a release build passes None, so the string is not even compiled in.
+pub fn subscription_url(url: &str, allow_prefix: Option<&str>) -> Result<(), &'static str> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err("ألصق رابط الاشتراك أولًا.");
+    }
+    if trimmed.starts_with("https://") {
+        return Ok(());
+    }
+    if let Some(prefix) = allow_prefix {
+        if trimmed.starts_with(prefix) {
+            return Ok(());
+        }
+    }
+    if trimmed.starts_with("http://") {
+        return Err("رابط الاشتراك يجب أن يكون https: الرابط نفسه يفتح قائمتك، وسيرُ على الشبكة مكشوفًا.");
+    }
+    Err("رابط الاشتراك يجب أن يبدأ بـ https://.")
+}
+
 /// A byte count as the servers screen draws it: one decimal place, Arabic unit names,
 /// Latin digits so the number keeps its shape inside a right-to-left line.
 pub fn size(bytes: u64) -> String {
@@ -548,5 +573,22 @@ mod tests {
         assert_eq!(ago(1000, 1000 + 120), "قبل 2 دقيقة");
         assert_eq!(ago(1000, 1000 + 3 * 3600), "قبل 3 ساعة");
         assert_eq!(ago(1000, 1000 + 2 * 86_400), "قبل 2 يوم");
+    }
+
+    #[test]
+    fn a_subscription_url_has_to_be_https() {
+        assert!(subscription_url("https://example.com/sub", None).is_ok());
+        assert!(subscription_url("  https://example.com/sub  ", None).is_ok());
+        assert!(subscription_url("http://example.com/sub", None).is_err());
+        assert!(subscription_url("ftp://example.com/sub", None).is_err());
+        assert!(subscription_url("", None).is_err());
+    }
+
+    #[test]
+    fn only_the_gate_may_use_the_emulator_host_over_plain_http() {
+        let url = "http://10.0.2.2:8081/sub";
+        assert!(subscription_url(url, Some("http://10.0.2.2:")).is_ok());
+        assert!(subscription_url(url, None).is_err());
+        assert!(subscription_url("http://10.0.2.3:8081/sub", Some("http://10.0.2.2:")).is_err());
     }
 }

@@ -164,6 +164,10 @@ def main():
             # must not survive into the shipped library either.
             if b'v2rust-hook' in body:
                 fail(f'{name} carries the CI gate hook (v2rust-hook)')
+            # A subscription URL is a token, so a shipped build refuses plain http
+            # outright; the emulator-host exception exists only in a gate build.
+            if b'http://10.0.2.2:' in body:
+                fail(f'{name} carries the gate-only plain-http subscription exception')
         if 'assets/BUILD.txt' not in archive.namelist():
             fail('assets/BUILD.txt is missing')
 
