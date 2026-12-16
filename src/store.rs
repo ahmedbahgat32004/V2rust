@@ -666,6 +666,9 @@ impl AppState {
         }
     }
 
+/// Said once per run: whether the window has already been told that this build
+/// cannot seal a secret. The sentence is a fact about the build, not about the
+/// save, so repeating it on every save would bury the log.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         // A save with nothing new in it costs nothing. The window drag and the
         // traffic page both save, and on most frames neither has anything to
@@ -689,8 +692,6 @@ impl AppState {
         let _ = backup_before_sealing(path);
         let mut sealed = self.clone();
         seal_servers(&mut sealed);
-        // Compact, not pretty: the file is read by this app, and the indentation
-        // is a third of the bytes for no reader's benefit.
         let txt = serde_json::to_string(&sealed).unwrap_or_else(|_| "{}".to_string());
         // write to a temp file then rename, so a crash never leaves a half file
         let tmp = path.with_extension("json.tmp");

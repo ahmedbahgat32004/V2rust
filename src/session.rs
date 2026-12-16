@@ -831,6 +831,20 @@ impl App {
             let plan = v2rayrust::autostart::plan(mode == Mode::Vpn, elevated, &v2rayrust::autostart::this_exe());
             v2rayrust::autostart::ensure_in_background(plan, logs.clone());
         }
+        // A build that cannot seal a secret writes `plain:v1:` and the marker
+        // says so, but until now nothing told the person whose file it is. One
+        // line, once, at the point the file is first in front of us, with the
+        // path: a file that looks sealed and is not is the kind of thing worth
+        // knowing before it is copied somewhere.
+        if !v2rayrust::secret::can_seal() && v2rayrust::secret::any_plain(&st) {
+            core_proc::push(
+                &logs,
+                format!(
+                    "This build cannot seal secrets, so the file at {} holds them base64-encoded, not encrypted.",
+                    store::state_path().display()
+                ),
+            );
+        }
         // read before the state moves into the app
         let autoconnect = st.connect_on_launch;
         let sort_by = v2rayrust::design::servers::sort_from(&st.list_sort);

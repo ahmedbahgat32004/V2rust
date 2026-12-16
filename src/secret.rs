@@ -28,6 +28,14 @@ pub const SEALED: &str = "dpapi:v1:";
 /// The marker a value carries on a build with no DPAPI: not a secret at rest.
 pub const PLAIN: &str = "plain:v1:";
 
+/// Whether a state that is about to be written carries anything under the plain
+/// marker, which is the question the one log line about it answers.
+pub fn any_plain(st: &crate::store::AppState) -> bool {
+    st.servers.iter().any(|s| {
+        s.uuid.starts_with(PLAIN) || s.password.starts_with(PLAIN) || s.raw.starts_with(PLAIN)
+    }) || st.subs.iter().any(|s| s.url.starts_with(PLAIN))
+}
+
 /// Whether this build can seal anything at all.
 pub const fn can_seal() -> bool {
     cfg!(windows)
