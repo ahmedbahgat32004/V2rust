@@ -78,15 +78,7 @@ impl Resolver {
             Resolver::Automatic => doh(AUTO_DOH),
             Resolver::Google => doh(GOOGLE_DOH),
             Resolver::Cloudflare => doh(CLOUDFLARE_DOH),
-            Resolver::Custom(v) if v.starts_with("https://") => json!({
-                "type": "https",
-                "tag": "remote",
-                "server": v,
-                "detour": "proxy",
-                // the DoH hostname itself has to be resolved before the
-                // tunnel is up, so let the system resolver do that one
-                "domain_resolver": "local"
-            }),
+            Resolver::Custom(v) if v.starts_with("https://") => doh(v),
             Resolver::Custom(v) => plain(v),
         }
     }
@@ -113,15 +105,13 @@ impl Resolver {
     /// connection that never comes up.
     pub fn server_json_opts(&self, o: &DnsOpts) -> Value {
         match self {
-            Resolver::Custom(v) if v.starts_with("https://") => json!({
-                "type": if o.h3 { "h3" } else { "https" },
-                "tag": "remote",
-                "server": v,
-                "detour": "proxy",
-                // the DoH hostname itself has to be resolved before the
-                // tunnel is up, so let the system resolver do that one
-                "domain_resolver": "local"
-            }),
+            Resolver::Custom(v) if v.starts_with("https://") => {
+                let mut entry = doh(v);
+                if o.h3 {
+                    entry["type"] = json!("h3");
+                }
+                entry
+            }
             other => {
                 // The built-in resolvers are DoH now, and the plain path is
                 // kept for a custom address the user typed as an IP.
@@ -165,14 +155,46 @@ pub fn fakeip_rule() -> Value {
 /// showed 1.23 s and 7.33 s for one lookup each. The DoH hostname itself has to
 /// be resolved before the tunnel carries anything, so the system resolver does
 /// that one and nothing else.
+/// A DoH URL split into the fields sing-box wants: the hostname, the port when
+/// the URL names one, and the path.
+///
+/// sing-box builds the request URL itself from `server` and `path`, so a whole
+/// URL in `server` becomes `https://https://host/dns-query/dns-query` and every
+/// lookup fails with "invalid port". That is 1.168's bug: the config passed
+/// `sing-box check`, the core started, and no name ever resolved.
+fn doh_parts(url: &str) -> (String, Option<u16>, String) {
+    let rest = url.strip_prefix("https://").unwrap_or(url);
+    let (authority, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/dns-query"),
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => {
+            (h, p.parse::<u16>().ok())
+        }
+        _ => (authority, None),
+    };
+    let path = if path.is_empty() { "/dns-query" } else { path };
+    (host.to_string(), port, path.to_string())
+}
+
+/// The `remote` entry for a DoH URL.
 fn doh(url: &str) -> Value {
-    json!({
+    let (host, port, path) = doh_parts(url);
+    let mut v = json!({
         "type": "https",
         "tag": "remote",
-        "server": url,
+        "server": host,
+        "path": path,
         "detour": "proxy",
+        // the DoH hostname itself has to be resolved before the tunnel is up,
+        // so let the system resolver do that one
         "domain_resolver": "local"
-    })
+    });
+    if let Some(p) = port {
+        v["server_port"] = json!(p);
+    }
+    v
 }
 
 fn plain(addr: &str) -> Value {
@@ -236,18 +258,70 @@ mod tests {
                 j["domain_resolver"], "local",
                 "{r:?} has to resolve its own hostname before the tunnel is up"
             );
-            let url = j["server"].as_str().unwrap_or_default();
-            assert!(url.starts_with("https://"), "{r:?} points at {url}");
+            // sing-box builds the URL from server and path, so the server is a
+            // hostname and nothing else: a whole URL here is what broke every
+            // lookup in 1.168
+            let host = j["server"].as_str().unwrap_or_default();
+            assert!(!host.contains("://"), "{r:?} hands sing-box a URL: {host}");
+            assert!(!host.contains('/'), "{r:?} hands sing-box a path: {host}");
+            assert!(
+                j["path"].as_str().unwrap_or_default().starts_with('/'),
+                "{r:?} has no path, so sing-box would query the host root"
+            );
         }
+    }
+
+    /// The bug 1.168 shipped, as a test over every built-in: the value sing-box
+    /// receives as `server` is a hostname, never a URL. A URL there becomes
+    /// `https://https://host/dns-query/dns-query` inside the core and every
+    /// lookup fails with "invalid port".
+    #[test]
+    fn no_built_in_hands_sing_box_a_url() {
+        for r in [
+            Resolver::Automatic,
+            Resolver::Google,
+            Resolver::Cloudflare,
+            Resolver::Custom("https://dns.quad9.net:443/dns-query".into()),
+            Resolver::Custom("https://dns.google/dns-query".into()),
+        ] {
+            for j in [
+                r.server_json(),
+                r.server_json_opts(&DnsOpts::default()),
+                r.server_json_opts(&DnsOpts { h3: true, ..Default::default() }),
+            ] {
+                let v = j["server"].as_str().unwrap_or_default();
+                assert!(
+                    !v.contains("://"),
+                    "{r:?} emitted a URL as the server: {v} in {j}"
+                );
+            }
+        }
+    }
+
+    /// The port in a URL goes to its own field, and a plain URL gets none.
+    #[test]
+    fn a_port_in_the_url_is_its_own_field() {
+        let j = doh("https://dns.quad9.net:443/dns-query");
+        assert_eq!(j["server"], "dns.quad9.net");
+        assert_eq!(j["server_port"], 443);
+        assert_eq!(j["path"], "/dns-query");
+        let j = doh("https://cloudflare-dns.com/dns-query");
+        assert_eq!(j["server"], "cloudflare-dns.com");
+        assert_eq!(j["path"], "/dns-query");
+        assert!(j.get("server_port").is_none(), "a plain URL invented a port");
+        // a URL with no path still asks for a path, not the host root
+        assert_eq!(doh("https://dns.google")["path"], "/dns-query");
     }
 
     #[test]
     fn presets_point_at_the_right_resolvers() {
-        assert_eq!(Resolver::Google.server_json()["server"], "https://dns.google/dns-query");
+        assert_eq!(Resolver::Google.server_json()["server"], "dns.google");
+        assert_eq!(Resolver::Google.server_json()["path"], "/dns-query");
         assert_eq!(
             Resolver::Cloudflare.server_json()["server"],
-            "https://cloudflare-dns.com/dns-query"
+            "cloudflare-dns.com"
         );
+        assert_eq!(Resolver::Cloudflare.server_json()["path"], "/dns-query");
         assert_eq!(Resolver::Google.server_json()["detour"], "proxy");
     }
 
@@ -262,7 +336,8 @@ mod tests {
     fn custom_doh_url_goes_over_https() {
         let r = Resolver::Custom("https://dns.google/dns-query".into());
         assert_eq!(r.server_json()["type"], "https");
-        assert_eq!(r.server_json()["server"], "https://dns.google/dns-query");
+        assert_eq!(r.server_json()["server"], "dns.google");
+        assert_eq!(r.server_json()["path"], "/dns-query");
         assert_eq!(r.server_json()["detour"], "proxy");
     }
 

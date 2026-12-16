@@ -941,6 +941,41 @@ pub fn build_config(
 /// The same config with the routing and DNS choices the user made. The wrapper
 /// above is the shape everything used before those existed, so a caller that
 /// does not care cannot change what a connection does.
+/// The `dns` section, exactly as the core receives it.
+///
+/// It is a function of its own so the CI probe can hand the core this block and
+/// nothing else that changed: 1.168 shipped a DoH entry that passed
+/// `sing-box check`, started the core, and failed every lookup, because nothing
+/// in the pipeline ever asked the core to resolve a name.
+pub fn dns_block(dns: &crate::dns::Resolver, dns_opts: &crate::dns::DnsOpts, ipv6: bool) -> Value {
+    let mut dns_servers = vec![dns.server_json_opts(dns_opts), json!({ "type": "local", "tag": "local" })];
+    if dns_opts.fakeip {
+        dns_servers.insert(0, crate::dns::fakeip_server());
+    }
+    let mut dns_block = json!({
+        "servers": dns_servers,
+        "final": "remote",
+        "strategy": "prefer_ipv4"
+    });
+    if dns_opts.fakeip {
+        dns_block["rules"] = json!([crate::dns::fakeip_rule()]);
+    }
+    if !ipv6 {
+        // An empty NOERROR, not a refusal: the client is told there is no IPv6
+        // address for the name, which is a normal answer it acts on at once,
+        // rather than an error it retries. It is appended to whatever is
+        // already there, so the fake-IP rule keeps working.
+        let mut list = dns_block["rules"].as_array().cloned().unwrap_or_default();
+        list.push(json!({
+            "query_type": ["AAAA"],
+            "action": "predefined",
+            "rcode": "NOERROR"
+        }));
+        dns_block["rules"] = Value::Array(list);
+    }
+    dns_block
+}
+
 pub fn build_config_opts(
     srv: &Server,
     dns: &crate::dns::Resolver,
@@ -1040,31 +1075,7 @@ pub fn build_config_opts(
     for r in split_route_rules(&opts.split) {
         rules.push(r);
     }
-    let mut dns_servers = vec![dns.server_json_opts(dns_opts), json!({ "type": "local", "tag": "local" })];
-    if dns_opts.fakeip {
-        dns_servers.insert(0, crate::dns::fakeip_server());
-    }
-    let mut dns_block = json!({
-        "servers": dns_servers,
-        "final": "remote",
-        "strategy": "prefer_ipv4"
-    });
-    if dns_opts.fakeip {
-        dns_block["rules"] = json!([crate::dns::fakeip_rule()]);
-    }
-    if !ipv6 {
-        // An empty NOERROR, not a refusal: the client is told there is no IPv6
-        // address for the name, which is a normal answer it acts on at once,
-        // rather than an error it retries. It is appended to whatever is
-        // already there, so the fake-IP rule keeps working.
-        let mut list = dns_block["rules"].as_array().cloned().unwrap_or_default();
-        list.push(json!({
-            "query_type": ["AAAA"],
-            "action": "predefined",
-            "rcode": "NOERROR"
-        }));
-        dns_block["rules"] = Value::Array(list);
-    }
+    let dns_block = dns_block(dns, dns_opts, ipv6);
     let mut tun = json!({
         "type": "tun",
         "tag": "tun-in",

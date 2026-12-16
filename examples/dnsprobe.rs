@@ -1,0 +1,66 @@
+//! Ask the core to resolve a name with the app's own DNS block.
+//!
+//!   cargo run --example dnsprobe -- <out.json> [resolver]
+//!
+//! Writes a sing-box config whose `dns` section is the one the app emits
+//! (`vpn::dns_block`, the same function `build_config_opts` calls), with a
+//! SOCKS inbound and a direct outbound tagged `proxy` so the block's `detour`
+//! has something to point at. Then a caller starts the core on it and resolves
+//! a name through the SOCKS port.
+//!
+//! This exists because 1.168 shipped a DoH entry that passed `sing-box check`,
+//! started the core and failed every lookup: the URL went into `server`, where
+//! sing-box prepends its own scheme and path. Nothing in the pipeline had ever
+//! asked the core to resolve a name, so nothing could have caught it.
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let out = args.get(1).cloned().unwrap_or_else(|| "dnsprobe.json".into());
+    let which = args.get(2).map(|s| s.as_str()).unwrap_or("cloudflare");
+    let dns = match which {
+        "google" => v2rayrust::dns::Resolver::Google,
+        "automatic" => v2rayrust::dns::Resolver::Automatic,
+        "custom" => v2rayrust::dns::Resolver::Custom("https://dns.quad9.net:443/dns-query".into()),
+        _ => v2rayrust::dns::Resolver::Cloudflare,
+    };
+    let block = v2rayrust::vpn::dns_block(&dns, &v2rayrust::dns::DnsOpts::default(), true);
+    // the server sing-box is handed, printed before anything runs: when the
+    // probe fails, this line says whether the config or the network is the
+    // problem
+    for entry in block["servers"].as_array().cloned().unwrap_or_default() {
+        if entry["tag"] == "remote" {
+            println!(
+                "remote: type {} server {} path {}",
+                entry["type"].as_str().unwrap_or("?"),
+                entry["server"].as_str().unwrap_or("?"),
+                entry["path"].as_str().unwrap_or("-")
+            );
+            let server = entry["server"].as_str().unwrap_or_default();
+            if server.contains("://") {
+                eprintln!("FAIL: the server handed to the core is a URL: {server}");
+                std::process::exit(2);
+            }
+        }
+    }
+    let cfg = serde_json::json!({
+        "log": { "level": "debug", "timestamp": true },
+        "inbounds": [{
+            "type": "socks",
+            "tag": "probe-in",
+            "listen": "127.0.0.1",
+            "listen_port": 18080
+        }],
+        "outbounds": [
+            { "type": "direct", "tag": "proxy" },
+            { "type": "direct", "tag": "direct" }
+        ],
+        "dns": block,
+        "route": { "final": "proxy", "default_domain_resolver": "local" }
+    });
+    match std::fs::write(&out, serde_json::to_string_pretty(&cfg).unwrap()) {
+        Ok(()) => println!("written: {out}"),
+        Err(e) => {
+            eprintln!("FAIL: could not write {out}: {e}");
+            std::process::exit(1);
+        }
+    }
+}

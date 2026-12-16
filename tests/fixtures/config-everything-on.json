@@ -19,7 +19,8 @@
       {
         "detour": "proxy",
         "domain_resolver": "local",
-        "server": "https://cloudflare-dns.com/dns-query",
+        "path": "/dns-query",
+        "server": "cloudflare-dns.com",
         "tag": "remote",
         "type": "https"
       },

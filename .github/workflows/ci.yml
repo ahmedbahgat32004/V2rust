@@ -196,6 +196,51 @@ jobs:
           Add-Content $env:GITHUB_STEP_SUMMARY "core config check: $($files.Count - $bad) of $($files.Count) configs loaded"
           if ($bad -gt 0) { exit 1 }
 
+      # 1.168 shipped a DoH entry that the core's own `check` accepted, that let
+      # the core start, and that failed every single lookup: the URL went into
+      # `server`, where sing-box prepends its own scheme and path, so the core
+      # asked for https://https://cloudflare-dns.com/dns-query/dns-query. A
+      # config that loads is not a config that works. This starts the core on the
+      # app's own dns block and resolves a real name through it, over a SOCKS
+      # inbound and a direct outbound, so no server of his is involved.
+      - name: the core resolves a name with the app's dns block
+        shell: pwsh
+        run: |
+          cargo run --release --example dnsprobe -- probe.json cloudflare 2>&1 | Write-Output
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::error::the probe config was refused before the core saw it"
+            exit 1
+          }
+          $core = "./built-core/sing-box.exe"
+          $out = "core-dns.out"
+          $err = "core-dns.err"
+          $p = Start-Process -FilePath $core -ArgumentList @("run", "-c", "probe.json") `
+               -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+          $ok = $false
+          try {
+            for ($i = 0; $i -lt 40; $i++) {
+              Start-Sleep -Milliseconds 500
+              $code = & curl.exe -s -o NUL -w "%{http_code}" --socks5-hostname 127.0.0.1:18080 -m 10 https://example.com 2>&1
+              if ("$code" -eq "200") { $ok = $true; break }
+            }
+          } finally {
+            if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
+          Write-Output "---- the core's own lines:"
+          Get-Content $out -ErrorAction SilentlyContinue | Select-Object -Last 40 | Write-Output
+          Get-Content $err -ErrorAction SilentlyContinue | Select-Object -Last 40 | Write-Output
+          $log = (Get-Content $out -ErrorAction SilentlyContinue) -join "`n"
+          if ($log -match "invalid port" -or $log -match "exchange failed") {
+            Write-Output "::error::the core refused the DNS entry: $(($log -split "`n" | Where-Object { $_ -match 'dns' } | Select-Object -First 3) -join ' | ')"
+            exit 1
+          }
+          if (-not $ok) {
+            Write-Output "::error::the core did not resolve a name through the app's dns block"
+            exit 1
+          }
+          Write-Output "the core resolved example.com through the app's dns block"
+          Add-Content $env:GITHUB_STEP_SUMMARY "dns through the core: example.com resolved over DoH with the app's own dns block"
+
   # The logic has to build and pass on a plain Linux box too: that is what makes
   # the pure parts testable without a window.
   linux:
