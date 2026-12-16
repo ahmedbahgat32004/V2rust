@@ -1012,31 +1012,21 @@ impl eframe::App for App {
         // answer on it: a cancel the bring-up outran, a failure that arrives
         // while a stop is still finishing. It is closed only when the last
         // sender is gone, which is when every worker has finished.
-        let mut done = None;
-        let mut gone = false;
-        if let Some(rx) = &self.rx_release {
-            match rx.try_recv() {
-                Ok(d) => done = Some(d),
-                Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    // a worker is still finishing: come back for its answer even
-                    // when nothing else in the window is moving
+        match self.release.poll() {
+            v2rayrust::releasechan::Answer::Done(d) => {
+                self.apply_released(d.work, d.steps, d.hold);
+                self.say_stopped(d.kind, d.clicked);
+            }
+            v2rayrust::releasechan::Answer::Empty => {
+                // a worker is still finishing: come back for its answer even
+                // when nothing else in the window is moving
+                if self.release.busy() {
                     ctx.request_repaint_after(std::time::Duration::from_millis(80));
                 }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => gone = true,
             }
-        }
-        if let Some(d) = done {
-            self.release_live = self.release_live.saturating_sub(1);
-            self.apply_released(d.work, d.steps, d.hold);
-            self.say_stopped(d.kind, d.clicked);
-        }
-        if gone {
-            self.rx_release = None;
-            self.release_tx = None;
-            if self.release_live > 0 {
+            v2rayrust::releasechan::Answer::Lost => {
                 // a worker ended without answering: the machine may be half
                 // released, and that is said rather than assumed away
-                self.release_live = 0;
                 self.say_stop_lost();
             }
         }

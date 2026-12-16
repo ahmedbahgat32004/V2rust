@@ -48,6 +48,7 @@ pub mod psscript;
 pub mod programicon;
 pub mod qr;
 pub mod refcache;
+pub mod releasechan;
 pub mod render;
 pub mod settings_search;
 pub mod snapkeep;

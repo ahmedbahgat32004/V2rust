@@ -854,9 +854,7 @@ impl App {
             font_families,
             fonts_applied,
             rx_bringup: None,
-            rx_release: None,
-            release_tx: None,
-            release_live: 0,
+            release: v2rayrust::releasechan::Answers::new(),
             bringup_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             mode,
             elevated,
@@ -1266,13 +1264,7 @@ impl App {
             );
         }
         let clicked = Instant::now();
-        if self.release_tx.is_none() {
-            let (tx, rx) = channel();
-            self.release_tx = Some(tx);
-            self.rx_release = Some(rx);
-        }
-        self.release_live += 1;
-        let tx = self.release_tx.as_ref().expect("just created").clone();
+        let tx = self.release.start();
         std::thread::spawn(move || {
             let work = release_in(s, child, proxy_backup);
             let _ = tx.send(StopDone {
@@ -1375,7 +1367,7 @@ impl App {
         // thread. Connecting now would race it for the proxy and the adapter,
         // so this waits for the worker's answer instead of starting a second
         // teardown's worth of work underneath it.
-        if self.rx_release.is_some() {
+        if self.release.busy() {
             self.log("warning: the last stop is still finishing. Try again in a moment.");
             return;
         }
@@ -1730,7 +1722,7 @@ impl App {
         if self.core_update_rx.is_some() {
             return;
         }
-        if self.phase != Phase::Idle || self.child.is_some() || self.rx_release.is_some() {
+        if self.phase != Phase::Idle || self.child.is_some() || self.release.busy() {
             self.log(
                 "warning: the core can only be replaced while nothing is running. Disconnect first.",
             );
@@ -2325,7 +2317,8 @@ impl App {
                 ),
             }
         }
-        if let Some(rx) = self.rx_release.take() {
+        let stopping = self.release.take_all();
+        for rx in stopping {
             if v2rayrust::worker_gate::drain(rx, up_budget) {
                 self.log("Quit while a stop was still finishing: it was waited for before exiting.");
             }
@@ -2393,7 +2386,7 @@ impl App {
         // and not while a stop is still putting the network back, because a
         // lookup that leaves through the tunnel on its way down would record
         // the tunnel's own exit address as this machine's
-        if self.phase == Phase::Idle && self.rx_release.is_none() {
+        if self.phase == Phase::Idle && !self.release.busy() {
             self.start_real_ip_lookup();
         }
         if let Some(rx) = &self.rx_real {
