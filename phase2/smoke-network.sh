@@ -187,7 +187,6 @@ connect() {
   local taps=0 y_good=${orb[1]}
   # The hook asks the app to connect through the same path a tap takes; the taps below
   # stay for a build without it.
-  hook tunnel:connect
   # Count the markers rather than looking for them: logcat still holds the connected line
   # from an earlier leg, and a grep for it would call this leg connected before it moved.
   markers
@@ -237,7 +236,6 @@ connect() {
 
 disconnect() {
   local before attempt=0
-  hook tunnel:disconnect
   markers
   before=$(marker_count 'mobile UI state disconnected')
   local deadline=$((SECONDS + 90))
@@ -291,7 +289,6 @@ fetch() {
 # The screen is opened through the CI build's test hook: an intent the app reads and acts
 # on itself. The taps below stay as the fallback, so a build without the hook still runs.
 found=0
-hook screen:servers
 for _ in 1 2 3 4 5 6; do
   sleep 2
   markers
@@ -323,7 +320,6 @@ adb_run exec-out screencap -p > "$artifact/servers.png"
 markers
 before=$(marker_count 'mobile UI latency [1-9]')
 latency_seen=0
-hook probe
 for _ in 1 2 3 4 5 6 7 8; do
   sleep 2
   markers
