@@ -1,4 +1,14 @@
 #!/usr/bin/env python3
+"""Checks that the APK about to be published is the app we think it is.
+
+It describes the artifact that actually ships: the Rust UI activity, the VPN service,
+both native libraries for one ABI, the permission set, the debuggable and backup flags,
+and the certificate that signs it. Any surprise is a build failure, not a warning.
+
+    ci/verify-apk.py --apk build/v2rust-arm64.apk --build-tools "$ANDROID_HOME/build-tools/34.0.0"
+"""
+import argparse
+import os
 import pathlib
 import re
 import struct
@@ -7,29 +17,131 @@ import sys
 import tempfile
 import zipfile
 
-_, dexdump, apk, abi = sys.argv
-required = {
-    'Lcom/v2rust/client/MainActivity;', 'Lcom/v2rust/client/CoreService;',
-    'Lio/nekohasekai/libbox/Libbox;', 'Lio/nekohasekai/libbox/CommandServerHandler;',
-    'Lio/nekohasekai/libbox/PlatformInterface;', 'Lgo/Seq;',
+# The certificate of the app's own key. Rotating the key means changing this line in the
+# same commit, on purpose, with the release notes that say so.
+EXPECTED_CERT_SHA256 = '81bba93a414901635409adcf50b26dd6fbe36cea15ec92ceae01495a0230c958'
+THROWAWAY_CERT_CN = 'v2rust CI'
+
+# Nothing else may be declared. A new permission is a decision, so it fails here until
+# it is added on purpose.
+ALLOWED_PERMISSIONS = {
+    'android.permission.INTERNET',
+    'android.permission.ACCESS_NETWORK_STATE',
+    'android.permission.FOREGROUND_SERVICE',
+    'android.permission.POST_NOTIFICATIONS',
+    'android.permission.QUERY_ALL_PACKAGES',
 }
-with zipfile.ZipFile(apk) as z, tempfile.TemporaryDirectory() as tmp:
-    classes = set()
-    for name in z.namelist():
-        if re.fullmatch(r'classes\d*\.dex', name):
-            p = pathlib.Path(tmp) / name
-            p.write_bytes(z.read(name))
-            dump = subprocess.check_output([dexdump, str(p)], text=True)
-            classes.update(re.findall(r"Class descriptor\s*:\s*'([^']+)'", dump))
-    missing = required - classes
+
+NATIVE_LIBRARIES = {'libbox.so', 'libv2rust_ui.so'}
+MACHINES = {'arm64-v8a': 183, 'x86_64': 62}
+
+
+def fail(message):
+    print(f'FAIL: {message}', file=sys.stderr)
+    raise SystemExit(1)
+
+
+def tool(build_tools, name):
+    path = pathlib.Path(build_tools) / name
+    if not path.is_file():
+        fail(f'{name} is missing from {build_tools}')
+    return str(path)
+
+
+def dump_classes(dexdump, apk, workdir):
+    """Every class in the dex, with its superclass."""
+    classes = {}
+    with zipfile.ZipFile(apk) as archive:
+        names = [n for n in archive.namelist() if re.fullmatch(r'classes\d*\.dex', n)]
+        if not names:
+            fail('the APK has no dex')
+        for name in names:
+            path = pathlib.Path(workdir) / name
+            path.write_bytes(archive.read(name))
+            dump = subprocess.check_output([dexdump, str(path)], text=True)
+            for block in dump.split('Class #')[1:]:
+                descriptor = re.search(r"Class descriptor\s*:\s*'([^']+)'", block)
+                superclass = re.search(r"Superclass\s*:\s*'([^']+)'", block)
+                if descriptor:
+                    classes[descriptor.group(1)] = superclass.group(1) if superclass else None
+    return classes
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--apk', required=True)
+    parser.add_argument('--abi', default='arm64-v8a')
+    parser.add_argument('--build-tools', required=True)
+    parser.add_argument('--expect-cert', default=os.environ.get('EXPECTED_CERT_SHA256', EXPECTED_CERT_SHA256))
+    args = parser.parse_args()
+
+    aapt2 = tool(args.build_tools, 'aapt2')
+    apksigner = tool(args.build_tools, 'apksigner')
+    dexdump = tool(args.build_tools, 'dexdump')
+
+    if not pathlib.Path(args.apk).is_file():
+        fail(f'{args.apk} does not exist')
+
+    with tempfile.TemporaryDirectory() as workdir:
+        classes = dump_classes(dexdump, args.apk, workdir)
+
+    activity = 'Lcom/v2rust/client/ConnectedActivity;'
+    service = 'Lcom/v2rust/client/MobileVpn;'
+    if classes.get(activity) != 'Landroid/app/NativeActivity;':
+        fail(f'{activity} must extend NativeActivity, found {classes.get(activity)}')
+    if classes.get(service) != 'Landroid/app/VpnService;':
+        fail(f'{service} must extend VpnService, found {classes.get(service)}')
+
+    badging = subprocess.check_output([aapt2, 'dump', 'badging', args.apk], text=True)
+    if "launchable-activity: name='com.v2rust.client.ConnectedActivity'" not in badging:
+        fail('the launcher activity is not ConnectedActivity')
+    if 'application-debuggable' in badging:
+        fail('the APK is debuggable')
+
+    permissions = set(re.findall(r"uses-permission: name='([^']+)'", badging))
+    unexpected = permissions - ALLOWED_PERMISSIONS
+    missing = ALLOWED_PERMISSIONS - permissions
+    if unexpected:
+        fail(f'permissions outside the allowlist: {sorted(unexpected)}')
     if missing:
-        sys.exit('Missing DEX class definitions: ' + ', '.join(sorted(missing)))
-    expected = [f'lib/{abi}/libbox.so']
-    found = sorted(n for n in z.namelist() if n.startswith('lib/') and n.endswith('.so'))
-    if expected != found:
-        sys.exit(f'Unexpected native libraries: {found}; expected {expected}')
-    with z.open(expected[0]) as lib:
-        header = lib.read(20)
-    if not (header[:6] == b'\x7fELF\x02\x01' and struct.unpack_from('<H', header, 18)[0] == {'arm64-v8a': 183, 'x86_64': 62}[abi]):
-        sys.exit(f'Native library ELF machine mismatch: {abi}')
-print(f'DEX definitions and native ELF verified: {len(classes)} classes, {abi}')
+        fail(f'permissions missing from the manifest: {sorted(missing)}')
+
+    manifest = subprocess.check_output(
+        [aapt2, 'dump', 'xmltree', '--file', 'AndroidManifest.xml', args.apk], text=True)
+    if not re.search(r'allowBackup.*\(type 0x12\)0x0', manifest):
+        fail('allowBackup is not false')
+
+    with zipfile.ZipFile(args.apk) as archive:
+        native = sorted(n for n in archive.namelist() if n.startswith('lib/') and n.endswith('.so'))
+    expected = sorted(f'lib/{args.abi}/{name}' for name in NATIVE_LIBRARIES)
+    if native != expected:
+        fail(f'native libraries are {native}, expected {expected}')
+    with zipfile.ZipFile(args.apk) as archive:
+        for name in expected:
+            header = archive.read(name)[:20]
+            machine = struct.unpack_from('<H', header, 18)[0]
+            if header[:6] != b'\x7fELF\x02\x01' or machine != MACHINES[args.abi]:
+                fail(f'{name} is not a 64-bit {args.abi} library')
+        if 'assets/BUILD.txt' not in archive.namelist():
+            fail('assets/BUILD.txt is missing')
+
+    certs = subprocess.check_output([apksigner, 'verify', '--print-certs', args.apk], text=True)
+    digest = re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-f]+)', certs)
+    if not digest:
+        fail('no signing certificate in the APK')
+    if digest.group(1) != args.expect_cert:
+        fail(f'signed by {digest.group(1)}, expected {args.expect_cert}')
+    if THROWAWAY_CERT_CN in certs:
+        fail('signed with the throwaway CI key')
+    schemes = subprocess.check_output([apksigner, 'verify', '--verbose', args.apk], text=True)
+    for scheme in ('v1 scheme (JAR signing)', 'v2 scheme (APK Signature Scheme v2)'):
+        if f'Verified using {scheme}: true' not in schemes:
+            fail(f'not signed with {scheme}')
+
+    print(f'PASS: {args.apk} is the shipped app: {len(classes)} classes, {args.abi} only, '
+          f'{len(permissions)} permissions, allowBackup false, signed by {args.expect_cert[:16]}… '
+          f'with v1 and v2')
+
+
+if __name__ == '__main__':
+    main()

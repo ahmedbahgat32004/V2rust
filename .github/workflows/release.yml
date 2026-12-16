@@ -83,6 +83,11 @@ jobs:
       - name: Remove the signing key from the runner
         if: ${{ always() }}
         run: rm -f "$RUNNER_TEMP/v2rust-release.p12"
+      - name: Verify the deliverable APK is the shipped app
+        run: |
+          set -euo pipefail
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          python3 ci/verify-apk.py --apk build/v2rust-arm64.apk --build-tools "$build_tools"
       - name: Check the deliverable APK packaging
         run: |
           set -euo pipefail
