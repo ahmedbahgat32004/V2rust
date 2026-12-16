@@ -153,109 +153,124 @@ impl App {
             build_rows(&lines, log_level, &log_search)
         });
         page_scroll(ui, "scroll-log-lines", true, None, |ui| {
-                if rows.is_empty() {
-                    ui.label(RichText::new(t("Nothing logged yet.")).size(px(11.0)).color(p.muted));
-                }
-                let mut new_open: std::collections::HashSet<String> = std::collections::HashSet::new();
-                for r in rows.iter() {
-                    let collapsed = r.n > 1 && !open.contains(&r.text);
-                    if collapsed {
-                        // one row for a run of the same line, with its count, and
-                        // a click opens the individual entries
-                        let row = ui.add(
-                            egui::Label::new(
-                                RichText::new(&r.collapsed)
-                                    .monospace()
-                                    .size(px(10.5))
-                                    .color(match r.collapse_ink {
-                                        Ink::Err => p.red,
-                                        Ink::Warn => p.warn,
-                                        Ink::Ok => p.ok,
-                                        Ink::Text => p.accent,
-                                    }),
-                            )
-                            .sense(egui::Sense::click()),
-                        );
-                        if row.clicked() {
-                            new_open.insert(r.text.clone());
-                        }
-                        continue;
-                    }
-                    if r.n > 1 {
-                        new_open.insert(r.text.clone());
-                    }
-                    let ink = match r.ink {
-                        Ink::Err => p.err,
-                        Ink::Warn => p.warn,
-                        Ink::Ok => p.ok,
-                        Ink::Text => p.text,
-                    };
-                    let font = FontId::new(px(10.5), FontFamily::Monospace);
-                    // the time is the first word of every line: its own column at
-                    // the leading edge, then the sentence, and the count at the
-                    // trailing edge where it can be read after the message instead
-                    // of interrupting it
-                    let ts_w = 62.0;
-                    let pad = 8.0;
-                    let count_w = 26.0;
-                    let full = ui.available_width();
-                    let text_x = row_left_pad(pad, ts_w);
-                    let galley = ui.painter().layout(
-                        r.body.clone(),
-                        font.clone(),
-                        ink,
-                        (full - text_x - count_w - pad).max(80.0),
-                    );
-                    let h = galley.size().y.max(13.0) + 3.0;
-                    let (row, _) =
-                        ui.allocate_exact_size(egui::vec2(full, h), egui::Sense::hover());
-                    if matches!(r.ink, Ink::Err | Ink::Warn) {
-                        // the reference's own band, not a tint: a band that is
-                        // lighter than the page does not read as a level
-                        let band = if matches!(r.ink, Ink::Err) {
-                            p.band_err
-                        } else {
-                            p.band_warn
-                        };
-                        ui.painter().rect_filled(row, Rounding::same(2.0), band);
-                    }
-                    // the time is its own column on every row, tinted or not: one
-                    // hairline where the time ends, so a time and its sentence read
-                    // as one line and the next time starts a new one
-                    ui.painter().line_segment(
-                        [
-                            egui::pos2(row.left() + ts_w + 1.0, row.top() + 2.0),
-                            egui::pos2(row.left() + ts_w + 1.0, row.bottom() - 2.0),
-                        ],
-                        Stroke::new(1.0_f32, v2rayrust::theme::tint(p.border, p.bg, 0.55)),
-                    );
-                    ui.painter()
-                        .galley(egui::pos2(row.left() + text_x, row.top() + 1.5), galley, ink);
-                    if let Some(n) = &r.count {
-                        ui.painter().text(
-                            egui::pos2(row.right() - pad, row.center().y),
-                            Align2::RIGHT_CENTER,
-                            n,
-                            font.clone(),
-                            ink,
-                        );
-                    }
-                    if !r.ts.is_empty() {
-                        ui.painter().text(
-                            egui::pos2(row.left() + pad, row.center().y),
-                            Align2::LEFT_CENTER,
-                            r.ts.trim(),
-                            font,
-                            p.muted,
-                        );
-                    }
-                }
+                let new_open = draw_log_rows(ui, &p, rows.as_slice(), &open);
                 ui.ctx().memory_mut(|mem| {
                     mem.data.insert_temp(egui::Id::new("log_open"), new_open);
                 });
             });
     }
 
+}
+
+
+/// One row per log entry, drawn from the rows, the palette and which collapsed
+/// runs are open - nothing else. The panel calls this, and so does the Colours
+/// window's Log preview, so the two cannot drift apart: a change to how a line
+/// is drawn lands in both places or in neither.
+pub(crate) fn draw_log_rows(
+    ui: &mut egui::Ui,
+    p: &Pal,
+    rows: &[v2rayrust::logrows::LogRow],
+    open: &std::collections::HashSet<String>,
+) -> std::collections::HashSet<String> {
+        if rows.is_empty() {
+            ui.label(RichText::new(t("Nothing logged yet.")).size(px(11.0)).color(p.muted));
+        }
+        let mut new_open: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for r in rows.iter() {
+            let collapsed = r.n > 1 && !open.contains(&r.text);
+            if collapsed {
+                // one row for a run of the same line, with its count, and
+                // a click opens the individual entries
+                let row = ui.add(
+                    egui::Label::new(
+                        RichText::new(&r.collapsed)
+                            .monospace()
+                            .size(px(10.5))
+                            .color(match r.collapse_ink {
+                                Ink::Err => p.red,
+                                Ink::Warn => p.warn,
+                                Ink::Ok => p.ok,
+                                Ink::Text => p.accent,
+                            }),
+                    )
+                    .sense(egui::Sense::click()),
+                );
+                if row.clicked() {
+                    new_open.insert(r.text.clone());
+                }
+                continue;
+            }
+            if r.n > 1 {
+                new_open.insert(r.text.clone());
+            }
+            let ink = match r.ink {
+                Ink::Err => p.err,
+                Ink::Warn => p.warn,
+                Ink::Ok => p.ok,
+                Ink::Text => p.text,
+            };
+            let font = FontId::new(px(10.5), FontFamily::Monospace);
+            // the time is the first word of every line: its own column at
+            // the leading edge, then the sentence, and the count at the
+            // trailing edge where it can be read after the message instead
+            // of interrupting it
+            let ts_w = 62.0;
+            let pad = 8.0;
+            let count_w = 26.0;
+            let full = ui.available_width();
+            let text_x = row_left_pad(pad, ts_w);
+            let galley = ui.painter().layout(
+                r.body.clone(),
+                font.clone(),
+                ink,
+                (full - text_x - count_w - pad).max(80.0),
+            );
+            let h = galley.size().y.max(13.0) + 3.0;
+            let (row, _) =
+                ui.allocate_exact_size(egui::vec2(full, h), egui::Sense::hover());
+            if matches!(r.ink, Ink::Err | Ink::Warn) {
+                // the reference's own band, not a tint: a band that is
+                // lighter than the page does not read as a level
+                let band = if matches!(r.ink, Ink::Err) {
+                    p.band_err
+                } else {
+                    p.band_warn
+                };
+                ui.painter().rect_filled(row, Rounding::same(2.0), band);
+            }
+            // the time is its own column on every row, tinted or not: one
+            // hairline where the time ends, so a time and its sentence read
+            // as one line and the next time starts a new one
+            ui.painter().line_segment(
+                [
+                    egui::pos2(row.left() + ts_w + 1.0, row.top() + 2.0),
+                    egui::pos2(row.left() + ts_w + 1.0, row.bottom() - 2.0),
+                ],
+                Stroke::new(1.0_f32, v2rayrust::theme::tint(p.border, p.bg, 0.55)),
+            );
+            ui.painter()
+                .galley(egui::pos2(row.left() + text_x, row.top() + 1.5), galley, ink);
+            if let Some(n) = &r.count {
+                ui.painter().text(
+                    egui::pos2(row.right() - pad, row.center().y),
+                    Align2::RIGHT_CENTER,
+                    n,
+                    font.clone(),
+                    ink,
+                );
+            }
+            if !r.ts.is_empty() {
+                ui.painter().text(
+                    egui::pos2(row.left() + pad, row.center().y),
+                    Align2::LEFT_CENTER,
+                    r.ts.trim(),
+                    font,
+                    p.muted,
+                );
+            }
+        }
+    new_open
 }
 
 /// Where a line's text starts: after the padding and the time's own column.

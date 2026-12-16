@@ -320,3 +320,8 @@ Frankfurt · DE  |  a specimen server name: place names stay Latin
 Paris · FR  |  a specimen server name: place names stay Latin
 London · UK  |  a specimen server name: place names stay Latin
 210 ms  |  a number and its unit: the digits and the unit stay as they are
+20:41:07 core: started, sing-box 1.14.9  |  a specimen log line: the log is the diagnostic record and stays English
+20:41:07 connected to ams1.example.net  |  a specimen log line: the log is the diagnostic record and stays English
+20:41:09 ping 42 ms  |  a specimen log line: the log is the diagnostic record and stays English
+20:41:10 warning: the resolver answered slowly  |  a specimen log line: the log is the diagnostic record and stays English
+20:41:11 error: the core refused the config  |  a specimen log line: the log is the diagnostic record and stays English

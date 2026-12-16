@@ -571,12 +571,11 @@ impl App {
             egui::vec2(w, v2rayrust::preview::PreviewLayout::HEIGHT),
             egui::Sense::hover(),
         );
-        let d = ui.painter().with_clip_rect(rect);
         match self.colour_view {
-            1 => self.preview_log(&d, rect, p),
-            2 => self.preview_servers(&d, rect, p),
-            3 => self.preview_settings(&d, rect, p),
-            _ => self.preview_home(&d, rect, p),
+            1 => self.preview_log(ui, rect, p),
+            2 => self.preview_servers(&ui.painter().with_clip_rect(rect), rect, p),
+            3 => self.preview_settings(&ui.painter().with_clip_rect(rect), rect, p),
+            _ => self.preview_home(&ui.painter().with_clip_rect(rect), rect, p),
         }
     }
 
@@ -700,62 +699,61 @@ impl App {
     /// The Log screen: its header with the buttons that act on it, then the
     /// lines themselves, one plain, one warning, one error, at the card's full
     /// width.
-    fn preview_log(&mut self, d: &egui::Painter, rect: egui::Rect, p: &Pal) {
+    fn preview_log(&mut self, ui: &mut egui::Ui, rect: egui::Rect, p: &Pal) {
         let g = v2rayrust::preview::PreviewLayout::of(rect);
         let edge = g.left_edge();
         let w = g.content_width();
-        d.rect_filled(rect, Rounding::same(10.0), p.card);
-        d.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, p.border));
-        d.text(
-            egui::pos2(edge, rect.top() + 12.0),
-            Align2::LEFT_TOP,
-            v2rayrust::lang::tr("Log"),
-            FontId::proportional(px(12.0)),
-            p.text,
-        );
-        // the three buttons the panel carries, on the right of its header
-        let mut bx = rect.right() - v2rayrust::preview::PreviewLayout::PAD - 62.0;
-        for label in ["Copy log", "Clear"].iter() {
-            let b = egui::Rect::from_min_size(egui::pos2(bx, rect.top() + 8.0), egui::vec2(58.0, 18.0));
-            d.rect_filled(b, Rounding::same(5.0), p.card_hi);
-            d.text(b.center(), Align2::CENTER_CENTER, v2rayrust::lang::tr(label), FontId::proportional(px(9.5)), p.muted);
-            bx -= 64.0;
+        {
+            let d = ui.painter().with_clip_rect(rect);
+            d.rect_filled(rect, Rounding::same(10.0), p.card);
+            d.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, p.border));
+            d.text(
+                egui::pos2(edge, rect.top() + 12.0),
+                Align2::LEFT_TOP,
+                v2rayrust::lang::tr("Log"),
+                FontId::proportional(px(12.0)),
+                p.text,
+            );
+            // the three buttons the panel carries, on the right of its header
+            let mut bx = rect.right() - v2rayrust::preview::PreviewLayout::PAD - 62.0;
+            for label in ["Copy log", "Clear"].iter() {
+                let b =
+                    egui::Rect::from_min_size(egui::pos2(bx, rect.top() + 8.0), egui::vec2(58.0, 18.0));
+                d.rect_filled(b, Rounding::same(5.0), p.card_hi);
+                d.text(
+                    b.center(),
+                    Align2::CENTER_CENTER,
+                    v2rayrust::lang::tr(label),
+                    FontId::proportional(px(9.5)),
+                    p.muted,
+                );
+                bx -= 64.0;
+            }
         }
-        let mut y = rect.top() + 38.0;
-        for line in [
-            "20:41:07  Connected.",
-            "20:41:07  exit address 51.15.0.7",
-            "20:41:09  ping 42 ms",
+        // The lines themselves, drawn by the Log panel's own row function over
+        // the same row builder the panel uses: this is the real thing, not a
+        // picture of it, so a change to a log row lands here too.
+        let sample: Vec<String> = [
+            "20:41:07 core: started, sing-box 1.14.9",
+            "20:41:07 connected to ams1.example.net",
+            "20:41:09 ping 42 ms",
+            "20:41:10 warning: the resolver answered slowly",
+            "20:41:11 error: the core refused the config",
         ]
         .iter()
-        {
-            d.text(egui::pos2(edge, y), Align2::LEFT_TOP, line, FontId::monospace(px(9.5)), p.text);
-            y += 17.0;
-        }
-        let warn = egui::Rect::from_min_size(egui::pos2(edge, y), egui::vec2(w, 15.0));
-        d.rect_filled(warn, Rounding::same(2.0), p.band_warn);
-        d.text(
-            egui::pos2(edge + 4.0, warn.center().y),
-            Align2::LEFT_CENTER,
-            "warning: the resolver answered slowly",
-            FontId::monospace(px(9.5)),
-            p.warn,
+        .map(|s| s.to_string())
+        .collect();
+        let rows = v2rayrust::logrows::build_rows(&sample, 2, "");
+        let area = egui::Rect::from_min_size(
+            egui::pos2(edge, rect.top() + 34.0),
+            egui::vec2(w, rect.height() - 58.0),
         );
-        let err = egui::Rect::from_min_size(egui::pos2(edge, warn.bottom() + 3.0), egui::vec2(w, 15.0));
-        d.rect_filled(err, Rounding::same(2.0), p.band_err);
-        d.text(
-            egui::pos2(edge + 4.0, err.center().y),
-            Align2::LEFT_CENTER,
-            "error: the core refused the config",
-            FontId::monospace(px(9.5)),
-            p.err,
-        );
-        d.text(
-            egui::pos2(edge, rect.bottom() - 12.0),
-            Align2::LEFT_CENTER,
-            v2rayrust::lang::tr("the pieces these colours land on"),
-            FontId::proportional(px(9.5)),
-            p.muted,
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        let _ = crate::ui::log::draw_log_rows(
+            &mut child,
+            p,
+            rows.as_slice(),
+            &std::collections::HashSet::new(),
         );
     }
 
