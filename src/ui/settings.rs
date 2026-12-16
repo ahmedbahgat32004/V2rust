@@ -451,6 +451,59 @@ impl App {
                 }
             }
         }
+        // The colours the window makes out of the roles above. They are on the
+        // page so the set is complete, and they are read-only because they are
+        // not a choice: each one is a role at a fraction of itself, or one role
+        // laid over another, and it moves when the role it comes from moves.
+        Self::hairline(ui, p);
+        ui.add_space(6.0);
+        Self::lead_row(ui, 0.0, |ui| {
+            ui.label(
+                RichText::new(v2rayrust::lang::tr("Derived from these"))
+                    .size(px(11.0))
+                    .strong()
+                    .color(p.muted),
+            );
+        });
+        for (name, made) in Self::derived_colours(p) {
+            let hex = v2rayrust::theme::hex_of(made);
+            let hint = format!(
+                "{hex}  ·  {follows}",
+                follows =
+                    v2rayrust::lang::tr("follows the colours above, not a setting of its own")
+            );
+            Self::row(ui, p, name, Some(&hint), "", 168.0, |ui, cr| {
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
+                child.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let (swatch, _) =
+                        ui.allocate_exact_size(egui::vec2(20.0, 14.0), egui::Sense::hover());
+                    ui.painter().rect_filled(swatch, Rounding::same(3.0), made);
+                    ui.label(
+                        RichText::new(v2rayrust::lang::tr("read-only"))
+                            .size(px(10.0))
+                            .color(p.muted),
+                    );
+                });
+                false
+            });
+        }
+    }
+
+    /// The colours the window makes from the roles rather than reads, with the
+    /// name the editor puts on each. Every one of them is a formula that lives
+    /// at the drawing site, so the list here has to match those sites: the disc's
+    /// fill and a chip's fill are the role laid over the card, a pressed button
+    /// is the accent laid over the page, a section's rule is the heading purple
+    /// at 60%, and the bloom's outermost ring is the bloom at 10%.
+    fn derived_colours(p: &Pal) -> [(&'static str, egui::Color32); 5] {
+        [
+            ("the disc's fill", v2rayrust::theme::tint(p.state_up, p.card, 0.12)),
+            ("a chip's fill", v2rayrust::theme::tint(p.ping_good, p.card, 0.16)),
+            ("a pressed button", v2rayrust::theme::tint(p.accent, p.bg, 0.30)),
+            ("a section's rule", p.neon.gamma_multiply(0.60)),
+            ("the bloom's edge", p.bloom.gamma_multiply(0.10)),
+        ]
     }
 
     /// The preview: the same pieces the colours land on, drawn with the palette
@@ -459,23 +512,29 @@ impl App {
     /// colour below is read from the palette, and the disc is the same shape the
     /// window draws.
     fn colour_preview(&mut self, ui: &mut egui::Ui, p: &Pal) {
-        let w = ui.available_width().min(420.0);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 176.0), egui::Sense::hover());
+        let w = ui
+            .available_width()
+            .clamp(v2rayrust::preview::PreviewLayout::MIN_WIDTH, 420.0);
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(w, v2rayrust::preview::PreviewLayout::HEIGHT),
+            egui::Sense::hover(),
+        );
+        // Every number below comes from the layout, so the test that checks the
+        // pieces fit is checking the same arithmetic the drawing uses.
+        let g = v2rayrust::preview::PreviewLayout::of(rect);
         let d = ui.painter().with_clip_rect(rect);
         // the card, and the text that lands on it
-        d.rect_filled(rect, Rounding::same(10.0), p.card);
-        d.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, p.border));
-        let pad = 14.0;
-        let x = rect.left() + pad;
+        d.rect_filled(g.card, Rounding::same(10.0), p.card);
+        d.rect_stroke(g.card, Rounding::same(10.0), Stroke::new(1.0_f32, p.border));
         // the disc, at a third of the window's size, with the theme's bloom
-        let c = egui::pos2(x + 26.0, rect.top() + 40.0);
+        let c = g.disc;
         if p.bloom != p.card {
             for (k, a) in [(1.25_f32, 0.10_f32), (1.16, 0.16), (1.07, 0.24)] {
-                d.circle_filled(c, 22.0 * k, p.bloom.gamma_multiply(a));
+                d.circle_filled(c, g.disc_r * k, p.bloom.gamma_multiply(a));
             }
         }
-        d.circle_filled(c, 22.0, v2rayrust::theme::tint(p.state_up, p.card, 0.12));
-        d.circle_stroke(c, 21.0, Stroke::new(2.0_f32, p.state_up));
+        d.circle_filled(c, g.disc_r, v2rayrust::theme::tint(p.state_up, p.card, 0.12));
+        d.circle_stroke(c, g.disc_r - 1.0, Stroke::new(2.0_f32, p.state_up));
         d.rect_filled(
             egui::Rect::from_center_size(c, egui::vec2(11.0, 11.0)),
             Rounding::same(2.0),
@@ -483,31 +542,24 @@ impl App {
         );
         // the two text roles
         d.text(
-            egui::pos2(x + 62.0, rect.top() + 26.0),
+            g.title,
             Align2::LEFT_TOP,
             "Connected",
             FontId::proportional(px(13.5)),
             p.text,
         );
         d.text(
-            egui::pos2(x + 62.0, rect.top() + 44.0),
+            g.subtitle,
             Align2::LEFT_TOP,
             "ams1.example.net  ·  42 ms",
             FontId::monospace(px(10.5)),
             p.muted,
         );
         // a picked row, with its bar and its edge
-        let row = egui::Rect::from_min_size(
-            egui::pos2(x, rect.top() + 66.0),
-            egui::vec2(w - pad * 2.0, 26.0),
-        );
+        let row = g.row;
         d.rect_filled(row, Rounding::same(6.0), p.sel_fill);
         d.rect_stroke(row, Rounding::same(6.0), Stroke::new(1.0_f32, p.sel_border));
-        d.rect_filled(
-            egui::Rect::from_min_size(row.min, egui::vec2(3.0, row.height())),
-            Rounding::same(2.0),
-            p.sel_bar,
-        );
+        d.rect_filled(g.row_bar, Rounding::same(2.0), p.sel_bar);
         d.text(
             egui::pos2(row.left() + 12.0, row.center().y),
             Align2::LEFT_CENTER,
@@ -516,10 +568,7 @@ impl App {
             p.text,
         );
         // a chip, and the button with its two palette ends
-        let chip = egui::Rect::from_min_size(
-            egui::pos2(row.right() - 62.0, row.center().y - 9.0),
-            egui::vec2(52.0, 18.0),
-        );
+        let chip = g.chip;
         d.rect_filled(chip, Rounding::same(5.0), v2rayrust::theme::tint(p.ping_good, p.card, 0.16));
         d.rect_stroke(chip, Rounding::same(5.0), Stroke::new(1.0_f32, p.ping_good));
         d.text(
@@ -530,10 +579,7 @@ impl App {
             p.ping_good,
         );
         let (g0, g1) = p.connect_gradient();
-        let btn = egui::Rect::from_min_size(
-            egui::pos2(x, rect.top() + 100.0),
-            egui::vec2(120.0, 26.0),
-        );
+        let btn = g.button;
         let steps = 24;
         for i in 0..steps {
             let t = i as f32 / (steps - 1) as f32;
@@ -551,19 +597,15 @@ impl App {
             p.on_accent,
         );
         // the log: one plain line, one warning band, one error band
-        let lx = btn.right() + 14.0;
-        let lw = rect.right() - pad - lx;
+        let lx = g.log_x;
         d.text(
-            egui::pos2(lx, rect.top() + 96.0),
+            g.log_line,
             Align2::LEFT_TOP,
             "20:41:07  Connected.",
             FontId::monospace(px(9.5)),
             p.text,
         );
-        let warn = egui::Rect::from_min_size(
-            egui::pos2(lx - 4.0, rect.top() + 112.0),
-            egui::vec2(lw + 4.0, 15.0),
-        );
+        let warn = g.warn;
         d.rect_filled(warn, Rounding::same(2.0), p.band_warn);
         d.text(
             egui::pos2(lx, warn.center().y),
@@ -572,10 +614,7 @@ impl App {
             FontId::monospace(px(9.5)),
             p.warn,
         );
-        let err = egui::Rect::from_min_size(
-            egui::pos2(lx - 4.0, rect.top() + 131.0),
-            egui::vec2(lw + 4.0, 15.0),
-        );
+        let err = g.err;
         d.rect_filled(err, Rounding::same(2.0), p.band_err);
         d.text(
             egui::pos2(lx, err.center().y),
@@ -585,7 +624,7 @@ impl App {
             p.err,
         );
         d.text(
-            egui::pos2(x, rect.bottom() - 12.0),
+            g.caption,
             Align2::LEFT_CENTER,
             v2rayrust::lang::tr("the pieces these colours land on"),
             FontId::proportional(px(9.5)),

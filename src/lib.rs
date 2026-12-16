@@ -41,6 +41,7 @@ pub mod locked;
 pub mod logrows;
 pub mod mem;
 pub mod privclip;
+pub mod preview;
 pub mod probe;
 
 pub mod psscript;

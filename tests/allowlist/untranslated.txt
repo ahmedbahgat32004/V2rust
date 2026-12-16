@@ -312,3 +312,4 @@ Amsterdam · NL  |  a specimen server row inside the colour preview: it shows th
 20:41:07  Connected.  |  a specimen log line inside the colour preview: it shows the primary text colour
 warning: the resolver answered slowly  |  a specimen warning line inside the colour preview: it shows the warning ink on its band
 error: the core refused the config  |  a specimen error line inside the colour preview: it shows the error ink on its band
+{hex}  ·  {follows}  |  a colour value, a separator and a sentence that comes from lang::TABLE: no words of its own
