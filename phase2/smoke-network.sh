@@ -36,7 +36,12 @@ finish() {
   if adb root > /dev/null 2>&1; then
     sleep 2
     adb_run shell cat /data/data/com.v2rust.client/files/core.log > "$artifact/core.log" 2>&1 || true
+    # When the app stops answering, the stack that says where it stopped is on the
+    # device rather than in logcat, so it is kept with the rest of the evidence.
+    adb_run shell 'for f in /data/anr/anr_*; do echo "== $f"; cat "$f"; done' > "$artifact/anr.txt" 2>&1 || true
   fi
+  adb_run shell dumpsys cpuinfo > "$artifact/cpuinfo.txt" 2>&1 || true
+  adb_run shell cat /proc/loadavg > "$artifact/loadavg.txt" 2>&1 || true
   for pattern in 'Abort message' 'fatal error' 'panic:' 'goroutine '; do
     grep -m3 -F "$pattern" "$artifact/full-logcat.txt" >> "$artifact/smoke.txt" 2>/dev/null || true
   done
@@ -95,6 +100,27 @@ pid=$(launch_and_wait) || {
 }
 sleep 4
 adb_run exec-out screencap -p > "$artifact/home.png"
+# A freshly booted emulator is still churning through first-boot work (Play services,
+# messaging, wallpaper) and can starve the app of CPU for seconds at a time, which the
+# system records as an unresponsive window rather than anything the app did. Let the
+# machine settle before the first tap, so a tap that goes unanswered means the app.
+settle() {
+  local deadline=$((SECONDS + 180)) load
+  while (( SECONDS < deadline )); do
+    load=$(adb_run shell cat /proc/loadavg | tr -d '\r' | cut -d' ' -f1)
+    echo "load ${load:-?}" >> "$artifact/settle.txt"
+    if [[ $load =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v l="$load" 'BEGIN { exit !(l < 4.0) }'; then
+      sleep 5
+      load=$(adb_run shell cat /proc/loadavg | tr -d '\r' | cut -d' ' -f1)
+      echo "settled at load $load" | tee -a "$artifact/smoke.txt"
+      return 0
+    fi
+    sleep 10
+  done
+  echo "the emulator never settled; carrying on at load ${load:-?}" | tee -a "$artifact/smoke.txt"
+  return 0
+}
+settle
 read -r width height < <(python3 - "$artifact/home.png" <<'PY'
 import pathlib, struct, sys
 frame = pathlib.Path(sys.argv[1]).read_bytes()
