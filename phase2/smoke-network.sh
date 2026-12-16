@@ -245,10 +245,18 @@ fetch() {
 found=0
 for y in $(( height - 320 )) $(( height - 340 )) $(( height - 300 )) $(( height - 360 )) $(( height - 280 )) $(( height - 380 )); do
   tap $(( width / 2 )) "$y"
-  sleep 2
+  sleep 3
   markers
   if grep -Fq 'mobile UI tab proxy' "$artifact/markers.txt"; then found=1; break; fi
 done
+# The click that opens the list writes its marker a moment after the tap, and a dump that
+# raced it would send the next tap into the row and open the editor instead. One more read
+# after the last tap settles that, before the run is called dead.
+if (( found == 0 )); then
+  sleep 2
+  markers
+  grep -Fq 'mobile UI tab proxy' "$artifact/markers.txt" && found=1
+fi
 (( found == 1 )) || { echo 'The server list never opened.' >&2; exit 1; }
 sleep 1
 adb_run exec-out screencap -p > "$artifact/servers.png"
@@ -258,11 +266,16 @@ latency_seen=0
 for percent in 16 17 18 19 15 20; do
   for bx in 74 78 70 82; do
     tap $(( width * bx / 100 )) $(( height * percent / 100 ))
-    sleep 1
+    sleep 2
     markers
     if (( $(marker_count 'mobile UI latency [1-9]') > before )); then latency_seen=1; break 2; fi
   done
 done
+if (( latency_seen == 0 )); then
+  sleep 2
+  markers
+  (( $(marker_count 'mobile UI latency [1-9]') > before )) && latency_seen=1
+fi
 (( latency_seen == 1 )) || { echo 'The latency probe never returned a number.' >&2; exit 1; }
 sleep 2
 adb_run exec-out screencap -p > "$artifact/latency.png"
