@@ -10,6 +10,34 @@
 
 use egui::{pos2, vec2, Pos2, Rect};
 
+/// The colour roles a preview mark can name.
+///
+/// They live in the library rather than as bare words at the drawing sites for
+/// two reasons: a test can hold them against the palette, so a mark cannot name
+/// a role that does not exist and leave him looking at nothing; and a role name
+/// in `src/ui/**` reads to the translation gate like a word for the user, which
+/// it is not.
+pub mod role {
+    pub const CARD: &str = "card";
+    pub const CARD_HI: &str = "card_hi";
+    pub const BORDER: &str = "border";
+    pub const TEXT: &str = "text";
+    pub const MUTED: &str = "muted";
+    pub const ACCENT: &str = "accent";
+    pub const STATE_UP: &str = "state_up";
+    pub const BLOOM: &str = "bloom";
+    pub const SEL_FILL: &str = "sel_fill";
+    pub const SEL_BORDER: &str = "sel_border";
+    pub const SEL_BAR: &str = "sel_bar";
+    pub const PING_GOOD: &str = "ping_good";
+    pub const BAND_WARN: &str = "band_warn";
+    pub const BAND_ERR: &str = "band_err";
+    pub const RED: &str = "red";
+    pub const WARN: &str = "warn";
+    pub const OK: &str = "ok";
+    pub const ERR: &str = "err";
+}
+
 /// The preview's pieces, all in screen coordinates.
 #[derive(Clone, Copy, Debug)]
 pub struct PreviewLayout {
@@ -112,5 +140,43 @@ impl PreviewLayout {
             ("the error band", self.err),
             ("the button", self.button),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::role;
+
+    /// Every name a preview mark can use is a colour the palette actually has.
+    /// A mark that named a role nobody owns would leave him picking a colour
+    /// and watching the preview do nothing, which is the failure this feature
+    /// exists to prevent.
+    #[test]
+    fn every_marked_role_is_a_palette_role() {
+        for name in [
+            role::CARD,
+            role::CARD_HI,
+            role::BORDER,
+            role::TEXT,
+            role::MUTED,
+            role::ACCENT,
+            role::STATE_UP,
+            role::BLOOM,
+            role::SEL_FILL,
+            role::SEL_BORDER,
+            role::SEL_BAR,
+            role::PING_GOOD,
+            role::BAND_WARN,
+            role::BAND_ERR,
+            role::RED,
+            role::WARN,
+            role::OK,
+            role::ERR,
+        ] {
+            assert!(
+                crate::theme::Pal::ROLE_NAMES.contains(&name),
+                "{name} is marked in the preview and is not a role the palette has"
+            );
+        }
     }
 }

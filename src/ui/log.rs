@@ -153,7 +153,8 @@ impl App {
             build_rows(&lines, log_level, &log_search)
         });
         page_scroll(ui, "scroll-log-lines", true, None, |ui| {
-                let new_open = draw_log_rows(ui, &p, rows.as_slice(), &open);
+                let mut spots: Vec<(&'static str, egui::Rect)> = Vec::new();
+                let new_open = draw_log_rows(ui, &p, rows.as_slice(), &open, &mut spots);
                 ui.ctx().memory_mut(|mem| {
                     mem.data.insert_temp(egui::Id::new("log_open"), new_open);
                 });
@@ -172,6 +173,10 @@ pub(crate) fn draw_log_rows(
     p: &Pal,
     rows: &[v2rayrust::logrows::LogRow],
     open: &std::collections::HashSet<String>,
+    // every paint below says which colour role it used and on which rect, at
+    // the site that uses it: the colour editor marks those rects, so a mark
+    // cannot drift from the drawing it is about
+    spots: &mut Vec<(&'static str, egui::Rect)>,
 ) -> std::collections::HashSet<String> {
         if rows.is_empty() {
             ui.label(RichText::new(t("Nothing logged yet.")).size(px(11.0)).color(p.muted));
@@ -196,6 +201,15 @@ pub(crate) fn draw_log_rows(
                     )
                     .sense(egui::Sense::click()),
                 );
+                spots.push((
+                    match r.collapse_ink {
+                        Ink::Err => v2rayrust::preview::role::RED,
+                        Ink::Warn => v2rayrust::preview::role::WARN,
+                        Ink::Ok => v2rayrust::preview::role::OK,
+                        Ink::Text => v2rayrust::preview::role::ACCENT,
+                    },
+                    row.rect,
+                ));
                 if row.clicked() {
                     new_open.insert(r.text.clone());
                 }
@@ -238,6 +252,10 @@ pub(crate) fn draw_log_rows(
                     p.band_warn
                 };
                 ui.painter().rect_filled(row, Rounding::same(2.0), band);
+                spots.push((
+                    if matches!(r.ink, Ink::Err) { v2rayrust::preview::role::BAND_ERR } else { v2rayrust::preview::role::BAND_WARN },
+                    row,
+                ));
             }
             // the time is its own column on every row, tinted or not: one
             // hairline where the time ends, so a time and its sentence read
@@ -249,6 +267,18 @@ pub(crate) fn draw_log_rows(
                 ],
                 Stroke::new(1.0_f32, v2rayrust::theme::tint(p.border, p.bg, 0.55)),
             );
+            spots.push((
+                match r.ink {
+                    Ink::Err => v2rayrust::preview::role::ERR,
+                    Ink::Warn => v2rayrust::preview::role::WARN,
+                    Ink::Ok => v2rayrust::preview::role::OK,
+                    Ink::Text => v2rayrust::preview::role::TEXT,
+                },
+                egui::Rect::from_min_size(
+                    egui::pos2(row.left() + text_x, row.top() + 1.5),
+                    egui::vec2((row.width() - text_x - 34.0).max(20.0), row.height()),
+                ),
+            ));
             ui.painter()
                 .galley(egui::pos2(row.left() + text_x, row.top() + 1.5), galley, ink);
             if let Some(n) = &r.count {
@@ -261,6 +291,13 @@ pub(crate) fn draw_log_rows(
                 );
             }
             if !r.ts.is_empty() {
+                spots.push((
+                    v2rayrust::preview::role::MUTED,
+                    egui::Rect::from_min_size(
+                        egui::pos2(row.left() + pad, row.top()),
+                        egui::vec2(ts_w - 2.0, row.height()),
+                    ),
+                ));
                 ui.painter().text(
                     egui::pos2(row.left() + pad, row.center().y),
                     Align2::LEFT_CENTER,

@@ -197,6 +197,9 @@ struct App {
     /// beside the main one and a colour can be judged on the window it lands on
     /// while it is picked.
     colours_open: bool,
+    /// The colour role he picked in the editor's list, so the preview can mark
+    /// where it lands and a click in the preview can pick the row back.
+    colour_pick: Option<String>,
     /// Which screen the Colours window's preview shows, and which group of
     /// colours its list shows: two tab rows.
     colour_view: usize,

@@ -894,6 +894,7 @@ impl App {
             edit_uuid: String::new(),
             edit_method: String::new(),
             edit_flow: String::new(),
+            colour_pick: None,
             edit_alter: String::new(),
             edit_path: String::new(),
             edit_host: String::new(),

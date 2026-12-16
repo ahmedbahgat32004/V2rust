@@ -1590,6 +1590,11 @@ impl eframe::App for App {
                     .fill(p.bg)
                     .inner_margin(egui::Margin::same(14.0));
                 egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+                    // The row that says which screen the preview shows stays at
+                    // the top of the window and does not scroll with the page:
+                    // he scrolled the preview out of sight and with it the only
+                    // control that says what he is looking at.
+                    self.colour_view_tabs(ui, &p);
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show(ui, |ui| {

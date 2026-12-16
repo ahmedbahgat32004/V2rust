@@ -367,15 +367,16 @@ impl App {
     /// is on the page and the card, and a way back to the theme's own colour.
     /// Above the list, a preview drawn with the colours as they stand, so a
     /// change is judged on the thing it lands on rather than on a swatch.
-    pub(crate) fn colour_editor(&mut self, ui: &mut egui::Ui, p: &Pal) {
-        // Which screen the preview shows, and which group of colours the list
-        // shows: two rows of tabs, because 48 rows and four screens in one
-        // column is a wall, not an editor.
-        let mut view = self.colour_view.min(v2rayrust::preview::PreviewLayout::VIEWS.len() - 1);
-        if v2rayrust::preview::PreviewLayout::VIEWS.len() > 1 {
+    /// The row that says which screen the preview shows. It is drawn above the
+    /// scrolling part of the window, so it stays put while he scrolls a long
+    /// list of colours: the one control that says what he is looking at cannot
+    /// be the thing that scrolls away.
+    pub(crate) fn colour_view_tabs(&mut self, ui: &mut egui::Ui, p: &Pal) {
+        let views = &v2rayrust::preview::PreviewLayout::VIEWS;
+        let mut view = self.colour_view.min(views.len() - 1);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            for (i, name) in v2rayrust::preview::PreviewLayout::VIEWS.iter().enumerate() {
+            for (i, name) in views.iter().enumerate() {
                 let on = view == i;
                 let b = egui::Button::new(
                     RichText::new(v2rayrust::lang::tr(name))
@@ -389,9 +390,14 @@ impl App {
                 }
             }
         });
-        }
         self.colour_view = view;
-        ui.add_space(6.0);
+        ui.add_space(4.0);
+    }
+
+    pub(crate) fn colour_editor(&mut self, ui: &mut egui::Ui, p: &Pal) {
+        // Which group of colours the list shows, and the preview above it: two
+        // rows of tabs, because 48 rows and four screens in one column is a
+        // wall, not an editor.
         self.colour_preview(ui, p);
         Self::hairline(ui, p);
         // One way back for the whole set, and it says how many colours are his.
@@ -481,6 +487,7 @@ impl App {
                 let mut pick = cur;
                 let mut reset = false;
                 let mut moved = false;
+                let row_top = ui.cursor().top();
                 Self::row(ui, p, role, Some(&hint), "", 168.0, |ui, cr| {
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
                     child.horizontal(|ui| {
@@ -498,6 +505,34 @@ impl App {
                     });
                     moved || reset
                 });
+                // the row's own rectangle, so the preview and the list can
+                // point at each other: a click on the row says which colour he
+                // is looking at, and the row he picked is the one outlined
+                let row_rect = egui::Rect::from_min_max(
+                    egui::pos2(ui.max_rect().left(), row_top),
+                    egui::pos2(ui.max_rect().right(), ui.min_rect().bottom()),
+                );
+                let hit = ui.interact(
+                    row_rect,
+                    egui::Id::new(*role),
+                    egui::Sense::click(),
+                );
+                if hit.clicked() {
+                    if let Some(pos) = hit.interact_pointer_pos() {
+                        // the swatch and the Reset button sit on the right; a
+                        // click there is theirs, not the row's
+                        if pos.x < row_rect.right() - 176.0 {
+                            self.pick_role(role);
+                        }
+                    }
+                }
+                if self.colour_pick.as_deref() == Some(*role) {
+                    ui.painter().rect_stroke(
+                        row_rect.shrink(1.0),
+                        Rounding::same(6.0),
+                        Stroke::new(1.5_f32, p.accent),
+                    );
+                }
                 if reset {
                     self.reset_colour(role);
                 } else if moved {
@@ -571,29 +606,96 @@ impl App {
             .clamp(v2rayrust::preview::PreviewLayout::MIN_WIDTH, 460.0);
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(w, v2rayrust::preview::PreviewLayout::HEIGHT),
-            egui::Sense::hover(),
+            egui::Sense::click(),
         );
         // Log is the only view with a tab, because it is the only one whose
         // preview is the panel's own code today. The other three are wired here
         // and come back as tabs the moment each one is the real page: Home's top
         // bar, rail and disc, Servers' header, and Settings' rows.
+        // Every paint records the role it used and the rect it used it on, at
+        // the site that paints it, so the mark he sees is where the colour
+        // really lands and cannot drift from the drawing.
+        let mut spots: Vec<(&'static str, egui::Rect)> = Vec::new();
         match self.colour_view {
-            1 => self.preview_home(&ui.painter().with_clip_rect(rect), rect, p),
-            2 => self.preview_servers(ui, rect, p),
-            3 => self.preview_settings(&ui.painter().with_clip_rect(rect), rect, p),
-            _ => self.preview_log(ui, rect, p),
+            1 => self.preview_home(&ui.painter().with_clip_rect(rect), rect, p, &mut spots),
+            2 => self.preview_servers(ui, rect, p, &mut spots),
+            3 => self.preview_settings(&ui.painter().with_clip_rect(rect), rect, p, &mut spots),
+            _ => self.preview_log(ui, rect, p, &mut spots),
+        }
+        self.mark_spots(ui, rect, p, &spots);
+    }
+
+    /// Where the picked colour lands: an outline on every piece that uses it,
+    /// and a click on a piece picks the row that paints it.
+    fn mark_spots(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        p: &Pal,
+        spots: &[(&'static str, egui::Rect)],
+    ) {
+        let picked = self.colour_pick.clone();
+        // the inverse: a click on a piece picks the row that paints it. The
+        // smallest rect under the pointer wins, because a chip sits on a row
+        // and a row sits on the card.
+        if let Some(pos) = ui.ctx().input(|i| i.pointer.interact_pos()) {
+            if ui.rect_contains_pointer(rect) && ui.ctx().input(|i| i.pointer.any_click()) {
+                let hit = spots
+                    .iter()
+                    .filter(|(_, r)| r.contains(pos))
+                    .min_by(|a, b| {
+                        let (a, b) = (a.1.width() * a.1.height(), b.1.width() * b.1.height());
+                        a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .map(|(role, _)| *role);
+                if let Some(role) = hit {
+                    self.pick_role(role);
+                }
+            }
+        }
+        let Some(role) = picked else {
+            return;
+        };
+        let d = ui.painter().with_clip_rect(rect.expand(3.0));
+        let mut first: Option<egui::Rect> = None;
+        for (_, r) in spots.iter().filter(|(name, _)| *name == role) {
+            let g = r.expand(2.0);
+            d.rect_filled(g, Rounding::same(4.0), p.accent.gamma_multiply(0.12));
+            d.rect_stroke(g, Rounding::same(4.0), Stroke::new(2.0_f32, p.accent));
+            if first.is_none() {
+                first = Some(*r);
+            }
+        }
+        // and at least one of them on screen: the preview is the top of a page
+        // that can be taller than the window
+        if let Some(f) = first {
+            ui.scroll_to_rect(f.expand(30.0), Some(egui::Align::Center));
+        }
+    }
+
+    /// Pick a colour role, and the group that holds it, so its row is on the
+    /// page when the preview picked it rather than him.
+    fn pick_role(&mut self, role: &str) {
+        self.colour_pick = Some(role.to_string());
+        for (i, (_, roles)) in Pal::GROUPS.iter().enumerate() {
+            if roles.contains(&role) {
+                self.colour_group = i;
+                break;
+            }
         }
     }
 
     /// The Home screen's own pieces: the state readout, the picked row, the log
     /// under it and the connect control anchored below, all on one left edge.
-    fn preview_home(&mut self, d: &egui::Painter, rect: egui::Rect, p: &Pal) {
+    fn preview_home(&mut self, d: &egui::Painter, rect: egui::Rect, p: &Pal, spots: &mut Vec<(&'static str, egui::Rect)>) {
         let g = v2rayrust::preview::PreviewLayout::of(rect);
         // Every number below comes from the layout, so the test that checks the
         // pieces fit is checking the same arithmetic the drawing uses.
         // the card, and the text that lands on it
         d.rect_filled(g.card, Rounding::same(10.0), p.card);
         d.rect_stroke(g.card, Rounding::same(10.0), Stroke::new(1.0_f32, p.border));
+        spots.push((v2rayrust::preview::role::CARD, g.card));
+        spots.push((v2rayrust::preview::role::BORDER, g.card));
         // the disc, at a third of the window's size, with the theme's bloom
         let c = g.disc;
         if p.bloom != p.card {
@@ -603,12 +705,18 @@ impl App {
         }
         d.circle_filled(c, g.disc_r, v2rayrust::theme::tint(p.state_up, p.card, 0.12));
         d.circle_stroke(c, g.disc_r - 1.0, Stroke::new(2.0_f32, p.state_up));
+        spots.push((v2rayrust::preview::role::STATE_UP, egui::Rect::from_center_size(c, egui::vec2(g.disc_r * 2.0, g.disc_r * 2.0))));
+        if p.bloom != p.card {
+            spots.push((v2rayrust::preview::role::BLOOM, egui::Rect::from_center_size(c, egui::vec2(g.disc_r * 2.6, g.disc_r * 2.6))));
+        }
         d.rect_filled(
             egui::Rect::from_center_size(c, egui::vec2(11.0, 11.0)),
             Rounding::same(2.0),
             p.state_up,
         );
         // the two text roles
+        spots.push((v2rayrust::preview::role::TEXT, egui::Rect::from_min_size(g.title, egui::vec2(120.0, 16.0))));
+        spots.push((v2rayrust::preview::role::MUTED, egui::Rect::from_min_size(g.subtitle, egui::vec2(160.0, 14.0))));
         d.text(
             g.title,
             Align2::LEFT_TOP,
@@ -628,6 +736,9 @@ impl App {
         d.rect_filled(row, Rounding::same(6.0), p.sel_fill);
         d.rect_stroke(row, Rounding::same(6.0), Stroke::new(1.0_f32, p.sel_border));
         d.rect_filled(g.row_bar, Rounding::same(2.0), p.sel_bar);
+        spots.push((v2rayrust::preview::role::SEL_FILL, row));
+        spots.push((v2rayrust::preview::role::SEL_BORDER, row));
+        spots.push((v2rayrust::preview::role::SEL_BAR, g.row_bar));
         d.text(
             egui::pos2(row.left() + 12.0, row.center().y),
             Align2::LEFT_CENTER,
@@ -639,6 +750,7 @@ impl App {
         let chip = g.chip;
         d.rect_filled(chip, Rounding::same(5.0), v2rayrust::theme::tint(p.ping_good, p.card, 0.16));
         d.rect_stroke(chip, Rounding::same(5.0), Stroke::new(1.0_f32, p.ping_good));
+        spots.push((v2rayrust::preview::role::PING_GOOD, chip));
         d.text(
             chip.center(),
             Align2::CENTER_CENTER,
@@ -657,6 +769,7 @@ impl App {
         );
         let warn = g.warn;
         d.rect_filled(warn, Rounding::same(2.0), p.band_warn);
+        spots.push((v2rayrust::preview::role::BAND_WARN, warn));
         d.text(
             egui::pos2(g.left_edge() + 4.0, warn.center().y),
             Align2::LEFT_CENTER,
@@ -666,6 +779,7 @@ impl App {
         );
         let err = g.err;
         d.rect_filled(err, Rounding::same(2.0), p.band_err);
+        spots.push((v2rayrust::preview::role::BAND_ERR, err));
         d.text(
             egui::pos2(g.left_edge() + 4.0, err.center().y),
             Align2::LEFT_CENTER,
@@ -686,6 +800,7 @@ impl App {
             );
             d.rect_filled(seg, Rounding::ZERO, v2rayrust::theme::lerp(g0, g1, t));
         }
+        spots.push((v2rayrust::preview::role::ACCENT, btn));
         d.text(
             btn.center(),
             Align2::CENTER_CENTER,
@@ -705,7 +820,7 @@ impl App {
     /// The Log screen: its header with the buttons that act on it, then the
     /// lines themselves, one plain, one warning, one error, at the card's full
     /// width.
-    fn preview_log(&mut self, ui: &mut egui::Ui, rect: egui::Rect, p: &Pal) {
+    fn preview_log(&mut self, ui: &mut egui::Ui, rect: egui::Rect, p: &Pal, spots: &mut Vec<(&'static str, egui::Rect)>) {
         let g = v2rayrust::preview::PreviewLayout::of(rect);
         let edge = g.left_edge();
         let w = g.content_width();
@@ -713,6 +828,12 @@ impl App {
             let d = ui.painter().with_clip_rect(rect);
             d.rect_filled(rect, Rounding::same(10.0), p.card);
             d.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, p.border));
+            spots.push((v2rayrust::preview::role::CARD, rect));
+            spots.push((v2rayrust::preview::role::BORDER, rect));
+            spots.push((
+                v2rayrust::preview::role::TEXT,
+                egui::Rect::from_min_size(egui::pos2(edge, rect.top() + 12.0), egui::vec2(60.0, 16.0)),
+            ));
             d.text(
                 egui::pos2(edge, rect.top() + 12.0),
                 Align2::LEFT_TOP,
@@ -726,6 +847,8 @@ impl App {
                 let b =
                     egui::Rect::from_min_size(egui::pos2(bx, rect.top() + 8.0), egui::vec2(58.0, 18.0));
                 d.rect_filled(b, Rounding::same(5.0), p.card_hi);
+                spots.push((v2rayrust::preview::role::CARD_HI, b));
+                spots.push((v2rayrust::preview::role::MUTED, b.shrink(4.0)));
                 d.text(
                     b.center(),
                     Align2::CENTER_CENTER,
@@ -760,12 +883,13 @@ impl App {
             p,
             rows.as_slice(),
             &std::collections::HashSet::new(),
+            spots,
         );
     }
 
     /// The Servers screen: its search row, then the list, one row picked, each
     /// with its latency chip on the right.
-    fn preview_servers(&mut self, ui: &mut egui::Ui, rect: egui::Rect, p: &Pal) {
+    fn preview_servers(&mut self, ui: &mut egui::Ui, rect: egui::Rect, p: &Pal, spots: &mut Vec<(&'static str, egui::Rect)>) {
         let g = v2rayrust::preview::PreviewLayout::of(rect);
         let edge = g.left_edge();
         let w = g.content_width();
@@ -773,6 +897,8 @@ impl App {
             let d = ui.painter().with_clip_rect(rect);
             d.rect_filled(rect, Rounding::same(10.0), p.card);
             d.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, p.border));
+            spots.push((v2rayrust::preview::role::CARD, rect));
+            spots.push((v2rayrust::preview::role::BORDER, rect));
         }
         // The rows are the list's own rows: the same function the real list calls,
         // over example servers instead of his. The header above them is not the
@@ -799,6 +925,16 @@ impl App {
                 lift: if *picked { 1.0 } else { 0.0 },
             };
             crate::ui::home::draw_server_row(&mut child, p, &view, &geom, [false; 3]);
+            // the row paints its own pieces; what the editor can name from here
+            // is the fill the row sits on
+            spots.push((
+                if *picked {
+                    v2rayrust::preview::role::SEL_FILL
+                } else {
+                    v2rayrust::preview::role::CARD
+                },
+                row_rect,
+            ));
             y += 72.0;
             let _ = i;
         }
@@ -806,12 +942,14 @@ impl App {
 
     /// The Settings screen: its sections, each a heading over a rule with the
     /// rows that carry a control.
-    fn preview_settings(&mut self, d: &egui::Painter, rect: egui::Rect, p: &Pal) {
+    fn preview_settings(&mut self, d: &egui::Painter, rect: egui::Rect, p: &Pal, spots: &mut Vec<(&'static str, egui::Rect)>) {
         let g = v2rayrust::preview::PreviewLayout::of(rect);
         let edge = g.left_edge();
         let w = g.content_width();
         d.rect_filled(rect, Rounding::same(10.0), p.card);
         d.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, p.border));
+        spots.push((v2rayrust::preview::role::CARD, rect));
+        spots.push((v2rayrust::preview::role::BORDER, rect));
         let mut y = rect.top() + 12.0;
         for heading in ["General", "Connection", "Colours"].iter() {
             d.text(
@@ -826,6 +964,7 @@ impl App {
                 [egui::pos2(edge, y), egui::pos2(edge + w, y)],
                 Stroke::new(1.0_f32, p.border),
             );
+            spots.push((v2rayrust::preview::role::BORDER, egui::Rect::from_min_size(egui::pos2(edge, y - 1.0), egui::vec2(w, 3.0))));
             y += 8.0;
             for k in 0..2 {
                 d.text(
@@ -837,6 +976,10 @@ impl App {
                 );
                 let seg = egui::Rect::from_min_size(egui::pos2(edge + w - 140.0, y - 2.0), egui::vec2(140.0, 20.0));
                 d.rect_filled(seg, Rounding::same(6.0), p.card_hi);
+                spots.push((v2rayrust::preview::role::CARD_HI, seg));
+                if k == 0 {
+                    spots.push((v2rayrust::preview::role::ACCENT, egui::Rect::from_min_size(seg.min, egui::vec2(70.0, 20.0))));
+                }
                 d.rect_stroke(seg, Rounding::same(6.0), Stroke::new(1.0_f32, p.border));
                 let on = egui::Rect::from_min_size(seg.min, egui::vec2(70.0, 20.0));
                 d.rect_filled(on, Rounding::same(6.0), if k == 0 { p.accent } else { p.card_hi });
