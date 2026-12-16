@@ -1260,7 +1260,15 @@ impl Mobile {
                     self.test_latency(selected);
                 }
                 other => {
-                    if let Some(name) = other.strip_prefix("screen:") {
+                    if let Some(what) = other.strip_prefix("tunnel:") {
+                        // The same path a tap on the disc takes, including the request
+                        // that waits for a stop to land.
+                        match (what, self.state_code) {
+                            ("connect", 0) | ("connect", 3) | ("connect", 4) => self.toggle(),
+                            ("disconnect", 2) => self.toggle(),
+                            _ => {}
+                        }
+                    } else if let Some(name) = other.strip_prefix("screen:") {
                         self.tab = if name == "home" { 0 } else { 1 };
                         let screen = match name {
                             "servers" => Screen::Servers,

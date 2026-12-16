@@ -164,6 +164,9 @@ PY
 
 connect() {
   local taps=0 y_good=${orb[1]}
+  # The hook asks the app to connect through the same path a tap takes; the taps below
+  # stay for a build without it.
+  adb_run shell am start -n "$entry" --es v2rust.tunnel connect > /dev/null 2>&1 || true
   local deadline=$((SECONDS + 150))
   while (( SECONDS < deadline )); do
     if [[ -z $(adb_run shell pidof "$app" | tr -d '\r') ]]; then
@@ -194,6 +197,7 @@ connect() {
 
 disconnect() {
   local before attempt=0
+  adb_run shell am start -n "$entry" --es v2rust.tunnel disconnect > /dev/null 2>&1 || true
   markers
   before=$(marker_count 'mobile UI state disconnected')
   local deadline=$((SECONDS + 90))

@@ -119,6 +119,8 @@ public class ConnectedActivity extends MobileActivity {
         String screen = intent.getStringExtra("v2rust.screen");
         if (screen != null && !screen.isEmpty()) testAction = "screen:" + screen;
         if (intent.getBooleanExtra("v2rust.probe", false)) testAction = "probe";
+        String tunnel = intent.getStringExtra("v2rust.tunnel");
+        if (tunnel != null && !tunnel.isEmpty()) testAction = "tunnel:" + tunnel;
     }
     // </test-hook>
 
