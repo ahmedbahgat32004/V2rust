@@ -1,0 +1,93 @@
+name: Android packaging measurements
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*-packaging-ci*'
+
+permissions:
+  contents: read
+
+jobs:
+  packaging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      GOTOOLCHAIN: local
+      RUSTUP_TOOLCHAIN: '1.100.1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.6'
+          cache: false
+      - name: Set up Android SDK
+        run: bash ci/setup-sdk.sh
+      - name: Set up Rust and Android targets
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-linux-android x86_64-linux-android
+      - name: Check the version numbering
+        run: bash ci/test-version.sh
+      - name: Build both packagings for both ABIs
+        run: |
+          set -euo pipefail
+          ./ci/build-libbox.sh build/libbox-arm64.aar android/arm64
+          LIBBOX_AAR=build/libbox-arm64.aar bash phase2/build.sh arm64-v8a build/arm64-packed.apk net-ci
+          LIBBOX_AAR=build/libbox-arm64.aar EXTRACT_NATIVE_LIBS=false bash phase2/build.sh arm64-v8a build/arm64-unpacked.apk net-ci
+          ./ci/build-libbox.sh build/libbox-x86_64.aar android/amd64
+          LIBBOX_AAR=build/libbox-x86_64.aar bash phase2/build.sh x86_64 build/x86_64-packed.apk net-ci
+          LIBBOX_AAR=build/libbox-x86_64.aar EXTRACT_NATIVE_LIBS=false bash phase2/build.sh x86_64 build/x86_64-unpacked.apk net-ci
+          for apk in build/arm64-packed.apk build/arm64-unpacked.apk build/x86_64-packed.apk build/x86_64-unpacked.apk; do
+            printf '%s %s bytes\n' "$apk" "$(stat -c%s "$apk")" | tee -a sizes.txt
+          done
+          cat sizes.txt
+      - name: Free build-only disk space for the emulator
+        run: |
+          df -h "$ANDROID_HOME"
+          go clean -cache -modcache
+          rm -f build/libbox-arm64.aar build/libbox-x86_64.aar
+          rm -rf -- phase2/target
+          if [[ "$ANDROID_HOME" == "$RUNNER_TEMP/v2rust-android-sdk" && -d /usr/local/lib/android/sdk ]]; then
+            sudo rm -rf -- /usr/local/lib/android/sdk
+          fi
+          df -h "$ANDROID_HOME"
+      - name: Enable KVM
+        run: |
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Measure install size and cold start, both packagings
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-boot-timeout: 300
+          disable-linux-hw-accel: 'false'
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -accel on
+          script: |
+            bash phase2/measure-packaging.sh build/x86_64-packed.apk x86_64 'extractNativeLibs=true' evidence-packed
+            bash phase2/measure-packaging.sh build/x86_64-unpacked.apk x86_64 'extractNativeLibs=false' evidence-unpacked
+      - name: Upload the measurements
+        if: ${{ always() }}
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: v2rust-packaging-evidence
+          path: |
+            evidence-packed/
+            evidence-unpacked/
+            sizes.txt
+          if-no-files-found: warn
+          retention-days: 7

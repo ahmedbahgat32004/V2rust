@@ -48,12 +48,24 @@ cp "$lib" "$work/stage/lib/$abi/"
 read -r version_code version_name < <(bash "$root/../ci/version.sh" "${V2RUST_VERSION:-0.1.1}")
 # The icon, the label and the theme are resources: without them the launcher draws the
 # framework's default and resources.arsc stays empty.
+# extractNativeLibs=false keeps the libraries compressed-free inside the APK and maps
+# them from it, so an install does not unpack a second copy on the device. zipalign -p
+# is what makes that mapping possible, and it only applies to stored entries.
+zip_opts=(-r)
+align_opts=(-f 4)
+link_manifest="$manifest"
+if [[ ${EXTRACT_NATIVE_LIBS:-true} == false ]]; then
+  sed 's/android:extractNativeLibs="true"/android:extractNativeLibs="false"/' "$manifest" > "$work/unpacked-manifest.xml"
+  link_manifest="$work/unpacked-manifest.xml"
+  zip_opts=(-0 -r)
+  align_opts=(-p -f 4)
+fi
 res_zip=()
 if [[ -d "$root/res" ]]; then
   "$bt/aapt2" compile --dir "$root/res" -o "$work/res.zip"
   res_zip=( "$work/res.zip" )
 fi
-"$bt/aapt2" link -o "$work/raw.apk" -I "$sdk/platforms/android-34/android.jar" --manifest "$manifest" \
+"$bt/aapt2" link -o "$work/raw.apk" -I "$sdk/platforms/android-34/android.jar" --manifest "$link_manifest" \
   --version-code "$version_code" --version-name "$version_name" ${res_zip[@]+"${res_zip[@]}"}
 if [[ $manifest == MobileManifest.xml ]]; then
   mkdir -p "$work/classes" "$work/dex"
@@ -90,8 +102,8 @@ mkdir -p "$work/stage/assets"
   done
 } > "$work/stage/assets/BUILD.txt"
 cat "$work/stage/assets/BUILD.txt"
-(cd "$work/stage" && zip -qr "$work/raw.apk" lib assets)
-"$bt/zipalign" -f 4 "$work/raw.apk" "$work/aligned.apk"
+(cd "$work/stage" && zip -q ${zip_opts[@]+"${zip_opts[@]}"} "$work/raw.apk" lib assets)
+"$bt/zipalign" ${align_opts[@]+"${align_opts[@]}"} "$work/raw.apk" "$work/aligned.apk"
 # A release build is signed with the app's own key, so an install can update in place.
 # Anything built for the emulator is signed with a throwaway key: it is installed on a
 # fresh image every run and must never look like the app he runs.
