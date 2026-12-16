@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 40
     env:
       GOTOOLCHAIN: local
+      RUSTUP_TOOLCHAIN: '1.100.1'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -36,6 +37,13 @@ jobs:
           cache: false
       - name: Install pinned Android build packages
         run: bash ci/setup-sdk.sh
+      # The runner's default toolchain stopped carrying the Android targets, and the
+      # build then failed on a missing core for aarch64. Pin the toolchain the other
+      # gates pin and install both targets explicitly.
+      - name: Set up Rust and Android targets
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-linux-android x86_64-linux-android
       - name: Build and verify both APKs
         run: |
           set -euo pipefail
