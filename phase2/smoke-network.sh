@@ -19,6 +19,15 @@ entry="$app/com.v2rust.client.ConnectedActivity"
 export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5554}
 adb_run() { timeout 60 adb "$@"; }
 tap() { adb_run shell input tap "$1" "$2" > /dev/null; }
+# The hook is an intent the CI build's activity reads for itself. --activity-single-top
+# hands it to the instance already on screen (onNewIntent); without it Android starts a
+# second instance whose window covers the app the gate is driving, and the taps below
+# land on that one instead. Every hook call records what am said, so a hook that does
+# not fire can be told apart from an app that ignored it.
+hook() {
+  adb_run shell am start --activity-single-top -n "$entry" "$@" > "$artifact/hook.txt" 2>&1 || true
+  sed -n '1,6p' "$artifact/hook.txt" >> "$artifact/hook-log.txt"
+}
 markers() { adb_run logcat -d -v brief -s v2rust-phase2 v2rust-phase4 > "$artifact/markers.txt" 2>&1 || true; }
 marker_count() {
   local count
@@ -166,7 +175,14 @@ connect() {
   local taps=0 y_good=${orb[1]}
   # The hook asks the app to connect through the same path a tap takes; the taps below
   # stay for a build without it.
-  adb_run shell am start -n "$entry" --es v2rust.tunnel connect > /dev/null 2>&1 || true
+  hook --es v2rust.tunnel connect
+  # Count the markers rather than looking for them: logcat still holds the connected line
+  # from an earlier leg, and a grep for it would call this leg connected before it moved.
+  markers
+  local was_connected
+  was_connected=$(marker_count 'mobile UI state connected')
+  local was_failed
+  was_failed=$(marker_count 'mobile UI state failed')
   local deadline=$((SECONDS + 150))
   while (( SECONDS < deadline )); do
     if [[ -z $(adb_run shell pidof "$app" | tr -d '\r') ]]; then
@@ -174,11 +190,11 @@ connect() {
       return 1
     fi
     markers
-    if grep -Fq 'mobile UI state connected' "$artifact/markers.txt"; then
+    if (( $(marker_count 'mobile UI state connected') > was_connected )); then
       echo "connected with y=$y_good" >> "$artifact/taps.txt"
       return 0
     fi
-    if grep -Fq 'mobile UI state failed' "$artifact/markers.txt"; then
+    if (( $(marker_count 'mobile UI state failed') > was_failed )); then
       echo 'the core reported a failed start' >&2
       return 1
     fi
@@ -197,7 +213,7 @@ connect() {
 
 disconnect() {
   local before attempt=0
-  adb_run shell am start -n "$entry" --es v2rust.tunnel disconnect > /dev/null 2>&1 || true
+  hook --es v2rust.tunnel disconnect
   markers
   before=$(marker_count 'mobile UI state disconnected')
   local deadline=$((SECONDS + 90))
@@ -251,7 +267,7 @@ fetch() {
 # The screen is opened through the CI build's test hook: an intent the app reads and acts
 # on itself. The taps below stay as the fallback, so a build without the hook still runs.
 found=0
-adb_run shell am start -n "$entry" --es v2rust.screen servers > /dev/null 2>&1 || true
+hook --es v2rust.screen servers
 for _ in 1 2 3 4 5 6; do
   sleep 2
   markers
@@ -282,7 +298,7 @@ adb_run exec-out screencap -p > "$artifact/servers.png"
 markers
 before=$(marker_count 'mobile UI latency [1-9]')
 latency_seen=0
-adb_run shell am start -n "$entry" --ez v2rust.probe true > /dev/null 2>&1 || true
+hook --ez v2rust.probe true
 for _ in 1 2 3 4 5 6 7 8; do
   sleep 2
   markers

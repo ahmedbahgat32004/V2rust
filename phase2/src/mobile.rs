@@ -323,8 +323,9 @@ fn latency_result(bridge: Bridge) -> i32 {
 }
 
 /// A CI gate's request, taken once: the intent that started the activity may name a
-/// screen or a probe. Only the ui-ci flavours carry a caller.
-#[cfg(feature = "ui-ci")]
+/// screen or a probe. Only the gate flavours carry a caller, ui-ci for the screen
+/// gates and net-ci for the network gate; a release build carries none of it.
+#[cfg(any(feature = "ui-ci", feature = "net-ci"))]
 fn take_test_action(bridge: Bridge) -> String {
     with_activity(bridge, |env, activity| {
         let value = env
@@ -740,7 +741,7 @@ fn spawn_sampler(
                 window = None;
                 quiet_since = None;
             }
-            #[cfg(feature = "ui-ci")]
+            #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
             {
                 let action = take_test_action(bridge);
                 if !action.is_empty() {
@@ -1246,12 +1247,12 @@ impl Mobile {
     /// Reads the sampler's latest copy of the service. True means something changed,
     /// which is the only data-driven reason to draw a frame.
     fn apply_sample(&mut self) -> bool {
-        #[cfg(feature = "ui-ci")]
+        #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
         let action = {
             let mut shared = self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             shared.action.take()
         };
-        #[cfg(feature = "ui-ci")]
+        #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
         if let Some(action) = action {
             crate::android_log_tag(4, "v2rust-phase4", &format!("mobile UI test action {action}"));
             match action.as_str() {
