@@ -305,8 +305,11 @@ echo "ipv4 through the tunnel: ${v4:-<empty>}" | tee -a "$artifact/smoke.txt"
 [[ $v4 == *"v2rust network gate"* ]] || { echo 'An IPv4 request did not come back through the tunnel.' >&2; exit 1; }
 grep -Fq 'stream v=0 to 1.2.3.4:80' "$artifact/relay.log"
 adb_run shell dumpsys activity services "$app" > "$artifact/services-connected.txt" 2>&1 || true
-grep -F 'foregroundServiceType' "$artifact/services-connected.txt" | tee -a "$artifact/smoke.txt" || true
-grep -Fq 'foregroundServiceType=0x40000000' "$artifact/services-connected.txt" || {
+grep -F 'isForeground=true' "$artifact/services-connected.txt" | tee -a "$artifact/smoke.txt" || true
+# dumpsys prints the type as a bare hex mask: 0x40000000 is FOREGROUND_SERVICE_TYPE_SPECIAL_USE.
+grep -Fq 'isForeground=true' "$artifact/services-connected.txt" || {
+  echo 'The tunnel service is not foreground.' >&2; exit 1; }
+grep -Fq 'types=40000000' "$artifact/services-connected.txt" || {
   echo 'The tunnel service is not running as a specialUse foreground service.' >&2; exit 1; }
 adb_run shell dumpsys notification --noredact > "$artifact/notification.txt"
 session_line=$(grep -F 'Session data:' "$artifact/notification.txt" | head -1 | sed 's/^ *//')
@@ -335,7 +338,7 @@ sleep 3
 adb_run exec-out screencap -p > "$artifact/after-screen-off.png"
 adb_run shell dumpsys activity services "$app" > "$artifact/services-after-screen-off.txt" 2>&1 || true
 grep -F 'isForeground=true' "$artifact/services-after-screen-off.txt" | tee -a "$artifact/smoke.txt" || true
-grep -Fq 'foregroundServiceType=0x40000000' "$artifact/services-after-screen-off.txt" || {
+grep -Fq 'types=40000000' "$artifact/services-after-screen-off.txt" || {
   echo 'The service stopped being a specialUse foreground service while the screen was off.' >&2; exit 1; }
 grep -Fq 'isForeground=true' "$artifact/services-after-screen-off.txt" || {
   echo 'The service was no longer foreground after two minutes of screen off.' >&2; exit 1; }

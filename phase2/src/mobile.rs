@@ -782,6 +782,8 @@ pub struct Mobile {
     state: Settings,
     input: String,
     notice: Option<String>,
+    /// A tap on the disc while the tunnel was stopping: connect as soon as it has stopped.
+    connect_after_stop: bool,
     /// Connected with no notification the user can see, and whether they hid the line.
     notification_missing: bool,
     notification_notice_hidden: bool,
@@ -911,6 +913,7 @@ impl Mobile {
             state,
             input: String::new(),
             notice: None,
+            connect_after_stop: false,
             notification_missing: false,
             notification_notice_hidden: false,
             connect_note: None,
@@ -1225,6 +1228,10 @@ impl Mobile {
         }
         self.sample_version = version;
         self.notification_missing = sample.notification_missing;
+        if self.connect_after_stop && sample.state_code == 0 {
+            self.connect_after_stop = false;
+            self.toggle();
+        }
         if sample.state_code >= 0 && sample.state_code != self.state_code {
             self.state_code = sample.state_code;
             #[cfg(feature = "ui-ci")]
@@ -1276,6 +1283,13 @@ impl Mobile {
 
     fn toggle(&mut self) {
         match self.state_code {
+            4 => {
+                // The tunnel is on its way down. A tap here is a request to come back up,
+                // so it is kept and honoured the moment the state lands, instead of being
+                // swallowed by the half-second the stop takes.
+                self.connect_after_stop = true;
+                self.connect_note = Some("جارٍ الفصل ثم الاتصال.".into());
+            }
             2 => {
                 request_disconnect(self.bridge);
                 self.connect_note = Some("جارٍ فصل الاتصال.".into());
