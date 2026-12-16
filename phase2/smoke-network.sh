@@ -197,6 +197,18 @@ connect() {
     markers
     if (( $(marker_count 'mobile UI state connected') > was_connected )); then
       echo "connected with y=$y_good" >> "$artifact/taps.txt"
+      # The core reports the interface it will dial on a moment after it says connected,
+      # and a request sent in that gap went out and never came back in one run. Wait for
+      # the core's own line rather than for a fixed sleep.
+      local was_iface
+      was_iface=$(marker_count 'default interface')
+      local until=$((SECONDS + 20))
+      while (( SECONDS < until )); do
+        markers
+        (( $(marker_count 'default interface') > was_iface )) && break
+        sleep 1
+      done
+      sleep 1
       return 0
     fi
     if (( $(marker_count 'mobile UI state failed') > was_failed )); then
