@@ -1,0 +1,15 @@
+# The files the package carries, with the digest each one must have.
+# Written once by hand and checked by tests/package_files.rs: a file that
+# changes has to change here too, in the same commit, on purpose.
+# path  size  sha256
+dist/Fix-Network.bat  1786  5eec85831a5d1c7f4638c66331c1625c30f33c07554d08d4b66c662b199b14de
+dist/NOTICE.txt  3244  d2f9efe26f501486b4764f5531caf92fd78361435cd2fbce0c032e176ff9aac2
+dist/licenses/LICENSE-GPL-3.0.txt  35149  3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986
+dist/licenses/LICENSE-catppuccin.txt  1067  814096d2c34cc216c624738a49356f32b7237733b4f7edb0685f4e50ef5074ba
+dist/licenses/LICENSE-fontawesome.txt  1548  e779748dfe75e84f974df3c7bc07f842011a100159158b0f1f49b2f2a5a515cb
+dist/licenses/LICENSE-jetbrainsmono.txt  4399  a76abf002c49097d146e86740a3105a5d00450b1592e820a1109a8c5680cd697
+dist/licenses/LICENSE-lucide.txt  3208  b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57
+dist/licenses/LICENSE-nerdfonts.txt  1082  84a7a98c82140fb12c37fe42b93805baa16024cb3e5acc599b7ffe612c55d847
+dist/licenses/LICENSE-singbox.txt  808  bb3805862b583aee73ad6f7805ec634747a37257a637a3069857843f05ea589c
+dist/licenses/LICENSE-wintun.txt  5431  183adac21e7d96c508c8fd34d394b7b6708bc81564ad1bad61ab66143a008cd2
+dist/wintun.dll  427552  e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce
