@@ -234,7 +234,9 @@ fetch() {
     nc)
       # nc is the only client on this image, so the request is composed here: the relay
       # answers a GET with its banner, and an empty stdin closes the stream before it can.
-      adb_run shell "printf 'GET / HTTP/1.0\\r\\nHost: gate\\r\\n\\r\\n' | nc -w 8 $host 80 2>&1" 2>&1 | tr -d '\r'
+      # The relay answers the moment the stream opens, so the only thing the device has to
+      # do is stay connected long enough to read it: with stdin at EOF, nc closes first.
+      adb_run shell "sleep 8 | nc $host 80 2>&1" 2>&1 | tr -d '\r'
       ;;
   esac
 }

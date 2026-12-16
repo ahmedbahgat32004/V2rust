@@ -45,14 +45,15 @@ if [[ -n $installed ]]; then
 fi
 echo "install size KB: ${size:-unknown}" | tee -a "$artifact/measure.txt"
 
-# Cold start, five times, with the process killed in between.
+# Cold start, three times, with the process killed in between, each one capped so a
+# slow emulator cannot eat the job.
 : > "$artifact/cold.txt"
-for run in 1 2 3 4 5; do
+for run in 1 2 3; do
   adb_run shell am force-stop "$app"
   sleep 2
   # A start that never settles must not eat the job: the wrapper caps it and the run
   # records that it timed out instead of hanging.
-  timeout 60 adb shell am start -W -n "$entry" | tr -d '\r' | grep -E 'TotalTime|WaitTime' >> "$artifact/cold.txt" || echo 'timed out' >> "$artifact/cold.txt"
+  timeout 30 adb shell am start -W -n "$entry" | tr -d '\r' | grep -E 'TotalTime|WaitTime' >> "$artifact/cold.txt" || echo 'timed out' >> "$artifact/cold.txt"
   sleep 2
 done
 python3 - "$artifact/cold.txt" | tee -a "$artifact/measure.txt" <<'PY'
