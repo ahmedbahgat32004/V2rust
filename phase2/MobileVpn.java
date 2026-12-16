@@ -84,6 +84,25 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         return START_NOT_STICKY;
     }
 
+    /**
+     * One TCP connect to the server's own endpoint, five seconds. It proves the server is
+     * there and answers on that port; it does not prove the account is valid, which only a
+     * real request through the outbound can.
+     */
+    private static void reachable(String host, int port) {
+        if (host == null || host.isEmpty() || port <= 0 || port > 65535) {
+            throw new IllegalStateException("bad endpoint");
+        }
+        java.net.Socket socket = new java.net.Socket();
+        try {
+            socket.connect(new java.net.InetSocketAddress(host, port), 5000);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("server unreachable: " + e.getClass().getSimpleName(), e);
+        } finally {
+            try { socket.close(); } catch (java.io.IOException ignored) { }
+        }
+    }
+
     /** libbox setup is global, so the activity and the service share it. */
     static synchronized void ensureSetup(android.content.Context ctx) throws Exception {
         if (initialized) return;
@@ -108,7 +127,14 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
             ensureSetup(this);
             stage = "config";
             Log.i("v2rust-phase4", "vpn stage config");
-            String config = com.v2rust.client.Builder.build(Config.parse(link), allowIpv6);
+            Config.Server parsed = Config.parse(link);
+            // The core starts the tunnel without dialling the server, so a server that is
+            // down, moved or firewalled would still read as connected. Ask the endpoint
+            // first: this is the same socket the core will open, and nothing is sent.
+            stage = "reachability";
+            Log.i("v2rust-phase4", "vpn stage reachability");
+            reachable(parsed.host, parsed.port);
+            String config = com.v2rust.client.Builder.build(parsed, allowIpv6);
             config = withCoreLog(config);
             Libbox.checkConfig(config);
             stage = "command server";
@@ -138,8 +164,15 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
                 Log.i("v2rust-phase4", "tun and core connected");
             });
         } catch (Throwable ex) {
-            error = "start failed at " + stage + ": " + ex.getClass().getSimpleName();
-            Log.e("v2rust-phase4", "VPN " + error);
+            // The screen gets a sentence, the log gets the stage: a failure the user can
+            // act on, and the one line that says where it happened.
+            if ("reachability".equals(stage)) {
+                error = "الخادم لا يستجيب على هذا العنوان.";
+                Log.e("v2rust-phase4", "VPN unreachable: " + ex.getClass().getSimpleName());
+            } else {
+                error = "start failed at " + stage + ": " + ex.getClass().getSimpleName();
+                Log.e("v2rust-phase4", "VPN " + error);
+            }
             dumpCoreLog("the start failed");
             closeSession();
             main.post(() -> {
