@@ -3,3 +3,6 @@
 # would make the comparison fail on the runner for a reason that has nothing to
 # do with the config.
 tests/fixtures/*.json text eol=lf
+# The package's own files are compared byte for byte by tests/package_files.rs, so
+# their line endings must not depend on which machine checked them out.
+dist/** -text
