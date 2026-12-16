@@ -70,7 +70,20 @@ if [[ $manifest == Phase4Manifest.xml || $manifest == ReleaseManifest.xml ]]; th
   "$bt/d8" --lib "$aj" --min-api 24 --output "$work/dex" "$work/activity.jar" "$libjars"
   (cd "$work/dex" && zip -q "$work/raw.apk" classes*.dex)
 fi
-(cd "$work/stage" && zip -qr "$work/raw.apk" lib)
+mkdir -p "$work/stage/assets"
+{
+  echo "version=$version_name"
+  echo "versionCode=$version_code"
+  echo "commit=$(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
+  echo "tag=${V2RUST_VERSION:-unknown}"
+  echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  for line in version commit go; do
+    value=$(grep -E "^$line=" "$root/../core/VERSION" | cut -d= -f2-)
+    echo "core.$line=${value:-unknown}"
+  done
+} > "$work/stage/assets/BUILD.txt"
+cat "$work/stage/assets/BUILD.txt"
+(cd "$work/stage" && zip -qr "$work/raw.apk" lib assets)
 "$bt/zipalign" -f 4 "$work/raw.apk" "$work/aligned.apk"
 # A release build is signed with the app's own key, so an install can update in place.
 # Anything built for the emulator is signed with a throwaway key: it is installed on a
@@ -81,9 +94,13 @@ if [[ -n ${SIGN_KEYSTORE:-} ]]; then
   : "${SIGN_KEYPASS:?Set SIGN_KEYPASS with SIGN_KEYSTORE}"
   "$bt/apksigner" sign --ks "$SIGN_KEYSTORE" --ks-pass "pass:$SIGN_STOREPASS" \
     --ks-key-alias "$SIGN_KEYALIAS" --key-pass "pass:$SIGN_KEYPASS" \
-    --v4-signing-enabled false --out "$apk" "$work/aligned.apk"
+    --v1-signing-enabled true --v2-signing-enabled true --v4-signing-enabled false \
+    --out "$apk" "$work/aligned.apk"
 elif [[ ${REQUIRE_RELEASE_KEY:-} == 1 ]]; then
   echo 'This build must be signed with the app key: set SIGN_KEYSTORE, SIGN_STOREPASS, SIGN_KEYALIAS and SIGN_KEYPASS.' >&2
+  exit 1
+elif [[ ${V2RUST_VERSION:-} == android-* ]]; then
+  echo 'A build for a release tag is never signed with a throwaway key.' >&2
   exit 1
 else
   keytool -genkeypair -keystore "$work/test.jks" -storepass android -keypass android \
