@@ -18,7 +18,6 @@ adb_run() { timeout 60 adb "$@"; }
   sha256sum "$apk"
   echo "device API: $(adb_run shell getprop ro.build.version.sdk | tr -d '\r')"
   echo "ABI exercised: $(adb_run shell getprop ro.product.cpu.abi | tr -d '\r')"
-  echo "extractNativeLibs: $(unzip -p "$apk" AndroidManifest.xml > /dev/null 2>&1 && echo 'see manifest')"
 } | tee "$artifact/measure.txt"
 grep -Fxq "ABI exercised: $abi" "$artifact/measure.txt"
 
@@ -28,7 +27,8 @@ adb_run install --no-streaming -t "$apk" | tee "$artifact/install.txt"
 grep -Fxq 'Success' "$artifact/install.txt"
 
 # What the install actually costs on the device, in KB.
-size=$(adb_run shell du -s /data/app/*/"$app"-* 2>/dev/null | tr -d '\r' | awk '{print $1}' | sort -n | tail -1)
+size=$(adb_run shell "du -sk /data/app/*/$app-* 2>/dev/null" | tr -d '\r' | awk '{print $1}' | sort -n | tail -1 || true)
+[[ -n ${size:-} ]] || size=unknown
 echo "install size KB: ${size:-unknown}" | tee -a "$artifact/measure.txt"
 
 # Cold start, five times, with the process killed in between.

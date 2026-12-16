@@ -11,6 +11,7 @@ on:
       - '!v*-net-ci*'
       - '!v*-motion-ci*'
       - '!v*-release-ci*'
+      - '!v*-packaging-ci*'
 
 permissions:
   contents: read
@@ -37,10 +38,14 @@ jobs:
         run: bash ci/setup-sdk.sh
       - name: Build and verify both APKs
         run: |
+          set -euo pipefail
+          # The app that ships is phase2's: ConnectedActivity over the Rust UI with
+          # MobileVpn behind it. This gate builds exactly that, so a tag that is not one
+          # of the specialist gates still proves the deliverable launches.
           ./ci/build-libbox.sh build/libbox-arm64.aar android/arm64
-          ./build.sh build/libbox-arm64.aar arm64-v8a build/v2rust-arm64-v8a.apk
+          LIBBOX_AAR=build/libbox-arm64.aar bash phase2/build.sh arm64-v8a build/v2rust-arm64.apk release
           ./ci/build-libbox.sh build/libbox-x86_64.aar android/amd64
-          ./build.sh build/libbox-x86_64.aar x86_64 build/v2rust-x86_64.apk
+          LIBBOX_AAR=build/libbox-x86_64.aar bash phase2/build.sh x86_64 build/v2rust-x86_64.apk release
       - name: Free build-only disk space for the emulator
         run: |
           df -h "$ANDROID_HOME"
@@ -69,7 +74,7 @@ jobs:
           emulator-boot-timeout: 300
           disable-linux-hw-accel: 'false'
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -accel on
-          script: bash ci/smoke.sh build/v2rust-x86_64.apk evidence
+          script: bash phase2/smoke-tabs.sh build/v2rust-x86_64.apk evidence
       - name: Upload screenshot and launch logs
         if: ${{ always() }}
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
