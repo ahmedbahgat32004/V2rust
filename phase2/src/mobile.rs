@@ -1296,9 +1296,21 @@ impl Mobile {
         }
         self.sample_version = version;
         self.notification_missing = sample.notification_missing;
-        if self.connect_after_stop && sample.state_code == 0 {
-            self.connect_after_stop = false;
-            self.toggle();
+        // A tap during a stop is honoured once, when the stop lands. If the stop ends any
+        // other way the request is dropped here: left standing, it would fire on the next
+        // idle state the service happened to reach, long after the tap that asked for it.
+        if self.connect_after_stop {
+            match sample.state_code {
+                0 => {
+                    self.connect_after_stop = false;
+                    self.toggle();
+                }
+                4 => {}
+                _ => {
+                    self.connect_after_stop = false;
+                    self.connect_note = None;
+                }
+            }
         }
         if sample.state_code >= 0 && sample.state_code != self.state_code {
             self.state_code = sample.state_code;
