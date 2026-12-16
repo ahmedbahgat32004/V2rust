@@ -109,21 +109,11 @@ public class Platform implements PlatformInterface {
             cm.registerDefaultNetworkCallback(callback);
         } catch (RuntimeException ignored) {
         }
-        Thread first = new Thread(() -> {
-            // Once this app is the VPN, the active network is the tunnel itself, and
-            // binding the core's sockets to its own tunnel is how "no available network
-            // interface" happens. Report the network underneath instead.
-            Network chosen = null;
-            for (Network network : cm.getAllNetworks()) {
-                if (carriesTraffic(cm, network)) {
-                    chosen = network;
-                    break;
-                }
-            }
-            if (chosen != null) reportInterface(cm, chosen, listener);
-        }, "v2rust-interface");
-        first.setDaemon(true);
-        first.start();
+        // The first report used to be guessed from getAllNetworks(), which on the emulator
+        // returns two interfaces and the guess picked the one the core then could not dial
+        // on: it logged "no available network interface" and carried nothing. The default
+        // network callback is the system's own answer to which network is in use, and it
+        // fires on registration, so nothing is guessed here any more.
     }
 
     /** True for a real network, never for this app's own tunnel. */
