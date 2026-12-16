@@ -601,14 +601,22 @@ fn the_ads_rule_set_is_only_https_and_is_refused_before_anything_the_user_named(
 #[test]
 fn the_dns_shapes_are_what_the_settings_ask_for() {
     use v2rayrust::dns::{DnsOpts, Resolver};
+    // The built-in resolvers are DoH now, whatever the plain-transport options
+    // say: the udp/tcp switch belongs to a custom address the user typed, and
+    // h3 belongs to a DoH endpoint. One connection for every lookup is the
+    // whole point, and a plain resolver cannot do that.
     let plain = Resolver::Automatic;
-    let tcp = plain.server_json_opts(&DnsOpts::default());
-    assert_eq!(tcp["type"], "tcp");
-    let udp = plain.server_json_opts(&DnsOpts { udp: true, h3: false, fakeip: false });
-    assert_eq!(udp["type"], "udp");
-    // h3 on a plain address is dropped rather than sent: the core would refuse
-    let plain_h3 = plain.server_json_opts(&DnsOpts { udp: false, h3: true, fakeip: false });
-    assert_eq!(plain_h3["type"], "tcp");
+    assert_eq!(plain.server_json_opts(&DnsOpts::default())["type"], "https");
+    assert_eq!(
+        plain.server_json_opts(&DnsOpts { udp: true, h3: false, fakeip: false })["type"],
+        "https"
+    );
+    let ip = Resolver::Custom("9.9.9.9".to_string());
+    assert_eq!(ip.server_json_opts(&DnsOpts::default())["type"], "tcp");
+    assert_eq!(
+        ip.server_json_opts(&DnsOpts { udp: true, h3: false, fakeip: false })["type"],
+        "udp"
+    );
     let doh = Resolver::Custom("https://dns.google/dns-query".to_string());
     assert_eq!(doh.server_json_opts(&DnsOpts::default())["type"], "https");
     assert_eq!(doh.server_json_opts(&DnsOpts { udp: false, h3: true, fakeip: false })["type"], "h3");
