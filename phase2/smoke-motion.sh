@@ -59,6 +59,7 @@ grep -Fxq 'ABI exercised: x86_64' "$artifact/smoke.txt"
 adb_run logcat -c
 adb_run shell input keyevent KEYCODE_WAKEUP
 adb_run shell wm dismiss-keyguard
+adb_run shell settings put system screen_off_timeout 2147483647
 adb_run install --no-streaming -t "$apk" | tee "$artifact/install.txt"
 grep -Fxq 'Success' "$artifact/install.txt"
 adb_run shell pm grant "$app" android.permission.POST_NOTIFICATIONS
@@ -319,7 +320,16 @@ kill "$relay" 2>/dev/null || true
 wait "$relay" 2>/dev/null || true
 relay=
 sleep 1
+# The quiet window before this left the screen alone for a minute; wake it and say what has
+# focus, so a tap that goes nowhere is a fact in the evidence rather than a guess.
+adb_run shell input keyevent KEYCODE_WAKEUP
+adb_run shell wm dismiss-keyguard
+adb_run shell dumpsys window 2>/dev/null | grep -E 'mCurrentFocus|mFocusedApp' > "$artifact/focus-before-error.txt" 2>&1 || true
+sleep 1
 tap $(( width / 2 )) "${orb[1]}"
+sleep 2
+markers
+grep -c 'cause=input' "$artifact/markers.txt" > "$artifact/input-frames-after-error-tap.txt" 2>&1 || true
 reach_state 'mobile UI state disconnected' || true
 adb_run exec-out screencap -p > "$artifact/disc-stopped.png"
 markers
