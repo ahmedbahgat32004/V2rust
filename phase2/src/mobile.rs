@@ -1360,6 +1360,8 @@ impl Mobile {
             return;
         };
         self.refreshing = Some(id);
+        #[cfg(feature = "ui-ci")]
+        crate::android_log(4, &format!("mobile UI subscription fetch start id={id}"));
         let bridge = self.bridge;
         let shared = self.shared.clone();
         let context = self.context.clone();

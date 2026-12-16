@@ -54,6 +54,15 @@ read -r version_code version_name < <(bash "$root/../ci/version.sh" "${V2RUST_VE
 zip_opts=(-r)
 align_opts=(-f 4)
 link_manifest="$manifest"
+# The network gate fetches a subscription from the relay on the host, and the emulator
+# reaches it over plain HTTP. Android refuses cleartext to anything by default from API
+# 28, so the gate's own build says yes; a release build never gets this line, and
+# ci/verify-apk.py fails the shipped APK if the attribute survives into it.
+if [[ $manifest == ReleaseManifest.xml && ${features[*]:-} == *net-ci* ]]; then
+  sed 's/android:allowBackup="false"/android:allowBackup="false" android:usesCleartextTraffic="true"/' \
+    "$manifest" > "$work/net-manifest.xml"
+  link_manifest="$work/net-manifest.xml"
+fi
 if [[ ${EXTRACT_NATIVE_LIBS:-true} == false ]]; then
   sed 's/android:extractNativeLibs="true"/android:extractNativeLibs="false"/' "$manifest" > "$work/unpacked-manifest.xml"
   link_manifest="$work/unpacked-manifest.xml"

@@ -157,6 +157,7 @@ public class ConnectedActivity extends MobileActivity {
             connection.setInstanceFollowRedirects(true);
             connection.setRequestProperty("User-Agent", "v2rust/0.1.1");
             int status = connection.getResponseCode();
+            android.util.Log.i("v2rust-phase4", "mobile UI subscription http " + status);
             java.io.InputStream body = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
             if (body == null) return status + "\n";
             java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
@@ -169,6 +170,8 @@ public class ConnectedActivity extends MobileActivity {
             body.close();
             return status + "\n" + new String(out.toByteArray(), "UTF-8");
         } catch (Exception failure) {
+            android.util.Log.i("v2rust-phase4", "mobile UI subscription error "
+                + failure.getClass().getSimpleName() + ": " + String.valueOf(failure.getMessage()));
             return "0\n" + failure.getClass().getSimpleName();
         } finally {
             if (connection != null) connection.disconnect();

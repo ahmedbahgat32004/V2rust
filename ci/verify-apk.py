@@ -130,6 +130,11 @@ def main():
     # source one, so it is read here from the APK itself.
     if not re.search(r'foregroundServiceType\(0x[0-9a-f]+\)=0x40000000', manifest):
         fail('MobileVpn does not declare foregroundServiceType specialUse')
+    # The gate's build allows cleartext so it can fetch from the relay on the host. A
+    # shipped app never does: a subscription URL that is plain http would be readable by
+    # anyone on the network.
+    if 'usesCleartextTraffic' in manifest:
+        fail('the shipped APK allows cleartext traffic')
     if 'PROPERTY_SPECIAL_USE_FGS_SUBTYPE' not in manifest:
         fail('MobileVpn does not declare the specialUse subtype property')
 

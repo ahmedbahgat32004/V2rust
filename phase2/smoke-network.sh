@@ -308,10 +308,13 @@ markers
 before_sub=$(marker_count 'mobile UI subscription refreshed')
 hook "sub:http://10.0.2.2:8081/sub"
 sub_ok=0
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+# A fetch can wait out a 15 s connect and a 20 s read before it gives up, so the gate
+# waits longer than the client's own timeouts before it calls the attempt dead.
+for _ in $(seq 1 20); do
   sleep 2
   markers
   if (( $(marker_count 'mobile UI subscription refreshed') > before_sub )); then sub_ok=1; break; fi
+  if (( $(marker_count 'mobile UI subscription failed') > 0 )); then break; fi
 done
 echo "subscription fetched by URL: $sub_ok" | tee -a "$artifact/smoke.txt"
 grep -F 'mobile UI subscription refreshed' "$artifact/markers.txt" | tail -1 | tee -a "$artifact/smoke.txt" || true
