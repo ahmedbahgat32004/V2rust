@@ -70,14 +70,9 @@ sleep 1
 adb_run exec-out screencap -p > "$artifact/servers.png"
 
 # --- paste the URL and press add --------------------------------------------------
-# The paste box is the last card on the list, so the list is scrolled to its end first and
-# the box is then just above the tab bar at a place that does not depend on the node count.
-for _ in 1 2 3; do
-  adb_run shell input swipe $(( width / 2 )) $(( height * 3 / 4 )) $(( width / 2 )) $(( height / 4 )) 200 > /dev/null 2>&1 || true
-  sleep 1
-done
-sleep 1
-tap $(( width / 2 )) $(( height - 382 ))
+# The paste box is the first card on the servers screen, right under the title, so its
+# place does not depend on how many nodes the list carries.
+tap $(( width / 2 )) $(( height * 13 / 100 ))
 sleep 1
 adb_run shell input text 'http://10.0.2.2:8081/sub' > /dev/null 2>&1
 sleep 1
@@ -86,7 +81,7 @@ adb_run exec-out screencap -p > "$artifact/typed.png"
 before_sub=$(marker_count 'mobile UI subscription refreshed')
 added=0
 # The add button shares its row with the paste button, so both halves are tried.
-for y in $(( height - 295 )) $(( height - 270 )) $(( height - 320 )) $(( height - 245 )); do
+for y in $(( height * 18 / 100 )) $(( height * 20 / 100 )) $(( height * 16 / 100 )) $(( height * 22 / 100 )); do
   for x in $(( width * 3 / 4 )) $(( width / 4 )); do
     tap "$x" "$y"
     for _ in 1 2 3 4 5; do
@@ -117,8 +112,8 @@ sleep 1
 before_fail=$(marker_count 'mobile UI subscription failed')
 before_nodes=$(grep -Fc 'mobile UI subscription refreshed' "$artifact/markers.txt")
 refreshed=0
-for y in $(( height * 74 / 100 )) $(( height * 76 / 100 )) $(( height * 72 / 100 )); do
-  tap $(( width / 5 )) "$y"
+for y in $(( height * 40 / 100 )) $(( height * 42 / 100 )) $(( height * 38 / 100 )) $(( height * 44 / 100 )); do
+  tap $(( width / 6 )) "$y"
   for _ in 1 2 3 4 5 6; do
     sleep 2
     markers

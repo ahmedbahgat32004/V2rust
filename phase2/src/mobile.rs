@@ -2782,6 +2782,61 @@ impl Mobile {
             crate::android_log_tag(4, "v2rust-phase4", "mobile UI tab home");
         }
         ui.add_space(2.0);
+        ui.add_space(3.0);
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(label("الصق رابطًا", 18.0, p.ink).strong());
+            ui.add_sized(
+                [ui.available_width(), 41.0],
+                egui::TextEdit::singleline(&mut self.input)
+                    .hint_text(crate::arabic::shape("vless:// أو vmess://"))
+                    .password(true)
+                    .char_limit(16384),
+            );
+            ui.horizontal(|ui| {
+                let width = (ui.available_width() - 9.0) * 0.5;
+                let paste = ui.add_sized(
+                    [width, 43.0],
+                    egui::Button::new(label("لصق من الحافظة", 14.0, p.ink))
+                        .fill(p.tint)
+                        .rounding(10.0),
+                );
+                press_tint(ui, &paste, 10.0, p);
+                if paste.clicked() {
+                    match clipboard(self.bridge) {
+                        Ok(Some(text)) if text.len() <= 16384 => {
+                            self.input = text;
+                            self.notice = None;
+                        }
+                        _ => self.notice = Some("لا يوجد رابط خادم في الحافظة.".into()),
+                    }
+                }
+                let add = ui.add_sized(
+                    [width, 43.0],
+                    egui::Button::new(label("إضافة الخادم", 14.0, p.on).strong())
+                        .fill(p.accent)
+                        .rounding(10.0),
+                );
+                press_tint(ui, &add, 10.0, p);
+                if add.clicked() {
+                    self.add();
+                }
+            });
+            let fresh = ui.add_sized(
+                [ui.available_width(), 43.0],
+                egui::Button::new(label("خادم جديد", 14.0, p.ink))
+                    .fill(p.tint)
+                    .rounding(10.0),
+            );
+            press_tint(ui, &fresh, 10.0, p);
+            if fresh.clicked() {
+                self.form = Some(Form::default());
+                self.notice = None;
+            }
+            if let Some(notice) = &self.notice {
+                ui.label(label(notice.clone(), 13.0, p.quiet));
+            }
+        });
         if !self.state.groups.is_empty() {
             let now = now_secs();
             let mut refresh = None;
@@ -3054,61 +3109,6 @@ impl Mobile {
                 ui.label(label("لا توجد خوادم بعد. الصق رابطًا أو أضف خادمًا من هنا.", 15.0, p.quiet));
             });
         }
-        ui.add_space(3.0);
-        p.card().show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(label("الصق رابطًا", 18.0, p.ink).strong());
-            ui.add_sized(
-                [ui.available_width(), 41.0],
-                egui::TextEdit::singleline(&mut self.input)
-                    .hint_text(crate::arabic::shape("vless:// أو vmess://"))
-                    .password(true)
-                    .char_limit(16384),
-            );
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - 9.0) * 0.5;
-                let paste = ui.add_sized(
-                    [width, 43.0],
-                    egui::Button::new(label("لصق من الحافظة", 14.0, p.ink))
-                        .fill(p.tint)
-                        .rounding(10.0),
-                );
-                press_tint(ui, &paste, 10.0, p);
-                if paste.clicked() {
-                    match clipboard(self.bridge) {
-                        Ok(Some(text)) if text.len() <= 16384 => {
-                            self.input = text;
-                            self.notice = None;
-                        }
-                        _ => self.notice = Some("لا يوجد رابط خادم في الحافظة.".into()),
-                    }
-                }
-                let add = ui.add_sized(
-                    [width, 43.0],
-                    egui::Button::new(label("إضافة الخادم", 14.0, p.on).strong())
-                        .fill(p.accent)
-                        .rounding(10.0),
-                );
-                press_tint(ui, &add, 10.0, p);
-                if add.clicked() {
-                    self.add();
-                }
-            });
-            let fresh = ui.add_sized(
-                [ui.available_width(), 43.0],
-                egui::Button::new(label("خادم جديد", 14.0, p.ink))
-                    .fill(p.tint)
-                    .rounding(10.0),
-            );
-            press_tint(ui, &fresh, 10.0, p);
-            if fresh.clicked() {
-                self.form = Some(Form::default());
-                self.notice = None;
-            }
-            if let Some(notice) = &self.notice {
-                ui.label(label(notice.clone(), 13.0, p.quiet));
-            }
-        });
     }
 
     /// The title on the right, the back control on the left, and the room between
