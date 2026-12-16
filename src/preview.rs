@@ -1,12 +1,12 @@
 //! Where the colour editor's preview puts each piece.
 //!
-//! The preview is drawn with a painter, so its geometry is numbers rather than
-//! layout: a card, a disc, two lines of text, a picked row with its bar and its
-//! chip, the connect button, and two log bands. Those numbers used to live
-//! inside the drawing call, where nothing could check them without a window. Here
-//! they are a function of the rectangle the preview was given, so a test can ask
-//! whether the pieces still fit inside the card and stay clear of each other at
-//! the narrowest width the settings page allows.
+//! The preview is a specimen of the window, so it is laid out the way the
+//! window is: one left edge, one content width, and the pieces stacked in the
+//! order the page has them - the state readout, the picked row, the log, and the
+//! connect control anchored under it. Those numbers used to live inside the
+//! drawing call, where nothing could check them without a window; here they are
+//! a function of the rectangle the preview was given, so the geometry test can
+//! ask whether the specimen still has the window's shape.
 
 use egui::{pos2, vec2, Pos2, Rect};
 
@@ -18,20 +18,20 @@ pub struct PreviewLayout {
     /// The disc's centre and radius.
     pub disc: Pos2,
     pub disc_r: f32,
-    /// The two text roles, as the top-left corner each line starts from.
+    /// The two text roles beside the disc, as the corner each line starts from.
     pub title: Pos2,
     pub subtitle: Pos2,
     /// The picked row, its leading bar, and the chip inside it.
     pub row: Rect,
     pub row_bar: Rect,
     pub chip: Rect,
-    /// The connect button, and where the log column starts and how wide it is.
-    pub button: Rect,
-    pub log_x: f32,
-    pub log_w: f32,
+    /// The three log lines: one plain, one warning band, one error band. Each
+    /// band is the row's width and starts at the same left edge as the row.
     pub log_line: Pos2,
     pub warn: Rect,
     pub err: Rect,
+    /// The connect control, under the log and on the same left edge.
+    pub button: Rect,
     /// The caption along the bottom edge.
     pub caption: Pos2,
 }
@@ -41,27 +41,32 @@ impl PreviewLayout {
     /// preview. Named so the test and the drawing agree on them.
     pub const PAD: f32 = 14.0;
     pub const DISC_R: f32 = 22.0;
-    pub const HEIGHT: f32 = 176.0;
+    pub const HEIGHT: f32 = 208.0;
+    /// The narrowest width the settings page gives the preview.
+    pub const MIN_WIDTH: f32 = 300.0;
+    /// How tall one log line is, and the gap between the row and the first line.
+    pub const LOG_LINE_H: f32 = 15.0;
 
     /// Work out every piece from the card's rectangle alone.
     pub fn of(rect: Rect) -> Self {
         let pad = Self::PAD;
+        // one left edge and one content width for every piece, the way the page
+        // has one: nothing in here starts halfway across the card
         let x = rect.left() + pad;
+        let w = rect.width() - pad * 2.0;
         let disc = pos2(x + 26.0, rect.top() + 40.0);
-        let row = Rect::from_min_size(
-            pos2(x, rect.top() + 66.0),
-            vec2(rect.width() - pad * 2.0, 26.0),
-        );
+        let row = Rect::from_min_size(pos2(x, rect.top() + 66.0), vec2(w, 26.0));
         let chip = Rect::from_min_size(
             pos2(row.right() - 62.0, row.center().y - 9.0),
             vec2(52.0, 18.0),
         );
-        let button = Rect::from_min_size(
-            pos2(x, rect.top() + 100.0),
-            vec2(120.0, 26.0),
-        );
-        let log_x = button.right() + 14.0;
-        let log_w = rect.right() - pad - log_x;
+        // the log, under the row, full width, its first line right below it
+        let log_line = pos2(x, row.bottom() + 4.0);
+        let warn = Rect::from_min_size(pos2(x, log_line.y + 17.0), vec2(w, Self::LOG_LINE_H));
+        let err = Rect::from_min_size(pos2(x, warn.bottom() + 3.0), vec2(w, Self::LOG_LINE_H));
+        // the connect control under the log, on the same edge: the window anchors
+        // it to the bottom of the page, not beside anything
+        let button = Rect::from_min_size(pos2(x, err.bottom() + 8.0), vec2(120.0, 26.0));
         Self {
             card: rect,
             disc,
@@ -71,19 +76,28 @@ impl PreviewLayout {
             row,
             row_bar: Rect::from_min_size(row.min, vec2(3.0, row.height())),
             chip,
+            log_line,
+            warn,
+            err,
             button,
-            log_x,
-            log_w,
-            log_line: pos2(log_x, rect.top() + 96.0),
-            warn: Rect::from_min_size(pos2(log_x - 4.0, rect.top() + 112.0), vec2(log_w + 4.0, 15.0)),
-            err: Rect::from_min_size(pos2(log_x - 4.0, rect.top() + 131.0), vec2(log_w + 4.0, 15.0)),
             caption: pos2(x, rect.bottom() - 12.0),
         }
     }
 
-    /// The narrowest width the settings page gives the preview. Below this the
-    /// card is drawn at this width rather than squeezed.
-    pub const MIN_WIDTH: f32 = 300.0;
+    /// The left edge every piece shares. A test can ask each piece for its own
+    /// left and compare, which is what the page does by construction.
+    pub fn left_edge(&self) -> f32 {
+        self.card.left() + Self::PAD
+    }
+
+    /// The content width every full-width piece shares.
+    pub fn content_width(&self) -> f32 {
+        self.card.width() - Self::PAD * 2.0
+    }
+
+    /// The screens the Colours window can preview, each named for the page it
+    /// stands for.
+    pub const VIEWS: [&'static str; 4] = ["Home", "Log", "Servers", "Settings"];
 
     /// Every piece that has to sit inside the card, for a test to walk.
     pub fn parts(&self) -> [(&'static str, Rect); 6] {
@@ -91,9 +105,9 @@ impl PreviewLayout {
             ("the row", self.row),
             ("the bar", self.row_bar),
             ("the chip", self.chip),
-            ("the button", self.button),
             ("the warning band", self.warn),
             ("the error band", self.err),
+            ("the button", self.button),
         ]
     }
 }

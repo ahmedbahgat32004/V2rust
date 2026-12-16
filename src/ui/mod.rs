@@ -1573,6 +1573,37 @@ impl eframe::App for App {
         // which are not ours to fix with a faster draw
         self.frame_build_ms += build_t0.elapsed().as_secs_f64() * 1000.0;
         self.last_frame_end = Some(std::time::Instant::now());
+        // The colour editor, in a window of its own: the same palette this frame
+        // just drew with, so a colour picked there is on the main window in the
+        // same frame rather than after a save.
+        if self.colours_open {
+            let p = self.pal;
+            let id = egui::ViewportId::from_hash_of("colours-window");
+            let builder = egui::ViewportBuilder::default()
+                .with_title(v2rayrust::lang::tr("V2RayRust - Colours"))
+                .with_inner_size([560.0, 760.0])
+                .with_min_inner_size([420.0, 420.0])
+                .with_resizable(true);
+            let mut close = false;
+            ctx.show_viewport_immediate(id, builder, |ctx, _class| {
+                let frame = egui::Frame::none()
+                    .fill(p.bg)
+                    .inner_margin(egui::Margin::same(14.0));
+                egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            self.colour_editor(ui, &p);
+                        });
+                });
+                if ctx.input(|i| i.viewport().close_requested()) {
+                    close = true;
+                }
+            });
+            if close {
+                self.colours_open = false;
+            }
+        }
         // one repaint per frame, at the shortest cadence any site asked for, and
         // none at all when nothing asked
         if let Some(ms) = v2rayrust::wakes::arm(self.hidden) {

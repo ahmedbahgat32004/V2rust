@@ -313,3 +313,10 @@ Amsterdam · NL  |  a specimen server row inside the colour preview: it shows th
 warning: the resolver answered slowly  |  a specimen warning line inside the colour preview: it shows the warning ink on its band
 error: the core refused the config  |  a specimen error line inside the colour preview: it shows the error ink on its band
 {hex}  ·  {follows}  |  a colour value, a separator and a sentence that comes from lang::TABLE: no words of its own
+colours-window  |  a viewport id, not a label: it names the window inside egui and is never drawn
+20:41:07  exit address 51.15.0.7  |  a specimen log line: the log is the diagnostic record and stays English
+20:41:09  ping 42 ms  |  a specimen log line: the log is the diagnostic record and stays English
+Frankfurt · DE  |  a specimen server name: place names stay Latin
+Paris · FR  |  a specimen server name: place names stay Latin
+London · UK  |  a specimen server name: place names stay Latin
+210 ms  |  a number and its unit: the digits and the unit stay as they are

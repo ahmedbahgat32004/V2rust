@@ -641,6 +641,25 @@ impl Pal {
         Some(contrast(c, self.card).min(contrast(c, self.bg)))
     }
 
+    /// Whether a role is a surface that text lands on rather than ink that lands
+    /// on a surface.
+    pub fn is_surface(name: &str) -> bool {
+        matches!(name, "bg" | "crust" | "side" | "card" | "card_hi")
+    }
+
+    /// What a row should report for a role. A surface is not read against the
+    /// page: comparing it with itself is always 1.0, which used to print "hard to
+    /// read" against the background, a sentence about nothing. What is read on a
+    /// surface is the text on it, so that is the number a surface row reports.
+    pub fn reads(&self, name: &str) -> Option<f32> {
+        let c = self.get(name)?;
+        if Self::is_surface(name) {
+            Some(contrast(self.text, c))
+        } else {
+            Some(contrast(c, self.card).min(contrast(c, self.bg)))
+        }
+    }
+
     /// One role's current value, by the name the editor and the state file use.
     pub fn get(&self, name: &str) -> Option<Color32> {
         match name {

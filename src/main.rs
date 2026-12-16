@@ -184,6 +184,14 @@ struct App {
     /// rule that closes it lives with the channel and not in the frame.
     release: v2rayrust::releasechan::Answers<session::StopDone>,
     page: Page,
+    /// The colour editor's own window. A second OS window, so it can be moved
+    /// beside the main one and a colour can be judged on the window it lands on
+    /// while it is picked.
+    colours_open: bool,
+    /// Which screen the Colours window's preview shows, and which group of
+    /// colours its list shows: two tab rows.
+    colour_view: usize,
+    colour_group: usize,
     to_copy: Option<String>,
     dns_custom: String,
     dns_error: Option<String>,
