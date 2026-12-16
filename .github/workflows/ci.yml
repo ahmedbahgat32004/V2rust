@@ -278,7 +278,10 @@ jobs:
           size=$(wc -c < pkg/sing-box.exe)
           sha=$(sha256sum pkg/sing-box.exe | cut -d' ' -f1)
           echo "core built by this run: $size bytes, sha256 $sha" >> "$GITHUB_STEP_SUMMARY"
-          pin_size=$(grep -m1 'pub const SIZE' src/coresrc.rs | tr -dc '0-9')
+          # From the value, not the whole line: "u64" in the type has digits of
+          # its own, and the last run read the pin as 6458306560 and refused a
+          # core that was exactly the pin.
+          pin_size=$(grep -m1 'pub const SIZE' src/coresrc.rs | sed 's/.*= *//' | tr -dc '0-9')
           pin_sha=$(grep -m1 'pub const SHA256' src/coresrc.rs | cut -d'"' -f2)
           if [ "$size" != "$pin_size" ] || [ "$sha" != "$pin_sha" ]; then
             echo "::error::this run built a core that is not the pin ($size bytes, sha256 $sha); the app would refuse to start it, so nothing is packaged"
