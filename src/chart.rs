@@ -152,6 +152,39 @@ pub fn geo_side(width: f32, height: f32, lead_right: bool) -> Geo {
     }
 }
 
+/// The air kept above the tallest bar for its own number, in pixels. The axis
+/// maximum is drawn this far below the plot's top edge, so a day that is the
+/// whole of the scale still has somewhere to put its label - which is what went
+/// wrong on the 9.2 GB day: the bar reached the top of the plot and its number
+/// was drawn inside the bar.
+pub const LABEL_RESERVE: f32 = 15.0;
+
+/// Where a value sits in the plot, as an offset inside the chart card. The
+/// tallest value lands LABEL_RESERVE below the plot's top edge, and everything
+/// else is scaled to the same span, so the bars, the gridlines and the labels
+/// all agree on one scale.
+pub fn value_y(g: &Geo, v: u64, top: u64) -> f32 {
+    let span = ((g.base - g.top) - LABEL_RESERVE).max(1.0);
+    g.base
+        - if top > 0 {
+            span * (v as f32 / top as f32)
+        } else {
+            0.0
+        }
+}
+
+/// Whether a bar of this height has room for its number above it. With the
+/// reserve in `value_y` this is true for every bar that fits the scale, and it
+/// is the question the drawing asks before it puts the number inside the bar.
+pub fn label_has_room(g: &Geo, v: u64, top: u64) -> bool {
+    value_y(g, v, top) - 5.0 >= g.top + 9.0
+}
+
+/// The span the bars are scaled into: the plot minus the label's air.
+pub fn plot_span(g: &Geo) -> f32 {
+    ((g.base - g.top) - LABEL_RESERVE).max(1.0)
+}
+
 /// How many gridlines a plot of this height holds without its numbers
 /// colliding: a 9px label needs about 30px of plot to breathe.
 pub fn lines(span: f32) -> usize {
@@ -194,6 +227,56 @@ mod tests {
                 room >= LABEL_H + 4.0,
                 "at {w}x{h} there is {room} px above the top gridline, less than a label"
             );
+        }
+    }
+
+    /// The 9.2 GB day: the tallest bar of the series reached the top of the plot
+    /// and its own number was drawn inside the bar, dark ink on the fill. With
+    /// the reserve, the bar that defines the scale still has a label's air above
+    /// it, whatever the height of the card.
+    #[test]
+    fn the_bar_that_defines_the_scale_keeps_its_number_above_it() {
+        for (w, h) in [(360.0, MIN_H), (480.0, 240.0), (900.0, 400.0)] {
+            let g = geo(w, h);
+            // a day that is the whole of the scale, and one that is 92% of it -
+            // the case in his screenshot, 9.2 GB under a 10 GB top
+            for peak in [5 * GB, 9 * GB + GB / 5] {
+                let top = nice_top(peak);
+                assert!(
+                    label_has_room(&g, peak, top),
+                    "at {w}x{h} a bar of {peak} under a top of {top} has no room for its number"
+                );
+                let y = value_y(&g, peak, top);
+                assert!(y >= g.top, "at {w}x{h} the bar of {peak} is above the plot");
+                assert!(y <= g.base, "at {w}x{h} the bar of {peak} is below the base line");
+            }
+        }
+    }
+
+    /// The three extremes, at every size the card can be: nothing at all, one
+    /// value that is therefore the maximum, and a series whose last bar is the
+    /// maximum.
+    #[test]
+    fn the_extremes_hold_at_every_size() {
+        for (w, h) in [(360.0, MIN_H), (480.0, 240.0), (900.0, 400.0)] {
+            let g = geo(w, h);
+            // one bar at zero: it sits on the base line and has no number to place
+            assert_eq!(value_y(&g, 0, 5 * GB), g.base, "at {w}x{h} a zero bar is not on the base");
+            // a single value, so it is the maximum
+            let only = 3 * GB + GB / 2;
+            let top = nice_top(only);
+            assert!(label_has_room(&g, only, top), "at {w}x{h} the only bar has no room");
+            // a series whose last bar is the maximum
+            let series = [GB, 2 * GB, 7 * GB];
+            let top = nice_top(7 * GB);
+            let last = *series.last().unwrap();
+            assert!(label_has_room(&g, last, top), "at {w}x{h} the last bar has no room");
+            for v in series {
+                let y = value_y(&g, v, top);
+                assert!(y >= g.top && y <= g.base, "at {w}x{h} {v} is outside the plot");
+            }
+            // and the order holds: a bigger value is never lower on the page
+            assert!(value_y(&g, series[0], top) > value_y(&g, series[2], top));
         }
     }
 

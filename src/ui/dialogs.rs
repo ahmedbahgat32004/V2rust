@@ -424,7 +424,25 @@ impl App {
                         field(ui, "Name", &mut self.edit_name, "a label for the list");
                         field(ui, "Address", &mut self.edit_addr, "example.com or 1.2.3.4");
                         field(ui, "Port", &mut self.edit_port, "443");
-                        field(ui, "UUID / password", &mut self.edit_uuid, "the id from your config");
+                        // Which secret this protocol keeps, and what the field
+                        // over it is called, come from one mapping: a trojan
+                        // server asks for a password and keeps it in `password`,
+                        // and a shadowsocks server asks for its method too.
+                        let protocol = self
+                            .st
+                            .servers
+                            .get(self.edit_idx)
+                            .map(|s| s.protocol.clone())
+                            .unwrap_or_default();
+                        if v2rayrust::editor::needs_method(&protocol) {
+                            field(ui, "Method", &mut self.edit_method, "aes-256-gcm or chacha20-ietf-poly1305");
+                        }
+                        field(
+                            ui,
+                            v2rayrust::editor::label(&protocol),
+                            &mut self.edit_uuid,
+                            v2rayrust::editor::hint(&protocol),
+                        );
                         // only the fields that mean something for the chosen
                         // transport are shown, so a tcp server never asks for a
                         // ws path and a plain one never asks for a fingerprint
@@ -579,6 +597,7 @@ impl App {
                                     let idx = self.edit_idx;
                                     let name = self.edit_name.trim().to_string();
                                     let uuid = self.edit_uuid.trim().to_string();
+                                    let method = self.edit_method.trim().to_string();
                                     let path = self.edit_path.trim().to_string();
                                     let host = self.edit_host.trim().to_string();
                                     let network = self.edit_network.trim().to_string();
@@ -599,7 +618,12 @@ impl App {
                                         }
                                         cand.address = addr;
                                         cand.port = port;
-                                        cand.uuid = uuid;
+                                        // the secret goes to the field this
+                                        // protocol keeps, and nowhere else
+                                        v2rayrust::editor::store(&mut cand, &uuid);
+                                        if v2rayrust::editor::needs_method(&cand.protocol) {
+                                            cand.method = method;
+                                        }
                                         cand.path = path;
                                         cand.host = host;
                                         cand.network = if network.is_empty() { "tcp".to_string() } else { network };
@@ -914,7 +938,8 @@ impl App {
         self.edit_name = srv.name.clone();
         self.edit_addr = srv.address.clone();
         self.edit_port = srv.port.to_string();
-        self.edit_uuid = srv.uuid.clone();
+        self.edit_uuid = v2rayrust::editor::load(&srv);
+        self.edit_method = srv.method.clone();
         self.edit_path = srv.path.clone();
         self.edit_host = srv.host.clone();
         self.edit_network = if srv.network.is_empty() { "tcp".to_string() } else { srv.network.clone() };

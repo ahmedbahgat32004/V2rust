@@ -513,7 +513,10 @@ impl App {
         let gutter = g.gutter;
         let base = chart.top() + g.base;
         let top = chart.top() + g.top;
-        let span = (base - top).max(1.0);
+        // the span the bars are scaled into, which keeps a label's air above the
+        // tallest one: the 9.2 GB day used to reach the top of the plot and have
+        // its own number drawn inside the bar
+        let span = v2rayrust::chart::plot_span(&g);
         let plot_l = chart.left() + g.plot_l;
         let plot_r = chart.left() + g.plot_r;
         let n = days.len().max(1);
@@ -521,13 +524,9 @@ impl App {
         // its middle: the two cannot drift apart
         let slot = g.slot(n);
         let cx_of = |i: usize| chart.left() + g.column_x(i, n);
-        let y_of = |v: u64| {
-            base - if top_value > 0 {
-                span * (v as f32 / top_value as f32)
-            } else {
-                0.0
-            }
-        };
+        // one scale for the bars, the gridlines and the labels, worked out in the
+        // pure chart module so the extremes are tested without a window
+        let y_of = |v: u64| chart.top() + v2rayrust::chart::value_y(&g, v, top_value);
         // the scale: four lines from zero to the top, each with its number
         // as many lines as the height can hold without the numbers colliding:
         // a 9px label needs about 30px of plot to breathe
@@ -638,8 +637,8 @@ impl App {
             // bar when there is not: either way it stays below the plot's top,
             // which is below the title and the legend, so no number and no bar
             // can ever cover them.
-            let above = base - h_total - 5.0;
-            let (label_y, label_ink) = if above >= top + 9.0 {
+            let above = y_of(*total) - 5.0;
+            let (label_y, label_ink) = if v2rayrust::chart::label_has_room(&g, *total, top_value) {
                 (above, if today { p.text } else { p.muted })
             } else {
                 // a short bar has no room inside it either: the number then

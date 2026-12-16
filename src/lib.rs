@@ -26,6 +26,7 @@ pub mod diag;
 pub mod diagbundle;
 pub mod dayfile;
 pub mod delay;
+pub mod editor;
 pub mod fields;
 pub mod design;
 pub mod fonts;

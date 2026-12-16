@@ -892,6 +892,7 @@ impl App {
             edit_addr: String::new(),
             edit_port: String::new(),
             edit_uuid: String::new(),
+            edit_method: String::new(),
             edit_path: String::new(),
             edit_host: String::new(),
             edit_network: String::new(),

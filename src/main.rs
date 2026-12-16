@@ -154,7 +154,13 @@ struct App {
     edit_name: String,
     edit_addr: String,
     edit_port: String,
+    /// The secret the editor's field holds: the uuid for vless and vmess, the
+    /// password for trojan and shadowsocks. Which one is the protocol's, not the
+    /// form's, and it comes from `v2rayrust::editor`.
     edit_uuid: String,
+    /// The shadowsocks method, which is asked for only by the protocol that
+    /// needs it.
+    edit_method: String,
     edit_path: String,
     edit_host: String,
     edit_network: String,
