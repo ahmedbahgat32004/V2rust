@@ -322,6 +322,14 @@ fn latency_result(bridge: Bridge) -> i32 {
     .unwrap_or(-1)
 }
 
+fn notification_missing(bridge: Bridge) -> bool {
+    with_activity(bridge, |env, activity| {
+        env.call_method(activity, "notificationMissing", "()Z", &[])
+            .and_then(|value| value.z())
+    })
+    .unwrap_or(false)
+}
+
 fn size_text(bytes: i64) -> String {
     let value = bytes.max(0);
     let scaled = value as f64;
@@ -631,6 +639,8 @@ struct Sample {
     latency: i32,
     apps: Vec<AppUse>,
     apps_ok: bool,
+    /// A tunnel whose notification the user cannot see: the screen has to say so.
+    notification_missing: bool,
 }
 
 struct Shared {
@@ -664,6 +674,7 @@ fn spawn_sampler(
                 state_code: connection_state(bridge),
                 latency: latency_result(bridge),
                 dark: system_dark(bridge),
+                notification_missing: notification_missing(bridge),
                 ..Default::default()
             };
             if sample.state_code == 2 {
@@ -771,6 +782,9 @@ pub struct Mobile {
     state: Settings,
     input: String,
     notice: Option<String>,
+    /// Connected with no notification the user can see, and whether they hid the line.
+    notification_missing: bool,
+    notification_notice_hidden: bool,
     connect_note: Option<String>,
     state_code: i32,
     session: i64,
@@ -897,6 +911,8 @@ impl Mobile {
             state,
             input: String::new(),
             notice: None,
+            notification_missing: false,
+            notification_notice_hidden: false,
             connect_note: None,
             state_code: 0,
             session: -1,
@@ -1151,6 +1167,7 @@ impl Mobile {
             return false;
         }
         self.sample_version = version;
+        self.notification_missing = sample.notification_missing;
         if sample.state_code >= 0 && sample.state_code != self.state_code {
             self.state_code = sample.state_code;
             #[cfg(feature = "ui-ci")]
@@ -1959,6 +1976,9 @@ impl Mobile {
         });
         ui.add_space(6.0);
         self.stats_card(ui, p);
+        if self.state_code == 2 && self.notification_missing && !self.notification_notice_hidden {
+            self.notification_notice(ui, p);
+        }
         ui.add_space(10.0);
         self.server_card(ui, p);
     }
@@ -2080,6 +2100,30 @@ impl Mobile {
         }
         painter.circle_stroke(center, radius * 0.66, stroke);
         painter.circle_stroke(center, radius * 0.28, stroke);
+    }
+
+    /// The tunnel is up but its notification is not allowed, so nothing outside the app
+    /// can stop it. Say that once, in a line the user can hide.
+    fn notification_notice(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        ui.add_space(10.0);
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                ui.label(label("الـVPN شغال من غير إشعار", 14.0, p.ink).strong());
+                ui.add_space(3.0);
+                ui.label(label(
+                    "من غير إذن الإشعارات مفيش حاجة توقفه من بره التطبيق. تقدر تسمح بيها من إعدادات التطبيق.",
+                    12.0,
+                    p.quiet,
+                ));
+                ui.add_space(2.0);
+                let hide = ui.add(egui::Button::new(label("إخفاء", 12.0, p.quiet)).frame(false));
+                press_tint(ui, &hide, 6.0, p);
+                if hide.clicked() {
+                    self.notification_notice_hidden = true;
+                }
+            });
+        });
     }
 
     fn stats_card(&mut self, ui: &mut egui::Ui, p: &Palette) {

@@ -210,8 +210,17 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
         PendingIntent open = launch == null ? null : PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
-        return b.setContentTitle("v2rust VPN").setContentText(text).setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).build();
+        Notification.Builder built = b.setContentTitle("v2rust VPN").setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open);
+        // The notification is the one place the tunnel can be stopped from outside the app,
+        // so it carries the stop control itself. The label is Arabic written as escapes,
+        // because javac reads these sources as US-ASCII.
+        Intent stop = new Intent(this, MobileVpn.class).setAction(STOP);
+        PendingIntent stopIntent = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE);
+        built.addAction(new Notification.Action.Builder(
+            android.R.drawable.ic_menu_close_clear_cancel, "\u0625\u064a\u0642\u0627\u0641", stopIntent).build());
+        return built.build();
     }
 
     private boolean publishUsage(int token) {

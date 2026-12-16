@@ -24,8 +24,14 @@ public class ConnectedActivity extends MobileActivity {
             pendingIpv6 = allowIpv6;
             requestState = 1;
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_CONSENT);
-                return;
+                // Asked once, and a denial is respected: connecting goes ahead, and the
+                // screen says the tunnel is running without a notification rather than
+                // asking again on every attempt.
+                if (!notificationAsked()) {
+                    markNotificationAsked();
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_CONSENT);
+                    return;
+                }
             }
             requestVpnPermission();
         });
@@ -84,6 +90,20 @@ public class ConnectedActivity extends MobileActivity {
         if (active == 3) return 3;
         if (active == 0 && !MobileVpn.error.isEmpty()) return 3;
         return active == 0 ? requestState : active;
+    }
+
+    /** Whether the tunnel can be running while the user sees no notification for it. */
+    public boolean notificationMissing() {
+        return Build.VERSION.SDK_INT >= 33
+            && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean notificationAsked() {
+        return getSharedPreferences("v2rust", MODE_PRIVATE).getBoolean("notificationAsked", false);
+    }
+
+    private void markNotificationAsked() {
+        getSharedPreferences("v2rust", MODE_PRIVATE).edit().putBoolean("notificationAsked", true).apply();
     }
 
     public long sessionBytes() { return MobileVpn.bytes; }
