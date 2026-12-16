@@ -92,10 +92,46 @@ class DnsOverTcp(socketserver.BaseRequestHandler):
                 return
 
 
+# What the gate's subscription URL serves: two nodes this core can dial, one it cannot,
+# and the account line a provider reports. Plain text, not base64, so the same payload
+# exercises the text path; the base64 path is covered on the host.
+SUBSCRIPTION = (
+    "subscription-userinfo: upload=52428800; download=1073741824; total=53687091200;"
+    " expire=1767225600\n"
+    "vless://22222222-3333-4444-5555-666666666666@sub.example:443?type=ws&security=tls"
+    "&path=%2Fws#Amsterdam\n"
+    "vless://33333333-4444-5555-6666-777777777777@sub.example:443?type=tcp&security=tls"
+    "#Stockholm\n"
+    "vless://44444444-5555-6666-7777-888888888888@sub.example:443?type=xhttp&security=tls"
+    "#Unsupported%20xhttp\n"
+)
+
+
 class Banner(socketserver.BaseRequestHandler):
-    """Answers the moment a stream opens: the device needs no HTTP client to be tested."""
+    """Answers the moment a stream opens: the device needs no HTTP client to be tested.
+
+    One path is a real HTTP response - the subscription the app fetches by URL - and every
+    other request gets the bare banner, which is what the tunnel tests read.
+    """
 
     def handle(self):
+        try:
+            first = self.request.recv(2048)
+        except OSError:
+            first = b""
+        if b"/sub" in first.split(b"\r\n")[0]:
+            body = SUBSCRIPTION.encode()
+            head = (
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                b"Content-Length: " + str(len(body)).encode() + b"\r\nConnection: close\r\n\r\n"
+            )
+            log(f"subscription served {len(body)} bytes")
+            try:
+                self.request.sendall(head + body)
+                self.request.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+            return
         log("banner requested")
         try:
             self.request.sendall(BANNER)

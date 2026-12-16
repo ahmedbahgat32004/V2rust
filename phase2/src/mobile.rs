@@ -1507,7 +1507,9 @@ impl Mobile {
                     self.test_latency(selected);
                 }
                 other => {
-                    if let Some(what) = other.strip_prefix("tunnel:") {
+                    if let Some(url) = other.strip_prefix("sub:") {
+                        self.add_subscription(url);
+                    } else if let Some(what) = other.strip_prefix("tunnel:") {
                         // The same path a tap on the disc takes, including the request
                         // that waits for a stop to land.
                         match (what, self.state_code) {
