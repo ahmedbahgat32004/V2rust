@@ -1,16 +1,17 @@
-V2RayRust 1.172
+V2RayRust 1.173
 ===============
 
 إصلاح الـDNS: كان بيبعت الـURL كامل مكان اسم السيرفر، فكل استعلام بيفشل.
 
 1) اللي كان بيحصل: في 1.168 الـDoH اتكتب في الـconfig كـ "server": "https://cloudflare-dns.com/dns-query".
    الـcore بيبني العنوان بنفسه: بيحط https:// في الأول ويحط الـpath في الآخر، فالطلب بقى
-   https://https://cloudflare-dns.com/dns-query/dns-query واللوج بتاعك قالها بالحرف:
-   invalid port ":%2F%2Fcloudflare-dns.com%2Fdns-query" after host. يعني كل اسم كان بيفشل،
+   https://https://<اسم الموزّع>/dns-query/dns-query واللوج بتاعك قال invalid port بعد
+   host. يعني كل اسم كان بيفشل،
    والـcheck بتاع الـconfig كان بيعدّي والـcore كان بيقوم، فمفيش حاجة عندنا كانت هتلاقيها.
-2) اللي بقى: اسم السيرفر لوحده، والـpath في خانته، والبورت في خانته لو الـURL كاتبه:
-   {"type":"https","server":"cloudflare-dns.com","path":"/dns-query","detour":"proxy","domain_resolver":"local"}
-   ونفس الشكل لجوجل وللتلقائي ولأي URL بتكتبه بنفسك.
+2) اللي بقى: اسم السيرفر لوحده (من غير https:// ومن غير أي path)، والـpath في خانته،
+   والبورت في خانته لو الـURL كاتبه. يعني {"type":"https","server":<اسم السيرفر بس>,
+   "path":"/dns-query","detour":"proxy","domain_resolver":"local"}، ونفس الشكل لجوجل
+   وللتلقائي ولأي URL بتكتبه بنفسك.
 3) تستات جديدة: واحد بيتأكد إن القيمة اللي بتوصل للـcore كـ server مفيهاش "://" ولا "/" لأي
    موزّع مدمج (وكمان مع خيار h3)، وواحد بيتأكد إن البورت بيتشال في خانته لوحده وإن الـURL
    اللي من غير path بياخد /dns-query. الـ13 تست بتوع الـDNS كلهم خضر، والفيكسترات اتغيّرت
