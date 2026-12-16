@@ -245,7 +245,21 @@ jobs:
           # libgcc, and the log said only that the link had failed.
           ls "$RUNNER_TEMP/mingw/bin" | grep -c . | xargs echo "files in the toolchain bin:"
           "$RUNNER_TEMP/mingw/bin/x86_64-w64-mingw32-gcc" --version | head -1
-          ls "$RUNNER_TEMP/mingw/x86_64-w64-mingw32/lib" | grep -c 'libgcc' | xargs echo "libgcc files where the linker will look:"
+          lib="$RUNNER_TEMP/mingw/x86_64-w64-mingw32/lib"
+          # llvm-mingw ships no libgcc at all: it unwinds with libunwind and
+          # takes its builtins from compiler-rt, which is why the two earlier
+          # runs of this job died on "unable to find library -lgcc_eh" no
+          # matter which -L they were given. rustc asks for -lgcc_eh and -lgcc
+          # on this target regardless, so the toolchain needs files under those
+          # names. These are the two the local build links against, made here
+          # from the tarball so the runner needs no second toolchain and no
+          # copied binary: an empty archive for libgcc (compiler-rt already
+          # provides every builtin, so a real one would only add a duplicate
+          # definition) and libunwind for libgcc_eh, which is the same archive
+          # under the name rustc asks for.
+          [ -e "$lib/libgcc.a" ] || printf '!<arch>\n' > "$lib/libgcc.a"
+          [ -e "$lib/libgcc_eh.a" ] || cp "$lib/libunwind.a" "$lib/libgcc_eh.a"
+          wc -c "$lib/libgcc.a" "$lib/libgcc_eh.a" "$lib/libunwind.a"
       - name: rust 1.100.1 with the windows-gnu target
         run: |
           rustup toolchain install 1.100.1 --profile minimal --target x86_64-pc-windows-gnu
@@ -257,12 +271,6 @@ jobs:
           # a missing libgcc_eh. This is the same wrapper the local build uses.
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: ${{ runner.temp }}/mingw/bin/x86_64-w64-mingw32-gcc
           CC_x86_64_pc_windows_gnu: ${{ runner.temp }}/mingw/bin/x86_64-w64-mingw32-gcc
-          # rustc passes -nodefaultlibs and its own -L list, so the linker never
-          # looks in the toolchain's own lib directory on its own. That is what
-          # the first two attempts died on: "unable to find library -lgcc_eh".
-          # Named here, by path, so the link cannot depend on what a wrapper
-          # guesses about its own prefix.
-          RUSTFLAGS: -C link-arg=-L${{ runner.temp }}/mingw/x86_64-w64-mingw32/lib
         run: cargo build --release --target x86_64-pc-windows-gnu --features gui --bins
       - name: the core is the pinned one, or this stops here
         run: |
@@ -283,6 +291,7 @@ jobs:
           d=out/V2RayRust
           mkdir -p "$d"
           cp target/x86_64-pc-windows-gnu/release/V2RayRust.exe "$d/"
+          wc -c "$d/V2RayRust.exe" | tee -a "$GITHUB_STEP_SUMMARY"
           cp pkg/sing-box.exe "$d/"
           cp dist/wintun.dll dist/NOTICE.txt dist/Fix-Network.bat "$d/"
           cp dist/licenses/LICENSE-*.txt "$d/"
