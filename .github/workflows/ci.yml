@@ -34,7 +34,11 @@ jobs:
   # The full gate on the platform the app ships on.
   windows:
     runs-on: windows-latest
-    needs: core
+    # The exe this job runs the self-test on is the one the package job built with
+    # llvm-mingw, not a second build of the tree with another toolchain: a gate
+    # that exercises a different binary from the one in the zip is not a gate on
+    # the zip.
+    needs: [core, package]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # Pinned to the version in rust-toolchain.toml, so the thing this job tests
@@ -96,7 +100,6 @@ jobs:
             Write-Output "::error::clippy did not finish (exit $LASTEXITCODE)"
             exit 1
           }
-      - run: cargo build --release --features gui
       # The closest thing to running the app that a runner can do: no window, no
       # administrator rights, no network, a made-up server at 127.0.0.1:1. It
       # starts the real core on the config the app generates, reads the
@@ -109,21 +112,28 @@ jobs:
         with:
           name: core
           path: built-core
-      - name: core for the self-test
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-exe
+          path: shipped
+      - name: the exe that ships, and the core beside it
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path target/release/core | Out-Null
-          Copy-Item built-core/sing-box.exe target/release/core/sing-box.exe
-          $e = (Get-FileHash target/release/core/sing-box.exe -Algorithm SHA256).Hash.ToLower()
-          $s = (Get-Item target/release/core/sing-box.exe).Length
+          New-Item -ItemType Directory -Force -Path shipped/core | Out-Null
+          Copy-Item built-core/sing-box.exe shipped/core/sing-box.exe
+          $e = (Get-FileHash shipped/core/sing-box.exe -Algorithm SHA256).Hash.ToLower()
+          $s = (Get-Item shipped/core/sing-box.exe).Length
+          $x = (Get-FileHash shipped/V2RayRust.exe -Algorithm SHA256).Hash.ToLower()
           Add-Content $env:GITHUB_STEP_SUMMARY "core: $s bytes, sha256 $e"
+          Add-Content $env:GITHUB_STEP_SUMMARY "exe tested by this job: sha256 $x"
+          Write-Output "exe tested by this job: sha256 $x"
       # What the core says about itself, printed before the self-test asks it
       # the same question: when step 2 fails, this is the line that says whether
       # the binary is wrong or the asking is.
       - name: what the core says
         shell: pwsh
         run: |
-          $out = & ./target/release/core/sing-box.exe version 2>&1
+          $out = & ./shipped/core/sing-box.exe version 2>&1
           Write-Output "exit: $LASTEXITCODE"
           $out | Write-Output
           Add-Content $env:GITHUB_STEP_SUMMARY "core version output: $($out -join ' | ') (exit $LASTEXITCODE)"
@@ -135,7 +145,7 @@ jobs:
       - name: self-test
         shell: pwsh
         run: |
-          & ./target/release/V2RayRust.exe --selftest 2>&1 | Tee-Object -Variable out | Write-Output
+          & ./shipped/V2RayRust.exe --selftest 2>&1 | Tee-Object -Variable out | Write-Output
           $code = $LASTEXITCODE
           $text = $out -join "`n"
           if ($code -ne 0 -or $text -notmatch 'RESULT: PASS') {
@@ -306,6 +316,69 @@ jobs:
           sha256sum "V2RayRust-$v-windows-x64.zip" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
+          name: windows-exe
+          path: target/x86_64-pc-windows-gnu/release/V2RayRust.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
           name: windows-zip
           path: V2RayRust-*-windows-x64.zip
           if-no-files-found: error
+
+  # A tagged run publishes the zip it built and the windows job tested, taken from
+  # the artifact rather than re-zipped on a laptop, so the sha256 in the run
+  # summary is the sha256 of the asset, and anyone can check the release against
+  # the run. Nothing is deleted here: an asset that already exists is left alone
+  # and the step fails, because a release is not a thing to overwrite quietly.
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    needs: [windows, package]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-zip
+          path: dist-zip
+      - name: the note is the README's own section for this version
+        run: |
+          set -eu
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2 | cut -d. -f1,2)
+          awk -v v="$v" '/^V2RayRust /{ p = ($0 == "V2RayRust " v) } p' README.txt > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::README.txt has no section for $v, so the release would have no note"
+            exit 1
+          fi
+          head -3 notes.md
+      - name: publish the artifact to the release the tag names
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="${GITHUB_REF_NAME}"
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2 | cut -d. -f1,2)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --notes-file notes.md
+          else
+            gh release create "$tag" --title "V2RayRust $v" --notes-file notes.md --verify-tag
+          fi
+          gh release upload "$tag" dist-zip/V2RayRust-*-windows-x64.zip
+          gh release view "$tag" --json assets -q '.assets[] | "\(.name) \(.size) \(.digest)"' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: the asset is the artifact, byte for byte
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="${GITHUB_REF_NAME}"
+          mkdir -p back
+          gh release download "$tag" --pattern 'V2RayRust-*-windows-x64.zip' --dir back
+          a=$(sha256sum dist-zip/V2RayRust-*-windows-x64.zip | cut -d' ' -f1)
+          b=$(sha256sum back/V2RayRust-*-windows-x64.zip | cut -d' ' -f1)
+          echo "artifact sha256: $a" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "asset    sha256: $b" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$a" != "$b" ]; then
+            echo "::error::the published asset is not the artifact this run built and tested"
+            exit 1
+          fi
