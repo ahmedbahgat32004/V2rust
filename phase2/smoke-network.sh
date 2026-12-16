@@ -34,7 +34,7 @@ hook() {
   adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || true
   adb_run shell "chmod 644 /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || true
 }
-markers() { adb_run logcat -d -v brief -s v2rust-phase2 v2rust-phase4 > "$artifact/markers.txt" 2>&1 || true; }
+markers() { adb_run logcat -d -v brief -s v2rust-phase2 v2rust-phase4 v2rust-core > "$artifact/markers.txt" 2>&1 || true; }
 marker_count() {
   local count
   count=$(grep -Ec "$1" "$artifact/markers.txt" 2>/dev/null) || count=0
@@ -420,6 +420,10 @@ adb_run exec-out screencap -p > "$artifact/ipv6-on.png"
 tap $(( width * 3 / 4 )) $(( height - 130 ))   # Home tab
 sleep 2
 connect
+# What the device itself thinks about IPv6, and what the tunnel carries: without these a
+# silent empty answer cannot be told apart from an app that never had a route to send on.
+adb_run shell 'ip -6 addr; echo ---; ip -6 route; echo ---; cat /proc/sys/net/ipv6/conf/all/disable_ipv6' > "$artifact/ipv6-state.txt" 2>&1 || true
+sed -n '1,40p' "$artifact/ipv6-state.txt" >> "$artifact/smoke.txt"
 v6_on=$(fetch 2001:db8::1 v6 || true)
 echo "ipv6 with the switch on: ${v6_on:-<empty>}" | tee -a "$artifact/smoke.txt"
 [[ $v6_on == *"v2rust network gate"* ]] || { echo 'IPv6 did not come back with the switch on.' >&2; exit 1; }
