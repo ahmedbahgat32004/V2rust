@@ -53,23 +53,31 @@ sleep 1
 read -r width height < <(adb_run shell wm size | tr -d '\r' | sed 's/.*: //' | awk -Fx '{print $1, $2}')
 echo "screen: ${width}x${height}" >> "$artifact/smoke.txt"
 
-# --- the servers screen, by tapping the tab the app draws --------------------------
+# --- the servers screen: the card at the bottom of the home screen opens it ---------
+# There is no servers tab. The home screen carries the selected server as a card, and
+# tapping it opens the list; the same tap the network gate uses to get there.
 found=0
-for y in $(( height - 130 )) $(( height - 150 )) $(( height - 110 )); do
-  tap $(( width * 3 / 4 )) "$y"
-  sleep 2
-  markers
-  grep -Fq 'mobile UI tab proxy' "$artifact/markers.txt" && found=1 && break
+for y in $(( height - 420 )) $(( height - 440 )) $(( height - 400 )) $(( height - 460 )) $(( height - 380 )) $(( height - 480 )); do
+  for x in $(( width / 2 )) $(( width * 3 / 5 )); do
+    tap "$x" "$y"
+    sleep 3
+    markers
+    if grep -Fq 'mobile UI tab proxy' "$artifact/markers.txt"; then found=1; break 2; fi
+  done
 done
 (( found == 1 )) || { echo 'The servers screen never opened.' >&2; exit 1; }
 sleep 1
 adb_run exec-out screencap -p > "$artifact/servers.png"
 
 # --- paste the URL and press add --------------------------------------------------
-# The box sits under the node list, so its height depends on how many nodes there are.
-# This run starts from an empty list, which is the position the screenshot shows.
-field_y=$(( height * 62 / 100 ))
-tap $(( width / 2 )) "$field_y"
+# The paste box is the last card on the list, so the list is scrolled to its end first and
+# the box is then just above the tab bar at a place that does not depend on the node count.
+for _ in 1 2 3; do
+  adb_run shell input swipe $(( width / 2 )) $(( height * 3 / 4 )) $(( width / 2 )) $(( height / 4 )) 200 > /dev/null 2>&1 || true
+  sleep 1
+done
+sleep 1
+tap $(( width / 2 )) $(( height - 382 ))
 sleep 1
 adb_run shell input text 'http://10.0.2.2:8081/sub' > /dev/null 2>&1
 sleep 1
@@ -77,13 +85,16 @@ adb_run exec-out screencap -p > "$artifact/typed.png"
 
 before_sub=$(marker_count 'mobile UI subscription refreshed')
 added=0
-for y in $(( height * 68 / 100 )) $(( height * 70 / 100 )) $(( height * 66 / 100 )) $(( height * 72 / 100 )) $(( height * 64 / 100 )); do
-  tap $(( width / 2 )) "$y"
-  for _ in 1 2 3 4 5; do
-    sleep 2
-    markers
-    if (( $(marker_count 'mobile UI subscription refreshed') > before_sub )); then added=1; break 2; fi
-    if (( $(marker_count 'mobile UI subscription failed') > 0 )); then break 2; fi
+# The add button shares its row with the paste button, so both halves are tried.
+for y in $(( height - 295 )) $(( height - 270 )) $(( height - 320 )) $(( height - 245 )); do
+  for x in $(( width * 3 / 4 )) $(( width / 4 )); do
+    tap "$x" "$y"
+    for _ in 1 2 3 4 5; do
+      sleep 2
+      markers
+      if (( $(marker_count 'mobile UI subscription refreshed') > before_sub )); then added=1; break 3; fi
+      if (( $(marker_count 'mobile UI subscription failed') > 0 )); then break 3; fi
+    done
   done
 done
 echo "subscription fetched by URL: $added" | tee -a "$artifact/smoke.txt"

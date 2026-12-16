@@ -448,6 +448,13 @@ impl Default for Settings {
     }
 }
 
+/// The version the build stamped into the APK, so the About card and the package cannot
+/// say different things.
+const VERSION_NAME: &str = match option_env!("V2RUST_VERSION_NAME") {
+    Some(name) => name,
+    None => "0.1.1",
+};
+
 const UI_SCALES: [f32; 3] = [0.85, 1.0, 1.15];
 const UI_SCALE_NAMES: [&str; 3] = ["صغير", "عادي", "كبير"];
 
@@ -3150,24 +3157,6 @@ impl Mobile {
             segment(ui, "حجم الواجهة", &UI_SCALE_NAMES, &mut scale, p);
         });
         ui.add_space(3.0);
-        let mut refresh = match self.state.refresh_hours {
-            6 => 0u8,
-            24 => 2,
-            48 => 3,
-            _ => 1,
-        };
-        p.card().show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(label("الاشتراكات", 12.0, p.quiet).strong());
-            segment(
-                ui,
-                "تحديث عند فتح التطبيق",
-                &["6 ساعات", "12 ساعة", "24 ساعة", "48 ساعة"],
-                &mut refresh,
-                p,
-            );
-        });
-        self.state.refresh_hours = [6u8, 12, 24, 48][usize::from(refresh.min(3))];
         ui.add_space(3.0);
         let overrides = self.state.colors.len();
         p.card().show(ui, |ui| {
@@ -3255,11 +3244,29 @@ impl Mobile {
                 p.quiet,
             ));
         });
+        let mut refresh = match self.state.refresh_hours {
+            6 => 0u8,
+            24 => 2,
+            48 => 3,
+            _ => 1,
+        };
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(label("الاشتراكات", 12.0, p.quiet).strong());
+            segment(
+                ui,
+                "تحديث عند فتح التطبيق",
+                &["6 ساعات", "12 ساعة", "24 ساعة", "48 ساعة"],
+                &mut refresh,
+                p,
+            );
+        });
+        self.state.refresh_hours = [6u8, 12, 24, 48][usize::from(refresh.min(3))];
         ui.add_space(3.0);
         p.card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(label("حول", 12.0, p.quiet).strong());
-            ui.label(label("v2rust 0.1.0", 15.0, p.ink));
+            ui.label(label(format!("v2rust {VERSION_NAME}"), 15.0, p.ink));
             ui.label(label("النواة sing-box", 12.0, p.quiet));
             ui.label(label("الرخصة GPLv3", 12.0, p.quiet));
             ui.label(label("المصدر github.com/ahmedbahgat32004/V2rust", 12.0, p.quiet));

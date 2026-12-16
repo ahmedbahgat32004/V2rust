@@ -30,6 +30,10 @@ case "${3:-}" in
   release) features=(--features release); manifest=ReleaseManifest.xml ;;
   *) exit 2 ;;
 esac
+# The version the About card shows comes from the same place the APK's versionName does,
+# so the two cannot drift apart.
+read -r version_code version_name < <(bash "$root/../ci/version.sh" "${V2RUST_VERSION:-0.1.1}")
+export V2RUST_VERSION_NAME="$version_name"
 cargo build --locked --release --target "$target" --target-dir "$targetdir" "${features[@]}"
 lib="$targetdir/$target/release/libv2rust_ui.so"
 "$ndk/llvm-nm" --dynamic --defined-only "$lib" | awk '$3=="android_main" {m=1} $3=="ANativeActivity_onCreate" {a=1} END {exit !(m && a)}'
@@ -44,8 +48,8 @@ if [[ $manifest == Phase4Manifest.xml || $manifest == ReleaseManifest.xml ]]; th
   cp "$work/aar/jni/$abi/libbox.so" "$work/stage/lib/$abi/"
 fi
 cp "$lib" "$work/stage/lib/$abi/"
-# The version comes from the tag, never from this file: see ci/version.sh.
-read -r version_code version_name < <(bash "$root/../ci/version.sh" "${V2RUST_VERSION:-0.1.1}")
+# The version comes from the tag, never from this file: see ci/version.sh. It was read
+# before the build so the About card could be stamped with it.
 # The icon, the label and the theme are resources: without them the launcher draws the
 # framework's default and resources.arsc stays empty.
 # extractNativeLibs=false keeps the libraries compressed-free inside the APK and maps
