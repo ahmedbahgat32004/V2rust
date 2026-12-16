@@ -137,8 +137,8 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
             String config = com.v2rust.client.Builder.build(parsed, allowIpv6);
             // The gate has to tell "the switch never reached the service" apart from "the
             // core dropped the request", and the config is the only place that shows it.
-            android.util.Log.i("v2rust-core", "config ipv6=" + allowIpv6
-                + " reject_v6=" + config.contains("\"ip_version\":6"));
+            android.util.Log.i("v2rust-phase4", "mobile UI config ipv6=" + allowIpv6
+                + " reject_v6=" + config.contains("\"ip_version\": 6"));
             config = withCoreLog(config);
             Libbox.checkConfig(config);
             stage = "command server";

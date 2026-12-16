@@ -75,6 +75,9 @@ public class Platform implements PlatformInterface {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(false);
         ParcelFileDescriptor p = b.establish();
         if (p == null) throw new Exception("the system refused to create the tunnel");
+        // The tunnel test asserts this line: establish() returned a real fd, not just a
+        // service that claims to be running.
+        android.util.Log.i("v2rust-phase4", "mobile UI tun fd " + p.getFd());
         tun = p;
         return p.getFd();
     }
