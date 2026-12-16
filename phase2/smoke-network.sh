@@ -244,12 +244,16 @@ fetch() {
 # --- the latency probe through the same outbound ---------------------------------
 # The probe needs a disconnected app, so it runs before the tunnel is brought up. On
 # the servers screen the first row carries the bolt that times one round trip.
+# The server card sits above the tab bar; its exact height moves with the protocol line,
+# so the taps walk its middle rather than its edge.
 found=0
-for y in $(( height - 320 )) $(( height - 340 )) $(( height - 300 )) $(( height - 360 )) $(( height - 280 )) $(( height - 380 )); do
-  tap $(( width / 2 )) "$y"
-  sleep 3
-  markers
-  if grep -Fq 'mobile UI tab proxy' "$artifact/markers.txt"; then found=1; break; fi
+for y in $(( height - 420 )) $(( height - 440 )) $(( height - 400 )) $(( height - 460 )) $(( height - 380 )) $(( height - 480 )); do
+  for x in $(( width / 2 )) $(( width * 3 / 5 )); do
+    tap "$x" "$y"
+    sleep 3
+    markers
+    if grep -Fq 'mobile UI tab proxy' "$artifact/markers.txt"; then found=1; break 2; fi
+  done
 done
 # The click that opens the list writes its marker a moment after the tap, and a dump that
 # raced it would send the next tap into the row and open the editor instead. One more read
