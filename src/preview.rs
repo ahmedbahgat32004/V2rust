@@ -24,6 +24,7 @@ pub mod role {
     pub const TEXT: &str = "text";
     pub const MUTED: &str = "muted";
     pub const ACCENT: &str = "accent";
+    pub const ON_ACCENT: &str = "on_accent";
     pub const STATE_UP: &str = "state_up";
     pub const BLOOM: &str = "bloom";
     pub const SEL_FILL: &str = "sel_fill";
@@ -36,6 +37,9 @@ pub mod role {
     pub const WARN: &str = "warn";
     pub const OK: &str = "ok";
     pub const ERR: &str = "err";
+    pub const DIM_TEXT: &str = "dim_text";
+    pub const DIM_ICON: &str = "dim_icon";
+    pub const PING_FAIR: &str = "ping_fair";
 }
 
 /// The preview's pieces, all in screen coordinates.
@@ -126,9 +130,10 @@ impl PreviewLayout {
     /// The screens the Colours window can preview. A screen is listed here only
     /// once its preview is drawn by that screen's own code: a tab that shows a
     /// drawing of a window instead of the window is worse than no tab, because
-    /// it answers the question he is asking with the wrong answer. Home,
-    /// Servers and Settings are converted next and join this list then.
-    pub const VIEWS: [&'static str; 1] = ["Log"];
+    /// it answers the question he is asking with the wrong answer. Log was
+    /// first, Servers second, and Home and Settings join when their pages are
+    /// pure draw functions over a view of the state.
+    pub const VIEWS: [&'static str; 2] = ["Log", "Servers"];
 
     /// Every piece that has to sit inside the card, for a test to walk.
     pub fn parts(&self) -> [(&'static str, Rect); 6] {
@@ -146,6 +151,22 @@ impl PreviewLayout {
 #[cfg(test)]
 mod tests {
     use super::role;
+
+    /// A tab names a page the window has, and names it once: the tab row is
+    /// read by him as the list of screens, so a tab with no name in the table
+    /// or two tabs with one name is a window that cannot say where he is.
+    #[test]
+    fn every_view_tab_names_a_page_the_window_has() {
+        let mut seen: Vec<&str> = Vec::new();
+        for name in super::PreviewLayout::VIEWS {
+            assert!(
+                crate::lang::table_has(name),
+                "{name} is a tab and has no name in the table"
+            );
+            assert!(!seen.contains(&name), "{name} is a tab twice");
+            seen.push(name);
+        }
+    }
 
     /// Every name a preview mark can use is a colour the palette actually has.
     /// A mark that named a role nobody owns would leave him picking a colour
@@ -172,6 +193,10 @@ mod tests {
             role::WARN,
             role::OK,
             role::ERR,
+            role::DIM_TEXT,
+            role::DIM_ICON,
+            role::PING_FAIR,
+            role::ON_ACCENT,
         ] {
             assert!(
                 crate::theme::Pal::ROLE_NAMES.contains(&name),

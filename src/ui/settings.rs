@@ -616,10 +616,14 @@ impl App {
         // the site that paints it, so the mark he sees is where the colour
         // really lands and cannot drift from the drawing.
         let mut spots: Vec<(&'static str, egui::Rect)> = Vec::new();
-        match self.colour_view {
-            1 => self.preview_home(&ui.painter().with_clip_rect(rect), rect, p, &mut spots),
-            2 => self.preview_servers(ui, rect, p, &mut spots),
-            3 => self.preview_settings(&ui.painter().with_clip_rect(rect), rect, p, &mut spots),
+        // by name, not by position: the tabs are a list that grows, and a
+        // number here would silently point at the wrong page the day one is
+        // added above another
+        let view = v2rayrust::preview::PreviewLayout::VIEWS[self.colour_view];
+        match view {
+            "Servers" => self.preview_servers(ui, rect, p, &mut spots),
+            "Home" => self.preview_home(&ui.painter().with_clip_rect(rect), rect, p, &mut spots),
+            "Settings" => self.preview_settings(&ui.painter().with_clip_rect(rect), rect, p, &mut spots),
             _ => self.preview_log(ui, rect, p, &mut spots),
         }
         self.mark_spots(ui, rect, p, &spots);
@@ -900,20 +904,41 @@ impl App {
             spots.push((v2rayrust::preview::role::CARD, rect));
             spots.push((v2rayrust::preview::role::BORDER, rect));
         }
+        // The bar above the rows is the list's own bar, drawn over example
+        // values: the same function the page calls, so a change to the search
+        // box or the four orders lands here too. Nothing it returns is written
+        // anywhere - a preview cannot change his order.
+        let bar = egui::Rect::from_min_size(egui::pos2(edge, rect.top() + 8.0), egui::vec2(w, 24.0));
+        let mut bar_child = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+        bar_child.set_clip_rect(rect);
+        let mut example_search = String::new();
+        let mut example_order = v2rayrust::design::servers::SortBy::Name;
+        let _ = crate::ui::list::draw_list_bar(
+            &mut bar_child,
+            p,
+            &mut example_search,
+            &mut example_order,
+            spots,
+        );
         // The rows are the list's own rows: the same function the real list calls,
-        // over example servers instead of his. The header above them is not the
-        // real header yet, which is why this view has no tab until it is.
+        // over example servers instead of his.
         let example = [
             ("Amsterdam", "ams1.example.net:443", "VMESS + WS", Some(("42 ms", p.ping_good)), false, false),
             ("Frankfurt", "fra1.example.net:443", "VLESS + WS", Some(("96 ms", p.ping_fair)), true, false),
             ("Paris", "par1.example.net:443", "TROJAN", None, false, false),
             ("London", "lon1.example.net:443", "VMESS + WS", Some(("failed", p.err)), false, true),
         ];
-        let mut y = rect.top() + 10.0;
+        let mut y = rect.top() + 40.0;
         for (i, (name, addr, proto, lat, picked, live)) in example.iter().enumerate() {
+            // the rows stop where the card does: a preview that painted past
+            // its own edge would be showing him a window that does not exist
+            if y + 68.0 > rect.bottom() - 6.0 {
+                break;
+            }
             let row_rect = egui::Rect::from_min_size(egui::pos2(edge, y), egui::vec2(w, 68.0));
             let geom = crate::ui::home::RowGeom::of(row_rect);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(row_rect));
+            child.set_clip_rect(rect);
             let view = crate::ui::home::ServerRowView {
                 name,
                 addr,
@@ -924,17 +949,7 @@ impl App {
                 locked: false,
                 lift: if *picked { 1.0 } else { 0.0 },
             };
-            crate::ui::home::draw_server_row(&mut child, p, &view, &geom, [false; 3]);
-            // the row paints its own pieces; what the editor can name from here
-            // is the fill the row sits on
-            spots.push((
-                if *picked {
-                    v2rayrust::preview::role::SEL_FILL
-                } else {
-                    v2rayrust::preview::role::CARD
-                },
-                row_rect,
-            ));
+            crate::ui::home::draw_server_row(&mut child, p, &view, &geom, [false; 3], spots);
             y += 72.0;
             let _ = i;
         }

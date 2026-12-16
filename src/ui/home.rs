@@ -722,6 +722,7 @@ impl App {
             },
             &g,
             hovers,
+            &mut Vec::new(),
         );
         if locked {
             resp.clone()
@@ -1797,6 +1798,10 @@ pub(crate) fn draw_server_row(
     r: &ServerRowView,
     g: &RowGeom,
     icon_hover: [bool; 3],
+    // which colour role each piece below was painted with, and where: the
+    // colour editor marks those rects, so the mark is the drawing and cannot
+    // drift from it
+    spots: &mut Vec<(&'static str, egui::Rect)>,
 ) {
     let rect = g.card;
     // the card rises 2 px and warms slightly as it comes up
@@ -1825,6 +1830,28 @@ pub(crate) fn draw_server_row(
             },
         ),
     );
+    // the fill and the edge, recorded as the roles they were made from
+    if r.locked {
+        spots.push((v2rayrust::preview::role::CARD, rr));
+    } else if r.picked {
+        spots.push((v2rayrust::preview::role::SEL_FILL, rr));
+    } else if r.live {
+        spots.push((v2rayrust::preview::role::CARD, rr));
+        spots.push((v2rayrust::preview::role::ACCENT, rr));
+    } else {
+        spots.push((v2rayrust::preview::role::CARD, rr));
+        spots.push((v2rayrust::preview::role::CARD_HI, rr));
+    }
+    spots.push((
+        if r.picked {
+            v2rayrust::preview::role::SEL_BORDER
+        } else if r.live {
+            v2rayrust::preview::role::ACCENT
+        } else {
+            v2rayrust::preview::role::BORDER
+        },
+        rr,
+    ));
     // one bar, and its colour is the state: the tunnel's row is the accent,
     // a picked row is the mauve
     if r.live || r.picked {
@@ -1836,11 +1863,36 @@ pub(crate) fn draw_server_row(
             Rounding::same(2.0),
             if r.live { p.accent } else { p.sel_bar },
         );
+        spots.push((
+            if r.live {
+                v2rayrust::preview::role::ACCENT
+            } else {
+                v2rayrust::preview::role::SEL_BAR
+            },
+            egui::Rect::from_min_size(
+                egui::pos2(rr.left() + 6.0, rr.center().y - 13.0),
+                egui::vec2(3.0, 26.0),
+            ),
+        ));
     }
     let tx = rr.left() + 18.0;
     let tmax = (g.icons[0].left() - 92.0) - tx;
     // a dimmed row is read, not guessed at: the palette defines the ink
     let dim = |c: Color32| if r.locked { p.dim_text } else { c };
+    let ink = if r.locked {
+        v2rayrust::preview::role::DIM_TEXT
+    } else {
+        v2rayrust::preview::role::TEXT
+    };
+    spots.push((ink, egui::Rect::from_min_size(egui::pos2(tx, rr.top() + 12.0), egui::vec2(tmax.max(20.0), 34.0))));
+    spots.push((
+        if r.locked {
+            v2rayrust::preview::role::DIM_TEXT
+        } else {
+            v2rayrust::preview::role::ACCENT
+        },
+        egui::Rect::from_min_size(egui::pos2(tx, rr.top() + 50.0), egui::vec2(tmax.max(20.0), 12.0)),
+    ));
     ui.painter().text(
         egui::pos2(tx, rr.top() + 20.0),
         Align2::LEFT_CENTER,
@@ -1864,6 +1916,18 @@ pub(crate) fn draw_server_row(
     );
     if let Some((text, ink)) = r.latency {
         if !text.is_empty() {
+            let role = if ink == p.ping_good {
+                v2rayrust::preview::role::PING_GOOD
+            } else if ink == p.ping_fair {
+                v2rayrust::preview::role::PING_FAIR
+            } else if ink == p.err {
+                v2rayrust::preview::role::ERR
+            } else if ink == p.warn {
+                v2rayrust::preview::role::WARN
+            } else {
+                v2rayrust::preview::role::TEXT
+            };
+            spots.push((role, g.ping));
             ui.painter().text(
                 egui::pos2(g.ping.right() - 4.0, g.ping.center().y),
                 Align2::RIGHT_CENTER,
@@ -1886,6 +1950,16 @@ pub(crate) fn draw_server_row(
         } else {
             p.muted
         };
+        spots.push((
+            if r.locked {
+                v2rayrust::preview::role::DIM_ICON
+            } else if hovered {
+                v2rayrust::preview::role::TEXT
+            } else {
+                v2rayrust::preview::role::MUTED
+            },
+            *slot,
+        ));
         draw_glyph(ui.painter(), *slot, k as u8, col);
     }
 }

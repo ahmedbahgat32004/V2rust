@@ -113,54 +113,11 @@ impl App {
     /// first; this is only the face. The order is the user's, so a press is
     /// written to the state file at once and a restart draws the same list.
     pub(crate) fn draw_list_bar(&mut self, ui: &mut egui::Ui) {
-        use v2rayrust::design::servers::{sort_key, SortBy};
-        let p = self.pal;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let w = (ui.available_width() - 250.0).max(120.0);
-            ui.add_sized(
-                [w, 24.0],
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text(t("Search name, host, protocol"))
-                    .text_color(p.text)
-                    .font(egui::TextStyle::Body),
-            );
-            // "Yours" is the order the rows were dragged into: it is the only
-            // order a drag can write, and the only one where the list on screen
-            // is the list in the state file.
-            for (label, by) in [
-                ("Name", SortBy::Name),
-                ("Ping", SortBy::Latency),
-                ("Last used", SortBy::LastUsed),
-                ("Yours", SortBy::Manual),
-            ] {
-                let on = self.sort_by == by;
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(t(label))
-                                .size(px(10.0))
-                                .color(if on { p.on_accent } else { p.muted }),
-                        )
-                        .fill(if on { p.accent } else { p.card_hi })
-                        .rounding(Rounding::same(6.0))
-                        .min_size(egui::vec2(0.0, 22.0)),
-                    )
-                    .on_hover_text(tr(match by {
-                        SortBy::Name => "Order the list by name.",
-                        SortBy::Latency => "Fastest measured first. A server that was never tested comes after the measured ones, and one whose test failed comes last.",
-                        SortBy::LastUsed => "The server you connected to most recently first. A server that has never carried a connection comes last.",
-                        SortBy::Manual => "The order you dragged the rows into. A drag switches to it, because it is the only order where the list on screen is the list that is stored.",
-                    }))
-                    .clicked()
-                {
-                    self.sort_by = by;
-                    self.st.list_sort = sort_key(by).to_string();
-                    self.save();
-                }
-            }
-        });
-        ui.add_space(4.0);
+        if let Some(by) = draw_list_bar(ui, &self.pal, &mut self.search, &mut self.sort_by, &mut Vec::new())
+        {
+            self.st.list_sort = v2rayrust::design::servers::sort_key(by).to_string();
+            self.save();
+        }
     }
 
     /// The line under the list bar when a ping pass has finished and the order
@@ -267,4 +224,88 @@ impl App {
         h.finish()
     }
 
+}
+
+/// The search box and the sort control, above the list.
+///
+/// The design layer decides what a search keeps and what each order puts
+/// first; this is only the face. It is a function over the two values it edits
+/// rather than a method on the window, so the Colours window's Servers preview
+/// draws the same bar over example values: a change here lands in both or in
+/// neither, which is the rule for a preview that gets a tab. It returns the
+/// order he pressed, and the caller writes it to the state file.
+pub(crate) fn draw_list_bar(
+    ui: &mut egui::Ui,
+    p: &Pal,
+    search: &mut String,
+    sort_by: &mut v2rayrust::design::servers::SortBy,
+    spots: &mut Vec<(&'static str, egui::Rect)>,
+) -> Option<v2rayrust::design::servers::SortBy> {
+    {
+        use v2rayrust::design::servers::SortBy;
+        let mut pressed: Option<SortBy> = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let w = (ui.available_width() - 250.0).max(120.0);
+            let boxed = ui.add_sized(
+                [w, 24.0],
+                egui::TextEdit::singleline(search)
+                    .hint_text(t("Search name, host, protocol"))
+                    .text_color(p.text)
+                    .font(egui::TextStyle::Body),
+            );
+            spots.push((v2rayrust::preview::role::TEXT, boxed.rect));
+            spots.push((v2rayrust::preview::role::CARD_HI, boxed.rect));
+            // "Yours" is the order the rows were dragged into: it is the only
+            // order a drag can write, and the only one where the list on screen
+            // is the list in the state file.
+            for (label, by) in [
+                ("Name", SortBy::Name),
+                ("Ping", SortBy::Latency),
+                ("Last used", SortBy::LastUsed),
+                ("Yours", SortBy::Manual),
+            ] {
+                let on = *sort_by == by;
+                let button = ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(t(label))
+                                .size(px(10.0))
+                                .color(if on { p.on_accent } else { p.muted }),
+                        )
+                        .fill(if on { p.accent } else { p.card_hi })
+                        .rounding(Rounding::same(6.0))
+                        .min_size(egui::vec2(0.0, 22.0)),
+                    )
+                    .on_hover_text(tr(match by {
+                        SortBy::Name => "Order the list by name.",
+                        SortBy::Latency => "Fastest measured first. A server that was never tested comes after the measured ones, and one whose test failed comes last.",
+                        SortBy::LastUsed => "The server you connected to most recently first. A server that has never carried a connection comes last.",
+                        SortBy::Manual => "The order you dragged the rows into. A drag switches to it, because it is the only order where the list on screen is the list that is stored.",
+                    }));
+                spots.push((
+                    if on {
+                        v2rayrust::preview::role::ACCENT
+                    } else {
+                        v2rayrust::preview::role::CARD_HI
+                    },
+                    button.rect,
+                ));
+                spots.push((
+                    if on {
+                        v2rayrust::preview::role::ON_ACCENT
+                    } else {
+                        v2rayrust::preview::role::MUTED
+                    },
+                    button.rect.shrink(3.0),
+                ));
+                if button.clicked() {
+                    *sort_by = by;
+                    pressed = Some(by);
+                }
+            }
+        });
+        ui.add_space(4.0);
+        pressed
+    }
 }
