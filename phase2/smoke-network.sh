@@ -298,6 +298,29 @@ assert any(n > 0 for n in numbers), f'the session counters never moved: {line}'
 PY
 echo "PASS: an IPv4 request crossed the tunnel through the VLESS outbound and the session counters moved" | tee -a "$artifact/smoke.txt"
 
+# --- the screen goes off and the tunnel stays up ---------------------------------
+# A VPN that dies when the screen does is not a VPN. Android 14 is the release that
+# enforces the foreground service type, so the proof is taken here: the screen off for
+# two minutes, the same request again, and the service still foreground after it.
+adb_run shell input keyevent 26
+sleep 5
+adb_run shell dumpsys activity services "$app" > "$artifact/services-screen-off-start.txt" 2>&1 || true
+sleep 115
+v4_screen_off=$(fetch 1.2.3.4 || true)
+adb_run shell input keyevent KEYCODE_WAKEUP
+adb_run shell wm dismiss-keyguard
+sleep 3
+adb_run exec-out screencap -p > "$artifact/after-screen-off.png"
+adb_run shell dumpsys activity services "$app" > "$artifact/services-after-screen-off.txt" 2>&1 || true
+grep -F 'isForeground=true' "$artifact/services-after-screen-off.txt" | tee -a "$artifact/smoke.txt" || true
+grep -Fq 'foregroundServiceType=0x40000000' "$artifact/services-after-screen-off.txt" || {
+  echo 'The service stopped being a specialUse foreground service while the screen was off.' >&2; exit 1; }
+grep -Fq 'isForeground=true' "$artifact/services-after-screen-off.txt" || {
+  echo 'The service was no longer foreground after two minutes of screen off.' >&2; exit 1; }
+echo "ipv4 with the screen off: ${v4_screen_off:-<empty>}" | tee -a "$artifact/smoke.txt"
+[[ $v4_screen_off == *"v2rust network gate"* ]] || { echo 'Traffic stopped when the screen went off.' >&2; exit 1; }
+echo "PASS: the tunnel stayed up and passed traffic through two minutes of screen off" | tee -a "$artifact/smoke.txt"
+
 # --- IPv6 refused while the switch is off ----------------------------------------
 v6_off=$(fetch fd00::1 v6 || true)
 echo "ipv6 with the switch off: ${v6_off:-<empty>}" | tee -a "$artifact/smoke.txt"
