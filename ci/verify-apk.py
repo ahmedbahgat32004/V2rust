@@ -133,6 +133,16 @@ def main():
     if 'PROPERTY_SPECIAL_USE_FGS_SUBTYPE' not in manifest:
         fail('MobileVpn does not declare the specialUse subtype property')
 
+    # The CI gates drive the app through a test hook that build.sh removes from a release
+    # build. Absence of the flag is not the check: the strings and the method that handle
+    # it must not be in the shipped dex at all.
+    with zipfile.ZipFile(args.apk) as archive:
+        dex = b''.join(
+            archive.read(name) for name in archive.namelist() if name.endswith('.dex'))
+    for needle in (b'v2rust.screen', b'v2rust.probe', b'takeTestAction', b'readTestAction'):
+        if needle in dex:
+            fail(f'the shipped APK carries the CI test hook ({needle.decode()})')
+
     with zipfile.ZipFile(args.apk) as archive:
         native = sorted(n for n in archive.namelist() if n.startswith('lib/') and n.endswith('.so'))
     expected = sorted(f'lib/{args.abi}/{name}' for name in NATIVE_LIBRARIES)

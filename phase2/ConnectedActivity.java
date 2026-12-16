@@ -71,6 +71,13 @@ public class ConnectedActivity extends MobileActivity {
         }
     }
 
+    // <test-hook>
+    @Override protected void onCreate(android.os.Bundle state) {
+        super.onCreate(state);
+        readTestAction(getIntent());
+    }
+    // </test-hook>
+
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(code, permissions, grants);
         if (code == NOTIFICATION_CONSENT && pendingLink != null) requestVpnPermission();
@@ -83,6 +90,39 @@ public class ConnectedActivity extends MobileActivity {
             else { pendingLink = null; requestState = 0; }
         }
     }
+
+    // <test-hook>
+    /**
+     * A test hook for the CI gates only: the intent that starts the activity may name a
+     * screen to open or a probe to run, so a gate drives the app's own code paths instead
+     * of guessing where a widget sits on the canvas. build.sh removes everything between
+     * these markers from a release build, and ci/verify-apk.py fails the release if any of
+     * it survives into the shipped APK.
+     */
+    private String testAction;
+
+    public String takeTestAction() {
+        String action = testAction;
+        testAction = null;
+        return action == null ? "" : action;
+    }
+
+    // <test-hook>
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        readTestAction(intent);
+    }
+
+    private void readTestAction(Intent intent) {
+        if (intent == null) return;
+        String screen = intent.getStringExtra("v2rust.screen");
+        if (screen != null && !screen.isEmpty()) testAction = "screen:" + screen;
+        if (intent.getBooleanExtra("v2rust.probe", false)) testAction = "probe";
+    }
+    // </test-hook>
+
+    // </test-hook>
 
     public int connectionState() {
         int active = MobileVpn.state;

@@ -79,8 +79,16 @@ if [[ $manifest == Phase4Manifest.xml || $manifest == ReleaseManifest.xml ]]; th
   mkdir -p "$work/classes" "$work/dex"
   aj="$sdk/platforms/android-34/android.jar"
   libjars="$work/aar/classes.jar"
+  # The CI gates drive the app through a test hook in ConnectedActivity. A release build
+  # carries none of it: everything between the markers is removed before javac sees it, and
+  # ci/verify-apk.py fails the release if any of it survives into the APK.
+  activity=ConnectedActivity.java
+  if [[ $manifest == ReleaseManifest.xml && ${features[*]:-} == *release* ]]; then
+    sed '/<test-hook>/,/<\/test-hook>/d' ConnectedActivity.java > "$work/ConnectedActivity.java"
+    activity="$work/ConnectedActivity.java"
+  fi
   javac --release 8 -classpath "$aj:$libjars" -d "$work/classes" \
-    MobileActivity.java ConnectedActivity.java MobileVpn.java LatencyProbe.java AppUsage.java Vault.java \
+    MobileActivity.java "$activity" MobileVpn.java LatencyProbe.java AppUsage.java Vault.java \
     "$root/../app/src/com/v2rust/client/Config.java" \
     "$root/../app/src/com/v2rust/client/Builder.java" \
     "$root/../app/src/com/v2rust/client/Platform.java"

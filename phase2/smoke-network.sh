@@ -244,9 +244,17 @@ fetch() {
 # --- the latency probe through the same outbound ---------------------------------
 # The probe needs a disconnected app, so it runs before the tunnel is brought up. On
 # the servers screen the first row carries the bolt that times one round trip.
-# The server card sits above the tab bar; its exact height moves with the protocol line,
-# so the taps walk its middle rather than its edge.
+# The screen is opened through the CI build's test hook: an intent the app reads and acts
+# on itself. The taps below stay as the fallback, so a build without the hook still runs.
 found=0
+adb_run shell am start -n "$entry" --es v2rust.screen servers > /dev/null 2>&1 || true
+for _ in 1 2 3 4 5 6; do
+  sleep 2
+  markers
+  grep -Fq 'mobile UI test action screen:servers' "$artifact/markers.txt" && found=1 && break
+done
+echo "opened the server list with the hook: $found" >> "$artifact/smoke.txt"
+if (( found == 0 )); then
 for y in $(( height - 420 )) $(( height - 440 )) $(( height - 400 )) $(( height - 460 )) $(( height - 380 )) $(( height - 480 )); do
   for x in $(( width / 2 )) $(( width * 3 / 5 )); do
     tap "$x" "$y"
@@ -255,6 +263,7 @@ for y in $(( height - 420 )) $(( height - 440 )) $(( height - 400 )) $(( height 
     if grep -Fq 'mobile UI tab proxy' "$artifact/markers.txt"; then found=1; break 2; fi
   done
 done
+fi
 # The click that opens the list writes its marker a moment after the tap, and a dump that
 # raced it would send the next tap into the row and open the editor instead. One more read
 # after the last tap settles that, before the run is called dead.
@@ -269,6 +278,14 @@ adb_run exec-out screencap -p > "$artifact/servers.png"
 markers
 before=$(marker_count 'mobile UI latency [1-9]')
 latency_seen=0
+adb_run shell am start -n "$entry" --ez v2rust.probe true > /dev/null 2>&1 || true
+for _ in 1 2 3 4 5 6 7 8; do
+  sleep 2
+  markers
+  if (( $(marker_count 'mobile UI latency [1-9]') > before )); then latency_seen=1; break; fi
+done
+echo "probe through the hook: $latency_seen" >> "$artifact/smoke.txt"
+if (( latency_seen == 0 )); then
 for percent in 16 17 18 19 15 20 21; do
   for bx in 74 78 70 82 72; do
     seen=$(marker_count 'cause=input')
@@ -280,6 +297,7 @@ for percent in 16 17 18 19 15 20 21; do
     if (( $(marker_count 'mobile UI latency [1-9]') > before )); then latency_seen=1; break 2; fi
   done
 done
+fi
 if (( latency_seen == 0 )); then
   sleep 2
   markers

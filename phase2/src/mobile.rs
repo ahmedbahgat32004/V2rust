@@ -322,6 +322,19 @@ fn latency_result(bridge: Bridge) -> i32 {
     .unwrap_or(-1)
 }
 
+/// A CI gate's request, taken once: the intent that started the activity may name a
+/// screen or a probe. Only the ui-ci flavours carry a caller.
+#[cfg(feature = "ui-ci")]
+fn take_test_action(bridge: Bridge) -> String {
+    with_activity(bridge, |env, activity| {
+        let value = env
+            .call_method(activity, "takeTestAction", "()Ljava/lang/String;", &[])?
+            .l()?;
+        env.get_string(&value.into()).map(|text| text.into())
+    })
+    .unwrap_or_default()
+}
+
 fn notification_missing(bridge: Bridge) -> bool {
     with_activity(bridge, |env, activity| {
         env.call_method(activity, "notificationMissing", "()Z", &[])
@@ -648,6 +661,9 @@ struct Shared {
     wants_apps: bool,
     quit: bool,
     version: u64,
+    /// A CI gate's request, waiting for the next frame to act on it.
+    #[cfg(feature = "ui-ci")]
+    action: Option<String>,
 }
 
 /// One sampler thread decides when the screen needs a new frame: it reads the service
@@ -723,6 +739,15 @@ fn spawn_sampler(
                 sample.up = -1;
                 window = None;
                 quiet_since = None;
+            }
+            #[cfg(feature = "ui-ci")]
+            {
+                let action = take_test_action(bridge);
+                if !action.is_empty() {
+                    let mut shared = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    shared.action = Some(action);
+                    context.request_repaint();
+                }
             }
             if wants_apps && sample.state_code == 2 {
                 match app_usage(bridge) {
@@ -884,6 +909,8 @@ impl Mobile {
         let bottom_inset = bottom_inset(bridge);
         let top_inset = top_inset(bridge);
         let shared = std::sync::Arc::new(std::sync::Mutex::new(Shared {
+            #[cfg(feature = "ui-ci")]
+            action: None,
             sample: Sample::default(),
             wants_apps: false,
             quit: false,
@@ -1219,6 +1246,33 @@ impl Mobile {
     /// Reads the sampler's latest copy of the service. True means something changed,
     /// which is the only data-driven reason to draw a frame.
     fn apply_sample(&mut self) -> bool {
+        #[cfg(feature = "ui-ci")]
+        let action = {
+            let mut shared = self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            shared.action.take()
+        };
+        #[cfg(feature = "ui-ci")]
+        if let Some(action) = action {
+            crate::android_log_tag(4, "v2rust-phase4", &format!("mobile UI test action {action}"));
+            match action.as_str() {
+                "probe" => {
+                    let selected = self.state.selected;
+                    self.test_latency(selected);
+                }
+                other => {
+                    if let Some(name) = other.strip_prefix("screen:") {
+                        self.tab = if name == "home" { 0 } else { 1 };
+                        let screen = match name {
+                            "servers" => Screen::Servers,
+                            "colors" => Screen::Colors,
+                            "settings" => Screen::Settings,
+                            _ => Screen::Home,
+                        };
+                        self.go_to(screen);
+                    }
+                }
+            }
+        }
         let (sample, version) = {
             let shared = self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             (shared.sample.clone(), shared.version)
