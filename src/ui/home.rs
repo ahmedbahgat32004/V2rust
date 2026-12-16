@@ -580,6 +580,7 @@ impl App {
                 self.draw_home_controls(ui, area);
     }
 
+
     /// The ping test button, above the connect button: the same disc, the same
     /// green, one press one test. The ring carries the answer's colour so the
     /// state reads before the number does, and a word replaces the number when
@@ -618,78 +619,109 @@ impl App {
             (resp.hovered() && !locked) || sel,
             0.12,
         );
-        // the card rises 2 px and warms slightly as it comes up
-        let rr = rect.translate(egui::vec2(0.0, -2.0 * lift));
-        let fill = if locked {
-            p.card
-        } else if sel {
-            p.sel_fill
-        } else if live {
-            tint(p.accent, p.card, if p.light { 0.06 } else { 0.09 })
-        } else {
-            lerp_color(p.card, p.card_hi, lift)
-        };
-        ui.painter().rect(
-            rr,
-            Rounding::same(10.0),
-            fill,
-            Stroke::new(
-                if sel { 1.5_f32 } else { 1.0_f32 },
-                if sel {
-                    p.sel_border
-                } else if live {
-                    tint(p.accent, p.border, 0.55)
-                } else {
-                    p.border
-                },
-            ),
-        );
-        // one bar, and its colour is the state: the tunnel's row is the accent,
-        // a picked row is the mauve. A row that is both needs no second bar,
-        // because the card's own fill already says it is the picked one.
-        if live || sel {
-            ui.painter().rect_filled(
-                egui::Rect::from_min_size(
-                    egui::pos2(rr.left() + 6.0, rr.center().y - 13.0),
-                    egui::vec2(3.0, 26.0),
+        // where the pieces sit, then everything the painting needs: the row
+        // carries no app state, so the list and the Colours window's Servers
+        // preview draw the same row from the same function.
+        let g = RowGeom::of(rect);
+        // latency readout for this server, click it to re-ping
+        let reading = self
+            .st
+            .servers
+            .get(idx)
+            .and_then(|s| self.lat.get(&s.key()).cloned());
+        // Whether this row is in the pass that is running. The clock below used
+        // to appear on every row without a number whenever any pass was running,
+        // so pressing the disc for the connected server made the whole list look
+        // like it was being timed - which is what "it tests all the servers"
+        // looked like from the outside, with only one row really measured.
+        let measuring_this_row = self
+            .st
+            .servers
+            .get(idx)
+            .map(|s| self.ping_keys.iter().any(|k| *k == s.key()))
+            .unwrap_or(false);
+        let best = self.best_ping();
+        let (text, col, tip) = match reading {
+            Some(Ok(pg)) => (
+                format!("{:.0} ms", pg.ms),
+                p.ping_ink(p.ping_band(pg.ms as f32, best)),
+                trf(
+                    "{} ms, from the core's own delay test. The core fetched {} through {} and timed it, so the number is what this server did with a real request, not how fast something answered its address.",
+                    &[
+                        &format!("{:.0}", pg.ms),
+                        &v2rayrust::delay::TEST_URL.to_string(),
+                        &pg.target,
+                    ],
                 ),
-                Rounding::same(2.0),
-                if live { p.accent } else { p.sel_bar },
-            );
-        }
-        // text stops before the latency readout, so a narrow window trims it
-        // with an ellipsis instead of running it under the icons
-        let bx = rect.right() - 16.0 - 3.0 * 30.0;
-        let tx = rr.left() + 18.0;
-        let tmax = (bx - 92.0) - tx;
-        // a dimmed row is read, not guessed at: the palette defines the ink
-        let dim = |c: Color32| {
-            if locked {
-                p.dim_text
-            } else {
-                c
+            ),
+            Some(Err(e)) => (
+                "failed".to_string(),
+                p.err,
+                trf(
+                    "No number for this server. {}. The core tried a real request through it and did not get an answer back.",
+                    &[&e],
+                ),
+            ),
+            None => {
+                // a row that is still being measured shows its own clock, so a
+                // slow one reads as working rather than frozen
+                let cap = self.ping_cap.unwrap_or(PING_CAP);
+                let waited = self.ping_since.map(|t| t.elapsed()).unwrap_or_default();
+                if self.rx_ping.is_some() && measuring_this_row {
+                    (
+                        format!("{:.0}s", waited.as_secs_f32()),
+                        p.muted,
+                        trf(
+                            "Still measuring. The core has been waiting {} s for this server to carry a request. The pass gives up at {} s and marks the row failed.",
+                            &[
+                                &format!("{:.1}", waited.as_secs_f32()),
+                                &cap.as_secs().to_string(),
+                            ],
+                        ),
+                    )
+                } else {
+                    (String::new(), p.muted, String::new())
+                }
             }
         };
-        ui.painter().text(
-            egui::pos2(tx, rr.top() + 20.0),
-            Align2::LEFT_CENTER,
-            fit(ui, name, FontId::proportional(px(13.5)), tmax),
-            FontId::proportional(px(13.5)),
-            dim(p.text),
-        );
-        ui.painter().text(
-            egui::pos2(tx, rr.top() + 40.0),
-            Align2::LEFT_CENTER,
-            fit(ui, addr, FontId::monospace(px(12.5)), tmax),
-            FontId::monospace(px(12.5)),
-            dim(p.text),
-        );
-        ui.painter().text(
-            egui::pos2(tx, rr.top() + 56.0),
-            Align2::LEFT_CENTER,
-            fit(ui, proto, FontId::proportional(px(10.5)), tmax),
-            FontId::proportional(px(10.5)),
-            dim(p.accent),
+        // The three actions are interacted with before the row is painted, so the
+        // painting knows which one the pointer is on and nothing is drawn twice.
+        let mut hovers = [false; 3];
+        let mut hits = [false; 3];
+        for (k, slot) in g.icons.iter().enumerate() {
+            let ir = if locked {
+                ui.interact(*slot, ui.id().with(("card", idx, k as u8)), egui::Sense::hover())
+            } else {
+                ui.interact(*slot, ui.id().with(("card", idx, k as u8)), egui::Sense::click())
+            };
+            hovers[k] = ir.hovered() && !locked;
+            let itip = match k {
+                0 => t("Copy as a link"),
+                1 => t("Edit"),
+                _ => t("Delete"),
+            };
+            hits[k] = !locked && ir.on_hover_text(itip).clicked();
+        }
+        let latency = if text.is_empty() {
+            None
+        } else {
+            Some((text.as_str(), col))
+        };
+        draw_server_row(
+            ui,
+            &p,
+            &ServerRowView {
+                name,
+                addr,
+                proto,
+                latency,
+                picked: sel,
+                live,
+                locked,
+                lift,
+            },
+            &g,
+            hovers,
         );
         if locked {
             resp.clone()
@@ -715,124 +747,21 @@ impl App {
             self.ms_clear();
             self.connect();
         }
-        // latency readout for this server, click it to re-ping
-        let reading = self
-            .st
-            .servers
-            .get(idx)
-            .and_then(|s| self.lat.get(&s.key()).cloned());
-        // Whether this row is in the pass that is running. The clock below used
-        // to appear on every row without a number whenever any pass was running,
-        // so pressing the disc for the connected server made the whole list look
-        // like it was being timed - which is what "it tests all the servers"
-        // looked like from the outside, with only one row really measured.
-        let measuring_this_row = self
-            .st
-            .servers
-            .get(idx)
-            .map(|s| self.ping_keys.iter().any(|k| *k == s.key()))
-            .unwrap_or(false);
-        {
-            let best = self.best_ping();
-            let (text, col, tip) = match reading {
-                Some(Ok(pg)) => (
-                    format!("{:.0} ms", pg.ms),
-                    p.ping_ink(p.ping_band(pg.ms as f32, best)),
-                    trf(
-                        "{} ms, from the core's own delay test. The core fetched {} through {} and timed it, so the number is what this server did with a real request, not how fast something answered its address.",
-                        &[
-                            &format!("{:.0}", pg.ms),
-                            &v2rayrust::delay::TEST_URL.to_string(),
-                            &pg.target,
-                        ],
-                    ),
-                ),
-                Some(Err(e)) => (
-                    "failed".to_string(),
-                    p.err,
-                    trf(
-                        "No number for this server. {}. The core tried a real request through it and did not get an answer back.",
-                        &[&e],
-                    ),
-                ),
-                None => {
-                    // a row that is still being measured shows its own clock,
-                    // so a slow one reads as working rather than frozen
-                    let cap = self.ping_cap.unwrap_or(PING_CAP);
-                    let waited = self.ping_since.map(|t| t.elapsed()).unwrap_or_default();
-                    if self.rx_ping.is_some() && measuring_this_row {
-                        (
-                            format!("{:.0}s", waited.as_secs_f32()),
-                            p.muted,
-                            trf(
-                                "Still measuring. The core has been waiting {} s for this server to carry a request. The pass gives up at {} s and marks the row failed.",
-                                &[
-                                    &format!("{:.1}", waited.as_secs_f32()),
-                                    &cap.as_secs().to_string(),
-                                ],
-                            ),
-                        )
-                    } else {
-                        (String::new(), p.muted, String::new())
-                    }
-                }
-            };
-            if !text.is_empty() {
-                let lr = egui::Rect::from_min_size(
-                    egui::pos2(bx - 84.0, rr.center().y - 12.0),
-                    egui::vec2(78.0, 24.0),
-                );
-                ui.painter().text(
-                    egui::pos2(lr.right() - 4.0, lr.center().y),
-                    Align2::RIGHT_CENTER,
-                    text,
-                    FontId::monospace(px(11.0)),
-                    if locked { col.gamma_multiply(0.75) } else { col },
-                );
-                // pinging stays available on every row, connected or not: it
-                // measures the path to the server, not the tunnel
-                let resp = ui.interact(lr, ui.id().with(("ping", idx)), egui::Sense::click());
-                if resp
-                    .on_hover_text(trf("{} Click to ping this server again", &[&tip]))
-                    .clicked()
-                {
-                    self.row_hit = true;
-                    self.ping_one(idx);
-                }
+        // the latency readout, clicked to re-ping this server
+        if !text.is_empty() {
+            let r = ui.interact(g.ping, ui.id().with(("ping", idx)), egui::Sense::click());
+            if r.on_hover_text(trf("{} Click to ping this server again", &[&tip]))
+                .clicked()
+            {
+                self.row_hit = true;
+                self.ping_one(idx);
             }
         }
-        // inline actions
-        for (k, which) in [(0u8, 0u8), (1, 1), (2, 2)] {
-            let r = egui::Rect::from_min_size(
-                egui::pos2(bx + k as f32 * 30.0, rect.center().y - 15.0),
-                egui::vec2(30.0, 30.0),
-            );
-            let resp = if locked {
-                ui.interact(r, ui.id().with(("card", idx, which)), egui::Sense::hover())
-            } else {
-                ui.interact(r, ui.id().with(("card", idx, which)), egui::Sense::click())
-            };
-            if resp.hovered() && !locked {
-                ui.painter()
-                    .rect_filled(r.shrink(3.0), Rounding::same(6.0), p.card);
-            }
-            let col = if locked {
-                p.dim_icon
-            } else if resp.hovered() {
-                p.text
-            } else {
-                p.muted
-            };
-            draw_glyph(ui.painter(), r, which, col);
-            let tip = match which {
-                0 => t("Copy as a link"),
-                1 => t("Edit"),
-                _ => t("Delete"),
-            };
-            if !locked && resp.on_hover_text(tip).clicked() {
+        for (k, hit) in hits.iter().enumerate() {
+            if *hit {
                 self.row_hit = true;
                 self.st.selected = idx;
-                match which {
+                match k {
                     0 => self.copy_link(),
                     1 => self.open_edit(),
                     _ => self.dialog = Dialog::Delete,
@@ -1805,5 +1734,158 @@ impl App {
         self.sort_by = v2rayrust::design::servers::SortBy::Manual;
         self.st.list_sort = "manual".to_string();
         self.save();
+    }
+}
+
+use egui::Rect;
+
+/// One server row as it is drawn, with nothing in it the drawing would have to
+/// ask the app for: the three lines, the latency reading as text and ink, and
+/// the three flags the palette turns into a colour.
+pub(crate) struct ServerRowView<'a> {
+    pub name: &'a str,
+    pub addr: &'a str,
+    pub proto: &'a str,
+    /// The latency reading, if this row has one, and the ink it is drawn in.
+    pub latency: Option<(&'a str, Color32)>,
+    pub picked: bool,
+    pub live: bool,
+    pub locked: bool,
+    pub lift: f32,
+}
+
+/// Where the pieces of a row sit inside the rectangle it was given. Pure
+/// arithmetic, so a test can check a row's parts without a window.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RowGeom {
+    pub card: Rect,
+    pub ping: Rect,
+    pub icons: [Rect; 3],
+}
+
+impl RowGeom {
+    pub(crate) fn of(rect: Rect) -> Self {
+        // text stops before the latency readout, so a narrow window trims it
+        // with an ellipsis instead of running it under the icons
+        let bx = rect.right() - 16.0 - 3.0 * 30.0;
+        let mut icons = [Rect::ZERO; 3];
+        for (k, slot) in icons.iter_mut().enumerate() {
+            *slot = Rect::from_min_size(
+                egui::pos2(bx + k as f32 * 30.0, rect.center().y - 15.0),
+                egui::vec2(30.0, 30.0),
+            );
+        }
+        Self {
+            card: rect,
+            ping: Rect::from_min_size(
+                egui::pos2(bx - 84.0, rect.center().y - 12.0),
+                egui::vec2(78.0, 24.0),
+            ),
+            icons,
+        }
+    }
+}
+
+/// Paint one row: the card, the state bar, the three lines, the latency reading
+/// and the three action glyphs. The caller allocates the rectangle, decides the
+/// flags and wires every click - so the list and the Colours window's Servers
+/// preview draw the same row from the same code, and a change here lands in
+/// both or in neither.
+pub(crate) fn draw_server_row(
+    ui: &mut egui::Ui,
+    p: &Pal,
+    r: &ServerRowView,
+    g: &RowGeom,
+    icon_hover: [bool; 3],
+) {
+    let rect = g.card;
+    // the card rises 2 px and warms slightly as it comes up
+    let rr = rect.translate(egui::vec2(0.0, -2.0 * r.lift));
+    let fill = if r.locked {
+        p.card
+    } else if r.picked {
+        p.sel_fill
+    } else if r.live {
+        tint(p.accent, p.card, if p.light { 0.06 } else { 0.09 })
+    } else {
+        lerp_color(p.card, p.card_hi, r.lift)
+    };
+    ui.painter().rect(
+        rr,
+        Rounding::same(10.0),
+        fill,
+        Stroke::new(
+            if r.picked { 1.5_f32 } else { 1.0_f32 },
+            if r.picked {
+                p.sel_border
+            } else if r.live {
+                tint(p.accent, p.border, 0.55)
+            } else {
+                p.border
+            },
+        ),
+    );
+    // one bar, and its colour is the state: the tunnel's row is the accent,
+    // a picked row is the mauve
+    if r.live || r.picked {
+        ui.painter().rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(rr.left() + 6.0, rr.center().y - 13.0),
+                egui::vec2(3.0, 26.0),
+            ),
+            Rounding::same(2.0),
+            if r.live { p.accent } else { p.sel_bar },
+        );
+    }
+    let tx = rr.left() + 18.0;
+    let tmax = (g.icons[0].left() - 92.0) - tx;
+    // a dimmed row is read, not guessed at: the palette defines the ink
+    let dim = |c: Color32| if r.locked { p.dim_text } else { c };
+    ui.painter().text(
+        egui::pos2(tx, rr.top() + 20.0),
+        Align2::LEFT_CENTER,
+        fit(ui, r.name, FontId::proportional(px(13.5)), tmax),
+        FontId::proportional(px(13.5)),
+        dim(p.text),
+    );
+    ui.painter().text(
+        egui::pos2(tx, rr.top() + 40.0),
+        Align2::LEFT_CENTER,
+        fit(ui, r.addr, FontId::monospace(px(12.5)), tmax),
+        FontId::monospace(px(12.5)),
+        dim(p.text),
+    );
+    ui.painter().text(
+        egui::pos2(tx, rr.top() + 56.0),
+        Align2::LEFT_CENTER,
+        fit(ui, r.proto, FontId::proportional(px(10.5)), tmax),
+        FontId::proportional(px(10.5)),
+        dim(p.accent),
+    );
+    if let Some((text, ink)) = r.latency {
+        if !text.is_empty() {
+            ui.painter().text(
+                egui::pos2(g.ping.right() - 4.0, g.ping.center().y),
+                Align2::RIGHT_CENTER,
+                text,
+                FontId::monospace(px(11.0)),
+                if r.locked { ink.gamma_multiply(0.75) } else { ink },
+            );
+        }
+    }
+    for (k, slot) in g.icons.iter().enumerate() {
+        let hovered = icon_hover[k] && !r.locked;
+        if hovered {
+            ui.painter()
+                .rect_filled(slot.shrink(3.0), Rounding::same(6.0), p.card);
+        }
+        let col = if r.locked {
+            p.dim_icon
+        } else if hovered {
+            p.text
+        } else {
+            p.muted
+        };
+        draw_glyph(ui.painter(), *slot, k as u8, col);
     }
 }

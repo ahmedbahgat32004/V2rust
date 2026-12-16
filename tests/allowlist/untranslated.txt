@@ -325,3 +325,15 @@ London · UK  |  a specimen server name: place names stay Latin
 20:41:09 ping 42 ms  |  a specimen log line: the log is the diagnostic record and stays English
 20:41:10 warning: the resolver answered slowly  |  a specimen log line: the log is the diagnostic record and stays English
 20:41:11 error: the core refused the config  |  a specimen log line: the log is the diagnostic record and stays English
+Amsterdam  |  example server data in the preview: a fixture standing in for his servers, not a label
+Frankfurt  |  example server data in the preview: a fixture standing in for his servers, not a label
+Paris  |  example server data in the preview: a fixture standing in for his servers, not a label
+London  |  example server data in the preview: a fixture standing in for his servers, not a label
+ams1.example.net:443  |  example server data in the preview: a fixture, and a host:port stays Latin
+fra1.example.net:443  |  example server data in the preview: a fixture, and a host:port stays Latin
+par1.example.net:443  |  example server data in the preview: a fixture, and a host:port stays Latin
+lon1.example.net:443  |  example server data in the preview: a fixture, and a host:port stays Latin
+VMESS + WS  |  example server data in the preview: a protocol name stays Latin
+VLESS + WS  |  example server data in the preview: a protocol name stays Latin
+TROJAN  |  example server data in the preview: a protocol name stays Latin
+96 ms  |  example server data in the preview: a number and its unit

@@ -95,9 +95,12 @@ impl PreviewLayout {
         self.card.width() - Self::PAD * 2.0
     }
 
-    /// The screens the Colours window can preview, each named for the page it
-    /// stands for.
-    pub const VIEWS: [&'static str; 4] = ["Home", "Log", "Servers", "Settings"];
+    /// The screens the Colours window can preview. A screen is listed here only
+    /// once its preview is drawn by that screen's own code: a tab that shows a
+    /// drawing of a window instead of the window is worse than no tab, because
+    /// it answers the question he is asking with the wrong answer. Home,
+    /// Servers and Settings are converted next and join this list then.
+    pub const VIEWS: [&'static str; 1] = ["Log"];
 
     /// Every piece that has to sit inside the card, for a test to walk.
     pub fn parts(&self) -> [(&'static str, Rect); 6] {

@@ -371,7 +371,8 @@ impl App {
         // Which screen the preview shows, and which group of colours the list
         // shows: two rows of tabs, because 48 rows and four screens in one
         // column is a wall, not an editor.
-        let mut view = self.colour_view;
+        let mut view = self.colour_view.min(v2rayrust::preview::PreviewLayout::VIEWS.len() - 1);
+        if v2rayrust::preview::PreviewLayout::VIEWS.len() > 1 {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             for (i, name) in v2rayrust::preview::PreviewLayout::VIEWS.iter().enumerate() {
@@ -388,6 +389,7 @@ impl App {
                 }
             }
         });
+        }
         self.colour_view = view;
         ui.add_space(6.0);
         self.colour_preview(ui, p);
@@ -571,11 +573,15 @@ impl App {
             egui::vec2(w, v2rayrust::preview::PreviewLayout::HEIGHT),
             egui::Sense::hover(),
         );
+        // Log is the only view with a tab, because it is the only one whose
+        // preview is the panel's own code today. The other three are wired here
+        // and come back as tabs the moment each one is the real page: Home's top
+        // bar, rail and disc, Servers' header, and Settings' rows.
         match self.colour_view {
-            1 => self.preview_log(ui, rect, p),
-            2 => self.preview_servers(&ui.painter().with_clip_rect(rect), rect, p),
+            1 => self.preview_home(&ui.painter().with_clip_rect(rect), rect, p),
+            2 => self.preview_servers(ui, rect, p),
             3 => self.preview_settings(&ui.painter().with_clip_rect(rect), rect, p),
-            _ => self.preview_home(&ui.painter().with_clip_rect(rect), rect, p),
+            _ => self.preview_log(ui, rect, p),
         }
     }
 
@@ -759,67 +765,43 @@ impl App {
 
     /// The Servers screen: its search row, then the list, one row picked, each
     /// with its latency chip on the right.
-    fn preview_servers(&mut self, d: &egui::Painter, rect: egui::Rect, p: &Pal) {
+    fn preview_servers(&mut self, ui: &mut egui::Ui, rect: egui::Rect, p: &Pal) {
         let g = v2rayrust::preview::PreviewLayout::of(rect);
         let edge = g.left_edge();
         let w = g.content_width();
-        d.rect_filled(rect, Rounding::same(10.0), p.card);
-        d.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, p.border));
-        let search = egui::Rect::from_min_size(egui::pos2(edge, rect.top() + 10.0), egui::vec2(w, 22.0));
-        d.rect_filled(search, Rounding::same(6.0), p.card_hi);
-        d.rect_stroke(search, Rounding::same(6.0), Stroke::new(1.0_f32, p.border));
-        d.text(
-            egui::pos2(edge + 8.0, search.center().y),
-            Align2::LEFT_CENTER,
-            v2rayrust::lang::tr("Search"),
-            FontId::proportional(px(10.5)),
-            p.muted,
-        );
-        let names = ["Amsterdam · NL", "Frankfurt · DE", "Paris · FR", "London · UK"];
-        for (i, name) in names.iter().enumerate() {
-            let row = egui::Rect::from_min_size(
-                egui::pos2(edge, search.bottom() + 6.0 + i as f32 * 30.0),
-                egui::vec2(w, 26.0),
-            );
-            let picked = i == 1;
-            d.rect_filled(row, Rounding::same(6.0), if picked { p.sel_fill } else { p.card_hi });
-            if picked {
-                d.rect_stroke(row, Rounding::same(6.0), Stroke::new(1.0_f32, p.sel_border));
-                d.rect_filled(
-                    egui::Rect::from_min_size(row.min, egui::vec2(3.0, row.height())),
-                    Rounding::same(2.0),
-                    p.sel_bar,
-                );
-            }
-            d.text(
-                egui::pos2(row.left() + 12.0, row.center().y),
-                Align2::LEFT_CENTER,
-                *name,
-                FontId::proportional(px(11.5)),
-                p.text,
-            );
-            let chip = egui::Rect::from_min_size(
-                egui::pos2(row.right() - 62.0, row.center().y - 9.0),
-                egui::vec2(52.0, 18.0),
-            );
-            let ink = if i == 3 { p.ping_slow } else { p.ping_good };
-            d.rect_filled(chip, Rounding::same(5.0), v2rayrust::theme::tint(ink, p.card, 0.16));
-            d.rect_stroke(chip, Rounding::same(5.0), Stroke::new(1.0_f32, ink));
-            d.text(
-                chip.center(),
-                Align2::CENTER_CENTER,
-                if i == 3 { "210 ms" } else { "42 ms" },
-                FontId::monospace(px(9.5)),
-                ink,
-            );
+        {
+            let d = ui.painter().with_clip_rect(rect);
+            d.rect_filled(rect, Rounding::same(10.0), p.card);
+            d.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, p.border));
         }
-        d.text(
-            egui::pos2(edge, rect.bottom() - 12.0),
-            Align2::LEFT_CENTER,
-            v2rayrust::lang::tr("the pieces these colours land on"),
-            FontId::proportional(px(9.5)),
-            p.muted,
-        );
+        // The rows are the list's own rows: the same function the real list calls,
+        // over example servers instead of his. The header above them is not the
+        // real header yet, which is why this view has no tab until it is.
+        let example = [
+            ("Amsterdam", "ams1.example.net:443", "VMESS + WS", Some(("42 ms", p.ping_good)), false, false),
+            ("Frankfurt", "fra1.example.net:443", "VLESS + WS", Some(("96 ms", p.ping_fair)), true, false),
+            ("Paris", "par1.example.net:443", "TROJAN", None, false, false),
+            ("London", "lon1.example.net:443", "VMESS + WS", Some(("failed", p.err)), false, true),
+        ];
+        let mut y = rect.top() + 10.0;
+        for (i, (name, addr, proto, lat, picked, live)) in example.iter().enumerate() {
+            let row_rect = egui::Rect::from_min_size(egui::pos2(edge, y), egui::vec2(w, 68.0));
+            let geom = crate::ui::home::RowGeom::of(row_rect);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(row_rect));
+            let view = crate::ui::home::ServerRowView {
+                name,
+                addr,
+                proto,
+                latency: *lat,
+                picked: *picked,
+                live: *live,
+                locked: false,
+                lift: if *picked { 1.0 } else { 0.0 },
+            };
+            crate::ui::home::draw_server_row(&mut child, p, &view, &geom, [false; 3]);
+            y += 72.0;
+            let _ = i;
+        }
     }
 
     /// The Settings screen: its sections, each a heading over a rule with the
