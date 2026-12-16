@@ -322,20 +322,6 @@ fn latency_result(bridge: Bridge) -> i32 {
     .unwrap_or(-1)
 }
 
-/// A CI gate's request, taken once: the intent that started the activity may name a
-/// screen or a probe. Only the gate flavours carry a caller, ui-ci for the screen
-/// gates and net-ci for the network gate; a release build carries none of it.
-#[cfg(any(feature = "ui-ci", feature = "net-ci"))]
-fn take_test_action(bridge: Bridge) -> String {
-    with_activity(bridge, |env, activity| {
-        let value = env
-            .call_method(activity, "takeTestAction", "()Ljava/lang/String;", &[])?
-            .l()?;
-        env.get_string(&value.into()).map(|text| text.into())
-    })
-    .unwrap_or_default()
-}
-
 fn notification_missing(bridge: Bridge) -> bool {
     with_activity(bridge, |env, activity| {
         env.call_method(activity, "notificationMissing", "()Z", &[])
@@ -663,7 +649,7 @@ struct Shared {
     quit: bool,
     version: u64,
     /// A CI gate's request, waiting for the next frame to act on it.
-    #[cfg(feature = "ui-ci")]
+    #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
     action: Option<String>,
 }
 
@@ -674,8 +660,13 @@ fn spawn_sampler(
     bridge: Bridge,
     context: egui::Context,
     shared: std::sync::Arc<std::sync::Mutex<Shared>>,
+    hook: Option<std::path::PathBuf>,
 ) {
     std::thread::spawn(move || {
+        #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+        let hook = hook;
+        #[cfg(not(any(feature = "ui-ci", feature = "net-ci")))]
+        let _ = hook;
         let mut previous = Sample::default();
         let mut window: Option<(Instant, i64, i64)> = None;
         let mut quiet_since: Option<Instant> = None;
@@ -742,12 +733,20 @@ fn spawn_sampler(
                 quiet_since = None;
             }
             #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
-            {
-                let action = take_test_action(bridge);
-                if !action.is_empty() {
-                    let mut shared = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    shared.action = Some(action);
-                    context.request_repaint();
+            if let Some(path) = hook.as_deref() {
+                // A gate asks for one action by writing a line into a file the app owns;
+                // the app reads it once and removes it. A file was chosen over an intent
+                // because a delivered intent woke nothing here: the activity took it in
+                // and the screen stayed as it was.
+                if let Ok(text) = fs::read_to_string(path) {
+                    let _ = fs::remove_file(path);
+                    let action = text.trim();
+                    if !action.is_empty() {
+                        let mut shared =
+                            shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        shared.action = Some(action.to_string());
+                        context.request_repaint();
+                    }
                 }
             }
             if wants_apps && sample.state_code == 2 {
@@ -842,6 +841,12 @@ impl Mobile {
     pub fn new(app: AndroidApp, context: egui::Context) -> Self {
         let bridge = Bridge::of(&app);
         let file = app.internal_data_path().map(|p| p.join("phase3-ui.json"));
+        // The gate's hook file sits beside the store: the sampler reads it, and a release
+        // build carries neither the reader nor the name.
+        #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+        let hook_file = app.internal_data_path().map(|p| p.join("v2rust-hook"));
+        #[cfg(not(any(feature = "ui-ci", feature = "net-ci")))]
+        let hook_file = None;
         let mut state: Settings = file
             .as_ref()
             .and_then(|p| fs::read_to_string(p).ok())
@@ -910,14 +915,14 @@ impl Mobile {
         let bottom_inset = bottom_inset(bridge);
         let top_inset = top_inset(bridge);
         let shared = std::sync::Arc::new(std::sync::Mutex::new(Shared {
-            #[cfg(feature = "ui-ci")]
+            #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
             action: None,
             sample: Sample::default(),
             wants_apps: false,
             quit: false,
             version: 0,
         }));
-        spawn_sampler(bridge, context, shared.clone());
+        spawn_sampler(bridge, context, shared.clone(), hook_file);
         let ui = Self {
             bridge,
             shared,

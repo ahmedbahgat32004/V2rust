@@ -19,14 +19,20 @@ entry="$app/com.v2rust.client.ConnectedActivity"
 export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5554}
 adb_run() { timeout 60 adb "$@"; }
 tap() { adb_run shell input tap "$1" "$2" > /dev/null; }
-# The hook is an intent the CI build's activity reads for itself. --activity-single-top
-# hands it to the instance already on screen (onNewIntent); without it Android starts a
-# second instance whose window covers the app the gate is driving, and the taps below
-# land on that one instead. Every hook call records what am said, so a hook that does
-# not fire can be told apart from an app that ignored it.
+# The hook is a file in the app's own files directory: the gate writes one action into it,
+# the app's sampler reads it once and removes it. A file survives the activity lifecycle,
+# which an intent did not: the activity took the intent in and the screen stayed as it was.
+# The taps below stay the fallback, so a build without the hook still runs.
+hook_root=0
 hook() {
-  adb_run shell am start --activity-single-top -n "$entry" "$@" > "$artifact/hook.txt" 2>&1 || true
-  sed -n '1,6p' "$artifact/hook.txt" >> "$artifact/hook-log.txt"
+  if (( hook_root == 0 )); then
+    adb_run root >> "$artifact/hook-log.txt" 2>&1 || true
+    adb_run wait-for-device > /dev/null 2>&1 || true
+    sleep 2
+    hook_root=1
+  fi
+  adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || true
+  adb_run shell "chmod 644 /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || true
 }
 markers() { adb_run logcat -d -v brief -s v2rust-phase2 v2rust-phase4 > "$artifact/markers.txt" 2>&1 || true; }
 marker_count() {
@@ -175,7 +181,7 @@ connect() {
   local taps=0 y_good=${orb[1]}
   # The hook asks the app to connect through the same path a tap takes; the taps below
   # stay for a build without it.
-  hook --es v2rust.tunnel connect
+  hook tunnel:connect
   # Count the markers rather than looking for them: logcat still holds the connected line
   # from an earlier leg, and a grep for it would call this leg connected before it moved.
   markers
@@ -213,7 +219,7 @@ connect() {
 
 disconnect() {
   local before attempt=0
-  hook --es v2rust.tunnel disconnect
+  hook tunnel:disconnect
   markers
   before=$(marker_count 'mobile UI state disconnected')
   local deadline=$((SECONDS + 90))
@@ -267,7 +273,7 @@ fetch() {
 # The screen is opened through the CI build's test hook: an intent the app reads and acts
 # on itself. The taps below stay as the fallback, so a build without the hook still runs.
 found=0
-hook --es v2rust.screen servers
+hook screen:servers
 for _ in 1 2 3 4 5 6; do
   sleep 2
   markers
@@ -298,7 +304,7 @@ adb_run exec-out screencap -p > "$artifact/servers.png"
 markers
 before=$(marker_count 'mobile UI latency [1-9]')
 latency_seen=0
-hook --ez v2rust.probe true
+hook probe
 for _ in 1 2 3 4 5 6 7 8; do
   sleep 2
   markers

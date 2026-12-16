@@ -150,10 +150,15 @@ def main():
         fail(f'native libraries are {native}, expected {expected}')
     with zipfile.ZipFile(args.apk) as archive:
         for name in expected:
-            header = archive.read(name)[:20]
+            body = archive.read(name)
+            header = body[:20]
             machine = struct.unpack_from('<H', header, 18)[0]
             if header[:6] != b'\x7fELF\x02\x01' or machine != MACHINES[args.abi]:
                 fail(f'{name} is not a 64-bit {args.abi} library')
+            # The gate's file hook is compiled out of a release build; the name it polls
+            # must not survive into the shipped library either.
+            if b'v2rust-hook' in body:
+                fail(f'{name} carries the CI gate hook (v2rust-hook)')
         if 'assets/BUILD.txt' not in archive.namelist():
             fail('assets/BUILD.txt is missing')
 
