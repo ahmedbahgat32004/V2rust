@@ -364,7 +364,22 @@ jobs:
           else
             gh release create "$tag" --title "V2RayRust $v" --notes-file release-notes --verify-tag
           fi
-          gh release upload "$tag" dist-zip/V2RayRust-*-windows-x64.zip
+          # A tag can start more than one run of this workflow, and two runs
+          # uploading the same asset is a race the release does not need. The
+          # upload is therefore idempotent: the same bytes are left alone, and
+          # different bytes under the same name stop the run instead of being
+          # overwritten, because a published asset is not a thing to replace
+          # quietly.
+          want="sha256:$(sha256sum dist-zip/V2RayRust-*-windows-x64.zip | cut -d' ' -f1)"
+          have=$(gh release view "$tag" --json assets -q '.assets[] | select(.name | startswith("V2RayRust-")) | .digest' | head -1)
+          if [ -n "$have" ] && [ "$have" = "$want" ]; then
+            echo "the release already carries this exact asset ($want): nothing to upload"
+          elif [ -n "$have" ]; then
+            echo "::error::the release already carries a different asset ($have); this run built $want"
+            exit 1
+          else
+            gh release upload "$tag" dist-zip/V2RayRust-*-windows-x64.zip
+          fi
           gh release view "$tag" --json assets -q '.assets[] | "\(.name) \(.size) \(.digest)"' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: the asset is the artifact, byte for byte
         env:
