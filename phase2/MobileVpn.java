@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Handler;
@@ -60,11 +61,22 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         try {
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(new NotificationChannel(CHANNEL,"v2rust VPN",NotificationManager.IMPORTANCE_LOW));
-            startForeground(NOTIFICATION, notification("Starting VPN"));
+            // From API 34 a foreground start that names no type is refused outright, and the
+            // refusal arrives as an exception rather than a flag: the tunnel would never come
+            // up while the screen kept its last state. The manifest declares specialUse, so
+            // the start names the same type, and a refusal is turned into a failed state the
+            // UI reads instead of a service that quietly is not there.
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFICATION, notification("Starting VPN"),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIFICATION, notification("Starting VPN"));
+            }
         } catch (RuntimeException ex) {
             state = 3;
-            error = "foreground start failed: " + ex.getClass().getSimpleName();
-            Log.e("v2rust-phase4", error);
+            error = "foreground refused: " + ex.getClass().getSimpleName();
+            Log.e("v2rust-phase4", "v2rust foreground refused type=specialUse sdk="
+                + Build.VERSION.SDK_INT + " " + ex.getClass().getSimpleName());
             stopSelf(id);
             return START_NOT_STICKY;
         }

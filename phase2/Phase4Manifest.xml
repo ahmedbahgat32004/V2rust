@@ -5,6 +5,10 @@
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <!-- A VPN keeps the tunnel up from a foreground service. From targetSdk 34 the
+       system refuses a foreground start that names no type, and specialUse is the
+       type a normal app may declare; systemExempted is signature|privileged. -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <application android:label="v2rust" android:allowBackup="false" android:hasCode="true"
       android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.NoActionBar">
@@ -18,7 +22,10 @@
       </intent-filter>
     </activity>
     <service android:name="com.v2rust.client.MobileVpn" android:exported="false"
-        android:permission="android.permission.BIND_VPN_SERVICE">
+        android:permission="android.permission.BIND_VPN_SERVICE"
+        android:foregroundServiceType="specialUse">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+          android:value="vpn" />
       <intent-filter>
         <action android:name="android.net.VpnService"/>
       </intent-filter>

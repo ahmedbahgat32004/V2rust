@@ -28,6 +28,7 @@ ALLOWED_PERMISSIONS = {
     'android.permission.INTERNET',
     'android.permission.ACCESS_NETWORK_STATE',
     'android.permission.FOREGROUND_SERVICE',
+    'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
     'android.permission.POST_NOTIFICATIONS',
     'android.permission.QUERY_ALL_PACKAGES',
 }
@@ -110,6 +111,13 @@ def main():
         [aapt2, 'dump', 'xmltree', '--file', 'AndroidManifest.xml', args.apk], text=True)
     if not re.search(r'allowBackup.*\(type 0x12\)0x0', manifest):
         fail('allowBackup is not false')
+    # A VPN is a foreground service, and from targetSdk 34 the system refuses a foreground
+    # start that names no type. The type has to be in the shipped manifest, not only in the
+    # source one, so it is read here from the APK itself.
+    if not re.search(r'foregroundServiceType\(0x[0-9a-f]+\)=0x40000000', manifest):
+        fail('MobileVpn does not declare foregroundServiceType specialUse')
+    if 'PROPERTY_SPECIAL_USE_FGS_SUBTYPE' not in manifest:
+        fail('MobileVpn does not declare the specialUse subtype property')
 
     with zipfile.ZipFile(args.apk) as archive:
         native = sorted(n for n in archive.namelist() if n.startswith('lib/') and n.endswith('.so'))
