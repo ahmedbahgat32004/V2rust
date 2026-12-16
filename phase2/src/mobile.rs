@@ -1495,6 +1495,35 @@ impl Mobile {
     /// Reads the sampler's latest copy of the service. True means something changed,
     /// which is the only data-driven reason to draw a frame.
     fn apply_sample(&mut self) -> bool {
+        // A finished fetch and a return to the front are not sample changes, so they are
+        // handled before the version check that keeps a still screen from redrawing.
+        let (finished, resumed) = {
+            let mut shared = self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            (shared.subscription.take(), std::mem::replace(&mut shared.resumed, false))
+        };
+        if let Some((id, result)) = finished {
+            self.refreshing = None;
+            match result {
+                Ok((200, body)) => self.apply_subscription(id, &body),
+                Ok((status, _)) => self.group_failed(id, format!("HTTP {status}")),
+                Err(reason) => self.group_failed(id, reason),
+            }
+        }
+        if resumed {
+            let now = now_secs();
+            let hours = self.state.refresh_hours;
+            let stale: Vec<u32> = self
+                .state
+                .groups
+                .iter()
+                .filter(|group| crate::subscription::stale(group.refreshed_at, now, hours))
+                .map(|group| group.id)
+                .collect();
+            for id in stale {
+                self.refresh_group(id);
+            }
+        }
+
         #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
         let action = {
             let mut shared = self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1541,32 +1570,6 @@ impl Mobile {
         }
         self.sample_version = version;
         self.notification_missing = sample.notification_missing;
-        let (finished, resumed) = {
-            let mut shared = self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            (shared.subscription.take(), std::mem::replace(&mut shared.resumed, false))
-        };
-        if let Some((id, result)) = finished {
-            self.refreshing = None;
-            match result {
-                Ok((200, body)) => self.apply_subscription(id, &body),
-                Ok((status, _)) => self.group_failed(id, format!("HTTP {status}")),
-                Err(reason) => self.group_failed(id, reason),
-            }
-        }
-        if resumed {
-            let now = now_secs();
-            let hours = self.state.refresh_hours;
-            let stale: Vec<u32> = self
-                .state
-                .groups
-                .iter()
-                .filter(|group| crate::subscription::stale(group.refreshed_at, now, hours))
-                .map(|group| group.id)
-                .collect();
-            for id in stale {
-                self.refresh_group(id);
-            }
-        }
         // A tap during a stop is honoured once, when the stop lands. If the stop ends any
         // other way the request is dropped here: left standing, it would fire on the next
         // idle state the service happened to reach, long after the tap that asked for it.
