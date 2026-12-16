@@ -213,7 +213,8 @@ pub fn tunnel_sources() -> Vec<(IpAddr, u8)> {
     out
 }
 
-/// The IPv4 ranges that count as the local network.
+/// The IPv4 ranges that count as the local network. Since 1.163 they are used
+/// for one thing: name resolution against the local resolver, on UDP and TCP 53.
 pub const LAN4: [(Ipv4Addr, Ipv4Addr); 3] = [
     (Ipv4Addr::new(10, 0, 0, 0), Ipv4Addr::new(10, 255, 255, 255)),
     (Ipv4Addr::new(172, 16, 0, 0), Ipv4Addr::new(172, 31, 255, 255)),
@@ -364,21 +365,43 @@ pub fn filters_for(p: &Plan) -> Vec<Filter> {
                 }
             }
             Permit::Lan => {
+                // Narrowed to what this app actually needs on the local network:
+                // name resolution against the local resolver, and the link-local
+                // range a device answers on before it has an address. The old
+                // permit was any port, any protocol, to every private range,
+                // which is a hole the size of the LAN: a printer, a camera, a
+                // neighbour's router all reachable with the switch on. DHCP has
+                // its own permit above, and multicast has its own below.
                 for (lo, hi) in LAN4 {
-                    out.push(Filter {
-                        name: "permit the local network",
-                        v6: false,
-                        permit: true,
-                        weight: W_PERMIT,
-                        conds: vec![Cond::Addr(IpAddr::V4(lo), mask_prefix(lo, hi))],
-                    });
+                    for proto in [UDP, TCP] {
+                        out.push(Filter {
+                            name: "permit the local resolver",
+                            v6: false,
+                            permit: true,
+                            weight: W_PERMIT,
+                            conds: vec![
+                                Cond::Addr(IpAddr::V4(lo), mask_prefix(lo, hi)),
+                                Cond::Proto(proto),
+                                Cond::Port(53),
+                            ],
+                        });
+                    }
                 }
+                // link-local: 169.254/16 and fe80::/10, where a device answers
+                // before it has been given an address
                 out.push(Filter {
-                    name: "permit the local network (IPv6)",
+                    name: "permit link-local (IPv4)",
+                    v6: false,
+                    permit: true,
+                    weight: W_PERMIT,
+                    conds: vec![Cond::Addr(IpAddr::V4(Ipv4Addr::new(169, 254, 0, 0)), 16)],
+                });
+                out.push(Filter {
+                    name: "permit link-local (IPv6)",
                     v6: true,
                     permit: true,
                     weight: W_PERMIT,
-                    conds: vec![Cond::Addr(IpAddr::V6(LAN6.0), 7)],
+                    conds: vec![Cond::Addr(IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0)), 10)],
                 });
             }
             Permit::Dhcp => {
@@ -882,9 +905,12 @@ mod tests {
             assert!(p.permits.contains(&permit));
         }
         // the two blocks, the server on TCP and UDP, loopback on both families,
-        // the tunnel's own two addresses, three LAN ranges and one v6 range,
-        // DHCP twice, and mDNS on both families
-        assert_eq!(filters_for(&p).len(), 16);
+        // the tunnel's own two addresses, six local-resolver permits (three
+        // ranges, UDP and TCP on 53), two link-local ranges, DHCP twice, and
+        // mDNS on both families. The LAN permit was four filters of any port and
+        // any protocol until 1.163 and is eight narrower ones now, which is the
+        // only reason this number moved.
+        assert_eq!(filters_for(&p).len(), 20);
     }
 
     /// The paired run on his machine: with the switch off the per-app fetch
@@ -924,7 +950,9 @@ mod tests {
     fn a_plan_with_no_address_is_never_armed() {
         let p = plan(None);
         assert!(!can_arm(&p), "without the server the tunnel's own dial would be blocked");
-        assert_eq!(filters_for(&p).len(), 14);
+        // four fewer than an armed plan: the server's TCP and UDP and its two
+        // families, and the same narrowed LAN permit as above
+        assert_eq!(filters_for(&p).len(), 18);
     }
 
     /// Item 8 of the 1.66 brief: with the switch really arming, discovery has
@@ -1051,6 +1079,49 @@ mod tests {
         }
         assert_eq!(LAN6.0.octets()[0], 0xfc);
         assert_eq!(LAN6.1.octets()[0], 0xfd);
+    }
+
+/// The local-network permit, pinned. It used to be any port and any protocol
+    /// on every private range, which let the whole LAN through with the switch
+    /// on. What this app actually needs there is the local resolver on 53 and the
+    /// link-local range a device answers on before it has an address; DHCP and
+    /// mDNS have their own permits and are not repeated here.
+    #[test]
+    fn the_local_network_permit_is_dns_and_link_local_only() {
+        let p = plan(Some((IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)), 443)));
+        let lan: Vec<_> = filters_for(&p)
+            .into_iter()
+            .filter(|f| f.name.contains("local resolver") || f.name.contains("link-local"))
+            .collect();
+        assert_eq!(lan.len(), 8, "six resolver permits and two link-local ones");
+        for f in &lan {
+            assert!(f.permit, "{}", f.name);
+            if f.name.contains("local resolver") {
+                assert!(
+                    f.conds.contains(&Cond::Port(53)),
+                    "a private range is permitted without the resolver port: {}",
+                    f.name
+                );
+                let has_proto = f.conds.iter().any(|c| matches!(c, Cond::Proto(_)));
+                assert!(has_proto, "the resolver permit must name its protocol");
+            } else {
+                // link-local is permitted by address only, and only that range
+                assert_eq!(f.conds.len(), 1, "{}", f.name);
+                match &f.conds[0] {
+                    Cond::Addr(IpAddr::V4(a), 16) => {
+                        assert_eq!(*a, Ipv4Addr::new(169, 254, 0, 0))
+                    }
+                    Cond::Addr(IpAddr::V6(a), 10) => assert_eq!(a.octets()[0], 0xfe),
+                    other => panic!("unexpected link-local condition {other:?}"),
+                }
+            }
+        }
+        // and no private range is permitted on any other port
+        for f in filters_for(&p) {
+            if f.name == "permit the local network" {
+                panic!("the wide local-network permit is back");
+            }
+        }
     }
 
     #[test]

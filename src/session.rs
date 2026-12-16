@@ -1250,11 +1250,11 @@ impl App {
         self.holding = hold;
         if hold {
             self.notice = Some(
-                "The tunnel is down and the kill switch is still blocking: nothing leaves this machine until you retry or disconnect."
+                "The tunnel is down and the kill switch is still blocking: nothing leaves this machine while this window is running. Closing the app or a crash takes the filters with it."
                     .to_string(),
             );
             self.log(
-                "Fail closed: the tunnel is down and the kill switch is still blocking, so nothing leaves this machine until you retry or disconnect.",
+                "Fail closed: the tunnel is down and the kill switch is still blocking, so nothing leaves this machine while this window is running. The filters are a WFP session this process holds, so closing the app or a crash takes them with it - that is the cost of holding them, not a promise that they outlive us.",
             );
         }
         let clicked = Instant::now();
@@ -1289,11 +1289,11 @@ impl App {
         if hold {
             self.holding = true;
             self.notice = Some(
-                "The tunnel is down and the kill switch is still blocking: nothing leaves this machine until you retry or disconnect."
+                "The tunnel is down and the kill switch is still blocking: nothing leaves this machine while this window is running. Closing the app or a crash takes the filters with it."
                     .to_string(),
             );
             self.log(
-                "Fail closed: the tunnel is down and the kill switch is still blocking, so nothing leaves this machine until you retry or disconnect.",
+                "Fail closed: the tunnel is down and the kill switch is still blocking, so nothing leaves this machine while this window is running. The filters are a WFP session this process holds, so closing the app or a crash takes them with it - that is the cost of holding them, not a promise that they outlive us.",
             );
         }
         self.stop_async(StopKind::Quiet, s, hold);
@@ -1310,11 +1310,11 @@ impl App {
         if hold {
             self.holding = true;
             self.notice = Some(
-                "The tunnel is down and the kill switch is still blocking: nothing leaves this machine until you retry or disconnect."
+                "The tunnel is down and the kill switch is still blocking: nothing leaves this machine while this window is running. Closing the app or a crash takes the filters with it."
                     .to_string(),
             );
             self.log(
-                "Fail closed: the tunnel is down and the kill switch is still blocking, so nothing leaves this machine until you retry or disconnect.",
+                "Fail closed: the tunnel is down and the kill switch is still blocking, so nothing leaves this machine while this window is running. The filters are a WFP session this process holds, so closing the app or a crash takes them with it - that is the cost of holding them, not a promise that they outlive us.",
             );
         }
         // the sampler asks a port that is about to disappear; stop it first so
@@ -1534,6 +1534,14 @@ impl App {
                 if let Some(o) = u.ks {
                     use v2rayrust::killswitch::Outcome;
                     self.log(v2rayrust::killswitch::arm_line(&o));
+                    if matches!(o, v2rayrust::killswitch::Outcome::Armed(_)) {
+                        // the filter set is at the authorisation layer, so it
+                        // decides about connections that are opened from now on:
+                        // anything already open keeps going until it closes
+                        self.log(
+                            "The switch filters new connections from here on: connections that were already open keep going until they close.",
+                        );
+                    }
                     match o {
                         Outcome::Armed(n) => {
                             self.ks_filters = n;
