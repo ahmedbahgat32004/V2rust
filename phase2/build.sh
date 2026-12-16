@@ -46,8 +46,15 @@ fi
 cp "$lib" "$work/stage/lib/$abi/"
 # The version comes from the tag, never from this file: see ci/version.sh.
 read -r version_code version_name < <(bash "$root/../ci/version.sh" "${V2RUST_VERSION:-0.1.1}")
+# The icon, the label and the theme are resources: without them the launcher draws the
+# framework's default and resources.arsc stays empty.
+res_zip=()
+if [[ -d "$root/res" ]]; then
+  "$bt/aapt2" compile --dir "$root/res" -o "$work/res.zip"
+  res_zip=( "$work/res.zip" )
+fi
 "$bt/aapt2" link -o "$work/raw.apk" -I "$sdk/platforms/android-34/android.jar" --manifest "$manifest" \
-  --version-code "$version_code" --version-name "$version_name"
+  --version-code "$version_code" --version-name "$version_name" ${res_zip[@]+"${res_zip[@]}"}
 if [[ $manifest == MobileManifest.xml ]]; then
   mkdir -p "$work/classes" "$work/dex"
   aj="$sdk/platforms/android-34/android.jar"

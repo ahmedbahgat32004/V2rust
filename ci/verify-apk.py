@@ -98,6 +98,10 @@ def main():
         fail('the launcher activity is not ConnectedActivity')
     if 'application-debuggable' in badging:
         fail('the APK is debuggable')
+    if "application-label:'v2rust'" not in badging:
+        fail('the app label is not v2rust')
+    if 'application-icon-480' not in badging:
+        fail('the APK carries no launcher icon')
 
     permissions = set(re.findall(r"uses-permission: name='([^']+)'", badging))
     unexpected = permissions - ALLOWED_PERMISSIONS

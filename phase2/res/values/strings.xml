@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The product name is Latin in every language: the owner asked for "v2rust" under
+         the icon and everywhere else the name appears, so there is no translated copy. -->
+    <string name="app_name" translatable="false">v2rust</string>
+</resources>
