@@ -346,12 +346,12 @@ jobs:
         run: |
           set -eu
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2 | cut -d. -f1,2)
-          awk -v v="$v" '/^V2RayRust /{ p = ($0 == "V2RayRust " v) } p' README.txt > notes.md
-          if [ ! -s notes.md ]; then
+          awk -v v="$v" '/^V2RayRust /{ p = ($0 == "V2RayRust " v) } p' README.txt > release-notes
+          if [ ! -s release-notes ]; then
             echo "::error::README.txt has no section for $v, so the release would have no note"
             exit 1
           fi
-          head -3 notes.md
+          head -3 release-notes
       - name: publish the artifact to the release the tag names
         env:
           GH_TOKEN: ${{ github.token }}
@@ -360,9 +360,9 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2 | cut -d. -f1,2)
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --notes-file notes.md
+            gh release edit "$tag" --notes-file release-notes
           else
-            gh release create "$tag" --title "V2RayRust $v" --notes-file notes.md --verify-tag
+            gh release create "$tag" --title "V2RayRust $v" --notes-file release-notes --verify-tag
           fi
           gh release upload "$tag" dist-zip/V2RayRust-*-windows-x64.zip
           gh release view "$tag" --json assets -q '.assets[] | "\(.name) \(.size) \(.digest)"' | tee -a "$GITHUB_STEP_SUMMARY"
