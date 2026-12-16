@@ -72,7 +72,9 @@ adb_run exec-out screencap -p > "$artifact/servers.png"
 # --- paste the URL and press add --------------------------------------------------
 # The paste box is the first card on the servers screen, right under the title, so its
 # place does not depend on how many nodes the list carries.
-tap $(( width / 2 )) $(( height * 13 / 100 ))
+# The field sits under the card's title; the screenshot from the run that failed put it at
+# 23% of the height and the add button at 29%.
+tap $(( width / 2 )) $(( height * 23 / 100 ))
 sleep 1
 adb_run shell input text 'http://10.0.2.2:8081/sub' > /dev/null 2>&1
 sleep 1
@@ -81,7 +83,7 @@ adb_run exec-out screencap -p > "$artifact/typed.png"
 before_sub=$(marker_count 'mobile UI subscription refreshed')
 added=0
 # The add button shares its row with the paste button, so both halves are tried.
-for y in $(( height * 18 / 100 )) $(( height * 20 / 100 )) $(( height * 16 / 100 )) $(( height * 22 / 100 )); do
+for y in $(( height * 29 / 100 )) $(( height * 31 / 100 )) $(( height * 27 / 100 )) $(( height * 33 / 100 )); do
   for x in $(( width * 3 / 4 )) $(( width / 4 )); do
     tap "$x" "$y"
     for _ in 1 2 3 4 5; do
