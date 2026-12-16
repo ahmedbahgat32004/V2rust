@@ -2772,9 +2772,11 @@ impl Mobile {
                 let busy = self.refreshing == Some(group.id);
                 p.card().show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
-                    ui.label(
-                        label(format!("{}  /  {} عقدة", group.name, count), 15.0, p.ink).strong(),
-                    );
+                    // The name is usually a Latin host, and a Latin run beside an Arabic
+                    // count on one line comes out in the wrong order. The count gets its
+                    // own line, in the same shape the screen's own header uses.
+                    ui.label(label(group.name.clone(), 15.0, p.ink).strong());
+                    ui.label(label(format!("{} عقدة", count), 13.0, p.quiet));
                     if group.total > 0 || group.upload > 0 || group.download > 0 || group.expire > 0
                     {
                         ui.label(label(
