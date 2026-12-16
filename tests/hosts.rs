@@ -351,6 +351,10 @@ const UPSTREAM_TEXT: &[&str] = &[
     "vendor/eframe/Cargo.toml",
     "vendor/eframe/README.md",
     "vendor/eframe/src/",
+    // The licence texts the package carries, copied verbatim from the projects
+    // they belong to. A licence that had its URLs edited out would not be the
+    // licence, and editing one is not ours to do.
+    "dist/licenses/",
 ];
 
 /// Whether this path is text of a crate we copied as published.
