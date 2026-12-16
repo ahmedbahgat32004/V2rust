@@ -12,7 +12,7 @@ permissions:
 jobs:
   packaging:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 65
     env:
       GOTOOLCHAIN: local
       RUSTUP_TOOLCHAIN: '1.100.1'

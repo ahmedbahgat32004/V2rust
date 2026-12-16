@@ -32,6 +32,24 @@ trap finish EXIT
   echo "ABI exercised: $(adb_run shell getprop ro.product.cpu.abi | tr -d '\r')"
 } | tee "$artifact/smoke.txt"
 grep -Fxq 'ABI exercised: x86_64' "$artifact/smoke.txt"
+# A freshly booted emulator is still churning through first-boot work and can take
+# minutes to hand the app a GL surface. Wait for the load to fall before launching, so a
+# slow machine is not read as a broken app.
+settle() {
+  local deadline=$((SECONDS + 180)) load
+  while (( SECONDS < deadline )); do
+    load=$(adb_run shell cat /proc/loadavg | tr -d '\r' | cut -d' ' -f1)
+    if [[ $load =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v l="$load" 'BEGIN { exit !(l < 4.0) }'; then
+      sleep 5
+      echo "settled at load $load" | tee -a "$artifact/smoke.txt"
+      return 0
+    fi
+    sleep 10
+  done
+  echo "the emulator never settled; carrying on at load ${load:-?}" | tee -a "$artifact/smoke.txt"
+  return 0
+}
+settle
 adb_run logcat -c
 adb_run shell input keyevent KEYCODE_WAKEUP
 adb_run shell wm dismiss-keyguard

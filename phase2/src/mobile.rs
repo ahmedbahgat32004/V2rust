@@ -1688,6 +1688,16 @@ impl eframe::App for Mobile {
         self.frames = self.frames.saturating_add(1);
         let data = self.apply_sample();
         let input = ctx.input(|i| !i.events.is_empty() || i.pointer.any_down());
+        // What the app itself saw of a tap, so a gate can tell a click that missed its
+        // widget from one the app never received.
+        #[cfg(feature = "ui-ci")]
+        if let Some(at) = ctx.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.any_click())) {
+            crate::android_log_tag(
+                4,
+                "v2rust-phase4",
+                &format!("mobile UI pointer click at {:.0},{:.0}", at.x, at.y),
+            );
+        }
         self.retarget_disc(&Palette::new(self.is_light(), &self.state.colors));
         self.retarget_figures();
         let light = self.is_light();
@@ -2501,10 +2511,13 @@ impl Mobile {
                         };
                         ui.label(label(latency, 13.0, if selected { p.ink } else { p.quiet }).strong());
                         if !server.raw.is_empty() {
+                            // A finger needs about 44 points in each direction, and the bolt
+                            // is the only way to time a node, so the target is the whole
+                            // line rather than the glyph.
                             let (rect, response) = ui
-                                .allocate_exact_size(Vec2::new(44.0, 22.0), egui::Sense::click());
+                                .allocate_exact_size(Vec2::new(72.0, 40.0), egui::Sense::click());
                             let bolt = if probe_here { p.accent } else { p.quiet };
-                            let c = rect.center();
+                            let c = rect.center() + Vec2::new(0.0, 2.0);
                             let painter = ui.painter();
                             painter.add(egui::Shape::convex_polygon(
                                 vec![
