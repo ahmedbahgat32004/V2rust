@@ -245,7 +245,7 @@ jobs:
           # libgcc, and the log said only that the link had failed.
           ls "$RUNNER_TEMP/mingw/bin" | grep -c . | xargs echo "files in the toolchain bin:"
           "$RUNNER_TEMP/mingw/bin/x86_64-w64-mingw32-gcc" --version | head -1
-          "$RUNNER_TEMP/mingw/bin/x86_64-w64-mingw32-gcc" -print-sysroot || true
+          ls "$RUNNER_TEMP/mingw/x86_64-w64-mingw32/lib" | grep -c 'libgcc' | xargs echo "libgcc files where the linker will look:"
       - name: rust 1.100.1 with the windows-gnu target
         run: |
           rustup toolchain install 1.100.1 --profile minimal --target x86_64-pc-windows-gnu
@@ -257,6 +257,12 @@ jobs:
           # a missing libgcc_eh. This is the same wrapper the local build uses.
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: ${{ runner.temp }}/mingw/bin/x86_64-w64-mingw32-gcc
           CC_x86_64_pc_windows_gnu: ${{ runner.temp }}/mingw/bin/x86_64-w64-mingw32-gcc
+          # rustc passes -nodefaultlibs and its own -L list, so the linker never
+          # looks in the toolchain's own lib directory on its own. That is what
+          # the first two attempts died on: "unable to find library -lgcc_eh".
+          # Named here, by path, so the link cannot depend on what a wrapper
+          # guesses about its own prefix.
+          RUSTFLAGS: -C link-arg=-L${{ runner.temp }}/mingw/x86_64-w64-mingw32/lib
         run: cargo build --release --target x86_64-pc-windows-gnu --features gui --bins
       - name: the core is the pinned one, or this stops here
         run: |
