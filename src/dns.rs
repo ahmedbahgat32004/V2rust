@@ -10,6 +10,11 @@ use serde_json::{json, Value};
 use std::net::IpAddr;
 
 pub const AUTO_ADDR: &str = "1.1.1.1";
+/// The three built-in resolvers, as DNS-over-HTTPS endpoints. Automatic is
+/// Cloudflare, which is what AUTO_ADDR has always pointed at.
+pub const AUTO_DOH: &str = "https://cloudflare-dns.com/dns-query";
+pub const GOOGLE_DOH: &str = "https://dns.google/dns-query";
+pub const CLOUDFLARE_DOH: &str = "https://cloudflare-dns.com/dns-query";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Resolver {
@@ -70,9 +75,9 @@ impl Resolver {
     /// The `remote` entry of `dns.servers`.
     pub fn server_json(&self) -> Value {
         match self {
-            Resolver::Automatic => plain(AUTO_ADDR),
-            Resolver::Google => plain("8.8.8.8"),
-            Resolver::Cloudflare => plain("1.1.1.1"),
+            Resolver::Automatic => doh(AUTO_DOH),
+            Resolver::Google => doh(GOOGLE_DOH),
+            Resolver::Cloudflare => doh(CLOUDFLARE_DOH),
             Resolver::Custom(v) if v.starts_with("https://") => json!({
                 "type": "https",
                 "tag": "remote",
@@ -118,18 +123,19 @@ impl Resolver {
                 "domain_resolver": "local"
             }),
             other => {
-                let addr = match other {
-                    Resolver::Automatic => AUTO_ADDR.to_string(),
-                    Resolver::Google => "8.8.8.8".to_string(),
-                    Resolver::Cloudflare => "1.1.1.1".to_string(),
-                    Resolver::Custom(v) => v.clone(),
-                };
-                json!({
-                    "type": if o.udp { "udp" } else { "tcp" },
-                    "tag": "remote",
-                    "server": addr,
-                    "detour": "proxy"
-                })
+                // The built-in resolvers are DoH now, and the plain path is
+                // kept for a custom address the user typed as an IP.
+                match other {
+                    Resolver::Automatic => doh(AUTO_DOH),
+                    Resolver::Google => doh(GOOGLE_DOH),
+                    Resolver::Cloudflare => doh(CLOUDFLARE_DOH),
+                    Resolver::Custom(v) => json!({
+                        "type": if o.udp { "udp" } else { "tcp" },
+                        "tag": "remote",
+                        "server": v,
+                        "detour": "proxy"
+                    }),
+                }
             }
         }
     }
@@ -149,6 +155,23 @@ pub fn fakeip_rule() -> Value {
     json!({
         "query_type": ["A", "AAAA"],
         "server": "fakeip"
+    })
+}
+
+/// A DNS-over-HTTPS resolver inside the tunnel. Every lookup shares one HTTP/2
+/// connection to the resolver; a plain `tcp` resolver opens a fresh connection
+/// through the tunnel for every single query, which on a slow server is the
+/// difference between a page that loads and a page that hangs - his diagnostics
+/// showed 1.23 s and 7.33 s for one lookup each. The DoH hostname itself has to
+/// be resolved before the tunnel carries anything, so the system resolver does
+/// that one and nothing else.
+fn doh(url: &str) -> Value {
+    json!({
+        "type": "https",
+        "tag": "remote",
+        "server": url,
+        "detour": "proxy",
+        "domain_resolver": "local"
     })
 }
 
@@ -199,18 +222,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn automatic_keeps_todays_behaviour() {
-        let j = Resolver::Automatic.server_json();
-        assert_eq!(j["type"], "tcp");
-        assert_eq!(j["server"], "1.1.1.1");
-        assert_eq!(j["detour"], "proxy");
-        assert_eq!(j["tag"], "remote");
+    /// The built-in resolvers are DNS-over-HTTPS, not plain TCP. A plain tcp
+    /// resolver opens a fresh connection through the tunnel for every lookup,
+    /// which on a slow server made DNS the bottleneck: his own log shows 1.23 s
+    /// and 7.33 s for single exchanges while the tunnel itself was fine.
+    fn automatic_is_doh_inside_the_tunnel() {
+        for r in [Resolver::Automatic, Resolver::Google, Resolver::Cloudflare] {
+            let j = r.server_json();
+            assert_eq!(j["type"], "https", "{r:?} is not DoH");
+            assert_eq!(j["detour"], "proxy", "{r:?} is not inside the tunnel");
+            assert_eq!(j["tag"], "remote");
+            assert_eq!(
+                j["domain_resolver"], "local",
+                "{r:?} has to resolve its own hostname before the tunnel is up"
+            );
+            let url = j["server"].as_str().unwrap_or_default();
+            assert!(url.starts_with("https://"), "{r:?} points at {url}");
+        }
     }
 
     #[test]
     fn presets_point_at_the_right_resolvers() {
-        assert_eq!(Resolver::Google.server_json()["server"], "8.8.8.8");
-        assert_eq!(Resolver::Cloudflare.server_json()["server"], "1.1.1.1");
+        assert_eq!(Resolver::Google.server_json()["server"], "https://dns.google/dns-query");
+        assert_eq!(
+            Resolver::Cloudflare.server_json()["server"],
+            "https://cloudflare-dns.com/dns-query"
+        );
         assert_eq!(Resolver::Google.server_json()["detour"], "proxy");
     }
 

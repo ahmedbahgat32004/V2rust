@@ -13,9 +13,10 @@
     "servers": [
       {
         "detour": "proxy",
-        "server": "1.1.1.1",
+        "domain_resolver": "local",
+        "server": "https://cloudflare-dns.com/dns-query",
         "tag": "remote",
-        "type": "tcp"
+        "type": "https"
       },
       {
         "tag": "local",
