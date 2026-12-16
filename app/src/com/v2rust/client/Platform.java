@@ -98,7 +98,12 @@ public class Platform implements PlatformInterface {
         closeDefaultInterfaceMonitor(listener);
         ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
             @Override public void onAvailable(Network network) {
-                if (carriesTraffic(cm, network)) reportInterface(cm, network, listener);
+                if (!carriesTraffic(cm, network)) return;
+                // Tell the system which network the tunnel actually sits on. Every client
+                // in the survey does this on a network change, and without it the tunnel
+                // keeps pointing at whatever it was established over.
+                if (vpn != null) vpn.setUnderlyingNetworks(new Network[] { network });
+                reportInterface(cm, network, listener);
             }
             @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
                 if (carriesTraffic(cm, network)) reportInterface(cm, network, listener);

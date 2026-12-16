@@ -65,6 +65,13 @@ trap finish EXIT
 # Root is taken once here, before anything is installed: adb root restarts adbd, and doing
 # that while the app was on screen left its window unresponsive the moment the hook ran.
 adb_run root >> "$artifact/hook-log.txt" 2>&1 || true
+# One network only. The emulator sometimes brings wifi and the radio up together, and with
+# two networks the core cannot settle on a default interface to dial from: it logs that it
+# has none and carries nothing. The relay is reachable from either, so the gate removes the
+# ambiguity rather than testing whichever pair the emulator happened to boot with.
+adb_run shell svc wifi disable > /dev/null 2>&1 || true
+sleep 2
+adb_run shell 'ip -o link | head -20' > "$artifact/interfaces.txt" 2>&1 || true
 adb_run wait-for-device > /dev/null 2>&1 || true
 sleep 3
 
