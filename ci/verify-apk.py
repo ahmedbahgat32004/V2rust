@@ -88,10 +88,18 @@ def main():
 
     activity = 'Lcom/v2rust/client/ConnectedActivity;'
     service = 'Lcom/v2rust/client/MobileVpn;'
-    if classes.get(activity) != 'Landroid/app/NativeActivity;':
-        fail(f'{activity} must extend NativeActivity, found {classes.get(activity)}')
-    if classes.get(service) != 'Landroid/app/VpnService;':
-        fail(f'{service} must extend VpnService, found {classes.get(service)}')
+    # The activity is the Rust UI: it reaches NativeActivity through MobileActivity, which
+    # is where the activity-side platform calls live. Walk the chain instead of demanding
+    # the direct parent, so the check says what it means and does not fail a correct APK.
+    parent = classes.get(activity)
+    chain = [activity]
+    while parent and parent != 'Ljava/lang/Object;' and len(chain) < 8:
+        chain.append(parent)
+        parent = classes.get(parent)
+    if 'Landroid/app/NativeActivity;' not in chain:
+        fail(f'{activity} does not reach NativeActivity: {" -> ".join(chain)}')
+    if classes.get(service) != 'Landroid/net/VpnService;':
+        fail(f'{service} must extend android.net.VpnService, found {classes.get(service)}')
 
     badging = subprocess.check_output([aapt2, 'dump', 'badging', args.apk], text=True)
     if "launchable-activity: name='com.v2rust.client.ConnectedActivity'" not in badging:
@@ -113,7 +121,9 @@ def main():
 
     manifest = subprocess.check_output(
         [aapt2, 'dump', 'xmltree', '--file', 'AndroidManifest.xml', args.apk], text=True)
-    if not re.search(r'allowBackup.*\(type 0x12\)0x0', manifest):
+    # aapt2 prints a boolean as `=false`, and older builds print `(type 0x12)0x0`: both
+    # mean the same thing, and this check has to read whichever one it is given.
+    if not re.search(r'allowBackup\(0x[0-9a-f]+\)=(false|\(type 0x12\)0x0)', manifest):
         fail('allowBackup is not false')
     # A VPN is a foreground service, and from targetSdk 34 the system refuses a foreground
     # start that names no type. The type has to be in the shipped manifest, not only in the
