@@ -1,0 +1,439 @@
+//! What a subscription URL sends back, and what the app is allowed to do with it.
+//!
+//! A payload is either base64 or plain text, one node link per line, and it may carry a
+//! `subscription-userinfo:` line with the traffic and expiry the provider knows. Nothing
+//! here touches the network or the device: the fetching lives in the platform layer, so
+//! every rule below is a table of inputs and outputs that runs on the host.
+
+use base64::Engine as _;
+
+/// Traffic and expiry the provider reports for the account behind a subscription.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UserInfo {
+    pub upload: i64,
+    pub download: i64,
+    pub total: i64,
+    /// Unix seconds, or 0 when the provider did not say.
+    pub expire: i64,
+}
+
+impl UserInfo {
+    // The traffic line on screen is the next step; until it lands this is only tested.
+    #[allow(dead_code)]
+    pub fn used(&self) -> i64 {
+        self.upload.max(0) + self.download.max(0)
+    }
+}
+
+/// A node the app can dial, with the fingerprint that survives a tag change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    pub link: String,
+    pub tag: String,
+    pub fingerprint: String,
+}
+
+/// A line the core cannot run, kept so the screen can say so instead of dropping it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsupported {
+    pub link: String,
+    /// The scheme or transport that is the reason, such as `xhttp` or `trojan`.
+    pub why: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Parsed {
+    pub nodes: Vec<Node>,
+    pub unsupported: Vec<Unsupported>,
+    pub userinfo: Option<UserInfo>,
+    /// Lines that were not a link at all, in the order they appeared.
+    pub problems: Vec<String>,
+}
+
+/// The schemes the config builder can turn into an outbound.
+const SCHEMES: [&str; 2] = ["vless", "vmess"];
+/// The transports it can build. Anything else is reported, never guessed at.
+const TRANSPORTS: [&str; 3] = ["tcp", "ws", "grpc"];
+
+/// The payload as text: base64 (standard or URL-safe, padded or not) or plain.
+pub fn decode(body: &[u8]) -> String {
+    let text = String::from_utf8_lossy(body);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.len() >= 8 && !compact.contains("://") {
+        for engine in [
+            &base64::engine::general_purpose::STANDARD,
+            &base64::engine::general_purpose::STANDARD_NO_PAD,
+            &base64::engine::general_purpose::URL_SAFE,
+            &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        ] {
+            if let Ok(bytes) = engine.decode(compact.as_bytes()) {
+                if let Ok(decoded) = String::from_utf8(bytes) {
+                    if decoded.contains("://") || decoded.contains("subscription-userinfo") {
+                        return decoded.strip_prefix('\u{feff}').unwrap_or(&decoded).to_string();
+                    }
+                }
+            }
+        }
+    }
+    text
+}
+
+/// The whole payload: nodes, the lines it cannot run, and the account line.
+pub fn parse(body: &[u8]) -> Parsed {
+    let text = decode(body);
+    let mut parsed = Parsed::default();
+    for raw in text.split('\n') {
+        let line = raw.trim_end_matches('\r').trim();
+        if line.is_empty() {
+            continue;
+        }
+        // The provider's account line arrives either on its own or commented out, so both
+        // spellings are read before the comment rule throws the line away.
+        let bare = line
+            .trim_start_matches('#')
+            .trim_start_matches("//")
+            .trim();
+        if bare.to_ascii_lowercase().starts_with("subscription-userinfo:") {
+            parsed.userinfo = userinfo(&bare["subscription-userinfo:".len()..]);
+            continue;
+        }
+        if line.starts_with('#') || line.starts_with("//") {
+            continue;
+        }
+        if !line.contains("://") {
+            parsed.problems.push(line.chars().take(120).collect());
+            continue;
+        }
+        match classify(line) {
+            Ok(()) => parsed.nodes.push(Node {
+                link: line.to_string(),
+                tag: tag_of(line),
+                fingerprint: fingerprint(line),
+            }),
+            Err(why) => parsed.unsupported.push(Unsupported {
+                link: line.to_string(),
+                why,
+            }),
+        }
+    }
+    parsed
+}
+
+fn userinfo(rest: &str) -> Option<UserInfo> {
+    let mut info = UserInfo::default();
+    let mut seen = false;
+    for pair in rest.split(';') {
+        let mut parts = pair.splitn(2, '=');
+        let key = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+        let value = parts.next().unwrap_or("").trim();
+        let number: i64 = value.parse().unwrap_or(-1);
+        match key.as_str() {
+            "upload" => {
+                info.upload = number;
+                seen = true;
+            }
+            "download" => {
+                info.download = number;
+                seen = true;
+            }
+            "total" => {
+                info.total = number;
+                seen = true;
+            }
+            "expire" => {
+                info.expire = number;
+                seen = true;
+            }
+            _ => {}
+        }
+    }
+    seen.then_some(info)
+}
+
+/// Ok when the app can dial this link, Err(the reason) when it cannot.
+fn classify(link: &str) -> Result<(), String> {
+    let (scheme, rest) = link.split_once("://").ok_or("no scheme")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if !SCHEMES.contains(&scheme.as_str()) {
+        return Err(scheme);
+    }
+    let transport = match scheme.as_str() {
+        // vless carries its transport in the query, and an absent one means tcp.
+        "vless" => query(rest, "type").unwrap_or_else(|| "tcp".into()),
+        // vmess carries it inside the base64 JSON body.
+        _ => vmess_transport(rest).unwrap_or_else(|| "tcp".into()),
+    };
+    let transport = transport.to_ascii_lowercase();
+    if !TRANSPORTS.contains(&transport.as_str()) {
+        return Err(transport);
+    }
+    Ok(())
+}
+
+fn query(rest: &str, key: &str) -> Option<String> {
+    let query = rest.split_once('?')?.1.split('#').next().unwrap_or("");
+    for pair in query.split('&') {
+        let (name, value) = pair.split_once('=')?;
+        if name.eq_ignore_ascii_case(key) {
+            return Some(percent_decode(value));
+        }
+    }
+    None
+}
+
+fn vmess_transport(rest: &str) -> Option<String> {
+    let body = rest.split('#').next().unwrap_or(rest);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(body.trim())
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(body.trim()))
+        .or_else(|_| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(body.trim()))
+        .ok()?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    json.get("net")
+        .and_then(|value| value.as_str())
+        .map(|value| value.to_string())
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16) {
+                out.push(byte);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn tag_of(link: &str) -> String {
+    link.split_once('#')
+        .map(|(_, tag)| percent_decode(tag))
+        .unwrap_or_default()
+}
+
+/// The outbound a link describes, without its tag and with its query in a fixed order, so
+/// two links that dial the same server compare equal even when their names differ.
+pub fn canonical(link: &str) -> String {
+    let without_tag = link.split('#').next().unwrap_or(link);
+    let (head, query) = match without_tag.split_once('?') {
+        Some((head, query)) => (head, query),
+        None => (without_tag, ""),
+    };
+    let mut pairs: Vec<String> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| pair.to_ascii_lowercase())
+        .collect();
+    pairs.sort();
+    format!("{head}?{}", pairs.join("&"))
+}
+
+/// A 64-bit FNV-1a over the canonical link: stable across runs and independent of the tag.
+pub fn fingerprint(link: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in canonical(link).as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// A refresh replaces the nodes it brought, keeps the ones the user pinned, and drops the
+/// ones the same subscription no longer carries. A node that appears in both is taken from
+/// the fresh list, so the last refresh wins.
+// The refresh button and the on-foreground refresh use this; until they land it is only
+// exercised by the tests below.
+#[allow(dead_code)]
+pub fn merge(previous: &[Node], fresh: &[Node], pinned: &[String]) -> Vec<Node> {
+    let mut out: Vec<Node> = Vec::with_capacity(previous.len() + fresh.len());
+    for node in previous {
+        if pinned.iter().any(|value| *value == node.fingerprint) {
+            // A node the user edited by hand survives every refresh untouched.
+            out.push(node.clone());
+            continue;
+        }
+        // A node the subscription still carries is updated where it stands, so the list
+        // does not jump around under the user's finger; one it dropped is gone.
+        if let Some(updated) = fresh.iter().find(|other| other.fingerprint == node.fingerprint) {
+            out.push(updated.clone());
+        }
+    }
+    for node in fresh {
+        if out.iter().any(|kept| kept.fingerprint == node.fingerprint) {
+            continue;
+        }
+        out.push(node.clone());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn b64(text: &str) -> String {
+        base64::engine::general_purpose::STANDARD.encode(text)
+    }
+
+    const VLESS: &str = "vless://11111111-2222-3333-4444-555555555555@relay.example:8443?encryption=none&security=none&type=tcp#Relay";
+
+    #[test]
+    fn base64_payload_yields_its_nodes() {
+        let body = b64(&format!("{VLESS}\nvless://uuid@a.example:443?type=ws&security=tls#A\n"));
+        let parsed = parse(body.as_bytes());
+        assert_eq!(parsed.nodes.len(), 2, "{:?}", parsed);
+        assert_eq!(parsed.nodes[0].tag, "Relay");
+        assert!(parsed.unsupported.is_empty());
+        assert!(parsed.problems.is_empty());
+    }
+
+    #[test]
+    fn plain_payload_is_read_as_text() {
+        let body = format!("{VLESS}\n");
+        let parsed = parse(body.as_bytes());
+        assert_eq!(parsed.nodes.len(), 1);
+        assert_eq!(parsed.nodes[0].link, VLESS);
+    }
+
+    #[test]
+    fn crlf_line_endings_do_not_leave_a_carriage_return_in_the_link() {
+        let body = format!("{VLESS}\r\nvless://uuid@b.example:443?type=grpc#B\r\n");
+        let parsed = parse(body.as_bytes());
+        assert_eq!(parsed.nodes.len(), 2);
+        assert!(!parsed.nodes[0].link.ends_with('\r'));
+        assert_eq!(parsed.nodes[1].tag, "B");
+    }
+
+    #[test]
+    fn a_bom_is_stripped_before_the_first_link() {
+        let body = format!("\u{feff}{VLESS}\n");
+        let parsed = parse(body.as_bytes());
+        assert_eq!(parsed.nodes.len(), 1, "{:?}", parsed);
+        assert!(parsed.nodes[0].link.starts_with("vless://"));
+    }
+
+    #[test]
+    fn a_malformed_line_in_the_middle_does_not_cost_the_other_nodes() {
+        let body = format!("{VLESS}\nthis is not a link\nvless://uuid@c.example:443?type=ws#C\n");
+        let parsed = parse(body.as_bytes());
+        assert_eq!(parsed.nodes.len(), 2);
+        assert_eq!(parsed.problems, vec!["this is not a link".to_string()]);
+    }
+
+    #[test]
+    fn an_xhttp_node_is_reported_with_its_transport() {
+        let body = "vless://uuid@d.example:443?type=xhttp&security=tls#D\n".to_string();
+        let parsed = parse(body.as_bytes());
+        assert!(parsed.nodes.is_empty());
+        assert_eq!(parsed.unsupported.len(), 1);
+        assert_eq!(parsed.unsupported[0].why, "xhttp");
+    }
+
+    #[test]
+    fn splithttp_is_reported_the_same_way() {
+        let body = "vless://uuid@e.example:443?type=splithttp&security=tls#E\n".to_string();
+        let parsed = parse(body.as_bytes());
+        assert_eq!(parsed.unsupported[0].why, "splithttp");
+    }
+
+    #[test]
+    fn an_empty_body_is_an_empty_list_and_no_complaints() {
+        let parsed = parse(b"");
+        assert_eq!(parsed, Parsed::default());
+    }
+
+    #[test]
+    fn an_error_page_body_is_reported_rather_than_parsed_into_nodes() {
+        let parsed = parse(b"<html><body>404 Not Found</body></html>");
+        assert!(parsed.nodes.is_empty());
+        assert_eq!(parsed.problems.len(), 1);
+        assert!(parsed.problems[0].starts_with("<html>"));
+    }
+
+    #[test]
+    fn userinfo_is_read_when_it_is_there() {
+        let body = format!(
+            "#subscription-userinfo: upload=1024; download=2048; total=10737418240; expire=1767225600\n{VLESS}\n"
+        );
+        let parsed = parse(body.as_bytes());
+        let info = parsed.userinfo.expect("userinfo");
+        assert_eq!(info.upload, 1024);
+        assert_eq!(info.download, 2048);
+        assert_eq!(info.total, 10_737_418_240);
+        assert_eq!(info.expire, 1_767_225_600);
+        assert_eq!(info.used(), 3072);
+        assert_eq!(parsed.nodes.len(), 1);
+    }
+
+    #[test]
+    fn userinfo_is_none_when_the_provider_does_not_send_it() {
+        let parsed = parse(format!("{VLESS}\n").as_bytes());
+        assert_eq!(parsed.userinfo, None);
+    }
+
+    #[test]
+    fn url_safe_base64_without_padding_is_decoded_too() {
+        let payload = format!("{VLESS}\n");
+        let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload.as_bytes());
+        let parsed = parse(encoded.as_bytes());
+        assert_eq!(parsed.nodes.len(), 1, "{:?}", parsed);
+    }
+
+    #[test]
+    fn a_vmess_node_reports_the_transport_inside_its_json() {
+        let json = r#"{"v":"2","ps":"W","add":"w.example","port":"443","id":"11111111-2222-3333-4444-555555555555","net":"ws","tls":"tls"}"#;
+        let body = format!("vmess://{}\n", b64(json));
+        let parsed = parse(body.as_bytes());
+        assert_eq!(parsed.nodes.len(), 1, "{:?}", parsed);
+        let json_h2 = r#"{"v":"2","ps":"H","add":"h.example","port":"443","id":"11111111-2222-3333-4444-555555555555","net":"h2"}"#;
+        let body = format!("vmess://{}\n", b64(json_h2));
+        let parsed = parse(body.as_bytes());
+        assert_eq!(parsed.unsupported[0].why, "h2");
+    }
+
+    #[test]
+    fn a_scheme_the_core_cannot_dial_is_named_not_dropped() {
+        let body = "trojan://secret@t.example:443?type=tcp#T\nss://YWVzOnBhc3M@1.2.3.4:8388#S\n".to_string();
+        let parsed = parse(body.as_bytes());
+        assert!(parsed.nodes.is_empty());
+        assert_eq!(parsed.unsupported.len(), 2);
+        assert_eq!(parsed.unsupported[0].why, "trojan");
+        assert_eq!(parsed.unsupported[1].why, "ss");
+    }
+
+    #[test]
+    fn the_fingerprint_ignores_the_tag_and_the_query_order() {
+        let a = "vless://uuid@host.example:443?type=ws&security=tls#Name%20one";
+        let b = "vless://uuid@host.example:443?security=tls&type=ws#Name%20two";
+        assert_eq!(fingerprint(a), fingerprint(b));
+        let c = "vless://uuid@host.example:443?type=grpc&security=tls#Name%20one";
+        assert_ne!(fingerprint(a), fingerprint(c));
+    }
+
+    #[test]
+    fn a_refresh_replaces_its_own_nodes_and_keeps_pinned_ones() {
+        let old = parse(format!("{VLESS}\nvless://uuid@old.example:443?type=ws#Old\n").as_bytes());
+        let pinned = vec![old.nodes[1].fingerprint.clone()];
+        let fresh = parse(format!("{VLESS}\nvless://uuid@new.example:443?type=ws#New\n").as_bytes());
+        let merged = merge(&old.nodes, &fresh.nodes, &pinned);
+        let tags: Vec<&str> = merged.iter().map(|node| node.tag.as_str()).collect();
+        assert_eq!(tags, vec!["Relay", "Old", "New"]);
+    }
+
+    #[test]
+    fn the_last_refresh_wins_for_a_node_that_appears_in_both() {
+        let old = parse(b"vless://uuid@same.example:443?type=ws#Before\n");
+        let fresh = parse(b"vless://uuid@same.example:443?type=ws#After\n");
+        let merged = merge(&old.nodes, &fresh.nodes, &[]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].tag, "After");
+    }
+}

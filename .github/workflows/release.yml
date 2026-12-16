@@ -46,6 +46,8 @@ jobs:
           esac
       - name: Check the generated config against the share-link cases
         run: bash ci/test-config.sh
+      - name: Check the subscription payload rules
+        run: bash ci/test-subscription.sh
       - name: Check the Arabic shaping
         run: bash ci/test-arabic.sh
       - name: Check the palette keys, themes and saved overrides

@@ -1135,7 +1135,64 @@ impl Mobile {
             self.notice = Some("تعذّر حفظ التغييرات على هذا الجهاز.".into());
         }
     }
+    /// The paste box takes one link or a whole subscription. A payload that carries more
+    /// than one node is added in one go, and the nodes this core cannot dial are counted
+    /// out loud instead of disappearing.
+    fn add_payload(&mut self, parsed: crate::subscription::Parsed) {
+        let mut added = 0usize;
+        let mut full = 0usize;
+        for node in &parsed.nodes {
+            let Ok(server) = server_from_link(&node.link) else { continue };
+            if self.state.servers.iter().any(|kept| kept.raw == server.raw) {
+                continue;
+            }
+            if self.state.servers.len() >= 128 {
+                full += 1;
+                continue;
+            }
+            self.state.servers.push(server);
+            added += 1;
+        }
+        let mut reasons: Vec<&str> = Vec::new();
+        for entry in &parsed.unsupported {
+            if !reasons.contains(&entry.why.as_str()) {
+                reasons.push(&entry.why);
+            }
+        }
+        let mut message = format!("أضيفت {added} عقدة");
+        if !parsed.unsupported.is_empty() {
+            message.push_str(&format!(
+                "، {} غير مدعومة ({})",
+                parsed.unsupported.len(),
+                reasons.join("، ")
+            ));
+        }
+        if full > 0 {
+            message.push_str(&format!("، {full} لم تعد القائمة تحتملها"));
+        }
+        self.input.clear();
+        self.notice = Some(message);
+        self.save();
+        #[cfg(feature = "ui-ci")]
+        crate::android_log(
+            4,
+            &format!(
+                "mobile UI subscription added nodes={added} unsupported={}",
+                parsed.unsupported.len()
+            ),
+        );
+    }
+
     fn add(&mut self) {
+        // A pasted subscription is a list, not one link: read it as a payload first, and
+        // only fall back to the single-link path when it carries no nodes at all.
+        let parsed = crate::subscription::parse(self.input.as_bytes());
+        if parsed.nodes.len() + parsed.unsupported.len() > 1
+            || (parsed.nodes.is_empty() && !parsed.unsupported.is_empty())
+        {
+            self.add_payload(parsed);
+            return;
+        }
         match server_from_link(&self.input) {
             Err(e) => self.notice = Some(e.into()),
             Ok(server) => {
