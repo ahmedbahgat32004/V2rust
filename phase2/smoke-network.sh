@@ -23,14 +23,7 @@ tap() { adb_run shell input tap "$1" "$2" > /dev/null; }
 # the app's sampler reads it once and removes it. A file survives the activity lifecycle,
 # which an intent did not: the activity took the intent in and the screen stayed as it was.
 # The taps below stay the fallback, so a build without the hook still runs.
-hook_root=0
 hook() {
-  if (( hook_root == 0 )); then
-    adb_run root >> "$artifact/hook-log.txt" 2>&1 || true
-    adb_run wait-for-device > /dev/null 2>&1 || true
-    sleep 2
-    hook_root=1
-  fi
   adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || true
   adb_run shell "chmod 644 /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || true
 }
@@ -68,6 +61,12 @@ finish() {
   exit "$rc"
 }
 trap finish EXIT
+
+# Root is taken once here, before anything is installed: adb root restarts adbd, and doing
+# that while the app was on screen left its window unresponsive the moment the hook ran.
+adb_run root >> "$artifact/hook-log.txt" 2>&1 || true
+adb_run wait-for-device > /dev/null 2>&1 || true
+sleep 3
 
 python3 ci/vless-relay.py --port "$relay_port" --dns-port 5353 --http-port 8081 > "$artifact/relay.log" 2>&1 &
 relay=$!
