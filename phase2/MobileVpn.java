@@ -167,7 +167,9 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
             // The screen gets a sentence, the log gets the stage: a failure the user can
             // act on, and the one line that says where it happened.
             if ("reachability".equals(stage)) {
-                error = "الخادم لا يستجيب على هذا العنوان.";
+                // The sentence is Arabic written as escapes: javac reads these sources as
+                // US-ASCII.
+                error = "\u0627\u0644\u062e\u0627\u062f\u0645\u0020\u0644\u0627\u0020\u064a\u0633\u062a\u062c\u064a\u0628\u0020\u0639\u0644\u0649\u0020\u0647\u0630\u0627\u0020\u0627\u0644\u0639\u0646\u0648\u0627\u0646\u002e";
                 Log.e("v2rust-phase4", "VPN unreachable: " + ex.getClass().getSimpleName());
             } else {
                 error = "start failed at " + stage + ": " + ex.getClass().getSimpleName();
