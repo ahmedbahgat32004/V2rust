@@ -1158,8 +1158,16 @@ impl App {
         // returned in the frame it landed in, and this is how long the machine
         // work took on the worker behind it.
         if self.st.detailed_log {
+            // the number the brief asks for, named for what it was: a cancel and
+            // a stop are the same teardown with different words, and a failure
+            // that rides the same worker says so too
+            let what = match kind {
+                StopKind::Cancel => "Cancel",
+                StopKind::Manual => "Stop",
+                StopKind::Quiet => "Teardown",
+            };
             self.log(format!(
-                "Stop took {} ms off the window thread.",
+                "{what} took {} ms off the window thread.",
                 clicked.elapsed().as_millis()
             ));
         }

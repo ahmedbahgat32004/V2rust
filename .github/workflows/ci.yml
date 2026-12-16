@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+# Every action is pinned to a commit SHA, not to a tag: a tag can be moved, and
+# a moved tag would run code nobody reviewed in a job that holds a token. The
+# version it was taken from is in the comment beside it. The toolchain is not an
+# action at all: rustup is on the runner, so the version is named in a command.
 jobs:
   # The core, built from the recipe in core/. The windows job below uses this binary
   # for the self-test, so what is exercised is what ships - not a vendor build
@@ -11,8 +15,8 @@ jobs:
   core:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.26.11'
       - name: build the core from the recipe
@@ -22,7 +26,7 @@ jobs:
           size=$(wc -c < dist/sing-box.exe)
           sha=$(sha256sum dist/sing-box.exe | cut -d' ' -f1)
           echo "core: $size bytes, sha256 $sha" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: core
           path: dist/sing-box.exe
@@ -32,15 +36,19 @@ jobs:
     runs-on: windows-latest
     needs: core
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # Pinned to the version in rust-toolchain.toml, so the thing this job tests
       # is the thing that ships. Named here rather than read from the file:
       # `@master` with `toolchain-file` is not a ref that runs, and both this job
       # and the Linux one died at the action before a single test ran - which is
       # the one failure mode a gate cannot have.
-      - uses: dtolnay/rust-toolchain@1.100.1
-        with:
-          components: clippy
+      # rustup is on the runner, so the toolchain is installed by a command
+      # rather than by a third-party action: one less action to pin, and the
+      # version is named where it is used.
+      - name: rust 1.100.1 with clippy
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component clippy
+          rustup default 1.100.1
       - run: cargo test --lib
       - run: cargo test --tests
       # `mod ui` is declared in main.rs, so nothing but the binary target ever
@@ -97,7 +105,7 @@ jobs:
       # The core the self-test runs on is the one the recipe built, so the thing
       # exercised here is the thing that ships. Its digest goes on the summary:
       # the release records that number, and the app checks it before installing.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: core
           path: built-core
@@ -183,8 +191,11 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: rust 1.100.1
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
       - run: cargo test --lib
       - run: cargo test --tests
 
@@ -193,8 +204,11 @@ jobs:
   msrv:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: rust 1.88.0
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal
+          rustup default 1.88.0
       - run: cargo test --lib
         env:
           RUSTUP_TOOLCHAIN: "1.88.0"
@@ -213,8 +227,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: [core, windows]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: core
           path: pkg
@@ -226,9 +240,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/mingw"
           tar -xJf /tmp/mingw.tar.xz -C "$RUNNER_TEMP/mingw" --strip-components=1
           echo "$RUNNER_TEMP/mingw/bin" >> "$GITHUB_PATH"
-      - uses: dtolnay/rust-toolchain@1.100.1
-        with:
-          targets: x86_64-pc-windows-gnu
+      - name: rust 1.100.1 with the windows-gnu target
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-pc-windows-gnu
+          rustup default 1.100.1
       - name: build the exe that ships
         run: cargo build --release --target x86_64-pc-windows-gnu --features gui --bins
       - name: the core is the pinned one, or this stops here
@@ -259,7 +274,7 @@ jobs:
           (cd out && zip -qr -9 "../V2RayRust-$v-windows-x64.zip" V2RayRust)
           ls -l "V2RayRust-$v-windows-x64.zip"
           sha256sum "V2RayRust-$v-windows-x64.zip" | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-zip
           path: V2RayRust-*-windows-x64.zip
