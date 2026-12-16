@@ -55,6 +55,82 @@ const SCHEMES: [&str; 2] = ["vless", "vmess"];
 /// The transports it can build. Anything else is reported, never guessed at.
 const TRANSPORTS: [&str; 3] = ["tcp", "ws", "grpc"];
 
+/// A byte count as the servers screen draws it: one decimal place, Arabic unit names,
+/// Latin digits so the number keeps its shape inside a right-to-left line.
+pub fn size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    const GB: u64 = 1024 * MB;
+    if bytes >= GB {
+        format!("{:.1} غيغابايت", bytes as f64 / GB as f64)
+    } else if bytes >= MB {
+        format!("{:.0} ميغابايت", bytes as f64 / MB as f64)
+    } else if bytes >= KB {
+        format!("{:.0} كيلوبايت", bytes as f64 / KB as f64)
+    } else {
+        format!("{bytes} بايت")
+    }
+}
+
+/// What the provider reports for the account, as one line: used of total, and the date it
+/// runs out. A provider that sends nothing gets a line that says so rather than a blank.
+pub fn traffic_line(download: u64, upload: u64, total: u64, expire: u64) -> String {
+    let used = download.saturating_add(upload);
+    let mut line = if total == 0 {
+        format!("استُخدم {}", size(used))
+    } else {
+        format!("استُخدم {} من {}", size(used), size(total))
+    };
+    if expire > 0 {
+        line.push_str(&format!("، ينتهي في {}", expiry_date(expire)));
+    }
+    line
+}
+
+/// The date a subscription runs out, as yyyy/mm/dd. Providers send a Unix timestamp; a
+/// value of zero means they sent none.
+pub fn expiry_date(expire: u64) -> String {
+    if expire == 0 {
+        return "بلا تاريخ انتهاء".to_string();
+    }
+    let (year, month, day) = civil((expire / 86_400) as i64);
+    format!("{year:04}/{month:02}/{day:02}")
+}
+
+/// Days since the Unix epoch to a civil date, without a calendar crate.
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// How long ago a group was refreshed, in the words the row uses.
+pub fn ago(refreshed_at: u64, now: u64) -> String {
+    let seconds = now.saturating_sub(refreshed_at);
+    match seconds {
+        0..=59 => "الآن".to_string(),
+        60..=3599 => format!("قبل {} دقيقة", seconds / 60),
+        3600..=86_399 => format!("قبل {} ساعة", seconds / 3_600),
+        _ => format!("قبل {} يوم", seconds / 86_400),
+    }
+}
+
+/// True when a group has not been refreshed for longer than the allowed hours. A group
+/// that was never refreshed is always stale.
+pub fn stale(refreshed_at: u64, now: u64, hours: u8) -> bool {
+    if refreshed_at == 0 {
+        return true;
+    }
+    now.saturating_sub(refreshed_at) >= u64::from(hours) * 3_600
+}
+
 /// The payload as text: base64 (standard or URL-safe, padded or not) or plain.
 pub fn decode(body: &[u8]) -> String {
     let text = String::from_utf8_lossy(body);
@@ -435,5 +511,42 @@ mod tests {
         let merged = merge(&old.nodes, &fresh.nodes, &[]);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].tag, "After");
+    }
+
+    #[test]
+    fn a_size_reads_as_the_units_it_belongs_to() {
+        assert_eq!(size(512), "512 بايت");
+        assert_eq!(size(2048), "2 كيلوبايت");
+        assert_eq!(size(5 * 1024 * 1024), "5 ميغابايت");
+        assert_eq!(size(3 * 1024 * 1024 * 1024 / 2), "1.5 غيغابايت");
+    }
+
+    #[test]
+    fn the_traffic_line_says_used_of_total_and_the_date() {
+        let line = traffic_line(1024 * 1024 * 1024, 0, 50 * 1024 * 1024 * 1024, 1_767_225_600);
+        assert!(line.contains("1.0 غيغابايت من 50.0 غيغابايت"), "{line}");
+        assert!(line.contains("2026/01/01"), "{line}");
+        assert_eq!(traffic_line(10, 5, 0, 0), "استُخدم 15 بايت");
+    }
+
+    #[test]
+    fn an_expiry_without_a_timestamp_says_so() {
+        assert_eq!(expiry_date(0), "بلا تاريخ انتهاء");
+        assert_eq!(expiry_date(86_400), "1970/01/02");
+    }
+
+    #[test]
+    fn a_group_is_stale_after_the_allowed_hours_and_never_fresh_when_unrefreshed() {
+        assert!(stale(0, 1_000_000, 12));
+        assert!(!stale(1_000_000, 1_000_000 + 11 * 3600, 12));
+        assert!(stale(1_000_000, 1_000_000 + 12 * 3600, 12));
+    }
+
+    #[test]
+    fn how_long_ago_reads_in_the_units_a_person_uses() {
+        assert_eq!(ago(1000, 1010), "الآن");
+        assert_eq!(ago(1000, 1000 + 120), "قبل 2 دقيقة");
+        assert_eq!(ago(1000, 1000 + 3 * 3600), "قبل 3 ساعة");
+        assert_eq!(ago(1000, 1000 + 2 * 86_400), "قبل 2 يوم");
     }
 }

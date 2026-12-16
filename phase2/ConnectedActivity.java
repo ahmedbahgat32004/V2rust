@@ -126,6 +126,55 @@ public class ConnectedActivity extends MobileActivity {
 
     // </test-hook>
 
+    /** Set when the activity comes back to the front, read once by the app. */
+    private static volatile boolean resumed;
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+    }
+
+    public boolean takeResume() {
+        if (!resumed) return false;
+        resumed = false;
+        return true;
+    }
+
+    /**
+     * Reads a subscription URL off the drawing thread. Returns "<status>\n<body>", or
+     * "0\n<reason>" when the request never completed, so the screen can say what
+     * happened instead of the app guessing. Called from a Rust thread, never the UI one.
+     */
+    public String fetchSubscription(String url) {
+        java.net.HttpURLConnection connection = null;
+        try {
+            java.net.URL parsed = new java.net.URL(url);
+            String scheme = parsed.getProtocol();
+            if (!"http".equals(scheme) && !"https".equals(scheme)) return "0\n\u0631\u0627\u0628\u0637 \u063a\u064a\u0631 \u0645\u062f\u0639\u0648\u0645";
+            connection = (java.net.HttpURLConnection) parsed.openConnection();
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(20000);
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestProperty("User-Agent", "v2rust/0.1.1");
+            int status = connection.getResponseCode();
+            java.io.InputStream body = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
+            if (body == null) return status + "\n";
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = body.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+                if (out.size() > 512 * 1024) break;
+            }
+            body.close();
+            return status + "\n" + new String(out.toByteArray(), "UTF-8");
+        } catch (Exception failure) {
+            return "0\n" + failure.getClass().getSimpleName();
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
     public int connectionState() {
         int active = MobileVpn.state;
         if (active != 0 && requestState != 0) requestState = 0; // the service answered

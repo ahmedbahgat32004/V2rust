@@ -18,7 +18,7 @@ use std::{
 use url::Url;
 use winit::platform::android::activity::AndroidApp;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone)]
 struct Server {
     name: String,
     address: String,
@@ -29,6 +29,33 @@ struct Server {
     /// result would put a keystore round trip on the drawing thread.
     #[serde(skip)]
     latency: u32,
+    /// The subscription this node came from, or None for a node added by hand.
+    #[serde(default)]
+    group: Option<u32>,
+    /// A node the user edited: a refresh never overwrites it and removing its group
+    /// never deletes it.
+    #[serde(default)]
+    pinned: bool,
+}
+
+/// One subscription the user added: a named group with its own refresh time and the
+/// account line its provider reports.
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+struct Group {
+    id: u32,
+    name: String,
+    url: String,
+    /// Unix seconds of the last successful refresh; 0 means it never succeeded.
+    refreshed_at: u64,
+    upload: i64,
+    download: i64,
+    total: i64,
+    expire: i64,
+    /// How many lines the last payload carried that this core cannot run.
+    unsupported: u32,
+    /// The last failure, shown under the group instead of replacing its nodes.
+    error: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -43,6 +70,10 @@ struct Settings {
     scale: u8,
     /// Colour overrides by palette key, as [r, g, b, a]. Empty means the theme defaults.
     colors: std::collections::BTreeMap<String, [u8; 4]>,
+    /// Subscriptions the user added, each with its own nodes and refresh time.
+    groups: Vec<Group>,
+    /// How old a group may get before opening the app refreshes it.
+    refresh_hours: u8,
 }
 
 fn server_from_link(input: &str) -> Result<Server, &'static str> {
@@ -79,6 +110,8 @@ fn server_from_link(input: &str) -> Result<Server, &'static str> {
             protocol: "VMess".into(),
             raw: raw.into(),
             latency: 0,
+            group: None,
+            pinned: false,
         });
     }
     if !raw.starts_with("vless://") {
@@ -107,6 +140,8 @@ fn server_from_link(input: &str) -> Result<Server, &'static str> {
         protocol: "VLESS".into(),
         raw: raw.into(),
         latency: 0,
+        group: None,
+        pinned: false,
     })
 }
 
@@ -322,6 +357,52 @@ fn latency_result(bridge: Bridge) -> i32 {
     .unwrap_or(-1)
 }
 
+/// Reads a subscription URL through the platform's own HTTP client, off the drawing
+/// thread. The reply is "<status>\n<body>", or "0\n<reason>" when the request never
+/// completed; both are returned as data so the screen can say what happened.
+fn fetch_subscription(bridge: Bridge, url: &str) -> Result<(u16, String), String> {
+    with_activity(bridge, |env, activity| -> jni::errors::Result<String> {
+        let argument = env.new_string(url)?;
+        let value = env
+            .call_method(
+                activity,
+                "fetchSubscription",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                &[(&argument).into()],
+            )?
+            .l()?;
+        env.get_string(&value.into()).map(|text| text.into())
+    })
+    .ok_or_else(|| "لم يستجب التطبيق لطلب التحديث.".to_string())
+    .and_then(|raw| {
+        let (status, body) = raw.split_once('\n').unwrap_or((raw.as_str(), ""));
+        match status.trim().parse::<u16>() {
+            Ok(code) if code > 0 => Ok((code, body.to_string())),
+            _ => Err(if body.trim().is_empty() {
+                "تعذّر الوصول إلى رابط الاشتراك.".to_string()
+            } else {
+                body.trim().to_string()
+            }),
+        }
+    })
+}
+
+/// True once each time the activity comes back to the front.
+fn took_resume(bridge: Bridge) -> bool {
+    with_activity(bridge, |env, activity| {
+        env.call_method(activity, "takeResume", "()Z", &[])
+            .and_then(|value| value.z())
+    })
+    .unwrap_or(false)
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 fn notification_missing(bridge: Bridge) -> bool {
     with_activity(bridge, |env, activity| {
         env.call_method(activity, "notificationMissing", "()Z", &[])
@@ -353,6 +434,8 @@ impl Default for Settings {
             ipv6: false,
             scale: 1,
             colors: std::collections::BTreeMap::new(),
+            groups: Vec::new(),
+            refresh_hours: 12,
         }
     }
 }
@@ -648,6 +731,10 @@ struct Shared {
     wants_apps: bool,
     quit: bool,
     version: u64,
+    /// A finished subscription fetch, waiting for the next frame to apply it.
+    subscription: Option<(u32, Result<(u16, String), String>)>,
+    /// The activity came back to the front; the next frame refreshes what went stale.
+    resumed: bool,
     /// A CI gate's request, waiting for the next frame to act on it.
     #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
     action: Option<String>,
@@ -732,6 +819,11 @@ fn spawn_sampler(
                 window = None;
                 quiet_since = None;
             }
+            if took_resume(bridge) {
+                let mut shared = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                shared.resumed = true;
+                context.request_repaint();
+            }
             #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
             if let Some(path) = hook.as_deref() {
                 // A gate asks for one action by writing a line into a file the app owns;
@@ -777,6 +869,10 @@ fn spawn_sampler(
 
 pub struct Mobile {
     bridge: Bridge,
+    /// Kept so a fetch thread can wake the screen when it lands.
+    context: egui::Context,
+    /// The group being refreshed right now, so the row can say so.
+    refreshing: Option<u32>,
     shared: std::sync::Arc<std::sync::Mutex<Shared>>,
     sample_version: u64,
     /// The screen on show, the one leaving, and the motion's own clock.
@@ -869,6 +965,8 @@ impl Mobile {
                     protocol: protocol.into(),
                     raw: String::new(),
                     latency: 0,
+                    group: None,
+                    pinned: false,
                 });
             }
         }
@@ -886,6 +984,8 @@ impl Mobile {
                 )
                 .into(),
                 latency: 0,
+                group: None,
+                pinned: false,
             });
         }
         #[cfg(feature = "vpn-ci")]
@@ -902,6 +1002,8 @@ impl Mobile {
                 )
                 .into(),
                 latency: 0,
+                group: None,
+                pinned: false,
             });
             state.servers.push(Server {
                 name: "Sample / Amsterdam".into(),
@@ -921,11 +1023,15 @@ impl Mobile {
             wants_apps: false,
             quit: false,
             version: 0,
+            subscription: None,
+            resumed: false,
         }));
-        spawn_sampler(bridge, context, shared.clone(), hook_file);
+        spawn_sampler(bridge, context.clone(), shared.clone(), hook_file);
         let ui = Self {
             bridge,
             shared,
+            context,
+            refreshing: None,
             sample_version: 0,
             screen: Screen::Home,
             transition: None,
@@ -1219,7 +1325,142 @@ impl Mobile {
         );
     }
 
+    /// Adds a subscription by URL as its own named group, and fetches it straight away.
+    fn add_subscription(&mut self, url: &str) {
+        let name = url
+            .split("://")
+            .nth(1)
+            .and_then(|rest| rest.split('/').next())
+            .filter(|host| !host.is_empty())
+            .map(|host| host.to_string())
+            .unwrap_or_else(|| format!("اشتراك {}", self.state.groups.len() + 1));
+        if let Some(group) = self.state.groups.iter().find(|group| group.url == url) {
+            let id = group.id;
+            self.refresh_group(id);
+            return;
+        }
+        let id = self.state.groups.iter().map(|group| group.id).max().unwrap_or(0) + 1;
+        self.state.groups.push(Group { id, name, url: url.to_string(), ..Default::default() });
+        self.input.clear();
+        self.notice = Some("جارٍ تنزيل الاشتراك.".into());
+        self.save();
+        self.refresh_group(id);
+    }
+
+    /// Asks for one group's payload on a thread of its own, so the screen keeps drawing
+    /// while the request is out. The reply is applied in the next frame.
+    fn refresh_group(&mut self, id: u32) {
+        let Some(url) = self
+            .state
+            .groups
+            .iter()
+            .find(|group| group.id == id)
+            .map(|group| group.url.clone())
+        else {
+            return;
+        };
+        self.refreshing = Some(id);
+        let bridge = self.bridge;
+        let shared = self.shared.clone();
+        let context = self.context.clone();
+        std::thread::spawn(move || {
+            let result = fetch_subscription(bridge, &url);
+            let mut shared = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            shared.subscription = Some((id, result));
+            drop(shared);
+            context.request_repaint();
+        });
+        #[cfg(feature = "ui-ci")]
+        crate::android_log(4, &format!("mobile UI subscription refresh id={id}"));
+    }
+
+    /// A refresh that worked: the group's nodes are replaced by the payload's, the pinned
+    /// ones stay, and the account line is updated. A refresh that fails never gets here.
+    fn apply_subscription(&mut self, id: u32, body: &str) {
+        let parsed = crate::subscription::parse(body.as_bytes());
+        let mut fresh: Vec<Server> = Vec::new();
+        for node in &parsed.nodes {
+            if let Ok(mut server) = server_from_link(&node.link) {
+                server.group = Some(id);
+                fresh.push(server);
+            }
+        }
+        if fresh.is_empty() {
+            let reason = if parsed.unsupported.is_empty() {
+                "الرد لا يحمل أي عقدة.".to_string()
+            } else {
+                format!("كل العقد غير مدعومة ({})", parsed.unsupported.len())
+            };
+            self.group_failed(id, reason);
+            return;
+        }
+        // Everything this group carried goes, except what the user pinned; then the fresh
+        // set comes in, and a pinned node the payload still carries is left as it is.
+        self.state.servers.retain(|server| server.group != Some(id) || server.pinned);
+        let mut added = 0usize;
+        for server in fresh {
+            if self.state.servers.iter().any(|kept| kept.raw == server.raw) {
+                continue;
+            }
+            if self.state.servers.len() >= 128 {
+                break;
+            }
+            self.state.servers.push(server);
+            added += 1;
+        }
+        if let Some(group) = self.state.groups.iter_mut().find(|group| group.id == id) {
+            group.refreshed_at = now_secs();
+            group.unsupported = parsed.unsupported.len() as u32;
+            group.error = None;
+            if let Some(info) = parsed.userinfo.as_ref() {
+                group.upload = info.upload;
+                group.download = info.download;
+                group.total = info.total;
+                group.expire = info.expire;
+            }
+        }
+        if self.state.selected >= self.state.servers.len() {
+            self.state.selected = 0;
+        }
+        self.notice = Some(format!("حُدّث الاشتراك: {added} عقدة"));
+        self.save();
+        #[cfg(feature = "ui-ci")]
+        crate::android_log(
+            4,
+            &format!(
+                "mobile UI subscription refreshed id={id} nodes={added} unsupported={}",
+                parsed.unsupported.len()
+            ),
+        );
+    }
+
+    /// A refresh that failed says why and keeps the nodes it already had.
+    fn group_failed(&mut self, id: u32, reason: String) {
+        if let Some(group) = self.state.groups.iter_mut().find(|group| group.id == id) {
+            group.error = Some(reason.clone());
+        }
+        self.notice = Some(format!("تعذّر تحديث الاشتراك: {reason}"));
+        self.save();
+        #[cfg(feature = "ui-ci")]
+        crate::android_log(4, &format!("mobile UI subscription failed id={id}"));
+    }
+
+    fn remove_group(&mut self, id: u32) {
+        self.state.servers.retain(|server| server.group != Some(id) || server.pinned);
+        self.state.groups.retain(|group| group.id != id);
+        if self.state.selected >= self.state.servers.len() {
+            self.state.selected = 0;
+        }
+        self.notice = Some("حُذف الاشتراك، وبقيت العقد التي عدّلتها.".into());
+        self.save();
+    }
+
     fn add(&mut self) {
+        let trimmed = self.input.trim().to_string();
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            self.add_subscription(&trimmed);
+            return;
+        }
         // A pasted subscription is a list, not one link: read it as a payload first, and
         // only fall back to the single-link path when it carries no nodes at all.
         let parsed = crate::subscription::parse(self.input.as_bytes());
@@ -1296,6 +1537,32 @@ impl Mobile {
         }
         self.sample_version = version;
         self.notification_missing = sample.notification_missing;
+        let (finished, resumed) = {
+            let mut shared = self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            (shared.subscription.take(), std::mem::replace(&mut shared.resumed, false))
+        };
+        if let Some((id, result)) = finished {
+            self.refreshing = None;
+            match result {
+                Ok((200, body)) => self.apply_subscription(id, &body),
+                Ok((status, _)) => self.group_failed(id, format!("HTTP {status}")),
+                Err(reason) => self.group_failed(id, reason),
+            }
+        }
+        if resumed {
+            let now = now_secs();
+            let hours = self.state.refresh_hours;
+            let stale: Vec<u32> = self
+                .state
+                .groups
+                .iter()
+                .filter(|group| crate::subscription::stale(group.refreshed_at, now, hours))
+                .map(|group| group.id)
+                .collect();
+            for id in stale {
+                self.refresh_group(id);
+            }
+        }
         // A tap during a stop is honoured once, when the stop lands. If the stop ends any
         // other way the request is dropped here: left standing, it would fire on the next
         // idle state the service happened to reach, long after the tap that asked for it.
@@ -1464,6 +1731,11 @@ impl Mobile {
         };
         match form.editing {
             Some(index) if index < self.state.servers.len() => {
+                // A node the user edited by hand is theirs: a refresh leaves it alone and
+                // removing its subscription does not delete it.
+                let mut server = server;
+                server.pinned = true;
+                server.group = self.state.servers[index].group;
                 self.state.servers[index] = server;
                 self.state.selected = index;
             }
@@ -2483,6 +2755,84 @@ impl Mobile {
             crate::android_log_tag(4, "v2rust-phase4", "mobile UI tab home");
         }
         ui.add_space(2.0);
+        if !self.state.groups.is_empty() {
+            let now = now_secs();
+            let mut refresh = None;
+            let mut remove = None;
+            for group in &self.state.groups {
+                let count =
+                    self.state.servers.iter().filter(|s| s.group == Some(group.id)).count();
+                let busy = self.refreshing == Some(group.id);
+                p.card().show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.label(
+                        label(format!("{}  /  {} عقدة", group.name, count), 15.0, p.ink).strong(),
+                    );
+                    if group.total > 0 || group.upload > 0 || group.download > 0 || group.expire > 0
+                    {
+                        ui.label(label(
+                            crate::subscription::traffic_line(
+                                group.download.max(0) as u64,
+                                group.upload.max(0) as u64,
+                                group.total.max(0) as u64,
+                                group.expire.max(0) as u64,
+                            ),
+                            13.0,
+                            p.quiet,
+                        ));
+                    }
+                    let when = if group.refreshed_at == 0 {
+                        "لم يُحدَّث بعد".to_string()
+                    } else {
+                        format!("آخر تحديث {}", crate::subscription::ago(group.refreshed_at, now))
+                    };
+                    ui.label(label(when, 12.0, p.quiet));
+                    if group.unsupported > 0 {
+                        ui.label(label(
+                            format!("{} عقدة غير مدعومة في آخر تحديث", group.unsupported),
+                            12.0,
+                            p.quiet,
+                        ));
+                    }
+                    if let Some(error) = group.error.as_ref() {
+                        ui.label(label(format!("تعذّر التحديث: {error}"), 12.0, p.error));
+                    }
+                    ui.horizontal(|ui| {
+                        let go = ui.add(
+                            egui::Button::new(label(
+                                if busy { "جارٍ التحديث" } else { "تحديث" },
+                                13.0,
+                                p.ink,
+                            ))
+                            .fill(p.tint)
+                            .rounding(9.0)
+                            .min_size(Vec2::new(96.0, 38.0)),
+                        );
+                        press_tint(ui, &go, 9.0, p);
+                        if go.clicked() && !busy {
+                            refresh = Some(group.id);
+                        }
+                        let drop_it = ui.add(
+                            egui::Button::new(label("حذف", 13.0, p.ink))
+                                .fill(p.tint)
+                                .rounding(9.0)
+                                .min_size(Vec2::new(78.0, 38.0)),
+                        );
+                        press_tint(ui, &drop_it, 9.0, p);
+                        if drop_it.clicked() {
+                            remove = Some(group.id);
+                        }
+                    });
+                });
+                ui.add_space(3.0);
+            }
+            if let Some(id) = refresh {
+                self.refresh_group(id);
+            }
+            if let Some(id) = remove {
+                self.remove_group(id);
+            }
+        }
         let mut action = 0;
         if let Some(form) = self.form.as_mut() {
             p.card().show(ui, |ui| {
@@ -2777,6 +3127,25 @@ impl Mobile {
             segment(ui, "الثيم", &["داكن", "فاتح", "النظام"], &mut theme, p);
             segment(ui, "حجم الواجهة", &UI_SCALE_NAMES, &mut scale, p);
         });
+        ui.add_space(3.0);
+        let mut refresh = match self.state.refresh_hours {
+            6 => 0u8,
+            24 => 2,
+            48 => 3,
+            _ => 1,
+        };
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(label("الاشتراكات", 12.0, p.quiet).strong());
+            segment(
+                ui,
+                "تحديث عند فتح التطبيق",
+                &["6 ساعات", "12 ساعة", "24 ساعة", "48 ساعة"],
+                &mut refresh,
+                p,
+            );
+        });
+        self.state.refresh_hours = [6u8, 12, 24, 48][usize::from(refresh.min(3))];
         ui.add_space(3.0);
         let overrides = self.state.colors.len();
         p.card().show(ui, |ui| {
