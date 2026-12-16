@@ -34,6 +34,8 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           rustup target add --toolchain "$RUSTUP_TOOLCHAIN" x86_64-linux-android
+      - name: Check the version numbering
+        run: bash ci/test-version.sh
       - name: Check the generated config against the share-link cases
         run: bash ci/test-config.sh
       - name: Check the Arabic shaping

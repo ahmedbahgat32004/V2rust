@@ -44,7 +44,10 @@ if [[ $manifest == Phase4Manifest.xml || $manifest == ReleaseManifest.xml ]]; th
   cp "$work/aar/jni/$abi/libbox.so" "$work/stage/lib/$abi/"
 fi
 cp "$lib" "$work/stage/lib/$abi/"
-"$bt/aapt2" link -o "$work/raw.apk" -I "$sdk/platforms/android-34/android.jar" --manifest "$manifest" --version-code 1 --version-name 0.1.0
+# The version comes from the tag, never from this file: see ci/version.sh.
+read -r version_code version_name < <(bash "$root/../ci/version.sh" "${V2RUST_VERSION:-0.1.1}")
+"$bt/aapt2" link -o "$work/raw.apk" -I "$sdk/platforms/android-34/android.jar" --manifest "$manifest" \
+  --version-code "$version_code" --version-name "$version_name"
 if [[ $manifest == MobileManifest.xml ]]; then
   mkdir -p "$work/classes" "$work/dex"
   aj="$sdk/platforms/android-34/android.jar"

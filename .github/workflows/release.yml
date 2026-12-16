@@ -5,6 +5,7 @@ on:
   push:
     tags:
       - 'v*-release-ci*'
+      - 'android-*'
 
 permissions:
   contents: read
@@ -34,6 +35,15 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-linux-android x86_64-linux-android
+      - name: Check the version numbering
+        run: bash ci/test-version.sh
+      - name: Read the version from the tag
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF" in
+            refs/tags/*) echo "V2RUST_VERSION=$GITHUB_REF_NAME" >> "$GITHUB_ENV" ;;
+            *) echo "V2RUST_VERSION=0.1.1" >> "$GITHUB_ENV" ;;
+          esac
       - name: Check the generated config against the share-link cases
         run: bash ci/test-config.sh
       - name: Check the Arabic shaping
