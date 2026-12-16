@@ -103,10 +103,11 @@ public class Platform implements PlatformInterface {
                 // in the survey does this on a network change, and without it the tunnel
                 // keeps pointing at whatever it was established over.
                 if (vpn != null) vpn.setUnderlyingNetworks(new Network[] { network });
-                reportInterface(cm, network, listener);
             }
             @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
-                if (carriesTraffic(cm, network)) reportInterface(cm, network, listener);
+                if (carriesTraffic(cm, network) && vpn != null) {
+                    vpn.setUnderlyingNetworks(new Network[] { network });
+                }
             }
         };
         monitor = callback;
@@ -133,29 +134,6 @@ public class Platform implements PlatformInterface {
             || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
             || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
             || caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH);
-    }
-
-    private static void reportInterface(ConnectivityManager cm, Network network, InterfaceUpdateListener listener) {
-        try {
-            LinkProperties lp = cm.getLinkProperties(network);
-            if (lp == null || lp.getInterfaceName() == null) return;
-            String name = lp.getInterfaceName();
-            // A link-property change on the same interface is noise: the core already
-            // knows where to dial, and telling it again mid-tunnel is what broke the
-            // return path once traffic was already flowing.
-            if (name.equals(lastReported)) return;
-            lastReported = name;
-            int index = 0;
-            try {
-                NetworkInterface ni = NetworkInterface.getByName(name);
-                if (ni != null) index = ni.getIndex();
-            } catch (Exception ignored) {
-            }
-            listener.updateDefaultInterface(name, index, false, false);
-            android.util.Log.i("v2rust-phase4", "default interface " + name + " index " + index);
-        } catch (Exception ex) {
-            android.util.Log.w("v2rust-phase4", "no default interface: " + ex.getClass().getSimpleName());
-        }
     }
 
     @Override public void closeDefaultInterfaceMonitor(InterfaceUpdateListener listener) {
