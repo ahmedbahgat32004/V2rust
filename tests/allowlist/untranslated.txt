@@ -229,6 +229,7 @@ seg:preview-theme  |  a widget id, not a label: the same, for the theme control 
 seg:preview-period  |  a widget id, not a label: the same, for the refresh control drawn in the Colours window preview
 edit-server-window  |  a viewport id, not a label: it names the Edit server window so it opens once and can be moved on its own
 edit-actions  |  a panel id, not a label: it names the pinned bar that holds Save and Cancel
+colour-picker  |  a popup id, not a label: it keeps one row's picker open while he drags, and closes it when he clicks elsewhere
 seg:fontsize  |  a widget id, not a label: the same, for the text size control
 seg:fontface  |  a widget id, not a label: the same, for the font family control
 {d} down {dn} up {up} total {}  |  a line in the diagnostics file, not on a screen: the bundle is the diagnostic record and stays English

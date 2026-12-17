@@ -427,6 +427,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Port", "المنفذ"),
     ("Port must be a number between 1 and 65535.", "المنفذ لازم يكون رقم بين 1 و65535."),
     ("Presentation only. The same state, the same actions and the same words either way: nothing about connecting, the kill switch or the files changes with it.", "شكل بس. نفس الحالة ونفس الأزرار ونفس الكلام في الحالتين: مفيش حاجة في الاتصال أو الكيل سويتش أو الملفات بتتغيّر."),
+    ("Press a colour to change it. The outlined row is the one you picked in the preview.", "دوس على اللون عشان تغيّره. الصف اللي عليه إطار هو اللي اخترته من المعاينة."),
     ("Proxy", "بروكسي"),
     ("Put everything in this log on the clipboard.", "حط كل اللي في اللوج ده على الكليبورد."),
     ("Put the machine's routes back the way they were.", "رجّع مسارات الجهاز زي ما كانت."),

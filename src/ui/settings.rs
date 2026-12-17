@@ -427,6 +427,16 @@ impl App {
         // the groups as tabs, one at a time
         let mut group = self.colour_group.min(Pal::GROUPS.len() - 1);
         ui.add_space(8.0);
+        // What to press, on the page, once: the swatch is a button and the
+        // outline is a selection, and neither said so on its own.
+        ui.label(
+            RichText::new(v2rayrust::lang::tr(
+                "Press a colour to change it. The outlined row is the one you picked in the preview.",
+            ))
+            .size(px(10.5))
+            .color(p.muted),
+        );
+        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
             for (i, (name, _)) in Pal::GROUPS.iter().enumerate() {
@@ -492,9 +502,57 @@ impl App {
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
                     child.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        if ui.color_edit_button_srgba(&mut pick).changed() {
-                            moved = true;
+                        // The colour is a button, and it has to look like one:
+                        // a border, a pointer cursor, a press that moves it, and
+                        // the picker opening under it and staying open while he
+                        // drags. egui's own colour button is a flat square that
+                        // reads as a swatch, which is why he could not find it.
+                        let (sw, sw_resp) = ui.allocate_exact_size(
+                            egui::vec2(58.0, 22.0),
+                            egui::Sense::click(),
+                        );
+                        let resp = sw_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let hovered = resp.hovered();
+                        let pressed = resp.is_pointer_button_down_on();
+                        let dy = if pressed { 1.0 } else { 0.0 };
+                        let sw = sw.translate(egui::vec2(0.0, dy));
+                        ui.painter().rect_filled(sw, Rounding::same(5.0), cur);
+                        ui.painter().rect_stroke(
+                            sw,
+                            Rounding::same(5.0),
+                            Stroke::new(
+                                if hovered || pressed { 1.5_f32 } else { 1.0_f32 },
+                                if hovered || pressed { p.accent } else { p.border },
+                            ),
+                        );
+                        // the swatch says what pressing it does, on the swatch
+                        ui.painter().text(
+                            egui::pos2(sw.right() - 6.0, sw.center().y),
+                            Align2::RIGHT_CENTER,
+                            "\u{25be}",
+                            FontId::proportional(px(10.0)),
+                            p.text,
+                        );
+                        let popup_id = egui::Id::new(("colour-picker", *role));
+                        if resp.clicked() {
+                            ui.memory_mut(|m| m.toggle_popup(popup_id));
                         }
+                        egui::popup::popup_below_widget(
+                            ui,
+                            popup_id,
+                            &resp,
+                            egui::popup::PopupCloseBehavior::CloseOnClickOutside,
+                            |ui| {
+                                ui.set_min_width(250.0);
+                                if egui::color_picker::color_picker_color32(
+                                    ui,
+                                    &mut pick,
+                                    egui::color_picker::Alpha::Opaque,
+                                ) {
+                                    moved = true;
+                                }
+                            },
+                        );
                         if mine
                             && ui
                                 .small_button(v2rayrust::lang::tr("Reset"))
