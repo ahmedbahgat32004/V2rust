@@ -17,16 +17,6 @@ public class ConnectedActivity extends MobileActivity {
     private String pendingLink;
     private boolean pendingIpv6;
 
-    /**
-     * The two switches are changed in another app, so the app cannot be told when they
-     * move. Coming back to the screen is the moment it can look again.
-     */
-    @Override protected void onResume() {
-        super.onResume();
-        MobileVpn.refreshGuard(true);
-        Log.i("v2rust-phase4", "guard re-read on resume");
-    }
-
     /** What the running service last read of the two system switches; 0 when nothing did. */
     public int guardState() { return MobileVpn.guardState(); }
 
@@ -156,6 +146,10 @@ public class ConnectedActivity extends MobileActivity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        // The two VPN switches are changed in another app, so the app cannot be told when
+        // they move. Coming back to this screen is the moment it can look again.
+        MobileVpn.refreshGuard(true);
+        Log.i("v2rust-phase4", "guard re-read on resume");
     }
 
     public boolean takeResume() {
