@@ -180,17 +180,31 @@ def main():
     if THROWAWAY_CERT_CN in certs:
         fail('signed with the throwaway CI key')
     # apksigner reports v1 as unused once the APK's minSdk is 24 or higher, even when the
-    # JAR signature is there and valid, so the scheme table is asked for the range where v1
-    # counts. v2 and v3 are still verified for the APK's own range.
-    schemes = subprocess.check_output(
+    # JAR signature is there and valid, so the scheme table is asked twice: once for the
+    # range where v1 counts, and once for the APK's own range, which is what a phone at
+    # minSdk actually verifies. The success line names the schemes each check proved, so it
+    # cannot claim a scheme the device does not use.
+    old_range = subprocess.check_output(
         [apksigner, 'verify', '--verbose', '--min-sdk-version', '21', args.apk], text=True)
     for scheme in ('v1 scheme (JAR signing)', 'v2 scheme (APK Signature Scheme v2)'):
-        if f'Verified using {scheme}: true' not in schemes:
+        if f'Verified using {scheme}: true' not in old_range:
             fail(f'not signed with {scheme}')
+    own_range = subprocess.check_output([apksigner, 'verify', '--verbose', args.apk], text=True)
+    used = [
+        name
+        for name, label in (
+            ('v1', 'v1 scheme (JAR signing)'),
+            ('v2', 'v2 scheme (APK Signature Scheme v2)'),
+            ('v3', 'v3 scheme (APK Signature Scheme v3)'),
+        )
+        if f'Verified using {label}: true' in own_range
+    ]
+    if 'v2' not in used:
+        fail('the APK does not verify with v2 at its own minSdk')
 
     print(f'PASS: {args.apk} is the shipped app: {len(classes)} classes, {args.abi} only, '
           f'{len(permissions)} permissions, allowBackup false, signed by {args.expect_cert[:16]}… '
-          f'with v1 and v2')
+          f'with {" and ".join(used)} at its own minSdk (v1 also verifies over the 21+ range)')
 
 
 if __name__ == '__main__':
