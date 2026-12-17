@@ -71,6 +71,15 @@ windows-sys = { version = "0.52", features = [
     "Win32_UI_Shell",
 ] }
 
+# Test-only, and only on the machines that make pictures: the offscreen renderer
+# in `tests/renderer_offscreen.rs` proves a frame of the window's own egui version
+# can be drawn here with no display and no GPU. Nothing here reaches the shipped
+# binary, and the Windows job never sees these crates.
+[target.'cfg(not(windows))'.dev-dependencies]
+egui-wgpu = { version = "0.29", default-features = false }
+pollster = "0.4"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [profile.release]
 opt-level = "s"
 lto = true
