@@ -150,20 +150,22 @@ for y in 560 600 640 520 680; do
 done
 
 # --- back in the app, the state is read again ------------------------------------
-# Leave the app the way a person does, with Home, then come back to it. Coming back is
-# the moment the two switches can be read again, and the marker is the app's own record
-# that it did.
+# Android's VPN screen was opened from this app, so it sits on top of this app's own task:
+# bringing the task to the front raises that screen again, not the app. The way back is
+# Back, which is also what a person presses, and coming back to the app is the moment the
+# two switches can be read again. The marker is the app's own record that it did.
 markers
 before_resume=$(marker_count 'guard re-read on resume')
-adb_run shell input keyevent 3 > /dev/null 2>&1 || true
-sleep 3
-adb_run shell am start -n "$entry" > "$artifact/relaunch.txt" 2>&1 || true
 reread=0
-for _ in $(seq 1 15); do
-  sleep 1
+presses=0
+for _ in $(seq 1 4); do
+  adb_run shell input keyevent 4 >> "$artifact/relaunch.txt" 2>&1 || true
+  presses=$(( presses + 1 ))
+  sleep 2
   markers
   if (( $(marker_count 'guard re-read on resume') > before_resume )); then reread=1; break; fi
 done
+echo "back presses to reach the app: $presses" >> "$artifact/smoke.txt"
 (( reread == 1 )) || { echo 'The state was not read again when the screen came back.' >&2; exit 1; }
 echo "PASS: the state is read again when the screen comes back" | tee -a "$artifact/smoke.txt"
 
