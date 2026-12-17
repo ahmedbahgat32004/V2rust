@@ -50,10 +50,48 @@ public class Platform implements PlatformInterface {
     private final Context ctx;
     private final VpnService vpn;
     public volatile ParcelFileDescriptor tun;
+    /** The core's listener, kept so the interface can be reported again after the tunnel
+     *  comes up: the default network becomes the tunnel itself at that moment, the
+     *  callbacks stop mentioning the network underneath, and the core is left with no
+     *  interface to dial on. */
+    private static volatile InterfaceUpdateListener listenerRef;
+    private static volatile Platform instance;
 
     public Platform(Context ctx, VpnService vpn) {
         this.ctx = ctx;
         this.vpn = vpn;
+        instance = this;
+    }
+
+    /**
+     * Reports the network the tunnel actually rides on, once more. Called when the tunnel
+     * is established, because that is the moment the system's default network becomes the
+     * tunnel and the core would otherwise be told nothing about what is underneath it.
+     */
+    public static void reportUnderlying() {
+        Platform platform = instance;
+        InterfaceUpdateListener listener = listenerRef;
+        if (platform == null || listener == null) return;
+        ConnectivityManager cm =
+            (ConnectivityManager) platform.ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return;
+        Network best = null;
+        NetworkCapabilities bestCaps = null;
+        for (Network network : cm.getAllNetworks()) {
+            if (!platform.carriesTraffic(cm, network)) continue;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+            if (caps == null) continue;
+            // Wifi first: on a phone it is the network the user chose, and on the emulator
+            // it is the one with a route. Everything else is a fallback.
+            if (best == null
+                || (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    && !bestCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))) {
+                best = network;
+                bestCaps = caps;
+            }
+        }
+        if (best == null) return;
+        platform.reportInterface(cm, best, listener, true);
     }
 
     @Override public boolean usePlatformAutoDetectInterfaceControl() { return true; }
@@ -84,6 +122,10 @@ public class Platform implements PlatformInterface {
         // service that claims to be running.
         android.util.Log.i("v2rust-phase4", "mobile UI tun fd " + p.getFd());
         tun = p;
+        // From this moment the system's default network is the tunnel, and the core hears
+        // nothing about the network underneath unless it is told: it then reports that it
+        // has no interface to dial on and carries no traffic.
+        reportUnderlying();
         return p.getFd();
     }
 
@@ -108,17 +150,19 @@ public class Platform implements PlatformInterface {
                 // in the survey does this on a network change, and without it the tunnel
                 // keeps pointing at whatever it was established over.
                 if (vpn != null) vpn.setUnderlyingNetworks(new Network[] { network });
-                reportInterface(cm, network, listener);
+                reportInterface(cm, network, listener, false);
             }
             @Override public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
-                if (carriesTraffic(cm, network)) reportInterface(cm, network, listener);
+                if (carriesTraffic(cm, network)) reportInterface(cm, network, listener, false);
             }
         };
         monitor = callback;
+        listenerRef = listener;
         try {
             cm.registerDefaultNetworkCallback(callback);
         } catch (RuntimeException ignored) {
         }
+        reportUnderlying();
         // The first report used to be guessed from getAllNetworks(), which on the emulator
         // returns two interfaces and the guess picked the one the core then could not dial
         // on: it logged "no available network interface" and carried nothing. The default
@@ -140,7 +184,8 @@ public class Platform implements PlatformInterface {
             || caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH);
     }
 
-    private static void reportInterface(ConnectivityManager cm, Network network, InterfaceUpdateListener listener) {
+    private static void reportInterface(
+        ConnectivityManager cm, Network network, InterfaceUpdateListener listener, boolean force) {
         try {
             LinkProperties lp = cm.getLinkProperties(network);
             if (lp == null || lp.getInterfaceName() == null) return;
@@ -148,7 +193,7 @@ public class Platform implements PlatformInterface {
             // A link-property change on the same interface is noise: the core already
             // knows where to dial, and telling it again mid-tunnel is what broke the
             // return path once traffic was already flowing.
-            if (name.equals(lastReported)) return;
+            if (!force && name.equals(lastReported)) return;
             lastReported = name;
             int index = 0;
             try {
