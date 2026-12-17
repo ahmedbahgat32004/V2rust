@@ -214,11 +214,6 @@ if ! window_ok "$pid"; then
     exit 1
   fi
 fi
-# The always-on banner is the integration gate's subject, not this one's, and its action
-# button is a live target sitting where these legs tap by coordinate. Put it away before
-# the first tap and say so; it comes back on its own after seven days, which the integration
-# gate proves.
-( hook guard:dismiss ) || true
 sleep 4
 adb_run exec-out screencap -p > "$artifact/home.png"
 # A freshly booted emulator is still churning through first-boot work (Play services,
@@ -418,6 +413,16 @@ fetch() {
       ;;
   esac
 }
+
+# The always-on banner is the integration gate's subject, not this one's, and its action
+# button is a live target sitting where these legs tap by coordinate: net-ci85 lost its
+# IPv6 and disconnect legs to a tap that landed on it and sent the app to Android's VPN
+# settings. It is put away here, once the machine has settled and before the first tap, not
+# at launch: net-ci86 wrote this hook one second after the activity was displayed, the
+# system relaunched the activity for a configuration change at that same moment, and the
+# teardown hung on the store's keystore write. Dismissing after settle keeps the store
+# write out of the launch window.
+( hook guard:dismiss ) || true
 
 # --- the latency probe through the same outbound ---------------------------------
 # The probe needs a disconnected app, so it runs before the tunnel is brought up. On
