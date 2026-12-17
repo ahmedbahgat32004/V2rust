@@ -35,8 +35,20 @@ tap() {
 hook() {
   local rc=0
   adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+  if (( rc != 0 )); then
+    # adbd can come back without root between gates, and then the app's own directory is
+    # not writable. Take it again and retry once; net-ci79 and net-ci81 both failed a leg
+    # this way and the run blamed the app for a request that was never delivered.
+    adb_run root >> "$artifact/hook-log.txt" 2>&1 || true
+    for _ in $(seq 1 15); do
+      [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]] && break
+      sleep 2
+    done
+    adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+  fi
   adb_run shell "chmod 644 /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || rc=$?
   echo "hook $1 rc=$rc" >> "$artifact/hook-log.txt"
+  (( rc == 0 )) || { echo "The gate could not deliver its hook action: $1" >&2; exit 1; }
 }
 markers() { adb_run logcat -d -v brief -s v2rust-phase2 v2rust-phase4 > "$artifact/markers.txt" 2>&1 || true; }
 marker_count() {
