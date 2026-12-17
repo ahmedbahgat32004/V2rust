@@ -147,6 +147,6 @@ fn a_pasted_xray_trojan_without_its_password_does_not_become_a_server() {
 #[test]
 fn a_pasted_clash_trojan_without_its_password_is_refused_where_it_parses() {
     let yaml = "proxies:\n  - name: h\n    type: trojan\n    server: example.com\n    port: 443\n";
-    let err = v2rayrust::sub::clash_servers(yaml).err().expect("it is refused");
+    let err = v2rayrust::sub::clash_servers(yaml).expect_err("it is refused");
     assert!(err.contains("password"), "the reason names it: {err}");
 }

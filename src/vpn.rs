@@ -57,13 +57,10 @@ pub fn usable(list: Vec<Server>, mode: Mode) -> (Vec<Server>, Vec<String>) {
     let mut kept = Vec::with_capacity(list.len());
     let mut refused: Vec<String> = Vec::new();
     for srv in list {
-        let reason = match srv.validate() {
-            Err(e) => Some(e),
-            Ok(()) => match check_supported(&srv, mode) {
-                Err(e) => Some(e),
-                Ok(()) => None,
-            },
-        };
+        let reason = srv
+            .validate()
+            .err()
+            .or_else(|| check_supported(&srv, mode).err());
         match reason {
             Some(e) => {
                 if !refused.contains(&e) {
