@@ -8,6 +8,25 @@ import android.view.Window;
 import android.view.WindowInsetsController;
 
 public class MobileActivity extends NativeActivity {
+    /**
+     * Two markers the gate can count: a configuration change this activity absorbed
+     * itself, and a destroy. Without them a run that hangs at the activity's own
+     * teardown cannot say whether the system relaunched the activity or merely
+     * redrew it, and the log of the last three red runs said neither.
+     */
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration change) {
+        super.onConfigurationChanged(change);
+        android.util.Log.i("v2rust-phase4", "activity config change uiMode=" + change.uiMode
+            + " density=" + change.densityDpi + " smallestWidth=" + change.smallestScreenWidthDp);
+    }
+
+    @Override
+    protected void onDestroy() {
+        android.util.Log.i("v2rust-phase4", "activity destroyed");
+        super.onDestroy();
+    }
+
     /** The app's own store, sealed with a key the device keeps and no backup carries. */
     public String sealState(String plain) { return Vault.seal(plain); }
 

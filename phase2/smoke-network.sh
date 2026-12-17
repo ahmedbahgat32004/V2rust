@@ -418,13 +418,13 @@ assert any(n > 0 for n in numbers), f'the session counters never moved: {line}'
 PY
 echo "PASS: an IPv4 request crossed the tunnel through the VLESS outbound and the session counters moved" | tee -a "$artifact/smoke.txt"
 
-# --- the app survives a relaunch -------------------------------------------------
-# The activity claims orientation, screenSize, keyboardHidden and density, so rotation
-# does not relaunch it. A system dark-mode change does, and a phone's owner can flip that
-# at any moment. The assertion is not that the app follows the system theme: it is that the
-# activity came back and is still answering taps. A run on aaec138 hung here instead, with
-# the main thread waiting inside the activity glue's on_destroy, so this leg exists to make
-# that a named failure rather than a red run whose cause is nowhere in the log.
+# --- the app survives a configuration change -------------------------------------
+# The activity claims every configuration change it can absorb itself, so a system
+# dark-mode change is redrawn rather than relaunched, and a phone's owner flipping that
+# switch must not cost the app its screen. Three runs on aaec138 hung at a relaunch with
+# the main thread waiting inside the activity glue's on_destroy; the marker the activity
+# now logs on destroy is what tells that apart from an ordinary redraw, so the leg asserts
+# both: no destroy, and taps still answered afterwards.
 relaunch_probe() {
   local label=$1 before after
   before=$(marker_count 'mobile UI tab')
@@ -438,6 +438,8 @@ relaunch_probe() {
   tap $(( width * 3 / 4 )) $(( height - 130 ))   # back to Home
   sleep 2
 }
+markers
+destroyed_before=$(marker_count 'activity destroyed')
 adb_run shell cmd uimode night yes
 sleep 6
 adb_run exec-out screencap -p > "$artifact/relaunch-night-on.png"
@@ -446,7 +448,12 @@ adb_run shell cmd uimode night no
 sleep 6
 adb_run exec-out screencap -p > "$artifact/relaunch-night-off.png"
 relaunch_probe 'night-mode-off'
-echo "PASS: the app answered taps after the activity was relaunched twice" | tee -a "$artifact/smoke.txt"
+markers
+destroyed_after=$(marker_count 'activity destroyed')
+echo "activity destroys across two system theme flips: $destroyed_before -> $destroyed_after" | tee -a "$artifact/smoke.txt"
+(( destroyed_after == destroyed_before )) || {
+  echo 'The system relaunched the activity for a configuration change it was meant to absorb.' >&2; exit 1; }
+echo "PASS: the app answered taps through two system theme flips without the activity being destroyed" | tee -a "$artifact/smoke.txt"
 
 # --- what the tunnel test has to show, in the words it was asked for --------------
 # establish() returned a real fd, the system reports a VPN interface, and the service is

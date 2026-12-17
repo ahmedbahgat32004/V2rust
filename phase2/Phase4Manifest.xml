@@ -16,7 +16,7 @@
       android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.NoActionBar">
     <activity android:name="com.v2rust.client.ConnectedActivity" android:exported="true"
         android:screenOrientation="portrait"
-        android:configChanges="orientation|screenSize|keyboardHidden|density">
+        android:configChanges="mcc|mnc|locale|layoutDirection|fontScale|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density|touchscreen">
       <meta-data android:name="android.app.lib_name" android:value="v2rust_ui"/>
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
