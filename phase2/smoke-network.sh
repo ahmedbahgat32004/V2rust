@@ -18,14 +18,25 @@ app=com.v2rust.client
 entry="$app/com.v2rust.client.ConnectedActivity"
 export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5554}
 adb_run() { timeout 60 adb "$@"; }
-tap() { adb_run shell input tap "$1" "$2" > /dev/null; }
+# Every tap leaves a line with its exit status and whatever the shell said. A red run whose
+# log shows no tap marker cannot otherwise be told apart from taps that were never delivered,
+# and net-ci63 was exactly that: the app was up and drawing, no tap marker appeared, no ANR
+# fired, and nothing in the evidence said whether the input commands ran at all.
+tap() {
+  local out rc=0
+  out=$(adb_run shell input tap "$1" "$2" 2>&1) || rc=$?
+  printf 'tap %s %s rc=%s %s\n' "$1" "$2" "$rc" "$(printf '%s' "$out" | tr -d '\r' | head -c 120)" \
+    >> "$artifact/taps.txt"
+}
 # The hook is a file in the app's own files directory: the gate writes one action into it,
 # the app's sampler reads it once and removes it. A file survives the activity lifecycle,
 # which an intent did not: the activity took the intent in and the screen stayed as it was.
 # The taps below stay the fallback, so a build without the hook still runs.
 hook() {
-  adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || true
-  adb_run shell "chmod 644 /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || true
+  local rc=0
+  adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+  adb_run shell "chmod 644 /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+  echo "hook $1 rc=$rc" >> "$artifact/hook-log.txt"
 }
 markers() { adb_run logcat -d -v brief -s v2rust-phase2 v2rust-phase4 > "$artifact/markers.txt" 2>&1 || true; }
 marker_count() {
@@ -75,6 +86,15 @@ adb_run root >> "$artifact/hook-log.txt" 2>&1 || true
 adb_run shell 'ip -o link | head -20' > "$artifact/interfaces.txt" 2>&1 || true
 adb_run shell 'ip -o addr | head -40' > "$artifact/addresses.txt" 2>&1 || true
 adb_run wait-for-device > /dev/null 2>&1 || true
+# wait-for-device returns as soon as the device appears, which can be the daemon that is
+# about to be replaced. Ask the shell who it is until it answers as root: a command sent
+# into the restart is lost, and a lost hook write looks exactly like an app that ignored it.
+rooted=0
+for _ in $(seq 1 30); do
+  if [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]]; then rooted=1; break; fi
+  sleep 2
+done
+echo "root shell ready: $rooted" >> "$artifact/hook-log.txt"
 sleep 3
 
 python3 ci/vless-relay.py --port "$relay_port" --dns-port 5353 --http-port 8081 > "$artifact/relay.log" 2>&1 &
