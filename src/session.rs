@@ -122,6 +122,7 @@ pub(crate) fn prepare_config(
             } else {
                 None
             },
+            dial_timeout_secs: if st.dial_timeout_10s { 10 } else { 0 },
         };
         let dns_opts = v2rayrust::dns::DnsOpts {
             udp: st.dns_proto == "udp",
@@ -1433,6 +1434,9 @@ impl App {
         if self.mode == Mode::Vpn {
             self.log(v2rayrust::vpn::describe(&srv));
         }
+        // which way multiplexing went, in one greppable line: two runs of the
+        // same server are only comparable if each one says which it was
+        self.log(v2rayrust::vpn::mux_line(&srv));
         let core = match self.core_path.clone() {
             Some(c) => c,
             None => {
@@ -1906,6 +1910,7 @@ impl App {
             // a rule set is fetched from the network when the core starts; the
             // check is about what this build understands, so it is left out
             ads: None,
+            dial_timeout_secs: if self.st.dial_timeout_10s { 10 } else { 0 },
         };
         let dns_opts = v2rayrust::dns::DnsOpts {
             udp: self.st.dns_proto == "udp",

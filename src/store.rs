@@ -278,6 +278,12 @@ pub struct AppState {
     /// start this app when the user signs in. Off until it is turned on.
     #[serde(default)]
     pub start_with_windows: bool,
+    /// Wait 10 seconds for a server that does not answer, instead of the core's
+    /// 5. Off by default, and marked for testing where it is offered: a longer
+    /// wait turns some timeouts into slow successes, which is how a queue at
+    /// the server is told apart from a hard limit there. It is not a fix.
+    #[serde(default)]
+    pub dial_timeout_10s: bool,
     /// connect to the selected server as soon as the app starts. Off until it
     /// is turned on.
     #[serde(default)]
@@ -504,6 +510,7 @@ impl Default for AppState {
             font_family: def_font_family(),
             subs: Vec::new(),
             auto_update_subs: true,
+            dial_timeout_10s: false,
             start_with_windows: false,
             connect_on_launch: false,
             bad_servers: Vec::new(),

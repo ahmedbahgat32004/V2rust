@@ -1,0 +1,41 @@
+{
+  "multiplex": {
+    "enabled": true,
+    "max_streams": 8,
+    "padding": true,
+    "protocol": "smux"
+  },
+  "server": "example.com",
+  "server_port": 443,
+  "tag": "proxy",
+  "tls": {
+    "enabled": true,
+    "insecure": false,
+    "server_name": "example.com",
+    "utls": {
+      "enabled": true,
+      "fingerprint": "chrome"
+    }
+  },
+  "transport": {
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Language": "en-US,en;q=0.9",
+      "Cache-Control": "no-cache",
+      "DNT": "1",
+      "Host": "cdn.example.com",
+      "Pragma": "no-cache",
+      "Sec-CH-UA": "\"Chromium\";v=\"152\", \"Not?A_Brand\";v=\"24\", \"Google Chrome\";v=\"152\"",
+      "Sec-CH-UA-Mobile": "?0",
+      "Sec-CH-UA-Platform": "\"Windows\"",
+      "Sec-Fetch-Dest": "empty",
+      "Sec-Fetch-Mode": "websocket",
+      "Sec-Fetch-Site": "same-origin",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+    },
+    "path": "/ws",
+    "type": "ws"
+  },
+  "type": "vless",
+  "uuid": "11111111-2222-3333-4444-555555555555"
+}

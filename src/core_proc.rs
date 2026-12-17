@@ -24,6 +24,7 @@ pub fn new_logs() -> Logs {
 /// One file, overwritten each time, so a session that logs heavily cannot fill
 /// the disk.
 pub fn rotate(logs: &Logs) {
+    crate::dials::reset();
     if let Ok(mut g) = logs.lock() {
         if g.is_empty() {
             return;
@@ -42,6 +43,7 @@ pub fn rotate(logs: &Logs) {
 
 pub fn push(logs: &Logs, line: impl Into<String>) {
     let line = strip_ansi(&line.into());
+    crate::dials::feed(&line);
     if let Ok(mut g) = logs.lock() {
         if g.len() > 2000 {
             g.pop_front();

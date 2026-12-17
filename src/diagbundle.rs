@@ -82,6 +82,13 @@ pub fn build_redacted(
     for (k, v) in head {
         out.push_str(&format!("{k}: {v}\n"));
     }
+    // the trojan question, as numbers, before the log it was counted from
+    let d = crate::dials::stats();
+    out.push_str("\n---- outbound dials (this session) ----\n");
+    out.push_str(&format!(
+        "opened: {}\ntimeouts: {}\nclosed: {}\nopen now: {}\nin flight at the last timeout: {}\nmost in flight at a timeout: {}\n",
+        d.opened, d.timeouts, d.closed, d.open_now, d.at_last_timeout, d.max_at_timeout
+    ));
     out.push_str("\n---- log (this session) ----\n");
     if log.is_empty() {
         out.push_str("(empty)\n");

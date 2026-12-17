@@ -149,6 +149,9 @@ pub struct RouteOpts {
     pub ads: Option<String>,
     /// which way the core carries packets through the tunnel adapter
     pub stack: TunStack,
+    /// seconds the core waits for a server that does not answer. 0 is the
+    /// core's own 5, and writes nothing into the config.
+    pub dial_timeout_secs: u8,
 }
 
 /// How sing-box moves packets between the tunnel adapter and its own network
@@ -198,6 +201,7 @@ impl RouteOpts {
             bypass_lan: true,
             ads: None,
             stack: TunStack::Gvisor,
+            dial_timeout_secs: 0,
         }
     }
 }
@@ -1149,6 +1153,7 @@ pub fn build_config_opts(
     if let Some(set) = ads_set {
         cfg["route"]["rule_set"] = json!([set]);
     }
+    apply_dial_timeout(&mut cfg, opts.dial_timeout_secs);
     Ok(cfg)
 }
 
@@ -1164,7 +1169,7 @@ pub fn build_proxy_config(
     let mut proxy = outbound(srv)?;
     // the server's own hostname has to resolve without going through itself
     proxy["domain_resolver"] = serde_json::json!("local");
-    Ok(json!({
+    let cfg = json!({
         "log": { "level": "warn", "timestamp": true },
         "dns": {
             "servers": [ dns.server_json(), { "type": "local", "tag": "local" } ],
@@ -1196,7 +1201,43 @@ pub fn build_proxy_config(
             // deadlock on itself
             "default_domain_resolver": "remote"
         }
-    }))
+    });
+    // no dial-timeout switch here: the experiment it exists for is a VPN
+    // connection, and a proxy-mode run that quietly waited longer would be a
+    // second variable in the same comparison
+    Ok(cfg)
+}
+
+/// The state of multiplexing for this connection, in one line the log can be
+/// searched for.
+///
+/// The trojan question is answered by comparing runs: the same server with mux
+/// off and with mux on. A run that does not say which one it was cannot be
+/// compared with anything, and the setting lives per server where a reader
+/// cannot see it from the log.
+pub fn mux_line(srv: &Server) -> &'static str {
+    if srv.mux {
+        "mux on"
+    } else {
+        "mux off"
+    }
+}
+
+/// How long the core waits for a server that does not answer, when the user has
+/// turned the longer one on for a test. Zero means the core's own 5 seconds,
+/// and nothing is written: a config that is the same bytes as before.
+pub fn apply_dial_timeout(cfg: &mut Value, secs: u8) {
+    if secs == 0 {
+        return;
+    }
+    if let Some(list) = cfg.get_mut("outbounds").and_then(|v| v.as_array_mut()) {
+        if let Some(first) = list.first_mut() {
+            // a dial field on the outbound: sing-box 1.14.9 carries
+            // `connect_timeout` in `option.AbstractDialerOptions`, so the core
+            // accepts it and the dialer uses it
+            first["connect_timeout"] = json!(format!("{secs}s"));
+        }
+    }
 }
 
 /// Ask the core to keep a readable connection table on loopback, which is what
@@ -1577,6 +1618,7 @@ mod stats_tests {
             split: vec![],
             bypass_lan: true,
             ads: Some("https://example.com/ads.srs".to_string()),
+            dial_timeout_secs: 0,
         };
         let with = build_config_opts(
             &srv,
@@ -1610,6 +1652,7 @@ mod stats_tests {
             split: vec![],
             bypass_lan: true,
             ads: None,
+            dial_timeout_secs: 0,
         };
         let cfg = build_config_opts(
             &srv,

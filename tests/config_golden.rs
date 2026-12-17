@@ -47,6 +47,7 @@ fn everything_on() -> (RouteOpts, DnsOpts) {
         bypass_lan: false,
         ads: Some("https://example.org/ads.srs".into()),
         stack: vpn::TunStack::Gvisor,
+        dial_timeout_secs: 0,
     };
     let dns = DnsOpts {
         udp: true,
@@ -108,4 +109,77 @@ fn the_split_rules_in_the_golden_config_are_the_ones_that_were_set() {
         2,
         "the count the Apps header shows must be the number that reached the config"
     );
+}
+
+/// A server with multiplexing off writes no `multiplex` key at all, so the
+/// config the core receives is the one 1.190 received, byte for byte. This is
+/// the half of the switch that must never change anything.
+#[test]
+fn a_server_with_mux_off_writes_no_multiplex_block() {
+    let srv = server();
+    assert!(!srv.mux, "off is the default for every server");
+    let ob = vpn::outbound(&srv).expect("the outbound builds");
+    assert!(
+        ob.get("multiplex").is_none(),
+        "a mux-off outbound carries no multiplex key: {ob:#}"
+    );
+    // and the whole config is still the captured one
+    let cfg = vpn::build_config(&srv, &Resolver::Automatic, false, false).expect("builds");
+    let want = rendered("config-default", &cfg);
+    let got = serde_json::to_string_pretty(&cfg).expect("serialises");
+    assert_eq!(got, want, "mux off has to be the same bytes as before the switch existed");
+}
+
+/// With it on, the outbound carries the block the core reads, with the four
+/// fields this app means: smux, eight streams, padding.
+#[test]
+fn a_server_with_mux_on_writes_the_multiplex_block() {
+    let mut srv = server();
+    srv.mux = true;
+    let ob = vpn::outbound(&srv).expect("the outbound builds");
+    assert_eq!(ob["multiplex"]["enabled"], serde_json::json!(true), "{ob:#}");
+    assert_eq!(ob["multiplex"]["protocol"], serde_json::json!("smux"), "{ob:#}");
+    assert_eq!(ob["multiplex"]["max_streams"], serde_json::json!(8), "{ob:#}");
+    assert_eq!(ob["multiplex"]["padding"], serde_json::json!(true), "{ob:#}");
+    // and the whole outbound is captured, so a field added later is a decision
+    // that shows up here rather than in his connection
+    let want = rendered("outbound-mux-on", &ob);
+    let got = serde_json::to_string_pretty(&ob).expect("serialises");
+    assert_eq!(got, want, "the mux-on outbound changed");
+}
+
+/// The longer dial timeout is written only when the switch is on, and then it is
+/// the one dial field sing-box 1.14.9 reads on an outbound.
+#[test]
+fn the_longer_dial_timeout_is_written_only_when_it_is_on() {
+    let srv = server();
+    let off = vpn::RouteOpts::current();
+    assert_eq!(off.dial_timeout_secs, 0, "the default writes nothing");
+    let plain = vpn::build_config_opts(&srv, &Resolver::Automatic, false, false, &off, &Default::default())
+        .expect("builds");
+    assert!(
+        plain["outbounds"][0].get("connect_timeout").is_none(),
+        "with the switch off there is no connect_timeout key: {:#}",
+        plain["outbounds"][0]
+    );
+    let mut on = vpn::RouteOpts::current();
+    on.dial_timeout_secs = 10;
+    let long = vpn::build_config_opts(&srv, &Resolver::Automatic, false, false, &on, &Default::default())
+        .expect("builds");
+    assert_eq!(
+        long["outbounds"][0]["connect_timeout"],
+        serde_json::json!("10s"),
+        "the dial field the core reads: {:#}",
+        long["outbounds"][0]
+    );
+}
+
+/// The one line the log carries about multiplexing, so two runs can be told
+/// apart by searching for it.
+#[test]
+fn the_log_line_names_the_state_of_multiplexing() {
+    let mut srv = server();
+    assert_eq!(vpn::mux_line(&srv), "mux off");
+    srv.mux = true;
+    assert_eq!(vpn::mux_line(&srv), "mux on");
 }

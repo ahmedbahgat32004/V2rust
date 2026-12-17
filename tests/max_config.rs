@@ -52,6 +52,7 @@ fn opts() -> RouteOpts {
         bypass_lan: true,
         ads: Some("https://example.com/rules.srs".to_string()),
         stack: TunStack::Gvisor,
+        dial_timeout_secs: 0,
     }
 }
 

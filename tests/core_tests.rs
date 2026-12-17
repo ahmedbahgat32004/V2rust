@@ -500,6 +500,7 @@ fn three_split_rules_are_three_route_rules_in_order_before_the_final_outbound() 
         bypass_lan: true,
         ads: None,
         stack: vpn::TunStack::Gvisor,
+        dial_timeout_secs: 0,
     };
     let cfg = vpn::build_config_opts(&vless_plain(), &resolver(), false, false, &opts, &v2rayrust::dns::DnsOpts::default()).unwrap();
     let rules = cfg["route"]["rules"].as_array().unwrap();
@@ -543,6 +544,7 @@ fn a_program_name_that_is_not_a_plain_exe_can_never_become_a_rule() {
             bypass_lan: true,
             ads: None,
             stack: vpn::TunStack::Gvisor,
+            dial_timeout_secs: 0,
         };
         let cfg = vpn::build_config_opts(&vless_plain(), &resolver(), false, false, &opts, &v2rayrust::dns::DnsOpts::default()).unwrap();
         let rules = cfg["route"]["rules"].as_array().unwrap();
@@ -576,7 +578,8 @@ fn the_ads_rule_set_is_only_https_and_is_refused_before_anything_the_user_named(
         bypass_lan: true,
         ads: Some("https://example.com/ads.srs".to_string()),
         stack: vpn::TunStack::Gvisor,
-    };
+    
+            dial_timeout_secs: 0,};
     let cfg = vpn::build_config_opts(&vless_plain(), &resolver(), false, false, &opts, &v2rayrust::dns::DnsOpts::default()).unwrap();
     let sets = cfg["route"]["rule_set"].as_array().unwrap();
     assert_eq!(sets.len(), 1);
@@ -634,4 +637,40 @@ fn the_dns_shapes_are_what_the_settings_ask_for() {
     let servers = cfg["dns"]["servers"].as_array().unwrap();
     assert_eq!(servers[0]["type"], "fakeip");
     assert!(cfg["dns"]["rules"].as_array().unwrap().iter().any(|r| r["server"] == "fakeip"));
+}
+
+/// The dial counters read the shapes the core actually writes.
+///
+/// The lines here are the format of a real session log: a timestamp, a level, a
+/// connection id with elapsed time, then the sentence. The addresses are the
+/// documentation ranges, so nothing here points at a real server.
+#[test]
+fn the_dial_counters_read_the_core_log_the_way_it_writes_it() {
+    use v2rayrust::dials::DialStats;
+    let mut d = DialStats::default();
+    d.feed("+0200 2026-12-16 19:53:28 INFO [1101985829 0ms] outbound/trojan[proxy]: outbound connection to 198.51.100.10:443");
+    d.feed("+0200 2026-12-16 19:53:28 INFO [1303919350 5ms] outbound/trojan[proxy]: outbound connection to 198.51.100.11:443");
+    d.feed("+0200 2026-12-16 19:53:28 INFO [2100875582 0ms] outbound/trojan[proxy]: outbound packet connection to 198.51.100.12:500");
+    assert_eq!((d.opened, d.open_now), (3, 3), "three dials opened, none resolved");
+    d.feed("+0200 2026-12-16 19:53:33 ERROR [1303919350 5.0s] connection: open connection to 203.0.113.20:443 using outbound/trojan[proxy]: dial tcp 198.51.100.10:8443: i/o timeout");
+    assert_eq!(d.timeouts, 1);
+    assert_eq!(
+        d.at_last_timeout, 3,
+        "the snapshot is taken before the failed dial leaves the count: how many were in flight when it landed"
+    );
+    assert_eq!(d.open_now, 2);
+    d.feed("+0200 2026-12-16 19:53:33 ERROR [3313319879 2.34s] connection: connection download closed: close tcp 172.19.0.1:55630->203.0.113.20:443: endpoint not connected");
+    assert_eq!((d.closed, d.open_now), (1, 1), "a close takes one out of the count");
+    // the counters do not drift on lines that are not about dials
+    for line in [
+        "+0200 2026-12-16 19:53:28 INFO [1303919350 0ms] inbound/tun[tun-in]: inbound connection from 172.19.0.1:63552",
+        "+0200 2026-12-16 19:53:29 INFO router: found available outbound",
+    ] {
+        let before = d.clone();
+        d.feed(line);
+        assert_eq!(d, before, "a line that is not a dial changed the counters: {line}");
+    }
+    assert_eq!(d.max_at_timeout, 3, "the high-water mark stays");
+    v2rayrust::dials::reset();
+    assert_eq!(v2rayrust::dials::stats(), DialStats::default(), "a new session counts from zero");
 }

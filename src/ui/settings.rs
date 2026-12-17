@@ -1526,6 +1526,19 @@ impl App {
                     // Whether the list sorts itself when a ping pass finishes.
                     // Off by default: a list that moves on its own is the kind
                     // of thing people either want or hate, and it is his list.
+                    // The one switch here that exists for a measurement rather
+                    // than for a preference. Off by default: it makes every
+                    // connection wait longer, and it is not a fix.
+                    Self::hairline(ui, &p);
+                    dirty |= Self::toggle_row(
+                        ui,
+                        &p,
+                        "Wait 10 seconds for a server that does not answer",
+                        Some("For testing: turns some timeouts into slow successes."),
+                        "The core gives up on a connection after 5 seconds. This waits 10 instead. It is a measurement, not a fix: a run with it on and a run with it off is how a queue at the server is told apart from a hard limit there.",
+                        &mut self.st.dial_timeout_10s,
+                    );
+                    Self::hairline(ui, &p);
                     dirty |= Self::toggle_row(
                         ui,
                         &p,

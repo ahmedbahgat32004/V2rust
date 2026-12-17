@@ -33,6 +33,7 @@ fn config_with(split: Vec<SplitRule>) -> serde_json::Value {
         split,
         bypass_lan: true,
         ads: None,
+        dial_timeout_secs: 0,
     };
     vpn::build_config_opts(
         &server(),

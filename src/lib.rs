@@ -22,6 +22,7 @@ pub mod corepath;
 pub mod cpuprof;
 pub mod cost;
 pub mod crash;
+pub mod dials;
 pub mod diag;
 pub mod diagbundle;
 pub mod dayfile;
