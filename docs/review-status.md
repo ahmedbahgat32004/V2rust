@@ -1,0 +1,61 @@
+# The 1.162 review: every item, and where it stands
+
+Written for release 1.191, on branch `windows-1.99`. The eleven items come from the 1.162 review
+(C1 to C5, S1 to S6). Each row names the state, the commit that closed it, and the test that holds
+it closed. "Closed" means the acceptance in the 1.163 brief is met and something in the tree fails
+if it is undone.
+
+A stale row is worse than an open one: if an item is not closed, this file says why and whether it
+is waiting on the user.
+
+## Open risk, Android: the signing key changed once
+
+Half right, half stale. Android 0.1.0 was signed by a 90-day throwaway key, subject `CN=v2rust CI`,
+self-signed, valid 2026-12-15 to 2027-03-15, certificate sha256 `f058edcf…`. Every release from
+0.1.1 onward, including 0.1.2 and 0.1.3, is signed by the stored project key, subject
+`CN=v2rust O=v2rust C=EG`, valid to 2054, certificate sha256 `81bba93a…`. So 0.1.1 and later update
+in place and keep servers and settings; only a device still on 0.1.0 has to uninstall once, and the
+servers go with it.
+
+`ci/verify-apk.py` already fails a build signed by the throwaway key or by any certificate other
+than `81bba93a…`, and the release workflow hard-fails when the keystore secrets are absent. This is
+not fixed in a Windows cut and does not need to be: it needs its own Android release with the four
+signing secrets, `REQUIRE_RELEASE_KEY=1`, and a `BUILD.txt` carrying the core version.
+
+S3 and S6 are split into their parts below, so the table has more rows than the eleven items.
+
+## The eleven items
+
+| # | Item | State | Closed by | Held closed by |
+|---|---|---|---|---|
+| C1 | A quit during a connect leaves an elevated core behind, holding the fixed ports | **closed** | `1928461` | `tests/quit_path.rs::hard_quit_stops_the_bring_up_before_it_tears_anything_down`; the core is in a job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so a crash, a Task Manager kill and the watchdog cannot orphan it either |
+| C2 | A minimised window spins like a hidden one | **closed** | `1928461` | `vendor/eframe/src/native/run.rs:178` treats minimised as not shown; `tests/vendored_eframe_patch.rs:37` fails if the clause is dropped |
+| C3 | Cancel, `Brought::Failed` and `Brought::Cancelled` still killed and waited for the child inside the frame | **closed** | `8556f77` | `tests/window_thread.rs::the_frame_that_reads_a_worker_does_not_wait_on_a_process`; the cost is printed as `{what} took {} ms off the window thread` (`session.rs:1177`) |
+| C4 | `session_started.claim()` waited on a mutex the sweep can hold for about a second | **closed** | `8556f77` | the claim is taken by the worker as its first step (`session.rs:1383-1389`), and the same source guard covers `apply_brought` |
+| C5 | No guard against the work drifting back into the frame | **closed** | `8556f77` | `tests/window_thread.rs` reads `apply_brought` and fails on `release_network`, `child.wait()` or `child.kill()`; `a_failure_releases_on_a_worker_and_the_window_only_says_so` is the behavioural half |
+| S1 | The package stated three different things about its own core | **closed** | `b0149b2` (the pin check), `78475ed` (the package's files), and the notice rewrite | the 1.190 artifact was measured from the zip, not from the tree: `sing-box.exe` 58,306,560 B, sha256 `02426fb2…a6c1`, `NOTICE.txt` naming v1.14.9, commit 45705f2, the build command, that size and that digest; `tests/package_files.rs` compares every packaged file against its recorded size and digest, and `src/coresrc.rs:139` refuses a file that is one byte off |
+| S2 | Nothing proved the exe in the zip came from the commit that built it | **closed** | `992ffe1`, `0a6388d` | the packaging job assembles the zip from the exe built in the same run plus the core it checked, prints the zip's sha256 into the run summary, and the tagged run attaches it; the digest was re-downloaded and recomputed for 1.187, 1.188, 1.190 and 1.191 |
+| S3a | The log never said that connections opened before the switch was armed keep going | **closed** | `6d417a1` | the sentence is written when the switch arms, and it is in the user's own 16 December log: "The switch filters new connections from here on: connections that were already open keep going until they close." |
+| S3b | The LAN permit was any port, any protocol on every private range | **closed** | `6d417a1` | the permit is now DHCP (67/68), DNS to the local resolver, link-local and multicast/mDNS only (`src/killswitch.rs` `filters_for`); `the_plan_permits_the_server_first_and_nothing_else_outside_the_tunnel` pins the set |
+| S4 | The fail-closed promise did not match what the filters really are | **closed** | `c43352a` | the sentence on the page says a crash takes the block with it (`src/ui/settings.rs:1245`), and the long tip says why (`:1269`) |
+| S5 | A build that cannot seal secrets wrote them base64 with no word said | **closed** | `b4d4cc9` | one log line the first time a secret is stored under `plain:v1:`, naming the file (`src/session.rs:835`) |
+| S6a | Workflow actions were pinned by tag | **closed** | `18ce333` | every action in `.github/workflows/ci.yml` is pinned by a 40-character commit sha |
+| S6b | `Fix-Network.bat` killed xray and sing-box by name, so another client on the machine died too | **closed** | `b4d4cc9` | the repair kills the core next to this app by process id, not by name (`src/netfix.rs`) |
+| S6c | The service pipe is reachable before service mode exists | **superseded** | n/a | it is left as it is by the 1.163 brief's own decision; the comment at `src/svcserve.rs:55-63` says why, and the pipe is not reachable from the window |
+
+## What is not closed, and why
+
+Nothing on the list is open. Two items carry a limit worth writing down rather than a gap:
+
+- **S3b** narrows what the switch permits, but the four filters the review counted for the tunnel's
+  own permits are unchanged on purpose: narrowing those would break the tunnel it is protecting.
+- **S2** proves the zip came from the run; it does not prove the exe behaves, which is what the
+  self-test job and the Windows job are for.
+
+## Items that are open in this release, but were not in the review
+
+| Item | State | Why |
+|---|---|---|
+| Trojan connection failures, about 44% of new outbound connections | **open, measuring** | the app can now toggle mux per server, log which way it went, and count dials at the moment of a timeout. `docs/trojan-evidence` names the three runs that separate a per-source cap from queueing. Waiting on the user's runs. |
+| Android 0.1.0 signing | **open, Android only** | see the top of this file. Not a Windows cut. |
+| Service mode | **open, waiting on the user** | the design proposal carries seven decisions; no code until they are answered. |
