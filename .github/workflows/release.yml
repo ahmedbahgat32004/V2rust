@@ -92,6 +92,15 @@ jobs:
           set -euo pipefail
           build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           python3 ci/verify-apk.py --apk build/v2rust-arm64.apk --build-tools "$build_tools"
+      # The verifier's signing guard is the one thing standing between a throwaway key and a
+      # release nobody can install over, so it is proven on every release build rather than
+      # trusted: a copy of this deliverable is re-signed with a fresh CN=v2rust CI key and
+      # the verifier has to refuse it, by certificate and by name.
+      - name: Prove the verifier refuses a throwaway signature
+        run: |
+          set -euo pipefail
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          bash ci/test-verifier-guard.sh build/v2rust-arm64.apk "$build_tools"
       - name: Check the deliverable APK packaging
         run: |
           set -euo pipefail
