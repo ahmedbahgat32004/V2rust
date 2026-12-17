@@ -253,6 +253,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Block", "بلوك"),
     ("Block known ad domains", "امنع دومينات الإعلانات المعروفة"),
     ("Block traffic if the tunnel drops.", "اقفل الترافيك لو النفق وقع."),
+    ("Block traffic if the tunnel drops. A crash of this app drops the block with it, so a crash leaves the machine unprotected.", "اقفل الترافيك لو النفق وقع. ولو البرنامج نفسه وقع، ويندوز بيشيل القفل معاه، يعني الوقعة دي بتسيب الجهاز مكشوف."),
     ("Bypass the local network", "عدّي الشبكة المحلية"),
     ("Cancel", "إلغاء"),
     ("Cancel connecting", "إلغاء الاتصال"),
