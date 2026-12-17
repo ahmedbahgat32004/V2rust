@@ -375,24 +375,29 @@ grep -q 'default interface' "$artifact/markers.txt" || {
 # and is protecting its outbound sockets. One shot right after connect raced that setup in
 # a run where the relay served the banner and the device read nothing, so the request is
 # retried before the tunnel is called dead.
+# Diagnostic, not a criterion. A bare connection sends no request line, so the relay can
+# only answer once the client has half-closed, by which time nc has already exited and the
+# banner lands in a closed socket. Empty here says nothing about the tunnel; it read empty
+# in a run whose HTTP round trip below came back whole.
 v4=
-for attempt in 1 2 3 4; do
+for attempt in 1 2 3; do
   v4=$(fetch 1.2.3.4 || true)
   [[ $v4 == *"v2rust network gate"* ]] && break
-  echo "ipv4 attempt $attempt came back empty" >> "$artifact/smoke.txt"
-  sleep 4
+  echo "bare-connection attempt $attempt came back empty (diagnostic)" >> "$artifact/smoke.txt"
+  sleep 3
 done
-echo "ipv4 through the tunnel: ${v4:-<empty>}" | tee -a "$artifact/smoke.txt"
-# The same destination, asked for with a request that gets a complete response back.
+echo "bare connection through the tunnel: ${v4:-<empty>}" | tee -a "$artifact/smoke.txt"
+# The criterion: a real request out and a real response back, both through the tunnel.
 v4_http=
-for attempt in 1 2 3; do
+for attempt in 1 2 3 4; do
   v4_http=$(fetch_http 1.2.3.4 /sub || true)
-  [[ $v4_http == *subscription-userinfo* ]] && break
+  [[ $v4_http == *"200 OK"* && $v4_http == *subscription-userinfo* ]] && break
   echo "http attempt $attempt came back without the body" >> "$artifact/smoke.txt"
   sleep 4
 done
-echo "ipv4 http through the tunnel: $(printf '%s' "${v4_http:-<empty>}" | head -c 120)" | tee -a "$artifact/smoke.txt"
-[[ $v4 == *"v2rust network gate"* ]] || { echo 'An IPv4 request did not come back through the tunnel.' >&2; exit 1; }
+echo "ipv4 http through the tunnel: $(printf '%s' "${v4_http:-<empty>}" | head -c 160)" | tee -a "$artifact/smoke.txt"
+[[ $v4_http == *"200 OK"* && $v4_http == *subscription-userinfo* ]] || {
+  echo 'An HTTP request did not come back through the tunnel.' >&2; exit 1; }
 grep -Fq 'stream v=0 to 1.2.3.4:80' "$artifact/relay.log"
 adb_run shell dumpsys activity services "$app" > "$artifact/services-connected.txt" 2>&1 || true
 grep -F 'isForeground=true' "$artifact/services-connected.txt" | tee -a "$artifact/smoke.txt" || true
@@ -433,7 +438,7 @@ adb_run shell input keyevent 26
 sleep 5
 adb_run shell dumpsys activity services "$app" > "$artifact/services-screen-off-start.txt" 2>&1 || true
 sleep 115
-v4_screen_off=$(fetch 1.2.3.4 || true)
+v4_screen_off=$(fetch_http 1.2.3.4 /sub || true)
 adb_run shell input keyevent KEYCODE_WAKEUP
 adb_run shell wm dismiss-keyguard
 sleep 3
@@ -445,7 +450,7 @@ grep -Fq 'types=40000000' "$artifact/services-after-screen-off.txt" || {
 grep -Fq 'isForeground=true' "$artifact/services-after-screen-off.txt" || {
   echo 'The service was no longer foreground after two minutes of screen off.' >&2; exit 1; }
 echo "ipv4 with the screen off: ${v4_screen_off:-<empty>}" | tee -a "$artifact/smoke.txt"
-[[ $v4_screen_off == *"v2rust network gate"* ]] || { echo 'Traffic stopped when the screen went off.' >&2; exit 1; }
+[[ $v4_screen_off == *subscription-userinfo* ]] || { echo 'Traffic stopped when the screen went off.' >&2; exit 1; }
 echo "PASS: the tunnel stayed up and passed traffic through two minutes of screen off" | tee -a "$artifact/smoke.txt"
 
 # --- IPv6 refused while the switch is off ----------------------------------------
