@@ -69,16 +69,10 @@ impl App {
         // out here, and the log names the reason instead of letting it into the
         // list to fail later.
         let mode = self.mode;
-        let mut refused: Vec<String> = Vec::new();
-        list.retain(|s| match vpn::check_supported(s, mode) {
-            Ok(()) => true,
-            Err(e) => {
-                if !refused.contains(&e) {
-                    refused.push(e);
-                }
-                false
-            }
-        });
+        // the secret is asked for here as well as the transport: a config file
+        // carries a trojan outbound with no password as easily as one with it
+        let (kept, refused) = vpn::usable(list, mode);
+        list = kept;
         if list.is_empty() {
             self.dialog_error = refused
                 .first()
@@ -98,7 +92,7 @@ impl App {
         }
         if !refused.is_empty() {
             self.log(format!(
-                "left out {} server(s) this core cannot carry: {}",
+                "left out {} server(s) that cannot connect as they are: {}",
                 refused.len(),
                 refused.join(" ")
             ));
@@ -203,7 +197,13 @@ impl App {
             s.skipped = n;
             s.skip_reasons = f.notes.clone();
         }
-        let rep = v2rayrust::subprofile::merge_subscription(&mut self.st.servers, &id, f.list);
+        // A subscription body is written by someone else: it carries a trojan
+        // outbound with no password as easily as one with it, and a server that
+        // cannot connect is not a server worth keeping in the list. The same
+        // gate a pasted link goes through, so a subscription cannot do what a
+        // paste cannot.
+        let (list, refused) = v2rayrust::vpn::usable(f.list, self.mode);
+        let rep = v2rayrust::subprofile::merge_subscription(&mut self.st.servers, &id, list);
         self.st.clamp_selection();
         self.save();
         let mut line = format!("{name}: {} added, {} updated", rep.added, rep.updated);
@@ -216,6 +216,13 @@ impl App {
         self.log(line);
         for n in f.notes {
             self.log(format!("{name}: {n}"));
+        }
+        if !refused.is_empty() {
+            self.log(format!(
+                "{name}: left out {} server(s) that cannot connect as they are: {}",
+                refused.len(),
+                refused.join(" ")
+            ));
         }
         self.dialog_error = None;
     }

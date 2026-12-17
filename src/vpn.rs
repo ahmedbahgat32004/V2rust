@@ -39,6 +39,43 @@ const SUPPORTED_TRANSPORTS: [&str; 6] = ["tcp", "ws", "grpc", "h2", "http", "htt
 /// `connect()`, so a server the editor accepted is never refused later with a
 /// different sentence. `Server::validate` stays what it was: the fields this
 /// protocol needs, and nothing about the core.
+/// The servers out of an import that can actually connect, and why the rest
+/// could not.
+///
+/// A share link is checked where it is parsed, but a config file and a Clash
+/// list are not: both read `password` with an empty default, so a trojan
+/// outbound written without one became a server with no secret. It sat in the
+/// list looking finished and failed at the next connection attempt, which is
+/// the moment the user can no longer fix it. Every entry path - pasted links,
+/// subscriptions, config files, Clash lists - comes through here, so the
+/// question "does this server have what its protocol needs" is asked once, in
+/// one place, before anything is kept.
+///
+/// The order matters: the secret first, because "trojan needs a password" is
+/// more use to a reader than a sentence about its transport.
+pub fn usable(list: Vec<Server>, mode: Mode) -> (Vec<Server>, Vec<String>) {
+    let mut kept = Vec::with_capacity(list.len());
+    let mut refused: Vec<String> = Vec::new();
+    for srv in list {
+        let reason = match srv.validate() {
+            Err(e) => Some(e),
+            Ok(()) => match check_supported(&srv, mode) {
+                Err(e) => Some(e),
+                Ok(()) => None,
+            },
+        };
+        match reason {
+            Some(e) => {
+                if !refused.contains(&e) {
+                    refused.push(e);
+                }
+            }
+            None => kept.push(srv),
+        }
+    }
+    (kept, refused)
+}
+
 pub fn check_supported(srv: &Server, mode: Mode) -> Result<(), String> {
     let net = srv.network.trim();
     let net = if net.is_empty() { "tcp" } else { net };
