@@ -9,6 +9,8 @@ mod arabic_table;
 mod motion;
 mod palette;
 #[cfg(feature = "mobile-ui")]
+mod store;
+#[cfg(feature = "mobile-ui")]
 mod subscription;
 #[cfg(feature = "mobile-ui")]
 mod mobile;

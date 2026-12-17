@@ -38,6 +38,8 @@ jobs:
         run: bash ci/test-version.sh
       - name: Check the subscription payload rules
         run: bash ci/test-subscription.sh
+      - name: Check the store against the files earlier builds wrote
+        run: bash ci/test-store.sh
       - name: Build both packagings for both ABIs
         run: |
           set -euo pipefail

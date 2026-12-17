@@ -9,7 +9,7 @@ use jni::{
     JavaVM,
 };
 use crate::palette as pal;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{
     fs,
     path::PathBuf,
@@ -18,66 +18,7 @@ use std::{
 use url::Url;
 use winit::platform::android::activity::AndroidApp;
 
-#[derive(Serialize, Deserialize, Clone)]
-struct Server {
-    name: String,
-    address: String,
-    protocol: String,
-    raw: String,
-    /// Measured through the core, in milliseconds. Zero means not tested yet. It is
-    /// never stored: a probe result is live state, and writing the store on every
-    /// result would put a keystore round trip on the drawing thread.
-    #[serde(skip)]
-    latency: u32,
-    /// The subscription this node came from, or None for a node added by hand.
-    #[serde(default)]
-    group: Option<u32>,
-    /// A node the user edited: a refresh never overwrites it and removing its group
-    /// never deletes it.
-    #[serde(default)]
-    pinned: bool,
-}
-
-/// One subscription the user added: a named group with its own refresh time and the
-/// account line its provider reports.
-#[derive(Serialize, Deserialize, Clone, Default)]
-#[serde(default)]
-struct Group {
-    id: u32,
-    name: String,
-    url: String,
-    /// Unix seconds of the last successful refresh; 0 means it never succeeded.
-    refreshed_at: u64,
-    upload: i64,
-    download: i64,
-    total: i64,
-    expire: i64,
-    /// How many lines the last payload carried that this core cannot run.
-    unsupported: u32,
-    /// The last failure, shown under the group instead of replacing its nodes.
-    error: Option<String>,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(default)]
-struct Settings {
-    /// 0 dark, 1 light, 2 follow the device.
-    theme: u8,
-    selected: usize,
-    servers: Vec<Server>,
-    /// Off by default: the tunnel refuses IPv6 unless this is on.
-    ipv6: bool,
-    /// Index into UI_SCALES.
-    scale: u8,
-    /// Colour overrides by palette key, as [r, g, b, a]. Empty means the theme defaults.
-    colors: std::collections::BTreeMap<String, [u8; 4]>,
-    /// Subscriptions the user added, each with its own nodes and refresh time.
-    groups: Vec<Group>,
-    /// How old a group may get before opening the app refreshes it.
-    refresh_hours: u8,
-    /// Unix seconds when the always-on banner was dismissed; it returns after seven days.
-    #[serde(default)]
-    guard_dismissed_at: i64,
-}
+use crate::store::{Group, Server, Settings};
 
 fn server_from_link(input: &str) -> Result<Server, &'static str> {
     let raw = input.trim();
@@ -467,21 +408,6 @@ fn size_text(bytes: i64) -> String {
     }
 }
 
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            theme: 0,
-            selected: 0,
-            servers: Vec::new(),
-            ipv6: false,
-            scale: 1,
-            colors: std::collections::BTreeMap::new(),
-            groups: Vec::new(),
-            refresh_hours: 12,
-            guard_dismissed_at: 0,
-        }
-    }
-}
 
 /// The version the build stamped into the APK, so the About card and the package cannot
 /// say different things.
@@ -1003,12 +929,26 @@ impl Mobile {
         let hook_file = app.internal_data_path().map(|p| p.join("v2rust-hook"));
         #[cfg(not(any(feature = "ui-ci", feature = "net-ci")))]
         let hook_file = None;
-        let mut state: Settings = file
-            .as_ref()
-            .and_then(|p| fs::read_to_string(p).ok())
-            .and_then(|sealed| open_state(bridge, &sealed))
-            .and_then(|plain| serde_json::from_str(&plain).ok())
-            .unwrap_or_default();
+        let sealed = file.as_ref().and_then(|p| fs::read_to_string(p).ok());
+        let plain = sealed.as_deref().and_then(|text| open_state(bridge, text));
+        let mut state = match plain.as_deref().and_then(crate::store::decode) {
+            Some(state) => state,
+            None => {
+                // A store this build cannot read is never written over: the next save would
+                // replace the user's nodes with whatever is in memory. It is kept aside
+                // under its own name, where a later build - or the user - can still find it.
+                if let (Some(path), Some(_)) = (file.as_ref(), sealed.as_ref()) {
+                    let aside = path.with_extension("unreadable");
+                    let _ = fs::rename(path, &aside);
+                    crate::android_log_tag(
+                        4,
+                        "v2rust-phase4",
+                        &format!("mobile UI store unreadable, kept at {}", aside.display()),
+                    );
+                }
+                Settings::default()
+            }
+        };
         if state.selected >= state.servers.len() {
             state.selected = 0;
         }
@@ -1322,22 +1262,15 @@ impl Mobile {
                 .iter()
                 .filter(|s| !s.raw.is_empty())
                 .collect();
-            let blob = serde_json::to_string(&serde_json::json!({
-                "theme": self.state.theme,
-                "ipv6": self.state.ipv6,
-                "scale": self.state.scale,
-                "colors": self.state.colors,
-                "selected": selected,
-                "servers": real,
-                // A subscription is its group row plus the nodes that name it. Saved
-                // without the row, a restart kept the nodes and lost the URL, the account
-                // line and the ability to refresh it again, which is most of what a
-                // subscription is.
-                "groups": self.state.groups,
-                "refresh_hours": self.state.refresh_hours,
-                "guard_dismissed_at": self.state.guard_dismissed_at,
-            }))
-            .ok()?;
+            // Example-only rows stay out of the store, and the selection is stored as the
+            // index it becomes once they are gone.
+            let mut stored = self.state.clone();
+            stored.servers = real.into_iter().cloned().collect();
+            stored.selected = selected;
+            // A subscription is its group row plus the nodes that name it. Saved without
+            // the row, a restart kept the nodes and lost the URL, the account line and the
+            // ability to refresh it again, which is most of what a subscription is.
+            let blob = crate::store::encode(&stored)?;
             let blob = seal_state(bridge, &blob)?;
             let temp = path.with_extension("tmp");
             use std::io::Write;
