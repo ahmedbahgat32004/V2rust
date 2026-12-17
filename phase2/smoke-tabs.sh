@@ -158,18 +158,24 @@ screen_until() {
   # root still leaves the first attempt's failure behind it, and net-tabs-ci2's first leg
   # fell through to the taps that way while the screen had already opened.
   ( hook "$action" ) || true
-  while (( waited < 10 )); do
+  # The sampler reads the hook on its own loop and the screen only changes on the next
+  # frame, and this smoke runs on a freshly booted emulator that is still busy: net-tabs-ci3
+  # wrote both hooks, the app logged both actions, and the legs gave up at ten seconds and
+  # started tapping a screen that had already opened. Twenty-five seconds, and the wait is
+  # recorded so the next run says how long it actually took.
+  while (( waited < 25 )); do
     markers
     if (( $(marker_count "$marker") > before )); then
       sleep 2
       adb_run exec-out screencap -p > "$artifact/$shot"
-      echo "PASS: $marker opened by: hook" | tee -a "$artifact/smoke.txt"
+      echo "PASS: $marker opened by: hook after ${waited}s" | tee -a "$artifact/smoke.txt"
       return 0
     fi
     sleep 1
     waited=$(( waited + 1 ))
   done
-  tap_until "$marker" "$@" && echo "opened by: taps" >> "$artifact/smoke.txt"
+  echo "hook $action wrote but $marker did not follow in ${waited}s" >> "$artifact/hook-log.txt"
+  tap_until "$marker" "$@" && echo "opened by: taps after the hook missed" >> "$artifact/smoke.txt"
 }
 
 # The bar has two items: Home on the right, Settings on the left.
