@@ -166,7 +166,12 @@ impl App {
         }
         self.pal = Pal::resolve(&self.st.theme, &self.st.theme_overrides);
         self.knob = None;
-        self.save();
+        // Not save(): this runs on every frame of a drag. A save serialises the
+        // state, re-seals every credential and writes the file, and doing that
+        // on the drawing thread is the stall the deferred path exists for. The
+        // colour is on screen this frame either way, because the palette above
+        // is already the new one; the file catches up when the pointer is up.
+        self.save_due = Some(std::time::Instant::now());
     }
 
     /// Drop one override: that colour goes back to whatever the theme says.

@@ -419,6 +419,32 @@ fn a_character_a_text_field_can_show_is_in_a_font_the_field_carries() {
     );
 }
 
+/// A save on the drawing thread, inside a drag, is the stall the deferred path
+/// exists for: it serialises the state, re-seals every credential and writes
+/// the file, once per frame of the drag. `set_colour` runs on every changed()
+/// frame of the colour picker, so it must set `save_due` and never call save.
+#[test]
+fn the_colour_picker_does_not_save_on_every_frame_of_a_drag() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("src").join("ui").join("mod.rs"))
+        .expect("the window's own file");
+    let start = text
+        .find("pub(crate) fn set_colour(")
+        .expect("set_colour is in the window");
+    let body = &text[start..];
+    // the function ends at the first "\n    }\n" after its opening brace
+    let end = body.find("\n    }\n").expect("set_colour has an end");
+    let body = &body[..end];
+    assert!(
+        !body.contains("self.save()"),
+        "set_colour saves the state file; it runs on every frame of a drag and must set save_due instead"
+    );
+    assert!(
+        body.contains("save_due"),
+        "set_colour no longer defers its save, so a drag frame either writes or loses the change"
+    );
+}
+
 /// Every literal in a ui file is a decision.
 ///
 /// The rules above count the strings a call draws, and that was not enough: a
