@@ -875,9 +875,13 @@ fn spawn_sampler(
                 // because a delivered intent woke nothing here: the activity took it in
                 // and the screen stayed as it was.
                 if let Ok(text) = fs::read_to_string(path) {
-                    let _ = fs::remove_file(path);
                     let action = text.trim();
+                    // An empty file is a write that has not landed yet, not an instruction
+                    // to do nothing: removing it here is how a whole gate's action used to
+                    // disappear, with the writer's bytes going into a file this thread had
+                    // already unlinked and nothing left to report but a missing marker.
                     if !action.is_empty() {
+                        let _ = fs::remove_file(path);
                         let mut shared =
                             shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         shared.action = Some(action.to_string());

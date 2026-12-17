@@ -21,7 +21,7 @@ tap() {
 }
 hook() {
   local rc=0
-  adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+  adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook.tmp && mv /data/data/$app/files/v2rust-hook.tmp /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || rc=$?
   if (( rc != 0 )); then
     # adbd can come back without root between gates, and then the app's own directory is
     # not writable. Take it again and retry once; net-ci79 and net-ci81 both failed a leg
@@ -31,7 +31,7 @@ hook() {
       [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]] && break
       sleep 2
     done
-    adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+    adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook.tmp && mv /data/data/$app/files/v2rust-hook.tmp /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || rc=$?
   fi
   # The app reads the hook on its next frame and removes the file, and root's own umask
   # already leaves it readable, so a chmod that finds nothing is the app having taken it,
