@@ -150,12 +150,16 @@ for y in 560 600 640 520 680; do
 done
 
 # --- back in the app, the state is read again ------------------------------------
-adb_run shell input keyevent 4 > /dev/null 2>&1 || true
-sleep 2
+# Leave the app the way a person does, with Home, then come back to it. Coming back is
+# the moment the two switches can be read again, and the marker is the app's own record
+# that it did.
+markers
 before_resume=$(marker_count 'guard re-read on resume')
-adb_run shell am start -n "$entry" > /dev/null 2>&1 || true
+adb_run shell input keyevent 3 > /dev/null 2>&1 || true
+sleep 3
+adb_run shell am start -n "$entry" > "$artifact/relaunch.txt" 2>&1 || true
 reread=0
-for _ in $(seq 1 10); do
+for _ in $(seq 1 15); do
   sleep 1
   markers
   if (( $(marker_count 'guard re-read on resume') > before_resume )); then reread=1; break; fi
@@ -205,6 +209,7 @@ adb_run exec-out screencap -p > "$artifact/banner-returned.png"
 echo "PASS: the banner returns after seven days" | tee -a "$artifact/smoke.txt"
 
 # --- the app is still the app ------------------------------------------------------
+adb_run logcat -d -v brief -s ActivityTaskManager > "$artifact/activity-manager.txt" 2>&1 || true
 adb_run logcat -d -v brief | grep -E 'ANR in |not responding' > "$artifact/anr.txt" 2>&1 || true
 ! grep -q 'ANR in ' "$artifact/anr.txt" || { echo 'The app stopped answering while the test ran.' >&2; exit 1; }
 [[ $(adb_run shell pidof "$app" | tr -d '\r') == "$pid" ]]
