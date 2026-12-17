@@ -327,7 +327,9 @@ for _ in 1 2 3 4 5 6 7 8; do
 done
 echo "probe through the hook: $latency_seen" >> "$artifact/smoke.txt"
 if (( latency_seen == 0 )); then
-for percent in 16 17 18 19 15 20 21; do
+# The paste box is the first card on this screen now, so the first node row sits around
+# the middle of the height rather than a fifth of the way down.
+for percent in 46 48 44 50 42 52; do
   for bx in 74 78 70 82 72; do
     seen=$(marker_count 'cause=input')
     tap $(( width * bx / 100 )) $(( height * percent / 100 ))
