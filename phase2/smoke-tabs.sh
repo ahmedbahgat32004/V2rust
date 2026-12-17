@@ -53,6 +53,15 @@ settle
 adb_run logcat -c
 adb_run shell input keyevent KEYCODE_WAKEUP
 adb_run shell wm dismiss-keyguard
+# The hook lives in the app's own directory, so the smoke takes root once here rather than
+# discovering it needs it on the first leg: net-tabs-ci2's first write was refused, spent
+# thirty seconds getting root back, and the leg read that as a failed screen.
+adb_run root >> "$artifact/hook-log.txt" 2>&1 || true
+for _ in $(seq 1 20); do
+  [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]] && break
+  sleep 2
+done
+echo "root shell ready: $(adb_run shell id -u 2>/dev/null | tr -d '\r')" >> "$artifact/hook-log.txt"
 adb_run install --no-streaming -t "$apk" | tee "$artifact/install.txt"
 grep -Fxq 'Success' "$artifact/install.txt"
 adb_run shell pm grant "$app" android.permission.POST_NOTIFICATIONS
@@ -128,8 +137,10 @@ hook() {
       [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]] && break
       sleep 2
     done
-    adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook.tmp && mv /data/data/$app/files/v2rust-hook.tmp /data/data/$app/files/v2rust-hook" \
-      >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+    if adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook.tmp && mv /data/data/$app/files/v2rust-hook.tmp /data/data/$app/files/v2rust-hook" \
+      >> "$artifact/hook-log.txt" 2>&1; then
+      rc=0
+    fi
   fi
   echo "hook $1 rc=$rc" >> "$artifact/hook-log.txt"
   return "$rc"
@@ -143,19 +154,21 @@ screen_until() {
   local before waited=0
   markers
   before=$(marker_count "$marker")
-  if ( hook "$action" ); then
-    while (( waited < 10 )); do
-      markers
-      if (( $(marker_count "$marker") > before )); then
-        sleep 2
-        adb_run exec-out screencap -p > "$artifact/$shot"
-        echo "PASS: $marker opened by: hook" | tee -a "$artifact/smoke.txt"
-        return 0
-      fi
-      sleep 1
-      waited=$(( waited + 1 ))
-    done
-  fi
+  # The write's own exit status is a hint, the marker is the truth: a retry that recovered
+  # root still leaves the first attempt's failure behind it, and net-tabs-ci2's first leg
+  # fell through to the taps that way while the screen had already opened.
+  ( hook "$action" ) || true
+  while (( waited < 10 )); do
+    markers
+    if (( $(marker_count "$marker") > before )); then
+      sleep 2
+      adb_run exec-out screencap -p > "$artifact/$shot"
+      echo "PASS: $marker opened by: hook" | tee -a "$artifact/smoke.txt"
+      return 0
+    fi
+    sleep 1
+    waited=$(( waited + 1 ))
+  done
   tap_until "$marker" "$@" && echo "opened by: taps" >> "$artifact/smoke.txt"
 }
 
