@@ -94,6 +94,10 @@ pub enum Row {
     Sni,
     Fingerprint,
     Alpn,
+    /// Several streams over one tunnel connection.
+    Mux,
+    /// Split the TLS handshake across packets.
+    Fragment,
 }
 
 const ADDRESS: [Row; 3] = [Row::Name, Row::Address, Row::Port];
@@ -120,13 +124,36 @@ pub fn rows(protocol: &str) -> Vec<Row> {
         Secret::MethodAndPassword => {
             out.push(Row::Method);
             out.push(Row::Password);
-            // shadowsocks carries no transport or TLS block of its own here
+            // shadowsocks carries no transport or TLS block of its own here,
+            // but it does carry mux: the core allows it on all four protocols
+            if mux_allowed(protocol) {
+                out.push(Row::Mux);
+            }
             return out;
         }
     }
     out.extend_from_slice(&TRANSPORT);
     out.extend_from_slice(&TLS);
+    if mux_allowed(protocol) {
+        // the two switches that are about how the tunnel carries streams
+        // rather than about the connection itself
+        out.push(Row::Mux);
+        out.push(Row::Fragment);
+    }
     out
+}
+
+/// Whether the bundled core can carry multiplexing for this protocol.
+///
+/// One rule, in one place: `vpn::check_supported` refuses mux on anything but
+/// these four, so the row is shown for exactly these four. A row that offered
+/// mux to a protocol the core refuses would be a form that builds a server the
+/// next connect rejects.
+pub fn mux_allowed(protocol: &str) -> bool {
+    matches!(
+        protocol.trim().to_ascii_lowercase().as_str(),
+        "vless" | "vmess" | "trojan" | "shadowsocks"
+    )
 }
 
 /// Whether a protocol's editor shows this row.
@@ -145,6 +172,8 @@ pub fn row_label(row: Row) -> &'static str {
         Row::Method => "Method",
         Row::Flow => "Flow",
         Row::AlterId => "Alter ID",
+        Row::Mux => "Multiplexing",
+        Row::Fragment => "Fragment the TLS handshake",
         Row::Transport => "Transport",
         Row::ServiceName => "Service name",
         Row::Path => "Path",
@@ -193,6 +222,12 @@ pub fn clear_unused(s: &mut Server) {
         s.fingerprint.clear();
         s.alpn.clear();
     }
+    if !shows(&protocol, Row::Mux) {
+        s.mux = false;
+    }
+    if !shows(&protocol, Row::Fragment) {
+        s.fragment = false;
+    }
 }
 
 /// What the form cannot save without: the secret this protocol keeps.
@@ -232,17 +267,17 @@ mod tests {
         use Row::*;
         assert_eq!(
             rows("vless"),
-            vec![Name, Address, Port, Uuid, Flow, Transport, ServiceName, Path, HostHeader, Tls, Sni, Fingerprint, Alpn]
+            vec![Name, Address, Port, Uuid, Flow, Transport, ServiceName, Path, HostHeader, Tls, Sni, Fingerprint, Alpn, Mux, Fragment]
         );
         assert_eq!(
             rows("vmess"),
-            vec![Name, Address, Port, Uuid, AlterId, Transport, ServiceName, Path, HostHeader, Tls, Sni, Fingerprint, Alpn]
+            vec![Name, Address, Port, Uuid, AlterId, Transport, ServiceName, Path, HostHeader, Tls, Sni, Fingerprint, Alpn, Mux, Fragment]
         );
         assert_eq!(
             rows("trojan"),
-            vec![Name, Address, Port, Password, Transport, ServiceName, Path, HostHeader, Tls, Sni, Fingerprint, Alpn]
+            vec![Name, Address, Port, Password, Transport, ServiceName, Path, HostHeader, Tls, Sni, Fingerprint, Alpn, Mux, Fragment]
         );
-        assert_eq!(rows("shadowsocks"), vec![Name, Address, Port, Method, Password]);
+        assert_eq!(rows("shadowsocks"), vec![Name, Address, Port, Method, Password, Mux]);
         // the three that must never appear where they do not belong
         assert!(!shows("trojan", Uuid));
         assert!(!shows("trojan", Flow));
@@ -287,6 +322,86 @@ mod tests {
         assert_eq!(ss.password, "ss-secret");
     }
 
+    /// What the hand-placed form had, written down, so the table can answer
+    /// "what did the old form have that this one does not".
+    ///
+    /// The form was converted to a table and mux and fragment fell out of it:
+    /// the rows were gone, and worse, the save still wrote `cand.mux =
+    /// self.edit_mux` from a control that no longer existed, so every save
+    /// turned multiplexing off on a server that had it. This list is the old
+    /// form's fields, and the test fails if the table cannot reach one of them.
+    #[test]
+    fn the_table_covers_every_field_the_old_form_had() {
+        // the field names the pre-1.169 dialog placed by hand, and the row that
+        // has to carry each one now
+        let old_form: [(&str, Row); 18] = [
+            ("edit_name", Row::Name),
+            ("edit_addr", Row::Address),
+            ("edit_port", Row::Port),
+            ("edit_uuid", Row::Uuid),
+            ("edit_method", Row::Method),
+            ("edit_flow", Row::Flow),
+            ("edit_alter", Row::AlterId),
+            ("edit_network", Row::Transport),
+            ("edit_service", Row::ServiceName),
+            ("edit_path", Row::Path),
+            ("edit_host", Row::HostHeader),
+            ("edit_security", Row::Tls),
+            ("edit_sni", Row::Sni),
+            ("edit_fp", Row::Fingerprint),
+            ("edit_alpn", Row::Alpn),
+            ("edit_mux", Row::Mux),
+            ("edit_fragment", Row::Fragment),
+            // the secret field itself is a row per protocol, and every protocol
+            // has one of the two
+            ("edit_uuid", Row::Password),
+        ];
+        for (field, row) in old_form {
+            let shown_somewhere = ["vless", "vmess", "trojan", "shadowsocks"]
+                .iter()
+                .any(|p| super::rows(p).contains(&row));
+            assert!(
+                shown_somewhere,
+                "{field} was on the old form and no protocol's row list reaches {row:?}"
+            );
+        }
+        // and the two that were lost are reachable for every protocol the core
+        // allows mux on
+        for p in ["vless", "vmess", "trojan", "shadowsocks"] {
+            assert!(super::rows(p).contains(&Row::Mux), "{p} has no mux row");
+        }
+        // fragment is a TLS handshake, so it is offered where there is a TLS
+        // handshake to fragment: shadowsocks carries none here
+        for p in ["vless", "vmess", "trojan"] {
+            assert!(
+                super::rows(p).contains(&Row::Fragment),
+                "{p} has no fragment row"
+            );
+        }
+        assert!(!super::rows("shadowsocks").contains(&Row::Fragment));
+    }
+
+    /// Mux and fragment survive an open-and-save, and turning them off in the
+    /// form turns them off in the server.
+    #[test]
+    fn mux_and_fragment_survive_the_form() {
+        let mut s = crate::link::parse_link(
+            "trojan://hunter2@example.com:443?sni=example.com#t",
+        )
+        .expect("the link parses");
+        s.mux = true;
+        s.fragment = true;
+        // what the form shows, then a save with nothing touched
+        super::clear_unused(&mut s);
+        assert!(s.mux, "an open-and-save turned mux off");
+        assert!(s.fragment, "an open-and-save turned fragment off");
+        // and the other way: the switch is a value the form writes
+        s.mux = false;
+        s.fragment = false;
+        super::clear_unused(&mut s);
+        assert!(!s.mux && !s.fragment);
+    }
+
     /// The bug he hit: a trojan server saved with no password. The form has to
     /// refuse the save and name the field, and the same value has to land in
     /// `password` when it is given.
@@ -318,10 +433,10 @@ mod tests {
     fn each_protocol_gets_its_own_rows() {
         use super::Row::*;
         let got = |p: &str| rows(p);
-        assert_eq!(got("shadowsocks").len(), 5, "shadowsocks: {:?}", got("shadowsocks"));
-        assert_eq!(got("trojan").len(), 12, "trojan: {:?}", got("trojan"));
-        assert_eq!(got("vless").len(), 13, "vless: {:?}", got("vless"));
-        assert_eq!(got("vmess").len(), 13, "vmess: {:?}", got("vmess"));
+        assert_eq!(got("shadowsocks").len(), 6, "shadowsocks: {:?}", got("shadowsocks"));
+        assert_eq!(got("trojan").len(), 14, "trojan: {:?}", got("trojan"));
+        assert_eq!(got("vless").len(), 15, "vless: {:?}", got("vless"));
+        assert_eq!(got("vmess").len(), 15, "vmess: {:?}", got("vmess"));
         assert!(!got("trojan").contains(&Uuid), "trojan asked for a uuid");
         assert!(!got("shadowsocks").contains(&Tls), "shadowsocks asked for TLS");
         assert!(got("shadowsocks").contains(&Method));
