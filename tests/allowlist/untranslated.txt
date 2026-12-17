@@ -225,6 +225,8 @@ seg:dns  |  a widget id, not a label: the same, for the resolver control
 seg:theme  |  a widget id, not a label: the same, for the theme control
 seg:lang  |  a widget id, not a label: the same, for the language control
 seg:period  |  a widget id, not a label: the same, for the per-app panel period control
+seg:preview-theme  |  a widget id, not a label: the same, for the theme control drawn in the Colours window preview
+seg:preview-period  |  a widget id, not a label: the same, for the refresh control drawn in the Colours window preview
 seg:fontsize  |  a widget id, not a label: the same, for the text size control
 seg:fontface  |  a widget id, not a label: the same, for the font family control
 {d} down {dn} up {up} total {}  |  a line in the diagnostics file, not on a screen: the bundle is the diagnostic record and stays English

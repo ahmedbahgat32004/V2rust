@@ -623,7 +623,7 @@ impl App {
         match view {
             "Servers" => self.preview_servers(ui, rect, p, &mut spots),
             "Home" => self.preview_home(&ui.painter().with_clip_rect(rect), ui, rect, p, &mut spots),
-            "Settings" => self.preview_settings(&ui.painter().with_clip_rect(rect), rect, p, &mut spots),
+            "Settings" => self.preview_settings(ui, rect, p, &mut spots),
             _ => self.preview_log(ui, rect, p, &mut spots),
         }
         self.mark_spots(ui, rect, p, &spots);
@@ -904,60 +904,48 @@ impl App {
         }
     }
 
-    /// The Settings screen: its sections, each a heading over a rule with the
-    /// rows that carry a control.
-    fn preview_settings(&mut self, d: &egui::Painter, rect: egui::Rect, p: &Pal, spots: &mut Vec<(&'static str, egui::Rect)>) {
-        let g = v2rayrust::preview::PreviewLayout::of(rect);
-        let edge = g.left_edge();
-        let w = g.content_width();
-        d.rect_filled(rect, Rounding::same(10.0), p.card);
-        d.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, p.border));
+    /// The Settings screen: one of its groups, drawn by the page's own group
+    /// frame, heading, rule and choice rows.
+    ///
+    /// The rows are `Self::choice_row`, the same function the page calls, over
+    /// fixture values: the theme switch and the refresh switch, with the words
+    /// the page uses. A press here changes nothing - the index it returns is
+    /// dropped - so a preview cannot move a setting.
+    fn preview_settings(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        p: &Pal,
+        spots: &mut Vec<(&'static str, egui::Rect)>,
+    ) {
         spots.push((v2rayrust::preview::role::CARD, rect));
         spots.push((v2rayrust::preview::role::BORDER, rect));
-        let mut y = rect.top() + 12.0;
-        for heading in ["General", "Connection", "Colours"].iter() {
-            d.text(
-                egui::pos2(edge, y),
-                Align2::LEFT_TOP,
-                v2rayrust::lang::tr(heading),
-                FontId::proportional(px(11.0)),
-                p.muted,
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        child.set_clip_rect(rect);
+        Self::group(&mut child, p, "General", &[], |ui| {
+            let names: Vec<&str> = Pal::NAMES.iter().map(|(_, l)| *l).collect();
+            let _ = Self::choice_row(
+                ui,
+                p,
+                "Theme",
+                "The switch is instant: the colours change in one frame.",
+                "seg:preview-theme",
+                &names,
+                0,
+                340.0,
             );
-            y += 18.0;
-            d.line_segment(
-                [egui::pos2(edge, y), egui::pos2(edge + w, y)],
-                Stroke::new(1.0_f32, p.border),
+            Self::hairline(ui, p);
+            let _ = Self::choice_row(
+                ui,
+                p,
+                "Per-app refresh",
+                "How often the per-app numbers are read from the core. The day file is still written every 5 s.",
+                "seg:preview-period",
+                &["0.5 s", "1 s", "2 s"],
+                1,
+                210.0,
             );
-            spots.push((v2rayrust::preview::role::BORDER, egui::Rect::from_min_size(egui::pos2(edge, y - 1.0), egui::vec2(w, 3.0))));
-            y += 8.0;
-            for k in 0..2 {
-                d.text(
-                    egui::pos2(edge, y),
-                    Align2::LEFT_TOP,
-                    v2rayrust::lang::tr("Theme"),
-                    FontId::proportional(px(11.5)),
-                    p.text,
-                );
-                let seg = egui::Rect::from_min_size(egui::pos2(edge + w - 140.0, y - 2.0), egui::vec2(140.0, 20.0));
-                d.rect_filled(seg, Rounding::same(6.0), p.card_hi);
-                spots.push((v2rayrust::preview::role::CARD_HI, seg));
-                if k == 0 {
-                    spots.push((v2rayrust::preview::role::ACCENT, egui::Rect::from_min_size(seg.min, egui::vec2(70.0, 20.0))));
-                }
-                d.rect_stroke(seg, Rounding::same(6.0), Stroke::new(1.0_f32, p.border));
-                let on = egui::Rect::from_min_size(seg.min, egui::vec2(70.0, 20.0));
-                d.rect_filled(on, Rounding::same(6.0), if k == 0 { p.accent } else { p.card_hi });
-                y += 28.0;
-            }
-            y += 6.0;
-        }
-        d.text(
-            egui::pos2(edge, rect.bottom() - 12.0),
-            Align2::LEFT_CENTER,
-            v2rayrust::lang::tr("the pieces these colours land on"),
-            FontId::proportional(px(9.5)),
-            p.muted,
-        );
+        });
     }
 
     pub(crate) fn draw_settings(&mut self, ui: &mut egui::Ui) {

@@ -137,7 +137,7 @@ impl PreviewLayout {
     /// it answers the question he is asking with the wrong answer. Log was
     /// first, Servers second, and Home and Settings join when their pages are
     /// pure draw functions over a view of the state.
-    pub const VIEWS: [&'static str; 3] = ["Home", "Log", "Servers"];
+    pub const VIEWS: [&'static str; 4] = ["Home", "Log", "Servers", "Settings"];
 
     /// Every piece that has to sit inside the card, for a test to walk.
     pub fn parts(&self) -> [(&'static str, Rect); 6] {
