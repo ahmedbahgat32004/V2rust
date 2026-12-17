@@ -93,6 +93,15 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         return bits;
     }
 
+    /** The tile follows the app: every state the service publishes is announced to it. */
+    private static void announce() {
+        try {
+            V2rustTile.requestListening(instance);
+        } catch (Throwable ignored) {
+            // No tile, no listener: announcing is best effort and never a reason to fail.
+        }
+    }
+
     @Override public int onStartCommand(Intent intent, int flags, int id) {
         if (intent == null || STOP.equals(intent.getAction())) {
             end(id);
@@ -108,6 +117,7 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         lastShown = -1;
         totalShown = false;
         state = 1;
+        announce();
         final int next = ++generation;
         try {
             NotificationManager nm = getSystemService(NotificationManager.class);
@@ -125,6 +135,7 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
             }
         } catch (RuntimeException ex) {
             state = 3;
+            announce();
             error = "foreground refused: " + ex.getClass().getSimpleName();
             Log.e("v2rust-phase4", "v2rust foreground refused type=specialUse sdk="
                 + Build.VERSION.SDK_INT + " " + ex.getClass().getSimpleName());
@@ -214,6 +225,7 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
             main.post(() -> {
                 if (token != generation) return;
                 state = 2;
+            announce();
                 stage = "connected";
                 if (!publishUsage(token)) getSystemService(NotificationManager.class).notify(NOTIFICATION, notification("Waiting for usage"));
                 Log.i("v2rust-phase4", "tun and core connected");
@@ -235,6 +247,7 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
             main.post(() -> {
                 if (token != generation) return;
                 state = 3;
+            announce();
                 bytes = -1;
                 down = -1;
                 up = -1;
@@ -339,6 +352,7 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
     private void end(int id) {
         final int token = ++generation;
         state = 4;
+        announce();
         try { worker.execute(() -> {
             closeSession();
             main.post(() -> {

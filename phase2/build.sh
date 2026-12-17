@@ -108,6 +108,7 @@ if [[ $manifest == Phase4Manifest.xml || $manifest == ReleaseManifest.xml ]]; th
   fi
   javac --release 8 -classpath "$aj:$libjars" -d "$work/classes" \
     MobileActivity.java "$activity" MobileVpn.java LatencyProbe.java AppUsage.java Vault.java \
+    Tunnel.java V2rustTile.java \
     "$root/../app/src/com/v2rust/client/Config.java" \
     "$root/../app/src/com/v2rust/client/Builder.java" \
     "$root/../app/src/com/v2rust/client/Platform.java"

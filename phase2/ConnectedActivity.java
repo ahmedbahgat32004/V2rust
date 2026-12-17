@@ -64,12 +64,17 @@ public class ConnectedActivity extends MobileActivity {
 
     private void startVpnService() {
         if (pendingLink == null) return;
-        Intent start = new Intent(this, MobileVpn.class).setAction(MobileVpn.START)
-            .putExtra("link", pendingLink).putExtra("ipv6", pendingIpv6);
+        String link = pendingLink;
+        boolean ipv6 = pendingIpv6;
         pendingLink = null;
         try {
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(start);
-            else startService(start);
+            // The same entry point the Quick Settings tile uses, so the consent check and the
+            // start itself live in one place and cannot drift apart.
+            if (Tunnel.startWith(this, link, ipv6) == Tunnel.NEEDS_APP) {
+                requestState = 3;
+                Log.w("v2rust-phase4", "vpn start needs the app: " + Tunnel.reason);
+                return;
+            }
             // A service that never answers is a failure, not a stop: showing "stopped"
             // and then flipping back to "connecting" when it finally wakes up is worse
             // than saying plainly that the start did not land.
