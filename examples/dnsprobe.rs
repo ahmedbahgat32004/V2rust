@@ -22,7 +22,15 @@ fn main() {
         "custom" => v2rayrust::dns::Resolver::Custom("https://dns.quad9.net:443/dns-query".into()),
         _ => v2rayrust::dns::Resolver::Cloudflare,
     };
-    let mut block = v2rayrust::vpn::dns_block(&dns, &v2rayrust::dns::DnsOpts::default(), true);
+    // The entry as it ships: the DoH host is resolved here, before the block is
+    // built, exactly the way the app does it at bring-up. A probe that skipped
+    // this would be testing a shape the app no longer emits.
+    let (doh_ip, note) = v2rayrust::dns::pin_doh_host(&dns, std::time::Duration::from_secs(3));
+    if !note.is_empty() {
+        println!("{note}");
+    }
+    let opts = v2rayrust::dns::DnsOpts { doh_ip, ..Default::default() };
+    let mut block = v2rayrust::vpn::dns_block(&dns, &opts, true);
     // One field is dropped, and only this one: the app points its DoH at the
     // tunnel's own outbound (`detour: "proxy"`), and a runner has no server to
     // put behind that name. The core refuses the whole config when the detour
@@ -42,10 +50,11 @@ fn main() {
     for entry in block["servers"].as_array().cloned().unwrap_or_default() {
         if entry["tag"] == "remote" {
             println!(
-                "remote: type {} server {} path {}",
+                "remote: type {} server {} path {} tls_name {}",
                 entry["type"].as_str().unwrap_or("?"),
                 entry["server"].as_str().unwrap_or("?"),
-                entry["path"].as_str().unwrap_or("-")
+                entry["path"].as_str().unwrap_or("-"),
+                entry["tls"]["server_name"].as_str().unwrap_or("-")
             );
             let server = entry["server"].as_str().unwrap_or_default();
             if server.contains("://") {

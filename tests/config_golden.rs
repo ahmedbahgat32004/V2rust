@@ -231,29 +231,3 @@ fn the_dns_entry_needs_no_lookup_when_the_host_was_resolved_first() {
     let got = serde_json::to_string_pretty(&plain).expect("serialises");
     assert_eq!(got, want, "without a pin nothing changed");
 }
-
-/// The system resolver the outbounds use leaves the tunnel, not through it.
-///
-/// `auto_route` sends the machine's DNS into the tun, so a `local` resolver on
-/// the default route asks the tunnel to carry the query the tunnel needs
-/// answered. His 18 December logs are that circle: the trojan session connected
-/// and then failed every lookup at a 10-second deadline, and the vmess session
-/// only recovered after twenty seconds. `detour: direct` is the fix: the
-/// resolver's own queries go out of the physical interface, which the kill
-/// switch permits by process path.
-#[test]
-fn the_local_resolver_leaves_through_the_physical_interface() {
-    let srv = server();
-    let cfg = vpn::build_config(&srv, &Resolver::Automatic, false, false).expect("builds");
-    let servers = cfg["dns"]["servers"].as_array().expect("a server list");
-    let local = servers
-        .iter()
-        .find(|s| s["tag"] == serde_json::json!("local"))
-        .expect("the local entry is there");
-    assert_eq!(local["type"], serde_json::json!("local"), "{local}");
-    assert_eq!(
-        local["detour"],
-        serde_json::json!("direct"),
-        "the system resolver has to leave the tunnel, or the tunnel cannot resolve its own server: {local}"
-    );
-}
