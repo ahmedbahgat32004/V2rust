@@ -37,6 +37,10 @@ pub mod role {
     pub const WARN: &str = "warn";
     pub const OK: &str = "ok";
     pub const ERR: &str = "err";
+    pub const STATE_BAD: &str = "state_bad";
+    pub const STATE_WORKING: &str = "state_working";
+    pub const STATE_DOWN: &str = "state_down";
+    pub const OVERLAY0: &str = "overlay0";
     pub const DIM_TEXT: &str = "dim_text";
     pub const DIM_ICON: &str = "dim_icon";
     pub const PING_FAIR: &str = "ping_fair";
@@ -133,7 +137,7 @@ impl PreviewLayout {
     /// it answers the question he is asking with the wrong answer. Log was
     /// first, Servers second, and Home and Settings join when their pages are
     /// pure draw functions over a view of the state.
-    pub const VIEWS: [&'static str; 2] = ["Log", "Servers"];
+    pub const VIEWS: [&'static str; 3] = ["Home", "Log", "Servers"];
 
     /// Every piece that has to sit inside the card, for a test to walk.
     pub fn parts(&self) -> [(&'static str, Rect); 6] {
@@ -197,6 +201,10 @@ mod tests {
             role::DIM_ICON,
             role::PING_FAIR,
             role::ON_ACCENT,
+            role::STATE_BAD,
+            role::STATE_WORKING,
+            role::STATE_DOWN,
+            role::OVERLAY0,
         ] {
             assert!(
                 crate::theme::Pal::ROLE_NAMES.contains(&name),

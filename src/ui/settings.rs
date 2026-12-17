@@ -622,7 +622,7 @@ impl App {
         let view = v2rayrust::preview::PreviewLayout::VIEWS[self.colour_view];
         match view {
             "Servers" => self.preview_servers(ui, rect, p, &mut spots),
-            "Home" => self.preview_home(&ui.painter().with_clip_rect(rect), rect, p, &mut spots),
+            "Home" => self.preview_home(&ui.painter().with_clip_rect(rect), ui, rect, p, &mut spots),
             "Settings" => self.preview_settings(&ui.painter().with_clip_rect(rect), rect, p, &mut spots),
             _ => self.preview_log(ui, rect, p, &mut spots),
         }
@@ -689,42 +689,44 @@ impl App {
         }
     }
 
-    /// The Home screen's own pieces: the state readout, the picked row, the log
-    /// under it and the connect control anchored below, all on one left edge.
-    fn preview_home(&mut self, d: &egui::Painter, rect: egui::Rect, p: &Pal, spots: &mut Vec<(&'static str, egui::Rect)>) {
+    /// The Home screen's own pieces: the disc, the state readout beside it, and
+    /// a server row.
+    ///
+    /// The disc is the page's own function (`home::draw_disc`) with a fixed
+    /// frame - connected, burst finished - and the row is the list's own
+    /// (`home::draw_server_row`), so what he colours here is what his window
+    /// draws. What is fixture is the data: a made-up server, a fixed latency.
+    fn preview_home(
+        &mut self,
+        d: &egui::Painter,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        p: &Pal,
+        spots: &mut Vec<(&'static str, egui::Rect)>,
+    ) {
         let g = v2rayrust::preview::PreviewLayout::of(rect);
-        // Every number below comes from the layout, so the test that checks the
-        // pieces fit is checking the same arithmetic the drawing uses.
-        // the card, and the text that lands on it
         d.rect_filled(g.card, Rounding::same(10.0), p.card);
         d.rect_stroke(g.card, Rounding::same(10.0), Stroke::new(1.0_f32, p.border));
         spots.push((v2rayrust::preview::role::CARD, g.card));
         spots.push((v2rayrust::preview::role::BORDER, g.card));
-        // the disc, at a third of the window's size, with the theme's bloom
-        let c = g.disc;
-        if p.bloom != p.card {
-            for (k, a) in [(1.25_f32, 0.10_f32), (1.16, 0.16), (1.07, 0.24)] {
-                d.circle_filled(c, g.disc_r * k, p.bloom.gamma_multiply(a));
-            }
-        }
-        d.circle_filled(c, g.disc_r, v2rayrust::theme::tint(p.state_up, p.card, 0.12));
-        d.circle_stroke(c, g.disc_r - 1.0, Stroke::new(2.0_f32, p.state_up));
-        spots.push((v2rayrust::preview::role::STATE_UP, egui::Rect::from_center_size(c, egui::vec2(g.disc_r * 2.0, g.disc_r * 2.0))));
-        if p.bloom != p.card {
-            spots.push((v2rayrust::preview::role::BLOOM, egui::Rect::from_center_size(c, egui::vec2(g.disc_r * 2.6, g.disc_r * 2.6))));
-        }
-        d.rect_filled(
-            egui::Rect::from_center_size(c, egui::vec2(11.0, 11.0)),
-            Rounding::same(2.0),
+        // the disc, at a settled connected state: the ring is whole and the
+        // square has landed
+        crate::ui::home::draw_disc(
+            d,
+            g.disc,
+            g.disc_r,
+            ui.ctx().pixels_per_point(),
             p.state_up,
+            true,
+            v2rayrust::design::disc::frame(1.0, None),
+            p,
+            spots,
         );
-        // the two text roles
-        spots.push((v2rayrust::preview::role::TEXT, egui::Rect::from_min_size(g.title, egui::vec2(120.0, 16.0))));
-        spots.push((v2rayrust::preview::role::MUTED, egui::Rect::from_min_size(g.subtitle, egui::vec2(160.0, 14.0))));
+        // the two text roles, with the words the page puts there
         d.text(
             g.title,
             Align2::LEFT_TOP,
-            "Connected",
+            v2rayrust::lang::tr("Connected"),
             FontId::proportional(px(13.5)),
             p.text,
         );
@@ -735,83 +737,30 @@ impl App {
             FontId::monospace(px(10.5)),
             p.muted,
         );
-        // a picked row, with its bar and its edge
-        let row = g.row;
-        d.rect_filled(row, Rounding::same(6.0), p.sel_fill);
-        d.rect_stroke(row, Rounding::same(6.0), Stroke::new(1.0_f32, p.sel_border));
-        d.rect_filled(g.row_bar, Rounding::same(2.0), p.sel_bar);
-        spots.push((v2rayrust::preview::role::SEL_FILL, row));
-        spots.push((v2rayrust::preview::role::SEL_BORDER, row));
-        spots.push((v2rayrust::preview::role::SEL_BAR, g.row_bar));
-        d.text(
-            egui::pos2(row.left() + 12.0, row.center().y),
-            Align2::LEFT_CENTER,
-            "Amsterdam · NL",
-            FontId::proportional(px(12.0)),
-            p.text,
-        );
-        // a chip, and the button with its two palette ends
-        let chip = g.chip;
-        d.rect_filled(chip, Rounding::same(5.0), v2rayrust::theme::tint(p.ping_good, p.card, 0.16));
-        d.rect_stroke(chip, Rounding::same(5.0), Stroke::new(1.0_f32, p.ping_good));
-        spots.push((v2rayrust::preview::role::PING_GOOD, chip));
-        d.text(
-            chip.center(),
-            Align2::CENTER_CENTER,
-            "42 ms",
-            FontId::monospace(px(9.5)),
-            p.ping_good,
-        );
-        // the log, under the row and on the same left edge: three lines, the
-        // plain one and the two bands, at the width of the row
-        d.text(
-            g.log_line,
-            Align2::LEFT_TOP,
-            "20:41:07  Connected.",
-            FontId::monospace(px(9.5)),
-            p.text,
-        );
-        let warn = g.warn;
-        d.rect_filled(warn, Rounding::same(2.0), p.band_warn);
-        spots.push((v2rayrust::preview::role::BAND_WARN, warn));
-        d.text(
-            egui::pos2(g.left_edge() + 4.0, warn.center().y),
-            Align2::LEFT_CENTER,
-            "warning: the resolver answered slowly",
-            FontId::monospace(px(9.5)),
-            p.warn,
-        );
-        let err = g.err;
-        d.rect_filled(err, Rounding::same(2.0), p.band_err);
-        spots.push((v2rayrust::preview::role::BAND_ERR, err));
-        d.text(
-            egui::pos2(g.left_edge() + 4.0, err.center().y),
-            Align2::LEFT_CENTER,
-            "error: the core refused the config",
-            FontId::monospace(px(9.5)),
-            p.err,
-        );
-        // the connect control under the log, anchored the way the window anchors
-        // it, on the same edge as everything else
-        let (g0, g1) = p.connect_gradient();
-        let btn = g.button;
-        let steps = 24;
-        for i in 0..steps {
-            let t = i as f32 / (steps - 1) as f32;
-            let seg = egui::Rect::from_min_size(
-                egui::pos2(btn.left() + btn.width() * t, btn.top()),
-                egui::vec2(btn.width() / steps as f32 + 0.5, btn.height()),
-            );
-            d.rect_filled(seg, Rounding::ZERO, v2rayrust::theme::lerp(g0, g1, t));
-        }
-        spots.push((v2rayrust::preview::role::ACCENT, btn));
-        d.text(
-            btn.center(),
-            Align2::CENTER_CENTER,
-            "Connect",
-            FontId::proportional(px(11.5)),
-            p.on_accent,
-        );
+        spots.push((
+            v2rayrust::preview::role::TEXT,
+            egui::Rect::from_min_size(g.title, egui::vec2(120.0, 16.0)),
+        ));
+        spots.push((
+            v2rayrust::preview::role::MUTED,
+            egui::Rect::from_min_size(g.subtitle, egui::vec2(170.0, 14.0)),
+        ));
+        // a row from the list's own function, picked, with its latency chip
+        let row_rect = g.row;
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(row_rect));
+        child.set_clip_rect(rect);
+        let geom = crate::ui::home::RowGeom::of(row_rect);
+        let view = crate::ui::home::ServerRowView {
+            name: "Amsterdam",
+            addr: "ams1.example.net:443",
+            proto: "VMESS + WS",
+            latency: Some(("42 ms", p.ping_good)),
+            picked: true,
+            live: false,
+            locked: false,
+            lift: 1.0,
+        };
+        crate::ui::home::draw_server_row(&mut child, p, &view, &geom, [false; 3], spots);
         d.text(
             g.caption,
             Align2::LEFT_CENTER,

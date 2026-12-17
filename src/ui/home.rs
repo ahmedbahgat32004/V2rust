@@ -991,76 +991,17 @@ impl App {
         } else {
             p.state_working
         };
-        let fill = if towards_connected {
-            tint(tone, p.bg, 0.12)
-        } else {
-            p.overlay0
-        };
-        // The theme's bloom, if it has one: a few soft rings behind the disc in
-        // the bloom colour, so a theme with a glow gets it without a second
-        // drawing path. The other three themes set their bloom to their own card
-        // colour, which draws nothing visible.
-        if p.bloom != p.card {
-            for (k, a) in [(1.25_f32, 0.10_f32), (1.16, 0.16), (1.07, 0.24)] {
-                ui.painter()
-                    .circle_filled(c, r * k, p.bloom.gamma_multiply(a));
-            }
-        }
-        ui.painter().circle_filled(c, r, fill);
-        let ring_col = if towards_connected { tone } else { p.state_down };
-        if f.ring >= 0.999 {
-            ui.painter()
-                .circle_stroke(c, r - 1.0, Stroke::new(2.0_f32, ring_col));
-        } else if f.ring > 0.001 {
-            // the ring draws itself once, clockwise from the top, and that is the
-            // whole of the burst
-            const STEPS: usize = 48;
-            let sweep = f.ring * std::f32::consts::TAU;
-            let start = -std::f32::consts::FRAC_PI_2;
-            let mut pts: Vec<egui::Pos2> = Vec::with_capacity(STEPS + 1);
-            for k in 0..=STEPS {
-                let a = start + sweep * (k as f32 / STEPS as f32);
-                pts.push(egui::pos2(
-                    c.x + (r - 1.0) * a.cos(),
-                    c.y + (r - 1.0) * a.sin(),
-                ));
-            }
-            ui.painter()
-                .add(egui::Shape::line(pts, Stroke::new(2.0_f32, ring_col)));
-        }
-        // the stopped mark: a triangle, leaving before the square arrives
-        if f.triangle() > 0.01 {
-            let tri = vec![
-                egui::pos2(snap(c.x - 4.6, ppp), snap(c.y - 8.6, ppp)),
-                egui::pos2(snap(c.x + 10.2, ppp), snap(c.y, ppp)),
-                egui::pos2(snap(c.x - 4.6, ppp), snap(c.y + 8.6, ppp)),
-            ];
-            ui.painter().add(egui::Shape::convex_polygon(
-                tri,
-                p.state_down.gamma_multiply(f.triangle()),
-                Stroke::NONE,
-            ));
-        }
-        // the connected mark: a square, drawn as an outline while the attempt is
-        // still running, so "becoming" never reads as "already there"
-        if f.square() > 0.01 {
-            let rounding = Rounding::same(snap(2.0, ppp));
-            if f.hollow > 0.5 {
-                let side = snap(11.0, ppp);
-                ui.painter().rect_stroke(
-                    egui::Rect::from_center_size(c, egui::vec2(side, side)),
-                    rounding,
-                    Stroke::new(2.0_f32, tone.gamma_multiply(f.square())),
-                );
-            } else {
-                let side = snap(14.0, ppp);
-                ui.painter().rect_filled(
-                    egui::Rect::from_center_size(c, egui::vec2(side, side)),
-                    rounding,
-                    tone.gamma_multiply(f.square()),
-                );
-            }
-        }
+        draw_disc(
+            ui.painter(),
+            c,
+            r,
+            ppp,
+            tone,
+            towards_connected,
+            f,
+            &p,
+            &mut Vec::new(),
+        );
         let hint = match self.phase {
             Phase::Idle => tr("Connect").to_string(),
             Phase::Connecting => tr("Cancel connecting").to_string(),
@@ -1961,5 +1902,125 @@ pub(crate) fn draw_server_row(
             *slot,
         ));
         draw_glyph(ui.painter(), *slot, k as u8, col);
+    }
+}
+
+/// The disc's appearance: the theme's bloom behind it, its fill, its ring and
+/// the mark in the middle, as a function of the state it is in and the frame the
+/// animation has reached.
+///
+/// It takes values rather than the window so the Colours window's Home preview
+/// can draw the same disc over fixture state. That is the whole point of the
+/// preview: the thing he colours has to be the thing he sees, and a drawing of a
+/// disc answers his question with the wrong answer.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_disc(
+    d: &egui::Painter,
+    c: egui::Pos2,
+    r: f32,
+    ppp: f32,
+    tone: Color32,
+    towards_connected: bool,
+    f: v2rayrust::design::disc::Frame,
+    p: &Pal,
+    spots: &mut Vec<(&'static str, egui::Rect)>,
+) {
+    let disc_rect = egui::Rect::from_center_size(c, egui::vec2(r * 2.0, r * 2.0));
+    // the tone is one of the palette's four state roles; which one is the
+    // caller's decision, and this is where it gets recorded
+    let tone_role = if tone == p.state_bad {
+        v2rayrust::preview::role::STATE_BAD
+    } else if tone == p.state_up {
+        v2rayrust::preview::role::STATE_UP
+    } else {
+        v2rayrust::preview::role::STATE_WORKING
+    };
+    // The theme's bloom, if it has one: a few soft rings behind the disc in the
+    // bloom colour, so a theme with a glow gets it without a second drawing
+    // path. The other three themes set their bloom to their own card colour,
+    // which draws nothing visible.
+    if p.bloom != p.card {
+        for (k, a) in [(1.25_f32, 0.10_f32), (1.16, 0.16), (1.07, 0.24)] {
+            d.circle_filled(c, r * k, p.bloom.gamma_multiply(a));
+        }
+        spots.push((
+            v2rayrust::preview::role::BLOOM,
+            egui::Rect::from_center_size(c, egui::vec2(r * 2.5, r * 2.5)),
+        ));
+    }
+    let fill = if towards_connected {
+        tint(tone, p.bg, 0.12)
+    } else {
+        p.overlay0
+    };
+    d.circle_filled(c, r, fill);
+    spots.push((tone_role, disc_rect));
+    if !towards_connected {
+        spots.push((v2rayrust::preview::role::OVERLAY0, disc_rect));
+    }
+    let ring_col = if towards_connected { tone } else { p.state_down };
+    spots.push((
+        if towards_connected {
+            tone_role
+        } else {
+            v2rayrust::preview::role::STATE_DOWN
+        },
+        disc_rect,
+    ));
+    if f.ring >= 0.999 {
+        d.circle_stroke(c, r - 1.0, Stroke::new(2.0_f32, ring_col));
+    } else if f.ring > 0.001 {
+        // the ring draws itself once, clockwise from the top, and that is the
+        // whole of the burst
+        const STEPS: usize = 48;
+        let sweep = f.ring * std::f32::consts::TAU;
+        let start = -std::f32::consts::FRAC_PI_2;
+        let mut pts: Vec<egui::Pos2> = Vec::with_capacity(STEPS + 1);
+        for k in 0..=STEPS {
+            let a = start + sweep * (k as f32 / STEPS as f32);
+            pts.push(egui::pos2(
+                c.x + (r - 1.0) * a.cos(),
+                c.y + (r - 1.0) * a.sin(),
+            ));
+        }
+        d.add(egui::Shape::line(pts, Stroke::new(2.0_f32, ring_col)));
+    }
+    // the stopped mark: a triangle, leaving before the square arrives
+    if f.triangle() > 0.01 {
+        let tri = vec![
+            egui::pos2(snap(c.x - 4.6, ppp), snap(c.y - 8.6, ppp)),
+            egui::pos2(snap(c.x + 10.2, ppp), snap(c.y, ppp)),
+            egui::pos2(snap(c.x - 4.6, ppp), snap(c.y + 8.6, ppp)),
+        ];
+        d.add(egui::Shape::convex_polygon(
+            tri,
+            p.state_down.gamma_multiply(f.triangle()),
+            Stroke::NONE,
+        ));
+        spots.push((
+            v2rayrust::preview::role::STATE_DOWN,
+            egui::Rect::from_center_size(c, egui::vec2(16.0, 18.0)),
+        ));
+    }
+    // the connected mark: a square, drawn as an outline while the attempt is
+    // still running, so "becoming" never reads as "already there"
+    if f.square() > 0.01 {
+        let rounding = Rounding::same(snap(2.0, ppp));
+        if f.hollow > 0.5 {
+            let side = snap(11.0, ppp);
+            d.rect_stroke(
+                egui::Rect::from_center_size(c, egui::vec2(side, side)),
+                rounding,
+                Stroke::new(2.0_f32, tone.gamma_multiply(f.square())),
+            );
+        } else {
+            let side = snap(14.0, ppp);
+            d.rect_filled(
+                egui::Rect::from_center_size(c, egui::vec2(side, side)),
+                rounding,
+                tone.gamma_multiply(f.square()),
+            );
+        }
+        spots.push((tone_role, egui::Rect::from_center_size(c, egui::vec2(16.0, 16.0))));
     }
 }
