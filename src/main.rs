@@ -200,6 +200,8 @@ struct App {
     /// The colour role he picked in the editor's list, so the preview can mark
     /// where it lands and a click in the preview can pick the row back.
     colour_pick: Option<String>,
+    /// Which colour row has its picker open under it, if any.
+    colour_picker: Option<String>,
     /// Which screen the Colours window's preview shows, and which group of
     /// colours its list shows: two tab rows.
     colour_view: usize,

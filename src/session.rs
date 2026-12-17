@@ -895,6 +895,7 @@ impl App {
             edit_method: String::new(),
             edit_flow: String::new(),
             colour_pick: None,
+            colour_picker: None,
             edit_alter: String::new(),
             edit_path: String::new(),
             edit_host: String::new(),

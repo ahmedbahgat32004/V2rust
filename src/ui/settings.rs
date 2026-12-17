@@ -497,6 +497,7 @@ impl App {
                 let mut pick = cur;
                 let mut reset = false;
                 let mut moved = false;
+                let mut toggle: Option<&str> = None;
                 let row_top = ui.cursor().top();
                 Self::row(ui, p, role, Some(&hint), "", 168.0, |ui, cr| {
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
@@ -525,34 +526,27 @@ impl App {
                                 if hovered || pressed { p.accent } else { p.border },
                             ),
                         );
-                        // the swatch says what pressing it does, on the swatch
-                        ui.painter().text(
-                            egui::pos2(sw.right() - 6.0, sw.center().y),
-                            Align2::RIGHT_CENTER,
-                            "\u{25be}",
-                            FontId::proportional(px(10.0)),
+                        // the swatch says what pressing it does, on the swatch:
+                        // a triangle drawn with the painter, because the arrow
+                        // character is not in the window's fonts and came out as
+                        // an empty box
+                        let tri = egui::pos2(sw.right() - 11.0, sw.center().y - 2.0);
+                        ui.painter().add(egui::Shape::convex_polygon(
+                            vec![
+                                tri,
+                                egui::pos2(tri.x + 8.0, tri.y),
+                                egui::pos2(tri.x + 4.0, tri.y + 5.0),
+                            ],
                             p.text,
-                        );
-                        let popup_id = egui::Id::new(("colour-picker", *role));
+                            Stroke::NONE,
+                        ));
+                        // and it opens the picker in the flow under this row,
+                        // not in a popup: a popup has to survive the scroll
+                        // area's clip rect and the window's bounds, and he
+                        // pressed the swatch and saw nothing at all
                         if resp.clicked() {
-                            ui.memory_mut(|m| m.toggle_popup(popup_id));
+                            toggle = Some(*role);
                         }
-                        egui::popup::popup_below_widget(
-                            ui,
-                            popup_id,
-                            &resp,
-                            egui::popup::PopupCloseBehavior::CloseOnClickOutside,
-                            |ui| {
-                                ui.set_min_width(250.0);
-                                if egui::color_picker::color_picker_color32(
-                                    ui,
-                                    &mut pick,
-                                    egui::color_picker::Alpha::Opaque,
-                                ) {
-                                    moved = true;
-                                }
-                            },
-                        );
                         if mine
                             && ui
                                 .small_button(v2rayrust::lang::tr("Reset"))
@@ -591,7 +585,36 @@ impl App {
                         Stroke::new(1.5_f32, p.accent),
                     );
                 }
+                if let Some(r) = toggle {
+                    // one open at a time, and pressing the open one closes it
+                    self.colour_picker = v2rayrust::editor::toggled(self.colour_picker.take(), r);
+                }
+                // the picker itself, in the flow under its row: the list grows
+                // by its height while it is open, and the row above it does not
+                // move, because nothing inside the row changes size
+                if self.colour_picker.as_deref() == Some(*role) {
+                    let w = ui.available_width();
+                    egui::Frame::none()
+                        .fill(p.card)
+                        .stroke(Stroke::new(1.0_f32, p.accent))
+                        .rounding(Rounding::same(8.0))
+                        .inner_margin(egui::Margin::symmetric(12.0, 10.0))
+                        .show(ui, |ui| {
+                            ui.set_width(w - 24.0);
+                            let mut picked = pick;
+                            if egui::color_picker::color_picker_color32(
+                                ui,
+                                &mut picked,
+                                egui::color_picker::Alpha::Opaque,
+                            ) {
+                                pick = picked;
+                                moved = true;
+                            }
+                        });
+                    ui.add_space(6.0);
+                }
                 if reset {
+                    self.colour_picker = None;
                     self.reset_colour(role);
                 } else if moved {
                     self.set_colour(role, &v2rayrust::theme::hex_of(pick));

@@ -230,6 +230,18 @@ pub fn clear_unused(s: &mut Server) {
     }
 }
 
+/// Which colour row has its picker open, after a press on `role`.
+///
+/// One at a time, and pressing the open one closes it: the picker is drawn in
+/// the flow under its row, so two open at once would be two panels in a list
+/// that is already long.
+pub fn toggled(open: Option<String>, role: &str) -> Option<String> {
+    match open.as_deref() {
+        Some(now) if now == role => None,
+        _ => Some(role.to_string()),
+    }
+}
+
 /// What the form cannot save without: the secret this protocol keeps.
 ///
 /// A trojan server saved with an empty password is a server that cannot
@@ -400,6 +412,19 @@ mod tests {
         s.fragment = false;
         super::clear_unused(&mut s);
         assert!(!s.mux && !s.fragment);
+    }
+
+    /// Which row's picker is open: pressing a row opens it, pressing it again
+    /// closes it, pressing another row moves it there.
+    #[test]
+    fn one_picker_is_open_at_a_time() {
+        assert_eq!(super::toggled(None, "state_up"), Some("state_up".into()));
+        assert_eq!(super::toggled(Some("state_up".into()), "state_up"), None);
+        assert_eq!(
+            super::toggled(Some("state_up".into()), "text"),
+            Some("text".into())
+        );
+        assert_eq!(super::toggled(None, "bg"), Some("bg".into()));
     }
 
     /// The bug he hit: a trojan server saved with no password. The form has to
