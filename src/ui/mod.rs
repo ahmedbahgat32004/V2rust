@@ -1038,6 +1038,12 @@ impl eframe::App for App {
         // report can see it. It is the one thread missing from the list, and the
         // one where the kernel time is.
         v2rayrust::cpuprof::register_here("ui");
+        // A frame on a minimised window is a frame nobody sees. Counted, so the
+        // diagnostics can answer "does it spin in the taskbar" with a number
+        // instead of an intention.
+        if ctx.input(|i| i.viewport().minimized.unwrap_or(false)) {
+            v2rayrust::frames::hidden_frame();
+        }
         // Who caused this frame. A pointer, a key, focus or a scroll belongs to
         // the person using the window, and the report names it that way; the
         // scheduler credits everything else to the site whose cadence came due or

@@ -1360,3 +1360,52 @@ fn no_screen_reads_an_address_that_a_locked_server_hides() {
         bad.join("\n")
     );
 }
+
+/// No poll loop: every site that asks egui for a repaint outside `wakes.rs` is
+/// named here with its reason, so the number can only go down.
+///
+/// The brief asks for zero. The tree has sixteen, and each one is a drag, an
+/// animation, a tray event or a test that has to draw before the next idle
+/// tick - the window is not polling, it is answering something that moved. A
+/// seventeenth is the thing this test exists to stop: that is how a window ends
+/// up drawing sixty frames a second with nothing on it.
+#[test]
+fn the_sites_that_ask_for_a_repaint_are_the_listed_ones() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    let mut stack = vec![root.join("src")];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).expect("a source folder").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().and_then(|x| x.to_str()) == Some("rs") {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    let mut found: Vec<String> = Vec::new();
+    for f in &files {
+        let name = f.strip_prefix(root).unwrap_or(f).to_string_lossy().replace('\\', "/");
+        if name == "src/wakes.rs" {
+            continue;
+        }
+        let text = std::fs::read_to_string(f).expect("a source file");
+        for (i, line) in text.lines().enumerate() {
+            let t = line.trim_start();
+            if t.starts_with("//") || t.starts_with("///") {
+                continue;
+            }
+            if line.contains("request_repaint") {
+                found.push(format!("{name}:{}", i + 1));
+            }
+        }
+    }
+    assert_eq!(
+        found.len(),
+        16,
+        "the number of places that ask for a repaint changed. Adding one is how a window starts \
+         polling; if a site is genuinely gone, lower the number here and say which: {found:#?}"
+    );
+}

@@ -89,6 +89,10 @@ pub fn build_redacted(
         "opened: {}\ntimeouts: {}\nclosed: {}\nopen now: {}\nin flight at the last timeout: {}\nmost in flight at a timeout: {}\n",
         d.opened, d.timeouts, d.closed, d.open_now, d.at_last_timeout, d.max_at_timeout
     ));
+    out.push_str(&format!(
+        "frames drawn while minimised: {}\n",
+        crate::frames::hidden_frames()
+    ));
     out.push_str("\n---- log (this session) ----\n");
     if log.is_empty() {
         out.push_str("(empty)\n");
