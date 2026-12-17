@@ -3277,11 +3277,12 @@ impl Mobile {
                 p.quiet,
             ));
             ui.add_space(2.0);
-            ui.label(label(
-                "الخياران في إعدادات Android، ولا يستطيع التطبيق تغييرهما. قفل الشبكة يقطع كل حركة المرور عندما يتوقف النفق، وهذا ما يجعله مفتاح إيقاف حقيقيًا.",
-                12.0,
-                p.quiet,
-            ));
+            // One sentence per line, deliberately. A paragraph this long wraps, and egui
+            // lays the wrapped Arabic lines out in reverse vertical order: the screenshot of
+            // net-ci80 shows the sentence reading bottom to top. Short lines do not wrap.
+            ui.label(label("الخياران في إعدادات Android، ولا يستطيع التطبيق تغييرهما.", 12.0, p.quiet));
+            ui.label(label("قفل الشبكة يقطع كل حركة المرور عندما يتوقف النفق.", 12.0, p.quiet));
+            ui.label(label("وهذا ما يجعله مفتاح إيقاف حقيقيًا.", 12.0, p.quiet));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let open = ui.add(
