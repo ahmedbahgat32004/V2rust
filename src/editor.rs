@@ -195,6 +195,21 @@ pub fn clear_unused(s: &mut Server) {
     }
 }
 
+/// What the form cannot save without: the secret this protocol keeps.
+///
+/// A trojan server saved with an empty password is a server that cannot
+/// connect, and the form used to allow exactly that - the field shows a
+/// hint, the hint looks like a value, and Save wrote an empty password.
+/// Returns the label of the field that is missing, or None when it is there.
+pub fn missing_secret(protocol: &str, shown: &str) -> Option<&'static str> {
+    if shown.trim().is_empty() {
+        Some(label(protocol))
+    } else {
+        None
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,6 +285,32 @@ mod tests {
         assert_eq!(ss.sni, "");
         assert_eq!(ss.method, "aes-256-gcm");
         assert_eq!(ss.password, "ss-secret");
+    }
+
+    /// The bug he hit: a trojan server saved with no password. The form has to
+    /// refuse the save and name the field, and the same value has to land in
+    /// `password` when it is given.
+    #[test]
+    fn a_server_cannot_be_saved_without_the_secret_its_protocol_keeps() {
+        for p in ["vless", "vmess", "trojan", "shadowsocks"] {
+            let what = missing_secret(p, "   ");
+            assert!(what.is_some(), "{p} saved with an empty secret");
+            let what = what.unwrap();
+            assert!(!what.is_empty(), "{p} refused the save without saying which field");
+        }
+        assert_eq!(missing_secret("trojan", ""), Some("Password"));
+        assert_eq!(missing_secret("vless", ""), Some("UUID"));
+        assert_eq!(missing_secret("shadowsocks", ""), Some("Password"));
+        assert_eq!(missing_secret("trojan", "hunter2"), None);
+        // and the value goes where the protocol keeps it
+        let mut s = crate::link::parse_link(
+            "trojan://hunter2@example.com:443?sni=example.com#t",
+        )
+        .expect("the link parses");
+        assert_eq!(s.password, "hunter2");
+        super::store(&mut s, "another");
+        assert_eq!(s.password, "another");
+        assert!(s.uuid.is_empty(), "a trojan server kept a uuid");
     }
 
     /// The form asks each protocol for its own rows, and nothing more.

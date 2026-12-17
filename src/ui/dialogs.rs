@@ -366,14 +366,24 @@ impl App {
                 }
             }
             Dialog::Edit => {
-                let mut open = true;
-                egui::Window::new("Edit server")
-                    .collapsible(false)
-                    .resizable(false)
-                    .open(&mut open)
-                    .default_width(520.0)
-                    .show(ctx, |ui| {
-                        ui.set_opacity(0.4 + 0.6 * t);
+                // A window of its own, outside the app, the way the Colours
+                // window is: a server is worth a screen, and the list behind it
+                // stays where he left it while he edits.
+                let id = egui::ViewportId::from_hash_of("edit-server-window");
+                let builder = egui::ViewportBuilder::default()
+                    .with_title(v2rayrust::lang::tr("V2RayRust - Edit server"))
+                    .with_inner_size([560.0, 780.0])
+                    .with_min_inner_size([420.0, 420.0])
+                    .with_resizable(true);
+                let mut close = false;
+                ctx.show_viewport_immediate(id, builder, |ctx, _class| {
+                    let frame = egui::Frame::none()
+                        .fill(self.pal.bg)
+                        .inner_margin(egui::Margin::same(14.0));
+                    egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
                         ui.label(
                             RichText::new(
                                 tr("Change anything here and save. The connection is built from these fields."),
@@ -625,7 +635,26 @@ impl App {
                                     // make, so a transport this core cannot carry is refused
                                     // here, where the user can still change it, instead of
                                     // at the next connection attempt.
-                                    if let Some(existing) = self.st.servers.get(idx).cloned() {
+                                    // The secret its protocol keeps is not
+                                    // optional: a trojan server saved without
+                                    // its password is a server that cannot
+                                    // connect, and the empty field looks filled
+                                    // because it shows a hint.
+                                    let protocol_now = self
+                                        .st
+                                        .servers
+                                        .get(idx)
+                                        .map(|s| s.protocol.clone())
+                                        .unwrap_or_default();
+                                    let missing =
+                                        v2rayrust::editor::missing_secret(&protocol_now, &uuid);
+                                    if let Some(what) = missing {
+                                        let what: &dyn std::fmt::Display = &what;
+                                        self.dialog_error = Some(trf(
+                                            "This server needs its {} before it can be saved.",
+                                            &[what],
+                                        ));
+                                    } else if let Some(existing) = self.st.servers.get(idx).cloned() {
                                         let mut cand = existing;
                                         if !name.is_empty() {
                                             cand.name = name;
@@ -680,10 +709,16 @@ impl App {
                                 self.dialog = Dialog::None;
                                 self.dialog_error = None;
                             }
+                            });
                         });
                     });
-                if !open {
+                    if ctx.input(|i| i.viewport().close_requested()) {
+                        close = true;
+                    }
+                });
+                if close {
                     self.dialog = Dialog::None;
+                    self.dialog_error = None;
                 }
                 if self.qr_open {
                     if let Some(tex) = &self.qr_tex {
