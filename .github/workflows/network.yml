@@ -70,11 +70,14 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           sudo udevadm settle
           test -r /dev/kvm && test -w /dev/kvm
-      # Two gates on one emulator. The tunnel goes first, on a freshly installed app with
-      # nothing fetched yet: with a subscription fetched before it, the core comes up with
-      # no usable default interface and the tunnel carries nothing. That interaction is
-      # isolated but not explained, so the tunnel gate runs where it was green and the
-      # subscription gate runs after it, on the same install.
+      # Three gates on one emulator, and the order is load-bearing. The tunnel goes first,
+      # on a freshly installed app with nothing fetched yet: with a subscription fetched
+      # before it, the core comes up with no usable default interface and the tunnel carries
+      # nothing. That interaction is isolated but not explained, so the tunnel gate runs
+      # where it was green. The integration gate comes next because it also connects a
+      # tunnel - it needs a running service to read Android's two switches - and it hit the
+      # same interaction when it ran last (net-ci76: "The tunnel never connected"). The
+      # subscription gate, which fetches one, runs last for the same reason.
       - name: Run the network, IPv6 and latency gate
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
@@ -87,8 +90,8 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -accel on
           script: |
             bash phase2/smoke-network.sh build/v2rust-x86_64.apk evidence-network
-            bash phase2/smoke-subscription.sh build/v2rust-x86_64.apk evidence-subscription
             bash phase2/smoke-integration.sh build/v2rust-x86_64.apk evidence-integration
+            bash phase2/smoke-subscription.sh build/v2rust-x86_64.apk evidence-subscription
       - name: Upload the network gate evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
