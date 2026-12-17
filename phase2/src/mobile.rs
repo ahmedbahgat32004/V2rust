@@ -2394,7 +2394,7 @@ impl Mobile {
                         ui.painter().text(
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
-                            format!("v{}", env!("CARGO_PKG_VERSION")),
+                            format!("v{VERSION_NAME}"),
                             egui::FontId::proportional(11.5),
                             p.quiet,
                         );
