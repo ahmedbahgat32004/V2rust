@@ -342,3 +342,4 @@ VLESS + WS  |  example server data in the preview: a protocol name stays Latin
 TROJAN  |  example server data in the preview: a protocol name stays Latin
 96 ms  |  example server data in the preview: a number and its unit
 aes-256-gcm or chacha20-ietf-poly1305  |  cipher names: the method is the protocol's own word and stays Latin
+aes-256-gcm  |  a cipher name, the protocol's own word: it stays Latin in the hint under Method

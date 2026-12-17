@@ -569,7 +569,6 @@ static TABLE: &[(&str, &str)] = &[
     ("a minute", "دقيقة"),
     ("a pressed button", "الزرار المضغوط"),
     ("a section's rule", "خط العنوان"),
-    ("aes-256-gcm", "aes-256-gcm"),
     ("all", "الكل"),
     ("all time", "كل الوقت"),
     ("allow quic", "اسمح بـ quic"),
