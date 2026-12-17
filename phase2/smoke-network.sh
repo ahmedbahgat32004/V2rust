@@ -553,7 +553,13 @@ else
   v6_on=$(fetch 2001:db8::1 v6 || true)
   echo "ipv6 with the switch on: ${v6_on:-<empty>}" | tee -a "$artifact/smoke.txt"
   adb_run exec-out screencap -p > "$artifact/ipv6-connected.png"
-  if [[ $v6_on == *"v2rust network gate"* ]] && grep -Fq '2001:db8::1' "$artifact/relay.log"; then
+  if ! grep -Eq 'inet6 [23][0-9a-f]{3}:' "$artifact/ipv6-state.txt"; then
+    # The emulator's own network decides this one. Its addresses are site-local and
+    # link-local only, with no default IPv6 route, so a request to 2001:db8::1 has
+    # nowhere to go whatever the switch does. Saying "did not reach the tunnel" here
+    # would blame the app for the emulator.
+    echo "NOT EXERCISED: the device has no global IPv6 address (site-local and link-local only), so the IPv6-on leg could not run." | tee -a "$artifact/smoke.txt"
+  elif [[ $v6_on == *"v2rust network gate"* ]] && grep -Fq '2001:db8::1' "$artifact/relay.log"; then
     echo "PASS: the same IPv6 destination answered once the switch was on" | tee -a "$artifact/smoke.txt"
   else
     # The brief's tunnel test asks for a request through the tunnel and says nothing about
