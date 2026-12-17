@@ -112,6 +112,53 @@ tap_until() {
   return 1
 }
 
+# The gate hook: a file in the app's own directory that the smoke APK's reader takes once.
+# The shipped APK carries none of it - ci/verify-apk.py fails the deliverable if the string
+# appears in it - and this smoke is built with the smoke-hook feature for exactly this
+# reason: a tab's position on a screen that scrolls is a guess, and the release smoke spent
+# a run guessing at the colours tab. The taps above stay as the fallback, and every leg says
+# which path opened it.
+hook() {
+  local rc=0
+  adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook.tmp && mv /data/data/$app/files/v2rust-hook.tmp /data/data/$app/files/v2rust-hook" \
+    >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+  if (( rc != 0 )); then
+    adb_run root >> "$artifact/hook-log.txt" 2>&1 || true
+    for _ in $(seq 1 15); do
+      [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]] && break
+      sleep 2
+    done
+    adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook.tmp && mv /data/data/$app/files/v2rust-hook.tmp /data/data/$app/files/v2rust-hook" \
+      >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+  fi
+  echo "hook $1 rc=$rc" >> "$artifact/hook-log.txt"
+  return "$rc"
+}
+
+# screen_until MARKER ACTION SHOT X Y...: asks the app for the screen by name, and only
+# falls back to the taps when the marker does not follow.
+screen_until() {
+  local marker=$1 action=$2 shot=$3
+  shift 3
+  local before waited=0
+  markers
+  before=$(marker_count "$marker")
+  if ( hook "$action" ); then
+    while (( waited < 10 )); do
+      markers
+      if (( $(marker_count "$marker") > before )); then
+        sleep 2
+        adb_run exec-out screencap -p > "$artifact/$shot"
+        echo "PASS: $marker opened by: hook" | tee -a "$artifact/smoke.txt"
+        return 0
+      fi
+      sleep 1
+      waited=$(( waited + 1 ))
+    done
+  fi
+  tap_until "$marker" "$@" && echo "opened by: taps" >> "$artifact/smoke.txt"
+}
+
 # The bar has two items: Home on the right, Settings on the left.
 tab_y=("$(( height - 130 ))" "$(( height - 90 ))" "$(( height - 170 ))" "$(( height - 60 ))" "$(( height - 210 ))")
 # The server row sits just above the bar.
@@ -121,18 +168,18 @@ back_y=(120 90 150 70 180 210 240 60)
 # The colours card sits under Appearance in Settings; its button is on the left.
 colours_y=(680 620 740 560 800 500 860 440 380)
 
-tap_until 'mobile UI tab settings' $(( width / 4 )) tab-settings.png "${tab_y[@]}"
-tap_until 'mobile UI colours open' $(( width / 5 )) tab-colours.png "${colours_y[@]}"
-tap_until 'mobile UI colours closed' 70 tab-colours-back.png "${back_y[@]}"
-tap_until 'mobile UI tab home' $(( width * 3 / 4 )) tab-home-again.png "${tab_y[@]}"
-tap_until 'mobile UI tab proxy' $(( width / 2 )) tab-proxy.png "${row_y[@]}"
-tap_until 'mobile UI tab home' 70 tab-home-back.png "${back_y[@]}"
+screen_until 'mobile UI tab settings' screen:settings tab-settings.png $(( width / 4 )) "${tab_y[@]}"
+screen_until 'mobile UI colours open' screen:colors tab-colours.png $(( width / 5 )) "${colours_y[@]}"
+screen_until 'mobile UI colours closed' screen:settings tab-colours-back.png 70 "${back_y[@]}"
+screen_until 'mobile UI tab home' screen:home tab-home-again.png $(( width * 3 / 4 )) "${tab_y[@]}"
+screen_until 'mobile UI tab proxy' screen:servers tab-proxy.png $(( width / 2 )) "${row_y[@]}"
+screen_until 'mobile UI tab home' screen:home tab-home-back.png 70 "${back_y[@]}"
 
 # --- the picker, and that a colour he picks is still there after a restart -------
 # Back on Settings first: the walk above ended on Home.
-tap_until 'mobile UI tab settings' $(( width / 4 )) tab-settings-again.png "${tab_y[@]}"
+screen_until 'mobile UI tab settings' screen:settings tab-settings-again.png $(( width / 4 )) "${tab_y[@]}"
 # The editor opens at the top of its list, so the first swatch is at a known height.
-tap_until 'mobile UI colours open' $(( width / 5 )) tab-colours-again.png "${colours_y[@]}"
+screen_until 'mobile UI colours open' screen:colors tab-colours-again.png $(( width / 5 )) "${colours_y[@]}"
 changed='mobile UI colours changed: [1-9]'
 markers
 before=$(marker_count "$changed")

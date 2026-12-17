@@ -209,7 +209,7 @@ fn spawn_writer(bridge: Bridge, path: std::path::PathBuf) -> Option<Writer> {
 }
 
 fn write_store(bridge: Bridge, path: &std::path::Path, blob: &[u8]) {
-    #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+    #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
     crate::android_log_tag(4, "v2rust-phase4", "mobile UI store write start");
     #[allow(unused_variables)]
     let written = (|| -> Option<()> {
@@ -230,7 +230,7 @@ fn write_store(bridge: Bridge, path: &std::path::Path, blob: &[u8]) {
         fs::rename(&temp, path).ok()?;
         Some(())
     })();
-    #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+    #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
     crate::android_log_tag(
         4,
         "v2rust-phase4",
@@ -406,9 +406,9 @@ fn took_resume(bridge: Bridge) -> bool {
 /// The one plain-http prefix a gate build may fetch from: the emulator's alias for the
 /// machine running the relay. A release build passes None and carries no such string,
 /// which ci/verify-apk.py checks in the shipped library.
-#[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+#[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
 const GATE_SUBSCRIPTION_PREFIX: Option<&str> = Some("http://10.0.2.2:");
-#[cfg(not(any(feature = "ui-ci", feature = "net-ci")))]
+#[cfg(not(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook")))]
 const GATE_SUBSCRIPTION_PREFIX: Option<&str> = None;
 
 fn now_secs() -> u64 {
@@ -779,7 +779,7 @@ struct Shared {
     /// The activity came back to the front; the next frame refreshes what went stale.
     resumed: bool,
     /// A CI gate's request, waiting for the next frame to act on it.
-    #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+    #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
     action: Option<String>,
 }
 
@@ -793,9 +793,9 @@ fn spawn_sampler(
     hook: Option<std::path::PathBuf>,
 ) {
     std::thread::spawn(move || {
-        #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+        #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
         let hook = hook;
-        #[cfg(not(any(feature = "ui-ci", feature = "net-ci")))]
+        #[cfg(not(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook")))]
         let _ = hook;
         let mut previous = Sample::default();
         let mut window: Option<(Instant, i64, i64)> = None;
@@ -868,7 +868,7 @@ fn spawn_sampler(
                 shared.resumed = true;
                 context.request_repaint();
             }
-            #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+            #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
             if let Some(path) = hook.as_deref() {
                 // A gate asks for one action by writing a line into a file the app owns;
                 // the app reads it once and removes it. A file was chosen over an intent
@@ -994,9 +994,9 @@ impl Mobile {
         let writer = file.as_ref().and_then(|path| spawn_writer(bridge, path.clone()));
         // The gate's hook file sits beside the store: the sampler reads it, and a release
         // build carries neither the reader nor the name.
-        #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+        #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
         let hook_file = app.internal_data_path().map(|p| p.join("v2rust-hook"));
-        #[cfg(not(any(feature = "ui-ci", feature = "net-ci")))]
+        #[cfg(not(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook")))]
         let hook_file = None;
         let sealed = file.as_ref().and_then(|p| fs::read_to_string(p).ok());
         let plain = sealed.as_deref().and_then(|text| open_state(bridge, text));
@@ -1023,7 +1023,7 @@ impl Mobile {
         }
         // What came back from the store, in one line: a gate can then tell a restart that
         // kept a subscription from one that quietly lost it.
-        #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+        #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
         crate::android_log_tag(
             4,
             "v2rust-phase4",
@@ -1100,7 +1100,7 @@ impl Mobile {
         let bottom_inset = bottom_inset(bridge);
         let top_inset = top_inset(bridge);
         let shared = std::sync::Arc::new(std::sync::Mutex::new(Shared {
-            #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+            #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
             action: None,
             sample: Sample::default(),
             wants_apps: false,
@@ -1603,12 +1603,12 @@ impl Mobile {
             }
         }
 
-        #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+        #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
         let action = {
             let mut shared = self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             shared.action.take()
         };
-        #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+        #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
         if let Some(action) = action {
             crate::android_log_tag(4, "v2rust-phase4", &format!("mobile UI test action {action}"));
             match action.as_str() {
@@ -1672,7 +1672,7 @@ impl Mobile {
         self.notification_missing = sample.notification_missing;
         if self.guard != sample.guard {
             self.guard = sample.guard;
-            #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+            #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
             crate::android_log_tag(
                 4,
                 "v2rust-phase4",
@@ -3264,7 +3264,7 @@ impl Mobile {
         let show = !settled && now >= quiet_until;
         if self.guard_shown != Some(show) {
             self.guard_shown = Some(show);
-            #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+            #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
             crate::android_log_tag(
                 4,
                 "v2rust-phase4",
@@ -3310,7 +3310,7 @@ impl Mobile {
                 press_tint(ui, &open, 10.0, p);
                 if open.clicked() {
                     open_vpn_settings(self.bridge);
-                    #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+                    #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
                     crate::android_log_tag(4, "v2rust-phase4", "mobile UI guard open settings");
                 }
                 let later = ui.add(
@@ -3331,7 +3331,7 @@ impl Mobile {
         self.state.guard_dismissed_at = now;
         self.save();
         self.guard_shown = None;
-        #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+        #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
         crate::android_log_tag(4, "v2rust-phase4", "mobile UI guard dismissed");
     }
 
@@ -3482,7 +3482,7 @@ impl Mobile {
         }
         self.state.ipv6 = on;
         self.save();
-        #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+        #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
         crate::android_log_tag(
             4,
             "v2rust-phase4",

@@ -28,6 +28,9 @@ case "${3:-}" in
   vpn-ci) features=(--features vpn-ci); manifest=Phase4Manifest.xml ;;
   net-ci) features=(--features net-ci); manifest=ReleaseManifest.xml ;;
   release) features=(--features release); manifest=ReleaseManifest.xml ;;
+  # The release shape plus the hook reader, for the tab smoke only: the deliverable
+  # itself is built with release and is checked to carry no hook at all.
+  smoke-hook) features=(--features smoke-hook); manifest=ReleaseManifest.xml ;;
   *) exit 2 ;;
 esac
 # The version the About card shows comes from the same place the APK's versionName does,

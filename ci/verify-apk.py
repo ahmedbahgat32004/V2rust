@@ -171,7 +171,17 @@ def main():
         if 'assets/BUILD.txt' not in archive.namelist():
             fail('assets/BUILD.txt is missing')
 
-    certs = subprocess.check_output([apksigner, 'verify', '--print-certs', args.apk], text=True)
+    # A signature that does not verify is a refusal, not a traceback: apksigner exits
+    # non-zero on a tampered or unsigned APK, and a verifier that crashes has told the
+    # reader nothing about why the file was rejected.
+    def apksigner_verify(*extra):
+        try:
+            return subprocess.check_output(
+                [apksigner, 'verify', *extra, args.apk], text=True, stderr=subprocess.STDOUT)
+        except subprocess.CalledProcessError as failed:
+            fail(f'the signature does not verify: {failed.output.strip().splitlines()[-1:]}')
+
+    certs = apksigner_verify('--print-certs')
     digest = re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-f]+)', certs)
     if not digest:
         fail('no signing certificate in the APK')
@@ -184,12 +194,11 @@ def main():
     # range where v1 counts, and once for the APK's own range, which is what a phone at
     # minSdk actually verifies. The success line names the schemes each check proved, so it
     # cannot claim a scheme the device does not use.
-    old_range = subprocess.check_output(
-        [apksigner, 'verify', '--verbose', '--min-sdk-version', '21', args.apk], text=True)
+    old_range = apksigner_verify('--verbose', '--min-sdk-version', '21')
     for scheme in ('v1 scheme (JAR signing)', 'v2 scheme (APK Signature Scheme v2)'):
         if f'Verified using {scheme}: true' not in old_range:
             fail(f'not signed with {scheme}')
-    own_range = subprocess.check_output([apksigner, 'verify', '--verbose', args.apk], text=True)
+    own_range = apksigner_verify('--verbose')
     used = [
         name
         for name, label in (

@@ -53,7 +53,7 @@ jobs:
           ./ci/build-libbox.sh build/libbox-arm64.aar android/arm64
           LIBBOX_AAR=build/libbox-arm64.aar bash phase2/build.sh arm64-v8a build/v2rust-arm64.apk release
           ./ci/build-libbox.sh build/libbox-x86_64.aar android/amd64
-          LIBBOX_AAR=build/libbox-x86_64.aar bash phase2/build.sh x86_64 build/v2rust-x86_64.apk release
+          LIBBOX_AAR=build/libbox-x86_64.aar bash phase2/build.sh x86_64 build/v2rust-x86_64.apk smoke-hook
       - name: Free build-only disk space for the emulator
         run: |
           df -h "$ANDROID_HOME"
@@ -72,6 +72,19 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           sudo udevadm settle
           test -r /dev/kvm && test -w /dev/kvm
+      # The smoke APK carries the test-only hook reader, which the deliverable must never
+      # have: point the deliverable verifier at it and require a refusal that names the hook.
+      - name: Prove the smoke build is refused as a deliverable
+        run: |
+          set -euo pipefail
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          if out=$(python3 ci/verify-apk.py --apk build/v2rust-x86_64.apk --build-tools "$build_tools" --abi x86_64 2>&1); then
+            echo "::error::the smoke build passed as a deliverable: $out"
+            exit 1
+          fi
+          grep -Fq 'carries the CI gate hook' <<< "$out" \
+            || { echo "::error::the smoke build was refused for another reason: $out"; exit 1; }
+          echo "PASS: the smoke build is refused as a deliverable because it carries the hook reader"
       - name: Run x86_64 Android launch smoke test
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:

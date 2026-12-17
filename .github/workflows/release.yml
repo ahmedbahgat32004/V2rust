@@ -83,7 +83,7 @@ jobs:
           ./ci/build-libbox.sh build/libbox-arm64.aar android/arm64
           LIBBOX_AAR=build/libbox-arm64.aar bash phase2/build.sh arm64-v8a build/v2rust-arm64.apk release
           ./ci/build-libbox.sh build/libbox-x86_64.aar android/amd64
-          LIBBOX_AAR=build/libbox-x86_64.aar bash phase2/build.sh x86_64 build/v2rust-x86_64.apk release
+          LIBBOX_AAR=build/libbox-x86_64.aar bash phase2/build.sh x86_64 build/v2rust-x86_64.apk smoke-hook
       - name: Remove the signing key from the runner
         if: ${{ always() }}
         run: rm -f "$RUNNER_TEMP/v2rust-release.p12"
@@ -92,6 +92,21 @@ jobs:
           set -euo pipefail
           build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           python3 ci/verify-apk.py --apk build/v2rust-arm64.apk --build-tools "$build_tools"
+      # The smoke APK is the same source plus the test-only hook reader, and that reader is
+      # exactly what the deliverable must never carry. So the verifier is pointed at the
+      # smoke build and has to refuse it: if it ever stops refusing, the second binary shape
+      # is one flag away from shipping.
+      - name: Prove the smoke build is refused as a deliverable
+        run: |
+          set -euo pipefail
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          if out=$(python3 ci/verify-apk.py --apk build/v2rust-x86_64.apk --build-tools "$build_tools" --abi x86_64 2>&1); then
+            echo "::error::the smoke build passed as a deliverable: $out"
+            exit 1
+          fi
+          grep -Fq 'carries the CI gate hook' <<< "$out" \
+            || { echo "::error::the smoke build was refused for another reason: $out"; exit 1; }
+          echo "PASS: the smoke build is refused as a deliverable because it carries the hook reader"
       # The verifier's signing guard is the one thing standing between a throwaway key and a
       # release nobody can install over, so it is proven on every release build rather than
       # trusted: a copy of this deliverable is re-signed with a fresh CN=v2rust CI key and

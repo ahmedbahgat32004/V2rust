@@ -14,6 +14,10 @@ ui-ci = ["mobile-ui"]
 vpn-ci = ["ui-ci"]
 net-ci = ["ui-ci"]
 release = ["mobile-ui"]
+# The release shape plus the gate hook reader, for the release tab smoke: the shipped
+# APK is checked to carry no hook at all, and this is what lets the smoke drive screens
+# instead of guessing where a tab sits. Nothing else differs from release.
+smoke-hook = ["release"]
 
 [dependencies]
 jni = { version = "=0.21.1", optional = true }
