@@ -59,7 +59,12 @@ public class Platform implements PlatformInterface {
     @Override public boolean usePlatformAutoDetectInterfaceControl() { return true; }
 
     @Override public void autoDetectInterfaceControl(int fd) {
-        if (vpn != null) vpn.protect(fd);
+        // The core hands every socket it wants to keep out of the tunnel through here. If
+        // the outbound never arrives, its traffic goes into the tunnel it is carrying and
+        // the core reports that it has no interface to dial on, so each fd is recorded.
+        boolean protectedOk = false;
+        if (vpn != null) protectedOk = vpn.protect(fd);
+        android.util.Log.i("v2rust-phase4", "protect fd " + fd + " ok=" + protectedOk);
     }
 
     @Override public int openTun(TunOptions options) throws Exception {

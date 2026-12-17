@@ -69,13 +69,11 @@ adb_run root >> "$artifact/hook-log.txt" 2>&1 || true
 # two networks the core cannot settle on a default interface to dial from: it logs that it
 # has none and carries nothing. The relay is reachable from either, so the gate removes the
 # ambiguity rather than testing whichever pair the emulator happened to boot with.
-# Wifi is the emulator's uplink and the relay is reachable through it; the radio is what
-# comes up as a second interface and confuses the core. So wifi stays on and mobile data
-# goes off, which leaves exactly one network.
-adb_run shell svc wifi enable > /dev/null 2>&1 || true
-adb_run shell svc data disable > /dev/null 2>&1 || true
-sleep 3
+# The gate does not touch the emulator's networks: whichever one it booted with is the
+# one it runs on, and a run that depends on a particular pair of interfaces is not a test
+# of the app. What the device had is recorded instead.
 adb_run shell 'ip -o link | head -20' > "$artifact/interfaces.txt" 2>&1 || true
+adb_run shell 'ip -o addr | head -40' > "$artifact/addresses.txt" 2>&1 || true
 adb_run wait-for-device > /dev/null 2>&1 || true
 sleep 3
 
