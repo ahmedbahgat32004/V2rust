@@ -126,3 +126,10 @@ recorded for the record, not shipped any more:
 `-trimpath` was on for that build, but bit-for-bit reproducibility was never
 tested and is not claimed: Go embeds module metadata and build paths that can
 change with the toolchain patch level.
+
+## A version number
+
+A version number is spent only by a published asset. The release workflow
+creates the tag itself, after the whole matrix is green, at the commit it
+built, so a red run leaves no tag behind. Run `make release-dry` before asking
+for one: it runs the gates a runner would run and says which ones it cannot.
