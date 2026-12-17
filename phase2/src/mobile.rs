@@ -1580,6 +1580,14 @@ impl Mobile {
                         self.state.guard_dismissed_at = now_secs() as i64 - 8 * 24 * 60 * 60;
                         self.save();
                         self.guard_shown = None;
+                    } else if other == "group:refresh-last" {
+                        // The subscription gate asks the newest group to refresh. The row's
+                        // own button sits at a guessed place on a card whose height depends
+                        // on the account line above it, and net-ci84 lost that leg to a tap
+                        // that missed it.
+                        if let Some(id) = self.state.groups.last().map(|group| group.id) {
+                            self.refresh_group(id);
+                        }
                     } else if let Some(state) = other.strip_prefix("ipv6:") {
                         self.set_ipv6(state == "on");
                     } else if let Some(name) = other.strip_prefix("screen:") {

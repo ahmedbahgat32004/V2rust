@@ -214,6 +214,11 @@ if ! window_ok "$pid"; then
     exit 1
   fi
 fi
+# The always-on banner is the integration gate's subject, not this one's, and its action
+# button is a live target sitting where these legs tap by coordinate. Put it away before
+# the first tap and say so; it comes back on its own after seven days, which the integration
+# gate proves.
+( hook guard:dismiss ) || true
 sleep 4
 adb_run exec-out screencap -p > "$artifact/home.png"
 # A freshly booted emulator is still churning through first-boot work (Play services,
@@ -280,6 +285,7 @@ PY
 
 connect() {
   local taps=0 y_good=${orb[1]}
+  front || true
   # The hook asks the app to connect through the same path a tap takes; the taps below
   # stay for a build without it.
   # Count the markers rather than looking for them: logcat still holds the connected line
@@ -338,8 +344,26 @@ connect() {
   return 1
 }
 
+# A leg that needs the app in front asks for it. net-ci85 lost its whole IPv6 and disconnect
+# legs to a single blind tap that landed on the always-on banner's action, which opened
+# Android's VPN settings: the app went to the background at 19:30:40 and never came back,
+# so every later action was queued behind a window that was not drawing.
+front() {
+  local presses=0 focus
+  while (( presses < 3 )); do
+    focus=$(adb_run shell dumpsys window 2>/dev/null | tr -d '\r' | grep -m1 'mCurrentFocus' || true)
+    [[ $focus == *"$app"* ]] && break
+    adb_run shell input keyevent KEYCODE_BACK > /dev/null 2>&1 || true
+    presses=$(( presses + 1 ))
+    sleep 1
+  done
+  echo "back presses to reach the app: $presses" | tee -a "$artifact/smoke.txt"
+  (( presses < 3 ))
+}
+
 disconnect() {
   local before attempt=0
+  front || true
   markers
   before=$(marker_count 'mobile UI state disconnected')
   local deadline=$((SECONDS + 90))

@@ -180,16 +180,26 @@ sleep 1
 before_fail=$(marker_count 'mobile UI subscription failed')
 before_nodes=$(grep -Fc 'mobile UI subscription refreshed' "$artifact/markers.txt")
 refreshed=0
-# The refresh button sits at the bottom of the group card: the screenshot from the run
-# that made the group puts it at 63% of the height and a fifth of the width from the left.
-for y in $(( height * 63 / 100 )) $(( height * 61 / 100 )) $(( height * 65 / 100 )); do
-  tap $(( width * 19 / 100 )) "$y"
-  for _ in 1 2 3 4 5 6; do
-    sleep 2
-    markers
-    if (( $(marker_count 'mobile UI subscription failed') > before_fail )); then refreshed=1; break 2; fi
-  done
+# The refresh is asked for through the CI build's hook first, because the row's button sits
+# at a guessed place on a card whose height depends on the account line above it: net-ci84
+# tapped three places, missed, and reported the app as never reporting a failed refresh.
+( hook group:refresh-last ) || true
+for _ in 1 2 3 4 5 6; do
+  sleep 2
+  markers
+  if (( $(marker_count 'mobile UI subscription failed') > before_fail )); then refreshed=1; break; fi
 done
+if (( refreshed == 0 )); then
+  # The taps stay as the fallback, for a build without the hook.
+  for y in $(( height * 63 / 100 )) $(( height * 61 / 100 )) $(( height * 65 / 100 )); do
+    tap $(( width * 19 / 100 )) "$y"
+    for _ in 1 2 3 4 5 6; do
+      sleep 2
+      markers
+      if (( $(marker_count 'mobile UI subscription failed') > before_fail )); then refreshed=1; break 2; fi
+    done
+  done
+fi
 echo "failed refresh reported: $refreshed" | tee -a "$artifact/smoke.txt"
 grep -F 'mobile UI subscription failed' "$artifact/markers.txt" | tail -1 >> "$artifact/smoke.txt" || true
 (( refreshed == 1 )) || { echo 'A refresh against a dead relay said nothing.' >&2; exit 1; }
