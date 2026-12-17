@@ -1617,6 +1617,9 @@ impl Mobile {
                             ("disconnect", 2) => self.toggle(),
                             _ => {}
                         }
+                    } else if other == "guard:open" {
+                        open_vpn_settings(self.bridge);
+                        crate::android_log_tag(4, "v2rust-phase4", "mobile UI guard open settings");
                     } else if other == "guard:dismiss" {
                         self.dismiss_guard(now_secs() as i64);
                     } else if other == "guard:dismiss-old" {

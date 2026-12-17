@@ -112,6 +112,13 @@ echo "PASS: Settings shows the always-on banner while the two switches are off" 
 # The hook drives the identical path a tap on the button takes, so this proves the call;
 # the tap below is the secondary check that the button is where a person would press.
 hook guard:open
+attempted=0
+for _ in $(seq 1 10); do
+  sleep 1
+  markers
+  if grep -Fq 'mobile UI guard open settings' "$artifact/markers.txt"; then attempted=1; break; fi
+done
+(( attempted == 1 )) || { echo 'The app never asked for the system VPN screen.' >&2; exit 1; }
 opened=0
 for _ in $(seq 1 10); do
   sleep 1
