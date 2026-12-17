@@ -127,9 +127,12 @@ done
 grep -F 'mobile UI subscription redirect refused' "$artifact/markers.txt" | tail -1 >> "$artifact/smoke.txt" || true
 (( refused == 1 )) || { echo 'The app followed a subscription redirect to a plaintext address.' >&2; exit 1; }
 (( $(grep -Fc 'mobile UI subscription refreshed' "$artifact/markers.txt" || true) == refreshed_before )) || {
-  echo 'A refused redirect still added a group.' >&2; exit 1; }
+  echo 'A refused redirect still fetched nodes.' >&2; exit 1; }
+# A row carrying the refusal is the app's own behaviour for an add that fails, and it is
+# the right one: the person sees why. What must not happen is nodes arriving from it.
+grep -F 'mobile UI subscription failed' "$artifact/markers.txt" | tail -1 >> "$artifact/smoke.txt" || true
 adb_run exec-out screencap -p > "$artifact/redirect-refused.png"
-echo "PASS: a subscription that redirects to a plaintext address is refused, and adds nothing" | tee -a "$artifact/smoke.txt"
+echo "PASS: a subscription that redirects to a plaintext address is refused, and no nodes were fetched" | tee -a "$artifact/smoke.txt"
 
 # --- the group keeps its nodes when a refresh fails -------------------------------
 # The relay is stopped, the row is asked to refresh, and the last good list has to stay.
@@ -166,7 +169,13 @@ loaded=0
 for _ in $(seq 1 20); do
   sleep 2
   markers
-  if grep -Eq 'mobile UI groups loaded 1 nodes [1-9]' "$artifact/markers.txt"; then loaded=1; break; fi
+  # The subscription's own two nodes, in a group that came back from the store. The count
+  # is not fixed: an add that failed leaves a row of its own, and that is the app working
+  # as intended rather than a reason to fail the run.
+  line=$(grep -E 'mobile UI groups loaded [0-9]+ nodes [0-9]+' "$artifact/markers.txt" | tail -1 || true)
+  groups=$(printf '%s' "$line" | sed -n 's/.*groups loaded \([0-9]*\) nodes.*/\1/p')
+  nodes=$(printf '%s' "$line" | sed -n 's/.*nodes \([0-9]*\).*/\1/p')
+  if [[ -n $groups && -n $nodes ]] && (( groups >= 1 && nodes >= 2 )); then loaded=1; break; fi
 done
 adb_run exec-out screencap -p > "$artifact/after-restart.png"
 (( loaded == 1 )) || { echo 'The subscription did not come back after a restart.' >&2; exit 1; }
