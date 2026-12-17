@@ -87,7 +87,10 @@ jobs:
           profile: pixel_2
           emulator-boot-timeout: 300
           disable-linux-hw-accel: 'false'
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -accel on
+          # 3072 MB rather than the pixel_2 profile's default: SwiftShader on API 34 with
+          # the guest's own services on top is tight enough that the surface went away
+          # under a running app (net-ci83), which reads as an app failure and is not one.
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -accel on -memory 3072
           script: |
             bash phase2/smoke-network.sh build/v2rust-x86_64.apk evidence-network
             bash phase2/smoke-integration.sh build/v2rust-x86_64.apk evidence-integration

@@ -128,6 +128,27 @@ adb_run shell wm dismiss-keyguard
 adb_run install --no-streaming -t "$apk" | tee "$artifact/install.txt"
 grep -Fxq 'Success' "$artifact/install.txt"
 adb_run shell pm grant "$app" android.permission.POST_NOTIFICATIONS
+
+# The emulator is a software renderer on a shared runner, and it is now the dominant
+# failure: three release smokes and net-ci83 all lost the app's window, net-ci83 0.6 s
+# after the first frame with no crash and no app error of any kind. Three things make that
+# likelier and none of them is what the gate tests: a system animation running over the
+# app's own frames, a screen that turns itself off, and a guest running the pixel_2
+# profile's default memory with SwiftShader on top of it. The first two are turned off
+# here and printed with what they were; the third is the workflow's emulator-options.
+harden() {
+  local key=$1 before
+  before=$(adb_run shell settings get global "$key" 2>/dev/null | tr -d '\r' || true)
+  adb_run shell settings put global "$key" 0 > /dev/null 2>&1 || true
+  echo "emulator $key: ${before:-?} -> 0" >> "$artifact/smoke.txt"
+}
+harden window_animation_scale
+harden transition_animation_scale
+harden animator_duration_scale
+harden always_finish_activities
+adb_run shell svc power stayon true > /dev/null 2>&1 || true
+echo "emulator stayon: usb" >> "$artifact/smoke.txt"
+
 adb_run shell am start -S -n "$entry" | tee "$artifact/launch.txt"
 grep -Eq "cmp=$app/(\.|com\.v2rust\.client\.)ConnectedActivity" "$artifact/launch.txt"
 
@@ -153,6 +174,37 @@ pid=$(launch_and_wait) || {
   adb_run shell am start -S -n "$entry" > /dev/null
   pid=$(launch_and_wait) || { echo 'The Rust UI never rendered.' >&2; exit 1; }
 }
+
+# net-ci83 lost the window a second after the first frame: Surface freed the buffers, the
+# activity's own destroy marker followed, the process lived on with nothing to draw in, and
+# the first tap timed out 5005 ms later. A run that launches into that is not testing the
+# app, so it is relaunched once - and only when the log names that symptom, with the
+# evidence written into the run's own report, so the retry is never quiet about why.
+window_ok() {
+  local focus
+  [[ $(adb_run shell pidof "$app" | tr -d '\r') == "$1" ]] || return 1
+  focus=$(adb_run shell dumpsys window 2>/dev/null | tr -d '\r' | grep -m1 'mCurrentFocus' || true)
+  [[ $focus == *"$app"* ]]
+}
+if ! window_ok "$pid"; then
+  markers
+  destroyed=$(marker_count 'activity destroyed')
+  crashed=$(adb_run shell logcat -b crash -d 2>/dev/null | grep -c "$app" || true)
+  echo "window after launch: gone (destroy markers ${destroyed:-0}, crash-buffer lines ${crashed:-0})" \
+    | tee -a "$artifact/smoke.txt"
+  if (( ${destroyed:-0} > 0 && ${crashed:-0} == 0 )); then
+    echo 'the emulator took the window away: that is the emulator, not an app check; relaunching once' \
+      | tee -a "$artifact/smoke.txt"
+    adb_run shell am force-stop "$app"
+    adb_run logcat -c
+    adb_run shell am start -S -n "$entry" > /dev/null
+    pid=$(launch_and_wait) || { echo 'The Rust UI never rendered after the relaunch.' >&2; exit 1; }
+    window_ok "$pid" || { echo 'The window was gone again after the relaunch.' >&2; exit 1; }
+  else
+    echo 'the window is gone and the log names no emulator symptom: not retrying.' >&2
+    exit 1
+  fi
+fi
 sleep 4
 adb_run exec-out screencap -p > "$artifact/home.png"
 # A freshly booted emulator is still churning through first-boot work (Play services,

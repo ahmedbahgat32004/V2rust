@@ -23,8 +23,27 @@ public class MobileActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
-        android.util.Log.i("v2rust-phase4", "activity destroyed");
+        // The gate needs to tell an app that finished itself from a system that took the
+        // window away: net-ci83 lost its surface 0.6 s after the first frame and the log
+        // could not say which. isFinishing is true when the activity finished itself,
+        // isChangingConfigurations when a relaunch is on its way; false on both means the
+        // system destroyed it.
+        android.util.Log.i("v2rust-phase4", "activity destroyed finishing=" + isFinishing()
+            + " changingConfig=" + isChangingConfigurations()
+            + " state=" + (getIntent() != null ? "intent" : "none"));
         super.onDestroy();
+    }
+
+    @Override
+    protected void onStop() {
+        android.util.Log.i("v2rust-phase4", "activity stopped");
+        super.onStop();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        android.util.Log.i("v2rust-phase4", "activity memory pressure level=" + level);
+        super.onTrimMemory(level);
     }
 
     /** The app's own store, sealed with a key the device keeps and no backup carries. */
