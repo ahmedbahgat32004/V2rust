@@ -13,6 +13,50 @@ use std::path::Path;
 /// `(bytes, lowercase hex sha256)` for the whole file.
 pub fn measure(path: &Path) -> Result<(u64, String), String> {
     let mut f = File::open(path).map_err(|e| format!("could not be opened for checking: {e}"))?;
+    measure_open(&mut f)
+}
+
+/// The same file, held open while it is checked and until the process that runs
+/// it has started.
+///
+/// Measuring and then starting by path is two opens, and between them the file
+/// can be replaced: the bytes that were hashed are not the bytes that run. On
+/// Windows this handle is opened with `FILE_SHARE_READ` alone, so nothing can
+/// write, rename or delete the file while it is held, and the caller keeps it
+/// alive until the child exists. The guard is dropped right after the spawn, so
+/// the file is not pinned any longer than the check needs.
+pub struct Pinned {
+    file: File,
+}
+
+impl Pinned {
+    /// `(bytes, lowercase hex sha256)`, read through this handle.
+    pub fn measure(&mut self) -> Result<(u64, String), String> {
+        measure_open(&mut self.file)
+    }
+}
+
+/// Open a file for checking so that it cannot be swapped between the check and
+/// the start. On machines without Windows sharing there is nothing to ask for,
+/// and the handle is an ordinary one.
+pub fn open_pinned(path: &Path) -> Result<Pinned, String> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ only: no writer, no renamer, no deleter, for as long as
+        // this handle lives.
+        opts.share_mode(0x0000_0001);
+    }
+    let file = opts
+        .open(path)
+        .map_err(|e| format!("could not be opened for checking: {e}"))?;
+    Ok(Pinned { file })
+}
+
+/// One pass over an open file: the shared body of both entry points.
+fn measure_open(f: &mut File) -> Result<(u64, String), String> {
     let mut h = crate::sha256::Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     let mut total = 0u64;
@@ -81,5 +125,29 @@ mod tests {
         let mut h = crate::sha256::Sha256::new();
         h.update(bytes);
         h.hex()
+    }
+
+    /// The pinned handle measures exactly what the plain one does, so holding the
+    /// file open cannot change the answer the check is made on.
+    #[test]
+    fn a_pinned_handle_measures_the_same_bytes() {
+        let bytes = b"sing-box pinned handle";
+        let p = temp("pinned", bytes);
+        let (n1, d1) = measure(&p).unwrap();
+        let mut pinned = open_pinned(&p).expect("the file opens");
+        let (n2, d2) = pinned.measure().expect("it reads through the handle");
+        assert_eq!((n1, d1.clone()), (n2, d2.clone()));
+        assert_eq!(d1, sha256_of(bytes), "and it is the file's own digest");
+        let _ = std::fs::remove_file(&p);
+    }
+
+    /// A file that is not there is refused by the pinned open too, with a
+    /// sentence rather than a panic.
+    #[test]
+    fn a_pinned_open_of_a_missing_file_says_so() {
+        let p = std::env::temp_dir().join("v2r-hashfile-pinned-missing");
+        let _ = std::fs::remove_file(&p);
+        let err = open_pinned(&p).err().expect("it has to fail");
+        assert!(err.contains("could not be opened"), "{err}");
     }
 }

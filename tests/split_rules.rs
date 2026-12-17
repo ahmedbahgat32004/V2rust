@@ -1578,3 +1578,34 @@ fn a_certificate_mismatch_is_explained_with_both_names() {
         "the sentence has to name both the SNI and the address: {helper_body}"
     );
 }
+
+/// The core is started from the file that was checked, not from the path again.
+///
+/// Measuring and then spawning by path is two opens, and the reviewer reported
+/// the gap twice: whatever sits at that path when the spawn happens is what runs,
+/// as Administrator, past the filters. The pinned handle is opened before the
+/// check and dropped after the spawn, and that order is what this pins.
+#[test]
+fn the_core_is_started_from_the_file_that_was_checked() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("src").join("core_proc.rs")).expect("core_proc.rs");
+    let open = text
+        .find("crate::hashfile::open_pinned(core)")
+        .expect("the core is no longer opened once, for both the check and the start");
+    let spawn = text.find(".spawn()").expect("the spawn is gone");
+    let release = text
+        .find("drop(pinned)")
+        .expect("the pinned handle is never released, or the name changed");
+    assert!(
+        open < spawn && spawn < release,
+        "the order has to be open, measure, spawn, release: open {open}, spawn {spawn}, release {release}"
+    );
+    // and the plain measure, which opens a second time, is not used to check the
+    // file this function then starts
+    let start_body = &text[text.find("pub fn start(").expect("start is gone")..];
+    let body_end = start_body.find("\n}\n").unwrap_or(start_body.len());
+    assert!(
+        !start_body[..body_end].contains("hashfile::measure("),
+        "start measures the file through a second open again, which is the gap"
+    );
+}

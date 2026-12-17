@@ -170,7 +170,14 @@ pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> 
     // until now any sing-box.exe that happened to sit next to the app was started
     // without a look at it. The check is the same pure `coresrc::check` the
     // update path uses, so there is one rule and one set of sentences.
-    let (size, digest) = crate::hashfile::measure(core)
+    // One open, not two. Measuring and then starting by path would hash one file
+    // and run whatever is at that path a moment later; this handle is held until
+    // the child exists, and on Windows it cannot be written, renamed or deleted
+    // while it is held, so the bytes that were checked are the bytes that run.
+    let mut pinned = crate::hashfile::open_pinned(core)
+        .map_err(|e| format!("the core at {} {e}", core.display()))?;
+    let (size, digest) = pinned
+        .measure()
         .map_err(|e| format!("the core at {} {e}", core.display()))?;
     if let Err(why) = crate::coresrc::check(size, &digest) {
         return Err(format!(
@@ -203,6 +210,9 @@ pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> 
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("could not start the core: {e}"))?;
+    // The check and the start are done with: the file can be replaced again, and
+    // this process no longer needs to hold it.
+    drop(pinned);
     // Before anything reads its output: a core that is not in the job is a core
     // that can outlive this process, and that is the orphan the fixed ports
     // belong to. A failure here is said rather than swallowed, because the
