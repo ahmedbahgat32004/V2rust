@@ -1514,3 +1514,67 @@ fn a_name_that_cannot_be_resolved_is_refused_with_the_sentence_about_it() {
         "the DNS server refusal is gone from prepare_config"
     );
 }
+
+/// The 1.5 s lookup is not the last word, because an address is what keeps the
+/// server out of the tunnel it opens.
+///
+/// When the config keeps a name, `server_cidr` is None, no
+/// `route_exclude_address` is written and the tunnel's routes cover the server
+/// the core has to dial: that is his 18 December failure, and the retry is the
+/// fix, so its absence has to fail here rather than be noticed by him.
+#[test]
+fn a_slow_lookup_gets_a_second_try_before_the_refusal() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("src").join("session.rs")).expect("session.rs");
+    let retry = "vpn::pin_dial_within(&w.srv, Duration::from_millis(4000))";
+    let retry_at = text.find(retry).expect("the second, longer lookup is gone from bring_up");
+    let refuse_at = text
+        .find("if let Some(reason) = lookup_failed")
+        .expect("the refusal is gone from bring_up");
+    assert!(
+        retry_at < refuse_at,
+        "the second lookup has to happen before the refusal, or a slow resolver is refused as a broken one"
+    );
+    // and a name nobody could resolve is still refused before anything is armed
+    assert!(
+        text.contains("before connecting: {reason}"),
+        "the refusal sentence from the last cut is gone"
+    );
+    assert!(
+        retry_at < text.find("phases.push((\"lookup\"")
+            .expect("the lookup phase marker is gone"),
+        "the retry has to finish before the connect moves on to the config"
+    );
+}
+
+/// A certificate the server's name does not match is explained with both names.
+///
+/// The core's own line (`x509: certificate is valid for X, not Y`) reached the
+/// window unchanged, which tells him nothing about the field to fix.
+#[test]
+fn a_certificate_mismatch_is_explained_with_both_names() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let diag = std::fs::read_to_string(root.join("src").join("diag.rs")).expect("diag.rs");
+    assert!(
+        diag.contains("pub fn certificate_mismatch("),
+        "the certificate sentence is gone"
+    );
+    let session = std::fs::read_to_string(root.join("src").join("session.rs")).expect("session.rs");
+    let body_start = session
+        .find("pub(crate) fn fail_core")
+        .expect("fail_core is gone");
+    let body = &session[body_start..];
+    assert!(
+        body.contains("certificate_sentence(&raw)"),
+        "fail_core no longer asks for the certificate sentence"
+    );
+    // and the sentence is built from the name the connection asked for
+    let helper = session
+        .find("fn certificate_sentence")
+        .expect("certificate_sentence is gone");
+    let helper_body = &session[helper..helper + 600];
+    assert!(
+        helper_body.contains("srv.sni") && helper_body.contains("srv.address"),
+        "the sentence has to name both the SNI and the address: {helper_body}"
+    );
+}

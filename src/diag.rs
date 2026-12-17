@@ -106,6 +106,51 @@ pub fn core_failure(output: &str) -> Option<String> {
     None
 }
 
+/// A sentence for a certificate the connection's name does not match.
+///
+/// The core's own line is `x509: certificate is valid for a.example, not
+/// b.example`, and until now it reached the window unchanged: it never says
+/// which field in the link produced it, and the field is the fixable part.
+/// `tls_name` is the name the connection verified against (the link's SNI when
+/// it has one, otherwise the server's own name) and `address` is what the dial
+/// reached. Both names go in the sentence, and the SNI field is named.
+pub fn certificate_mismatch(output: &str, tls_name: &str, address: &str) -> Option<String> {
+    let low = output.to_lowercase();
+    let about_cert = low.contains("x509")
+        || low.contains("certificate")
+        || low.contains("failed to verify")
+        || low.contains("bad certificate")
+        || low.contains("unknown authority");
+    if !about_cert {
+        return None;
+    }
+    // The names the certificate itself claims, when the core line carries them:
+    // "certificate is valid for a.example, b.example, not c.example" and the
+    // older "certificate is not valid for any names, but wanted to match c".
+    let mut names: Vec<String> = Vec::new();
+    if let Some(pos) = low.find("valid for ") {
+        let rest = &output[pos + "valid for ".len()..];
+        let end = rest.find(", not ").or_else(|| rest.find('.')).unwrap_or(rest.len());
+        for part in rest[..end].split(',') {
+            let n = part.trim().trim_matches('"').trim();
+            if !n.is_empty() && n.len() < 120 {
+                names.push(n.to_string());
+            }
+        }
+    }
+    let claims = if names.is_empty() {
+        String::new()
+    } else {
+        format!(" The certificate is for {}.", names.join(", "))
+    };
+    Some(format!(
+        "The server's certificate does not match the name this connection asked for ({tls_name}), \
+         so the connection was refused before any traffic was sent.{claims} The name in this \
+         server's SNI field has to be the name on its certificate, or the certificate has to cover \
+         it; the dial reached {address}. If the link carries no SNI, the server's own name is used."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,5 +292,30 @@ mod tun_tests {
         .is_some());
         assert!(tun_blocked("configure tun interface: access is denied").is_some());
         assert!(tun_blocked("dial tcp 1.2.3.4:443: i/o timeout").is_none());
+    }
+
+    #[test]
+    fn a_certificate_mismatch_names_both_names() {
+        // the shape Go's crypto/tls prints when the name is not on the cert
+        let raw = "FATAL[0000] connection: open outbound connection: tls: failed to verify \
+                   certificate: x509: certificate is valid for cert.example, not \
+                   asked.example";
+        let s = certificate_mismatch(raw, "asked.example", "192.0.2.7").expect("a sentence");
+        assert!(s.contains("asked.example"), "the name asked for: {s}");
+        assert!(s.contains("cert.example"), "the name on the certificate: {s}");
+        assert!(s.contains("192.0.2.7"), "and what the dial reached: {s}");
+        assert!(s.contains("SNI"), "and the field that causes it: {s}");
+        assert!(!s.contains("FATAL"), "never the raw core line: {s}");
+    }
+
+    #[test]
+    fn a_failure_that_is_not_about_a_certificate_is_left_alone() {
+        assert!(certificate_mismatch("dial tcp 1.2.3.4:8443: i/o timeout", "a.example", "1.2.3.4")
+            .is_none());
+        // a certificate line with no names in it still gets a usable sentence
+        let s = certificate_mismatch("tls: bad certificate", "a.example", "1.2.3.4")
+            .expect("a sentence");
+        assert!(s.contains("a.example"), "{s}");
+        assert!(!s.contains("The certificate is for"), "no invented names: {s}");
     }
 }

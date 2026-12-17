@@ -551,10 +551,28 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
         );
     }
     let lookup_t0 = std::time::Instant::now();
-    let pinned = vpn::pin_dial_within(&w.srv, Duration::from_millis(1500));
-    let (srv, note, lookup_failed) = (pinned.srv, pinned.note, pinned.failed);
+    let mut pinned = vpn::pin_dial_within(&w.srv, Duration::from_millis(1500));
+    if pinned.failed.is_some() {
+        // A slow resolver is not a broken one. One more try with a longer cap,
+        // because an address is what keeps the server out of the tunnel's own
+        // routes: a name in the config means `server_cidr` is None, no
+        // `route_exclude_address` is written, the tunnel's routes cover the
+        // server, and the core's dial to it goes into the tunnel it is opening.
+        let retry = vpn::pin_dial_within(&w.srv, Duration::from_millis(4000));
+        if retry.failed.is_none() {
+            log_to(
+                &w.logs,
+                format!("warning: the first lookup gave up; a second one answered. {}", retry.note),
+            );
+            pinned = retry;
+        } else {
+            log_to(&w.logs, pinned.note.clone());
+        }
+    } else {
+        log_to(&w.logs, pinned.note.clone());
+    }
+    let (srv, lookup_failed) = (pinned.srv, pinned.failed);
     let lookup_ms = lookup_t0.elapsed().as_secs_f64() * 1000.0;
-    log_to(&w.logs, note);
     // The name of the server he picked could not be resolved before the tunnel
     // came up. Letting the core try means the core resolves it through the
     // tunnel that is not carrying anything yet, and the session then dies at a
@@ -1149,6 +1167,18 @@ impl App {
         }
         app
     }
+    /// The two names a certificate mismatch has to be explained with: the name
+    /// this connection asked for, and the address the dial reached.
+    fn certificate_sentence(&self, raw: &str) -> Option<String> {
+        let srv = self.st.current()?;
+        let tls_name = if srv.sni.trim().is_empty() {
+            srv.address.trim()
+        } else {
+            srv.sni.trim()
+        };
+        diag::certificate_mismatch(raw, tls_name, srv.address.trim())
+    }
+
     /// Remember where the window is, so a relaunch opens where it was left.
     /// While the window is maximised the reported rectangle is the maximised
     /// one, so the last normal size is kept and only the flag changes.
@@ -1157,7 +1187,10 @@ impl App {
     /// user can act on goes to the window.
     pub(crate) fn fail_core(&mut self, raw: String) {
         self.log(format!("error: {raw}"));
-        let plain = diag::core_failure(&raw).unwrap_or_else(|| diag::plain(&raw));
+        let plain = self
+            .certificate_sentence(&raw)
+            .or_else(|| diag::core_failure(&raw))
+            .unwrap_or_else(|| diag::plain(&raw));
         self.last_error = Some(plain);
         // a config the core will not accept never becomes acceptable by
         // waiting, so this never enters the retry loop
@@ -1407,6 +1440,7 @@ impl App {
         // the window shows a sentence the user can act on, never the raw core
         // line, and never the previous attempt's text
         let plain = diag::tun_blocked(&reason)
+            .or_else(|| self.certificate_sentence(&reason))
             .or_else(|| diag::core_failure(&reason))
             .unwrap_or_else(|| diag::plain(&reason));
         self.last_error = Some(plain);

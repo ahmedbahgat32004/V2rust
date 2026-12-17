@@ -231,3 +231,55 @@ fn the_dns_entry_needs_no_lookup_when_the_host_was_resolved_first() {
     let got = serde_json::to_string_pretty(&plain).expect("serialises");
     assert_eq!(got, want, "without a pin nothing changed");
 }
+
+/// A server given as a name ends up with its address kept out of the tunnel.
+///
+/// This is the shape of his 18 December failure: the 1.5 s lookup gave up, the
+/// config kept the name, `server_cidr` was None, no `route_exclude_address` was
+/// written, and the tunnel's routes then covered the server the core had to dial.
+/// `pin_dial` is the step that turns a name into an address, and it keeps the
+/// name as the TLS name; the config built from its answer has to carry the
+/// exclusion for the address.
+///
+/// `localhost` is used so the test needs no network: it resolves to 127.0.0.1 on
+/// every machine this runs on.
+#[test]
+fn a_server_given_as_a_name_keeps_its_address_out_of_the_tunnel() {
+    let mut named = server();
+    named.address = "localhost".to_string();
+    named.sni = String::new();
+    let (pinned, note) = vpn::pin_dial(&named).expect("a name that resolves");
+    assert_eq!(pinned.address, "127.0.0.1", "the address is the resolved one: {note}");
+    assert_eq!(
+        pinned.sni, "localhost",
+        "the name stays as the TLS name, or the certificate is checked against an IP"
+    );
+    let cfg = vpn::build_config(&pinned, &Resolver::Automatic, false, false).expect("builds");
+    let excluded = cfg["inbounds"][0]["route_exclude_address"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let list: Vec<String> = excluded.iter().filter_map(|v| v.as_str().map(|x| x.to_string())).collect();
+    assert_eq!(list, vec!["127.0.0.1/32".to_string()], "the server is kept out of the tunnel: {cfg:#}");
+    assert_eq!(
+        cfg["outbounds"][0]["server"],
+        serde_json::json!("127.0.0.1"),
+        "and the outbound dials the address, not the name"
+    );
+}
+
+/// A name that resolves to nothing is a failure the caller can refuse on, and
+/// the line it gets names the name.
+#[test]
+fn a_name_that_does_not_resolve_reports_why() {
+    let mut named = server();
+    named.address = "this-name-does-not-exist.invalid".to_string();
+    let err = vpn::pin_dial(&named).expect_err("it has to fail");
+    assert!(
+        err.contains("this-name-does-not-exist.invalid"),
+        "the reason names the name he typed: {err}"
+    );
+    let pinned = vpn::pin_dial_within(&named, std::time::Duration::from_secs(5));
+    assert!(pinned.failed.is_some(), "and the capped version reports the failure");
+    assert!(pinned.note.contains("warning:"), "with a line for the log: {}", pinned.note);
+}
