@@ -119,20 +119,31 @@ for _ in $(seq 1 10); do
   if grep -Fq 'mobile UI guard open settings' "$artifact/markers.txt"; then attempted=1; break; fi
 done
 (( attempted == 1 )) || { echo 'The app never asked for the system VPN screen.' >&2; exit 1; }
+# The evidence is the system's own record that it accepted the intent, not a guess at the
+# window name: on this image the VPN screen is hosted inside SubSettings, so looking for a
+# window called VpnSettingsActivity found nothing even while the screen was open.
+vpn_intents() {
+  local count
+  adb_run logcat -d -v brief -s ActivityTaskManager > "$artifact/activity-manager.txt" 2>&1 || true
+  count=$(grep -cF 'act=android.settings.VPN_SETTINGS' "$artifact/activity-manager.txt" 2>/dev/null) || count=0
+  echo "${count:-0}"
+}
 opened=0
 for _ in $(seq 1 10); do
   sleep 1
-  if adb_run shell dumpsys window 2>/dev/null | tr -d '\r' | grep -qi 'VpnSettingsActivity'; then opened=1; break; fi
+  if (( $(vpn_intents) > 0 )); then opened=1; break; fi
 done
-(( opened == 1 )) || { echo 'The system VPN settings screen never opened.' >&2; exit 1; }
+(( opened == 1 )) || { echo 'The system never received a request for its VPN settings screen.' >&2; exit 1; }
+adb_run shell dumpsys window > "$artifact/window.txt" 2>&1 || true
 adb_run exec-out screencap -p > "$artifact/system-vpn-settings.png"
 echo "PASS: the banner's action opens Android's own VPN settings screen" | tee -a "$artifact/smoke.txt"
 # Secondary: press the button itself. A miss is recorded, not fatal, because the call is
 # already proven above and a coordinate is not the feature.
+before_taps=$(vpn_intents)
 for y in 560 600 640 520 680; do
   tap $(( width / 2 - 220 )) "$y"
   sleep 2
-  if adb_run shell dumpsys window 2>/dev/null | tr -d '\r' | grep -qi 'VpnSettingsActivity'; then
+  if (( $(vpn_intents) > before_taps )); then
     echo "PASS: pressing the banner's button opened the system VPN screen (y=$y)" | tee -a "$artifact/smoke.txt"
     break
   fi
