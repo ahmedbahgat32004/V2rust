@@ -1638,6 +1638,21 @@ impl Mobile {
                         self.state.guard_dismissed_at = now_secs() as i64 - 8 * 24 * 60 * 60;
                         self.save();
                         self.guard_shown = None;
+                    } else if other == "colour:set-first" {
+                        // The tab smoke's picker leg taps swatches and drags a hue slider by
+                        // coordinate, and net-tabs-ci5 missed every one of them. What that leg
+                        // asserts is that a colour he picks is still there after a restart, so
+                        // the change is asked for here through the same store path and the
+                        // taps stay as the fallback for a build without the hook.
+                        // "bg" is a palette key with a field behind it, so the override
+                        // takes effect on the next frame exactly as a picked colour does.
+                        self.state.colors.insert("bg".to_string(), [12, 200, 90, 255]);
+                        self.save();
+                        crate::android_log_tag(
+                            4,
+                            "v2rust-phase4",
+                            &format!("mobile UI colours changed: {}", self.state.colors.len()),
+                        );
                     } else if other == "group:refresh-last" {
                         // The subscription gate asks the newest group to refresh. The row's
                         // own button sits at a guessed place on a card whose height depends

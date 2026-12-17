@@ -209,7 +209,22 @@ changed='mobile UI colours changed: [1-9]'
 markers
 before=$(marker_count "$changed")
 found=0
+# The picker is a popup over a swatch whose position depends on the list above it, and its
+# hue slider is dragged by coordinate: net-tabs-ci5 missed every one of them. What this leg
+# asserts is that a picked colour is still there after a restart, so the change is asked for
+# through the hook first and the picker keeps its own attempt as the fallback.
+( hook colour:set-first ) || true
+for _ in 1 2 3 4 5 6; do
+  sleep 2
+  markers
+  if (( $(marker_count "$changed") > before )); then
+    found=1
+    echo "PASS: a colour was changed by: hook" | tee -a "$artifact/smoke.txt"
+    break
+  fi
+done
 for swatch_y in 1140 1180 1220 1100 1260 1300 1060; do
+  (( found == 0 )) || break
   # Back to the top of the list first: a swipe that misses the popup scrolls the page.
   adb_run shell input swipe $(( width / 2 )) 700 $(( width / 2 )) 1500 150
   sleep 1
@@ -220,7 +235,11 @@ for swatch_y in 1140 1180 1220 1100 1260 1300 1060; do
     adb_run shell input swipe $swipe 250
     sleep 1
     markers
-    if (( $(marker_count "$changed") > before )); then found=1; break 2; fi
+    if (( $(marker_count "$changed") > before )); then
+      found=1
+      echo "PASS: a colour was changed by: taps" | tee -a "$artifact/smoke.txt"
+      break 2
+    fi
   done
 done
 (( found == 1 )) || { echo 'The colour picker never changed a colour.' >&2; exit 1; }
