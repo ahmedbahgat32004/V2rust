@@ -196,6 +196,14 @@ connect() {
   was_connected=$(marker_count 'mobile UI state connected')
   local was_failed
   was_failed=$(marker_count 'mobile UI state failed')
+  # Count the request line too. markers.txt holds the whole run, so a plain grep for
+  # "connect requested" is true from the first connect onward, and every later leg then
+  # stood tapping a consent dialog that was not there instead of the disc: net-ci59 got
+  # through the tunnel, the screen-off proof and the IPv6 refusal, then could not connect
+  # again and reported "Connect never reached the connected state" with no request logged.
+  local was_requested
+  was_requested=$(marker_count 'mobile UI connect requested')
+  local consent_done=0
   local deadline=$((SECONDS + 150))
   while (( SECONDS < deadline )); do
     if [[ -z $(adb_run shell pidof "$app" | tr -d '\r') ]]; then
@@ -223,8 +231,9 @@ connect() {
       echo 'the core reported a failed start' >&2
       return 1
     fi
-    if grep -Fq 'mobile UI connect requested' "$artifact/markers.txt"; then
+    if (( consent_done == 0 )) && (( $(marker_count 'mobile UI connect requested') > was_requested )); then
       consent_tap || true
+      consent_done=1
     elif (( taps < ${#orb[@]} )); then
       y_good=${orb[taps]}
       tap "$x" "$y_good"
