@@ -3551,7 +3551,32 @@ impl Mobile {
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
                                     ui.spacing_mut().interact_size = Vec2::new(56.0, 36.0);
-                                    edited = ui.color_edit_button_srgba(&mut pick).changed();
+                                    let swatch = ui.color_edit_button_srgba(&mut pick);
+                                    edited = swatch.changed();
+                                    // The smoke taps swatches by coordinate and a miss told it
+                                    // nothing: net-tabs-ci5 tapped seven places and dragged six
+                                    // slider paths without a word about where the taps went.
+                                    // One line per tap, with the point and whether it landed on
+                                    // the swatch, is what turns "hard to hit" into a number.
+                                    #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
+                                    if let Some(point) = ui.input(|i| i.pointer.interact_pos()) {
+                                        if ui.input(|i| i.pointer.any_pressed()) {
+                                            crate::android_log_tag(
+                                                4,
+                                                "v2rust-phase4",
+                                                &format!(
+                                                    "mobile UI colours press at {:.0},{:.0} swatch {} rect {:.0},{:.0}-{:.0},{:.0}",
+                                                    point.x,
+                                                    point.y,
+                                                    if swatch.rect.contains(point) { "hit" } else { "miss" },
+                                                    swatch.rect.min.x,
+                                                    swatch.rect.min.y,
+                                                    swatch.rect.max.x,
+                                                    swatch.rect.max.y
+                                                ),
+                                            );
+                                        }
+                                    }
                                     if overridden
                                         && ui
                                             .add(

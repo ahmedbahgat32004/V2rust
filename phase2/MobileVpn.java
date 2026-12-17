@@ -310,6 +310,14 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         PendingIntent stopIntent = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE);
         built.addAction(new Notification.Action.Builder(
             android.R.drawable.ic_menu_close_clear_cancel, "\u0625\u064a\u0642\u0627\u0641", stopIntent).build());
+        // \u0641\u062a\u062d: open the app. An action rather than only the content tap, because the
+        // content intent is what a tap anywhere on the notification does and the brief asks for
+        // the two controls to be named. Neither action starts ConnectedActivity: this one goes
+        // to the launcher, and the stop above goes straight to the service.
+        if (open != null) {
+            built.addAction(new Notification.Action.Builder(
+                android.R.drawable.ic_menu_view, "\u0641\u062a\u062d", open).build());
+        }
         return built.build();
     }
 
