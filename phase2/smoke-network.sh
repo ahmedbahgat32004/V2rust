@@ -46,7 +46,16 @@ hook() {
     done
     adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || rc=$?
   fi
-  adb_run shell "chmod 644 /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+  # The app reads the hook on its next frame and removes the file, and root's own umask
+  # already leaves it readable, so a chmod that finds nothing is the app having taken it,
+  # not a failed delivery. net-ci83's guard:dismiss was written and then reported
+  # undelivered for exactly this, which stopped the integration gate with the banner
+  # already dismissed. The chmod is best effort and never decides the outcome.
+  if adb_run shell "chmod 644 /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1; then
+    :
+  else
+    echo "hook $1: the app had already taken the file" >> "$artifact/hook-log.txt"
+  fi
   echo "hook $1 rc=$rc" >> "$artifact/hook-log.txt"
   (( rc == 0 )) || { echo "The gate could not deliver its hook action: $1" >&2; exit 1; }
 }
