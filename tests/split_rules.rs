@@ -426,8 +426,11 @@ fn a_character_a_text_field_can_show_is_in_a_font_the_field_carries() {
 #[test]
 fn the_colour_picker_does_not_save_on_every_frame_of_a_drag() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    // the checkout on the Windows runner has CRLF line endings, and a body
+    // searched for "\n    }\n" would never find its end there
     let text = std::fs::read_to_string(root.join("src").join("ui").join("mod.rs"))
-        .expect("the window's own file");
+        .expect("the window's own file")
+        .replace("\r\n", "\n");
     let start = text
         .find("pub(crate) fn set_colour(")
         .expect("set_colour is in the window");
