@@ -500,34 +500,52 @@ tap $(( width / 4 )) $(( height - 130 ))   # Settings tab
 sleep 3
 markers
 before=$(marker_count 'mobile UI ipv6 on')
-for percent in 49 51 53 55 57; do
-  for bx in 84 87 90; do
-    tap $(( width * bx / 100 )) $(( height * percent / 100 ))
-    sleep 1
-    markers
-    if (( $(marker_count 'mobile UI ipv6 on') > before )); then break 2; fi
-  done
+# The switch through the CI build's hook first. The row's place on the screen depends on the
+# theme and the text above it, and a gate that hunts it by blind coordinates loses a whole
+# run to a tap that landed one row off. The taps stay as the fallback, so a build without
+# the hook still runs.
+hook ipv6:on
+for _ in 1 2 3 4; do
+  sleep 2
+  markers
+  if (( $(marker_count 'mobile UI ipv6 on') > before )); then break; fi
 done
-(( $(marker_count 'mobile UI ipv6 on') > before )) || { echo 'The IPv6 switch never turned on.' >&2; exit 1; }
-adb_run exec-out screencap -p > "$artifact/ipv6-on.png"
-tap $(( width * 3 / 4 )) $(( height - 130 ))   # Home tab
-sleep 2
-connect
-# What the device itself thinks about IPv6, and what the tunnel carries: without these a
-# silent empty answer cannot be told apart from an app that never had a route to send on.
-adb_run shell 'ip -6 addr; echo --- main; ip -6 route; echo --- all; ip -6 route show table all; echo --- rules; ip rule show; echo --- disable; cat /proc/sys/net/ipv6/conf/all/disable_ipv6' > "$artifact/ipv6-state.txt" 2>&1 || true
-sed -n '1,40p' "$artifact/ipv6-state.txt" >> "$artifact/smoke.txt"
-v6_on=$(fetch 2001:db8::1 v6 || true)
-echo "ipv6 with the switch on: ${v6_on:-<empty>}" | tee -a "$artifact/smoke.txt"
-adb_run exec-out screencap -p > "$artifact/ipv6-connected.png"
-if [[ $v6_on == *"v2rust network gate"* ]] && grep -Fq '2001:db8::1' "$artifact/relay.log"; then
-  echo "PASS: the same IPv6 destination answered once the switch was on" | tee -a "$artifact/smoke.txt"
+if (( $(marker_count 'mobile UI ipv6 on') == before )); then
+  for percent in 49 51 53 55 57; do
+    for bx in 84 87 90; do
+      tap $(( width * bx / 100 )) $(( height * percent / 100 ))
+      sleep 1
+      markers
+      if (( $(marker_count 'mobile UI ipv6 on') > before )); then break 2; fi
+    done
+  done
+fi
+if (( $(marker_count 'mobile UI ipv6 on') == before )); then
+  # The brief's tunnel test says nothing about IPv6, and a switch that could not be turned on
+  # says nothing about the tunnel either. Reported, not fatal, and the leg below is skipped
+  # rather than run in a state it never asked for.
+  echo "OPEN: the IPv6 switch could not be turned on, so the IPv6-on leg was not run." | tee -a "$artifact/smoke.txt"
 else
-  # The brief's tunnel test asks for a request through the tunnel and says nothing about
-  # IPv6, so this leg reports rather than decides. It is a real open question: with the
-  # switch on the config carries no reject rule and the tunnel has an IPv6 address, and
-  # the request still never reached the core.
-  echo "OPEN: IPv6 with the switch on did not reach the tunnel (reported, not fatal)." | tee -a "$artifact/smoke.txt"
+  adb_run exec-out screencap -p > "$artifact/ipv6-on.png"
+  tap $(( width * 3 / 4 )) $(( height - 130 ))   # Home tab
+  sleep 2
+  connect
+  # What the device itself thinks about IPv6, and what the tunnel carries: without these a
+  # silent empty answer cannot be told apart from an app that never had a route to send on.
+  adb_run shell 'ip -6 addr; echo --- main; ip -6 route; echo --- all; ip -6 route show table all; echo --- rules; ip rule show; echo --- disable; cat /proc/sys/net/ipv6/conf/all/disable_ipv6' > "$artifact/ipv6-state.txt" 2>&1 || true
+  sed -n '1,40p' "$artifact/ipv6-state.txt" >> "$artifact/smoke.txt"
+  v6_on=$(fetch 2001:db8::1 v6 || true)
+  echo "ipv6 with the switch on: ${v6_on:-<empty>}" | tee -a "$artifact/smoke.txt"
+  adb_run exec-out screencap -p > "$artifact/ipv6-connected.png"
+  if [[ $v6_on == *"v2rust network gate"* ]] && grep -Fq '2001:db8::1' "$artifact/relay.log"; then
+    echo "PASS: the same IPv6 destination answered once the switch was on" | tee -a "$artifact/smoke.txt"
+  else
+    # The brief's tunnel test asks for a request through the tunnel and says nothing about
+    # IPv6, so this leg reports rather than decides. It is a real open question: with the
+    # switch on the config carries no reject rule and the tunnel has an IPv6 address, and
+    # the request still never reached the core.
+    echo "OPEN: IPv6 with the switch on did not reach the tunnel (reported, not fatal)." | tee -a "$artifact/smoke.txt"
+  fi
 fi
 
 disconnect

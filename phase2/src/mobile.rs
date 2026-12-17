@@ -1573,6 +1573,8 @@ impl Mobile {
                             ("disconnect", 2) => self.toggle(),
                             _ => {}
                         }
+                    } else if let Some(state) = other.strip_prefix("ipv6:") {
+                        self.set_ipv6(state == "on");
                     } else if let Some(name) = other.strip_prefix("screen:") {
                         self.tab = if name == "home" { 0 } else { 1 };
                         let screen = match name {
@@ -3284,15 +3286,25 @@ impl Mobile {
             self.state.scale = scale;
             self.save();
         }
-        if ipv6 != self.state.ipv6 {
-            self.state.ipv6 = ipv6;
-            self.save();
-            crate::android_log_tag(
-                4,
-                "v2rust-phase4",
-                if ipv6 { "mobile UI ipv6 on" } else { "mobile UI ipv6 off" },
-            );
+        self.set_ipv6(ipv6);
+    }
+
+    /// The one place the IPv6 switch changes. The settings row and the gate's hook both
+    /// come through here, so the marker, the store and the tunnel's next request never
+    /// drift apart, and a gate no longer has to hunt for a switch by tapping blind
+    /// coordinates.
+    fn set_ipv6(&mut self, on: bool) {
+        if self.state.ipv6 == on {
+            return;
         }
+        self.state.ipv6 = on;
+        self.save();
+        #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+        crate::android_log_tag(
+            4,
+            "v2rust-phase4",
+            if on { "mobile UI ipv6 on" } else { "mobile UI ipv6 off" },
+        );
     }
 
     /// The colour editor: every key in its group, with the colour it resolves to, and
