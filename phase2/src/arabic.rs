@@ -136,6 +136,36 @@ fn shape_run(run: &[char]) -> String {
     out
 }
 
+/// Wraps a paragraph in logical order, then shapes each line on its own.
+///
+/// Shaping first and letting the layout break the result is what puts a wrapped Arabic
+/// paragraph upside down: `shape` reorders the whole string into visual order, so a line
+/// break lands inside the reversed text and the line the paragraph starts with is drawn
+/// last. `measure` reports the drawn width of a candidate line in the same units as
+/// `width`, and is given logical text.
+pub fn shape_wrapped(text: &str, width: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let candidate = if current.is_empty() {
+            word.to_string()
+        } else {
+            format!("{current} {word}")
+        };
+        // A single word wider than the line is left on its own rather than dropped.
+        if !current.is_empty() && measure(&candidate) > width {
+            lines.push(shape(&current));
+            current = word.to_string();
+        } else {
+            current = candidate;
+        }
+    }
+    if !current.is_empty() {
+        lines.push(shape(&current));
+    }
+    lines
+}
+
 /// Shapes a whole label. A label with no Arabic is returned untouched, because
 /// nothing about it needs reordering. Otherwise it is split into Arabic and
 /// non-Arabic runs, the Arabic ones are shaped, and the runs come out in the order
@@ -188,6 +218,32 @@ mod tests {
 
     fn visual(s: &str) -> Vec<u32> {
         s.chars().map(|c| c as u32).collect()
+    }
+
+    #[test]
+    fn a_wrapped_paragraph_keeps_its_first_word_on_the_first_line() {
+        // Ten units per character, so the width decides where the lines break.
+        let measure = |s: &str| s.chars().count() as f32 * 10.0;
+        let text = "الخياران في إعدادات النظام ولا يستطيع التطبيق تغييرهما";
+        let lines = shape_wrapped(text, 120.0, &measure);
+        assert!(lines.len() > 1, "the paragraph has to wrap for this test");
+        // The first drawn line carries the paragraph's first word, shaped: الخياران.
+        let first = &lines[0];
+        // Shaping is per line and reads right to left, so the first word's letters are the
+        // last characters of the first line.
+        let shaped_first_word = shape("الخياران");
+        assert!(
+            first.ends_with(&shaped_first_word),
+            "first line {first:?} does not end with the shaped first word {shaped_first_word:?}"
+        );
+    }
+
+    #[test]
+    fn a_paragraph_that_fits_is_one_shaped_line() {
+        let measure = |s: &str| s.chars().count() as f32 * 10.0;
+        let text = "قفل الشبكة";
+        let lines = shape_wrapped(text, 1000.0, &measure);
+        assert_eq!(lines, vec![shape(text)]);
     }
 
     #[test]

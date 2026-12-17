@@ -2156,6 +2156,22 @@ fn segment(ui: &mut egui::Ui, caption: &str, names: &[&str], value: &mut u8, p: 
     changed
 }
 
+/// A paragraph of Arabic that may wrap. The text is wrapped in logical order and each line
+/// is shaped on its own, because handing a long string to `label` lets the layout break a
+/// string that was already reordered into visual order, which draws the lines bottom to top.
+fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, color: Color) {
+    let width = ui.available_width();
+    let font = egui::FontId::proportional(size);
+    let lines = {
+        let measure =
+            |line: &str| ui.fonts(|f| f.layout_no_wrap(line.to_owned(), font.clone(), color).size().x);
+        crate::arabic::shape_wrapped(text, width, &measure)
+    };
+    for line in lines {
+        ui.label(RichText::new(line).size(size).color(color));
+    }
+}
+
 fn label(text: impl Into<String>, size: f32, color: Color) -> RichText {
     // Arabic is drawn from presentation forms in visual order: egui does no shaping.
     RichText::new(crate::arabic::shape(&text.into())).size(size).color(color)
@@ -2661,11 +2677,12 @@ impl Mobile {
             ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
                 ui.label(label("الـVPN شغال من غير إشعار", 14.0, p.ink).strong());
                 ui.add_space(3.0);
-                ui.label(label(
+                paragraph(
+                    ui,
                     "من غير إذن الإشعارات مفيش حاجة توقفه من بره التطبيق. تقدر تسمح بيها من إعدادات التطبيق.",
                     12.0,
                     p.quiet,
-                ));
+                );
                 ui.add_space(2.0);
                 let hide = ui.add(egui::Button::new(label("إخفاء", 12.0, p.quiet)).frame(false));
                 press_tint(ui, &hide, 6.0, p);
@@ -2924,7 +2941,7 @@ impl Mobile {
                 self.notice = None;
             }
             if let Some(notice) = &self.notice {
-                ui.label(label(notice.clone(), 13.0, p.quiet));
+                paragraph(ui, &notice.clone(), 13.0, p.quiet);
             }
         });
         if !self.state.groups.is_empty() {
@@ -2969,7 +2986,7 @@ impl Mobile {
                         ));
                     }
                     if let Some(error) = group.error.as_ref() {
-                        ui.label(label(format!("تعذّر التحديث: {error}"), 12.0, p.error));
+                        paragraph(ui, &format!("تعذّر التحديث: {error}"), 12.0, p.error);
                     }
                     ui.horizontal(|ui| {
                         let go = ui.add(
@@ -3196,7 +3213,7 @@ impl Mobile {
         if self.state.servers.is_empty() {
             p.card().show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.label(label("لا توجد خوادم بعد. الصق رابطًا أو أضف خادمًا من هنا.", 15.0, p.quiet));
+                paragraph(ui, "لا توجد خوادم بعد. الصق رابطًا أو أضف خادمًا من هنا.", 15.0, p.quiet);
             });
         }
     }
@@ -3280,9 +3297,9 @@ impl Mobile {
             // One sentence per line, deliberately. A paragraph this long wraps, and egui
             // lays the wrapped Arabic lines out in reverse vertical order: the screenshot of
             // net-ci80 shows the sentence reading bottom to top. Short lines do not wrap.
-            ui.label(label("الخياران في إعدادات Android، ولا يستطيع التطبيق تغييرهما.", 12.0, p.quiet));
-            ui.label(label("قفل الشبكة يقطع كل حركة المرور عندما يتوقف النفق.", 12.0, p.quiet));
-            ui.label(label("وهذا ما يجعله مفتاح إيقاف حقيقيًا.", 12.0, p.quiet));
+            paragraph(ui, "الخياران في إعدادات Android، ولا يستطيع التطبيق تغييرهما.", 12.0, p.quiet);
+            paragraph(ui, "قفل الشبكة يقطع كل حركة المرور عندما يتوقف النفق.", 12.0, p.quiet);
+            paragraph(ui, "وهذا ما يجعله مفتاح إيقاف حقيقيًا.", 12.0, p.quiet);
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let open = ui.add(
@@ -3397,11 +3414,7 @@ impl Mobile {
                 12.0,
                 p.quiet,
             ));
-            ui.label(label(
-                "محجوب افتراضيًا: يُسقط النفق IPv6 حتى تسمح به.",
-                12.0,
-                p.quiet,
-            ));
+            paragraph(ui, "محجوب افتراضيًا: يُسقط النفق IPv6 حتى تسمح به.", 12.0, p.quiet);
         });
         ui.add_space(3.0);
         // The one protection this app cannot give: the platform owns it, and it works
@@ -3415,11 +3428,12 @@ impl Mobile {
             ui.label(label("الإعدادات ثم الشبكة ثم VPN ثم إعدادات v2rust", 12.0, p.quiet));
             ui.label(label("شغّل «VPN دائم التشغيل».", 12.0, p.quiet));
             ui.label(label("شغّل «حظر الاتصالات بدون VPN».", 12.0, p.quiet));
-            ui.label(label(
+            paragraph(
+                ui,
                 "النظام يمنع الحركة قبل أن يعمل التطبيق، وهذا ما لا يستطيعه التطبيق.",
                 12.0,
                 p.quiet,
-            ));
+            );
         });
         let mut refresh = match self.state.refresh_hours {
             6 => 0u8,
