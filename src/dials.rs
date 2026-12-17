@@ -21,7 +21,9 @@
 /// the question, and they do not depend on that.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DialStats {
-    /// dials the core asked for, whether or not they reached the server
+    /// dials the core asked for, whether or not they reached the server. Not
+    /// counted on its own: it is the opened ones plus the two ways they end
+    /// badly, so the three numbers always add up.
     pub attempted: u64,
     /// dials that got as far as opening a connection to the destination
     pub opened: u64,
@@ -37,6 +39,12 @@ pub struct DialStats {
 }
 
 impl DialStats {
+    /// Every dial the core started: the ones that opened, plus the ones that
+    /// timed out or were refused. Derived, so it cannot drift from the parts.
+    pub fn asked_for(&self) -> u64 {
+        self.opened + self.timeouts + self.refused
+    }
+
     /// One core log line. The shapes are the ones his own sessions carry:
     ///
     /// - `connection: open connection to <dst> using outbound/...[proxy]` is a
@@ -53,21 +61,15 @@ impl DialStats {
             self.timeouts += 1;
             self.max_opens_since_timeout = self.max_opens_since_timeout.max(self.opens_since_timeout);
             self.opens_since_timeout = 0;
-            self.attempted += 1;
             return;
         }
         if line.contains("actively refused") {
             self.refused += 1;
-            self.attempted += 1;
             return;
         }
         if line.contains("outbound connection to ") || line.contains("outbound packet connection to ") {
             self.opened += 1;
             self.opens_since_timeout += 1;
-            return;
-        }
-        if line.contains("connection: open connection to") || line.contains("connection: listen packet connection") {
-            self.attempted += 1;
         }
     }
 }

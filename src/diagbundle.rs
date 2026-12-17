@@ -90,7 +90,7 @@ pub fn build_redacted(
          opens since the last timeout: {} (most between two timeouts: {})\n\
          a dial that never opened is still counted as asked for: the core does not \
          log a close at this level, so no number here claims to be in flight\n",
-        d.attempted, d.opened, d.timeouts, d.refused, d.opens_since_timeout, d.max_opens_since_timeout
+        d.asked_for(), d.opened, d.timeouts, d.refused, d.opens_since_timeout, d.max_opens_since_timeout
     ));
     out.push_str(&format!(
         "frames drawn while minimised: {}\n",

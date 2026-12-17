@@ -654,16 +654,16 @@ fn the_dial_counters_read_the_core_log_the_way_it_writes_it() {
     // a dial that got as far as opening
     d.feed("+0200 2026-12-18 00:20:39 INFO [1791650657 2ms] outbound/vmess[proxy]: outbound connection to 198.51.100.10:443");
     d.feed("+0200 2026-12-18 00:20:39 INFO [2100875582 0ms] outbound/vmess[proxy]: outbound packet connection to 198.51.100.11:500");
-    assert_eq!((d.opened, d.attempted), (2, 0), "opened, and not yet asked for in the failing shape");
+    assert_eq!((d.opened, d.asked_for()), (2, 2), "two dials opened, so two were asked for");
     // a dial that timed out: one line, both a request and a failure
     d.feed("+0200 2026-12-18 00:20:46 ERROR [1303919350 10.0s] connection: open connection to 203.0.113.20:443 using outbound/trojan[proxy]: dial tcp 198.51.100.10:8443: i/o timeout");
     assert_eq!(d.timeouts, 1);
-    assert_eq!(d.attempted, 1, "the failure line is also the dial being asked for");
+    assert_eq!(d.asked_for(), 3, "a dial that timed out is still a dial the core asked for");
     assert_eq!(d.max_opens_since_timeout, 2, "two opens happened before it failed");
     assert_eq!(d.opens_since_timeout, 0, "and the count starts again from the timeout");
     // a refusal is its own shape
     d.feed("+0200 2026-12-18 00:07:12 ERROR [1 0ms] connection: open connection to 203.0.113.30:443 using outbound/vless[proxy]: connectex: No connection could be made because the target machine actively refused it.");
-    assert_eq!((d.refused, d.attempted), (1, 2));
+    assert_eq!((d.refused, d.asked_for()), (1, 4));
     // and nothing else moves the numbers
     for line in [
         "+0200 2026-12-18 00:20:28 INFO [1303919350 0ms] inbound/tun[tun-in]: inbound connection from 172.19.0.1:63552",
