@@ -189,6 +189,10 @@ adb_run shell am force-stop "$app"
 sleep 2
 adb_run shell am start -S -n "$entry" > /dev/null 2>&1
 sleep 6
+# The restart was the gate's own doing, so the process it produced is the one the rest of
+# the run is about. Comparing against the first PID called a deliberate restart a crash.
+pid=$(adb_run shell pidof "$app" | tr -d '\r')
+[[ -n $pid ]] || { echo 'The app did not come back after the restart.' >&2; exit 1; }
 shown_before_restart=$(marker_count 'mobile UI guard banner shown')
 hook screen:settings
 sleep 4
