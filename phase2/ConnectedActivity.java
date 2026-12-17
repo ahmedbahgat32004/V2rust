@@ -172,9 +172,32 @@ public class ConnectedActivity extends MobileActivity {
             connection = (java.net.HttpURLConnection) parsed.openConnection();
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(20000);
-            connection.setInstanceFollowRedirects(true);
+            // Redirects are followed by hand so every hop can be checked. Following them
+            // automatically let an https subscription answer 302 to an http address and be
+            // fetched in the clear, which is the whole rule the https-only check is for.
+            connection.setInstanceFollowRedirects(false);
             connection.setRequestProperty("User-Agent", "v2rust/0.1.1");
             int status = connection.getResponseCode();
+            for (int hop = 0; status >= 300 && status < 400 && hop < 3; hop++) {
+                String location = connection.getHeaderField("Location");
+                connection.disconnect();
+                connection = null;
+                if (location == null) return "0\n\u0627\u0644\u0627\u0634\u062a\u0631\u0627\u0643 \u0623\u0639\u0627\u062f \u0627\u0644\u062a\u0648\u062c\u064a\u0647 \u0628\u0644\u0627 \u0639\u0646\u0648\u0627\u0646";
+                java.net.URL target = new java.net.URL(parsed, location);
+                if (!"https".equals(target.getProtocol())) {
+                    // The one thing that must never happen: a link that answers in https and
+                    // then hands the fetch to a plaintext address.
+                    android.util.Log.i("v2rust-phase4", "mobile UI subscription redirect refused");
+                    return "0\n\u0627\u0644\u0627\u0634\u062a\u0631\u0627\u0643 \u064a\u062d\u0648\u0651\u0644 \u0625\u0644\u0649 \u0631\u0627\u0628\u0637 \u063a\u064a\u0631 \u0645\u0623\u0645\u0646\u060c \u0648\u0644\u0646 \u064a\u064f\u062c\u0644\u0628";
+                }
+                parsed = target;
+                connection = (java.net.HttpURLConnection) parsed.openConnection();
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(20000);
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestProperty("User-Agent", "v2rust/0.1.1");
+                status = connection.getResponseCode();
+            }
             android.util.Log.i("v2rust-phase4", "mobile UI subscription http " + status);
             java.io.InputStream body = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
             if (body == null) return status + "\n";
@@ -188,8 +211,10 @@ public class ConnectedActivity extends MobileActivity {
             body.close();
             return status + "\n" + new String(out.toByteArray(), "UTF-8");
         } catch (Exception failure) {
+            // The class only. A malformed URL puts the whole subscription URL in the
+            // message, and that URL is the account's token; logcat is not the place for it.
             android.util.Log.i("v2rust-phase4", "mobile UI subscription error "
-                + failure.getClass().getSimpleName() + ": " + String.valueOf(failure.getMessage()));
+                + failure.getClass().getSimpleName());
             return "0\n" + failure.getClass().getSimpleName();
         } finally {
             if (connection != null) connection.disconnect();

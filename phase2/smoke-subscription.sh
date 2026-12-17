@@ -15,6 +15,12 @@ entry="$app/com.v2rust.client.ConnectedActivity"
 export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5554}
 adb_run() { timeout 60 adb "$@"; }
 tap() { adb_run shell input tap "$1" "$2" > /dev/null; }
+hook() {
+  local rc=0
+  adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+  adb_run shell "chmod 644 /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+  echo "hook $1 rc=$rc" >> "$artifact/hook-log.txt"
+}
 markers() { adb_run logcat -d -v brief -s v2rust-phase2 v2rust-phase4 > "$artifact/markers.txt" 2>&1 || true; }
 marker_count() {
   local count
@@ -105,6 +111,25 @@ grep -Fq 'subscription served' "$artifact/relay.log" || {
 sleep 2
 adb_run exec-out screencap -p > "$artifact/servers-subscription.png"
 echo "PASS: a subscription URL was fetched, parsed into 2 nodes with 1 unsupported line, and shown as its own group" | tee -a "$artifact/smoke.txt"
+
+# --- a redirect to a plaintext address is refused --------------------------------
+# A subscription that opens in https and then answers 302 to an http address would put the
+# account's token on the wire in the clear, which is the whole reason for the https rule.
+# The relay serves exactly that answer; the app has to refuse it instead of following.
+refreshed_before=$(grep -Fc 'mobile UI subscription refreshed' "$artifact/markers.txt" || true)
+hook 'sub:http://10.0.2.2:8081/redirect'
+refused=0
+for _ in $(seq 1 10); do
+  sleep 2
+  markers
+  if grep -Fq 'mobile UI subscription redirect refused' "$artifact/markers.txt"; then refused=1; break; fi
+done
+grep -F 'mobile UI subscription redirect refused' "$artifact/markers.txt" | tail -1 >> "$artifact/smoke.txt" || true
+(( refused == 1 )) || { echo 'The app followed a subscription redirect to a plaintext address.' >&2; exit 1; }
+(( $(grep -Fc 'mobile UI subscription refreshed' "$artifact/markers.txt" || true) == refreshed_before )) || {
+  echo 'A refused redirect still added a group.' >&2; exit 1; }
+adb_run exec-out screencap -p > "$artifact/redirect-refused.png"
+echo "PASS: a subscription that redirects to a plaintext address is refused, and adds nothing" | tee -a "$artifact/smoke.txt"
 
 # --- the group keeps its nodes when a refresh fails -------------------------------
 # The relay is stopped, the row is asked to refresh, and the last good list has to stay.

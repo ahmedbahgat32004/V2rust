@@ -119,6 +119,20 @@ class Banner(socketserver.BaseRequestHandler):
             first = self.request.recv(2048)
         except OSError:
             first = b""
+        # A subscription that answers with a redirect to a plaintext address. The app has to
+        # refuse it: a link that opens in https and then hands the fetch to http puts the
+        # account's token on the wire in the clear, which is what the https rule is for.
+        if b"/redirect" in first.split(b"\r\n")[0]:
+            log("subscription redirect to plaintext served")
+            try:
+                self.request.sendall(
+                    b"HTTP/1.1 302 Found\r\nLocation: http://10.0.2.2:8081/sub\r\n"
+                    b"Content-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                self.request.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+            return
         if b"/sub" in first.split(b"\r\n")[0]:
             body = SUBSCRIPTION.encode()
             head = (
