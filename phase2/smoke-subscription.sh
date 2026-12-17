@@ -117,7 +117,22 @@ echo "PASS: a subscription URL was fetched, parsed into 2 nodes with 1 unsupport
 # account's token on the wire in the clear, which is the whole reason for the https rule.
 # The relay serves exactly that answer; the app has to refuse it instead of following.
 refreshed_before=$(grep -Fc 'mobile UI subscription refreshed' "$artifact/markers.txt" || true)
-hook 'sub:http://10.0.2.2:8081/redirect'
+# Through the paste box, the way the person does it. The hook would be shorter but it needs
+# a root shell to write into the app's own directory, and this gate cannot assume another
+# gate has taken root before it: in net-ci79 the hook write failed and the run blamed the
+# app for a request that was never made.
+tap $(( width / 2 )) $(( height * 23 / 100 ))
+sleep 1
+adb_run shell input text 'http://10.0.2.2:8081/redirect' > /dev/null 2>&1
+sleep 1
+for y in $(( height * 29 / 100 )) $(( height * 31 / 100 )) $(( height * 27 / 100 )) $(( height * 33 / 100 )); do
+  for x in $(( width * 3 / 4 )) $(( width / 4 )); do
+    tap "$x" "$y"
+    sleep 2
+    markers
+    if grep -Fq 'mobile UI subscription redirect refused' "$artifact/markers.txt"; then break 2; fi
+  done
+done
 refused=0
 for _ in $(seq 1 10); do
   sleep 2
@@ -126,6 +141,9 @@ for _ in $(seq 1 10); do
 done
 grep -F 'mobile UI subscription redirect refused' "$artifact/markers.txt" | tail -1 >> "$artifact/smoke.txt" || true
 (( refused == 1 )) || { echo 'The app followed a subscription redirect to a plaintext address.' >&2; exit 1; }
+# The request has to have reached the relay, or "refused" could mean "never tried".
+grep -Fq 'subscription redirect to plaintext served' "$artifact/relay.log" || {
+  echo 'The redirect was never fetched, so nothing was refused.' >&2; exit 1; }
 (( $(grep -Fc 'mobile UI subscription refreshed' "$artifact/markers.txt" || true) == refreshed_before )) || {
   echo 'A refused redirect still fetched nodes.' >&2; exit 1; }
 # A row carrying the refusal is the app's own behaviour for an add that fails, and it is
