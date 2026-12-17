@@ -137,7 +137,8 @@ impl App {
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
                     )
-                    .on_hover_text(tr(
+                    .on_hover_text(Self::tip(
+                        ui,
                         "Downloads 8 MB through the tunnel, then compares what arrived with what the app and the core counted.",
                     ))
                     .clicked()

@@ -133,7 +133,7 @@ impl App {
                                     .rounding(Rounding::same(7.0)),
                                 )
                                 .on_hover_text(
-                                    tr("Take a screenshot of a QR code the other device shows, copy it, and press this. Nothing leaves this machine."),
+                                    Self::tip(ui, "Take a screenshot of a QR code the other device shows, copy it, and press this. Nothing leaves this machine."),
                                 )
                                 .clicked()
                             {
@@ -763,7 +763,7 @@ impl App {
                                         .fill(self.pal.card_hi)
                                         .rounding(Rounding::same(6.0)),
                                 )
-                                .on_hover_text(crate::t("Show this server's share link as a QR code, for another device."))
+                                .on_hover_text(Self::tip(ui, "Show this server's share link as a QR code, for another device."))
                                 .clicked()
                             {
                                 self.open_qr(ui.ctx());

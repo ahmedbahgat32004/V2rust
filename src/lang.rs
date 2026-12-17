@@ -105,6 +105,23 @@ fn shaped(en: &'static str, arabic: &'static str) -> &'static str {
 /// arguments keeps the hole, so a mistake shows on the screen instead of
 /// eating the rest of the line.
 pub fn trf(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
+    let out = trf_plain(en, args);
+    if get() == Lang::Arabic {
+        // a table sentence is an Arabic sentence, so the line reads right to
+        // left whatever its first character happens to be
+        crate::arabic::shape_in(&out, true).into_owned()
+    } else {
+        out
+    }
+}
+
+/// The same sentence, before it is shaped.
+///
+/// A tooltip is a paragraph: it is wrapped, and wrapping a string that has
+/// already been reversed puts the sentence's first words on the bottom line.
+/// The caller wraps this and shapes the lines it gets, so the shape has to be
+/// the caller's step and not this one's.
+pub fn trf_plain(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
     // The holes are filled in the order the sentence was written, and the whole
     // finished sentence is shaped once at the end. Filling a template that was
     // already shaped would hand the first argument to the leftmost hole, which
@@ -134,13 +151,7 @@ pub fn trf(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
         rest = &rest[i + 2..];
     }
     out.push_str(rest);
-    if arabic {
-        // a table sentence is an Arabic sentence, so the line reads right to
-        // left whatever its first character happens to be
-        crate::arabic::shape_in(&out, true).into_owned()
-    } else {
-        out
-    }
+    out
 }
 
 /// How many strings the window asked for and the table could not answer since
@@ -679,6 +690,28 @@ pub fn test_lock() -> std::sync::MutexGuard<'static, ()> {
 
 #[cfg(test)]
 mod tests {
+
+    /// A tooltip needs the sentence before it is reversed, so that the wrap can
+    /// happen on the text as it was written.
+    ///
+    /// `trf` shapes; `trf_plain` does not, and the two have to differ or a
+    /// tooltip built from a sentence with a value in it would wrap the wrong
+    /// way round. The sentence here is in the table and has one hole.
+    #[test]
+    fn trf_plain_leaves_the_sentence_unshaped_and_trf_shapes_it() {
+        let _g = super::test_lock();
+        super::set(super::Lang::Arabic);
+        let sentence = super::trf_plain("{} Session time starts when the tunnel is confirmed.", &[&"12m"]);
+        let shaped = super::trf("{} Session time starts when the tunnel is confirmed.", &[&"12m"]);
+        assert!(sentence.starts_with("12m"), "the plain sentence is in reading order: {sentence:?}");
+        assert_eq!(shaped, v2rayrust_arabic_shape(&sentence), "trf is the plain sentence shaped once");
+        assert_ne!(sentence, shaped, "the table has this sentence, so shaping has to change it");
+        super::set(super::Lang::English);
+    }
+
+    fn v2rayrust_arabic_shape(s: &str) -> String {
+        crate::arabic::shape_in(s, true).into_owned()
+    }
     use super::*;
 
     #[test]

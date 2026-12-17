@@ -217,7 +217,7 @@ impl App {
             FontId::proportional(px(8.5)),
             p.muted,
         );
-        mark.on_hover_text(v2rayrust::lang::tr_any_shaped(tip).to_string());
+        mark.on_hover_text(Self::tip(ui, tip));
         // `new_child` and not `allocate_new_ui`: the latter advances the page's
         // cursor to the child's own rect, which is shorter than the row and
         // lands inside it, so every row overlapped the one after it.

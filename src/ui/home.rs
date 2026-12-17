@@ -109,7 +109,7 @@ impl App {
                                     .min_size(egui::vec2(0.0, 24.0)),
                                 )
                                 .on_hover_text(
-                                    tr("Drop the servers this build could not read. The file from before this build is kept as a backup."),
+                                    Self::tip(ui, "Drop the servers this build could not read. The file from before this build is kept as a backup."),
                                 )
                                 .clicked()
                         {
@@ -204,7 +204,7 @@ impl App {
                             .min_size(egui::vec2(0.0, 26.0)),
                     )
                     .on_hover_text(
-                        tr("The core makes a real request through each server and times it. A server that cannot carry the request says failed instead of showing a number."),
+                        Self::tip(ui, "The core makes a real request through each server and times it. A server that cannot carry the request says failed instead of showing a number."),
                     )
                     .clicked()
                 {
@@ -291,7 +291,7 @@ impl App {
                                                 .min_size(egui::vec2(0.0, 26.0)),
                                             )
                                             .on_hover_text(
-                                                tr("Asks Windows for administrator rights once, then removes the leftover V2RayRust tunnel adapter, its routes and its DNS settings."),
+                                                Self::tip(ui, "Asks Windows for administrator rights once, then removes the leftover V2RayRust tunnel adapter, its routes and its DNS settings."),
                                             )
                                             .clicked()
                                         {
@@ -353,7 +353,7 @@ impl App {
                             .color(p.muted),
                     )
                     .on_hover_text(
-                        tr("The server the tunnel is using cannot be deleted while it is connected. Disconnect first to remove it."),
+                        Self::tip(ui, "The server the tunnel is using cannot be deleted while it is connected. Disconnect first to remove it."),
                     );
                 }
                 ui.add_space(8.0);
@@ -381,7 +381,7 @@ impl App {
                             .min_size(egui::vec2(0.0, 26.0)),
                     )
                     .on_hover_text(
-                        tr("Put the selected servers at the top of the list, in the order they are in now."),
+                        Self::tip(ui, "Put the selected servers at the top of the list, in the order they are in now."),
                     )
                     .clicked()
                 {
@@ -398,7 +398,7 @@ impl App {
                             .rounding(Rounding::same(7.0))
                             .min_size(egui::vec2(0.0, 26.0)),
                     )
-                    .on_hover_text(tr("Copy the picked servers' links, one per line, to paste them all at once."))
+                    .on_hover_text(Self::tip(ui, "Copy the picked servers' links, one per line, to paste them all at once."))
                     .clicked()
                 {
                     self.row_hit = true;
