@@ -132,6 +132,22 @@ grep -F 'mobile UI subscription failed' "$artifact/markers.txt" | tail -1 >> "$a
 adb_run exec-out screencap -p > "$artifact/refresh-failed.png"
 echo "PASS: a failed refresh kept the last good list and said why" | tee -a "$artifact/smoke.txt"
 
+# A subscription is the group row and its nodes, and a restart has to keep both: kept
+# without the row, the nodes come back and the URL, the account line and the refresh go.
+adb_run shell am force-stop "$app"
+sleep 2
+adb_run shell am start -S -n "$entry" > /dev/null 2>&1
+loaded=0
+for _ in $(seq 1 20); do
+  sleep 2
+  markers
+  if grep -Eq 'mobile UI groups loaded 1 nodes [1-9]' "$artifact/markers.txt"; then loaded=1; break; fi
+done
+adb_run exec-out screencap -p > "$artifact/after-restart.png"
+(( loaded == 1 )) || { echo 'The subscription did not come back after a restart.' >&2; exit 1; }
+grep -E 'mobile UI groups loaded' "$artifact/markers.txt" | tail -1 | tee -a "$artifact/smoke.txt"
+echo "PASS: the subscription and its nodes came back after a restart" | tee -a "$artifact/smoke.txt"
+
 adb_run logcat -b crash -d -v brief > "$artifact/crash-log.txt"
 ! grep -Eq "Process: $app([,: ]|$)|>>> $app <<<" "$artifact/crash-log.txt" || {
   echo 'The app crashed during the subscription test.' >&2; exit 1; }

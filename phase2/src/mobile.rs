@@ -1012,6 +1012,18 @@ impl Mobile {
         if state.selected >= state.servers.len() {
             state.selected = 0;
         }
+        // What came back from the store, in one line: a gate can then tell a restart that
+        // kept a subscription from one that quietly lost it.
+        #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+        crate::android_log_tag(
+            4,
+            "v2rust-phase4",
+            &format!(
+                "mobile UI groups loaded {} nodes {}",
+                state.groups.len(),
+                state.servers.len()
+            ),
+        );
         #[cfg(all(feature = "ui-ci", not(feature = "vpn-ci"), not(feature = "net-ci")))]
         if state.servers.is_empty() {
             for (name, host, protocol) in [
@@ -1317,6 +1329,13 @@ impl Mobile {
                 "colors": self.state.colors,
                 "selected": selected,
                 "servers": real,
+                // A subscription is its group row plus the nodes that name it. Saved
+                // without the row, a restart kept the nodes and lost the URL, the account
+                // line and the ability to refresh it again, which is most of what a
+                // subscription is.
+                "groups": self.state.groups,
+                "refresh_hours": self.state.refresh_hours,
+                "guard_dismissed_at": self.state.guard_dismissed_at,
             }))
             .ok()?;
             let blob = seal_state(bridge, &blob)?;
