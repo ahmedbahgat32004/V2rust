@@ -230,16 +230,18 @@ pub fn clear_unused(s: &mut Server) {
     }
 }
 
-/// Which colour row has its picker open, after a press on `role`.
+/// Which role the colour picker panel shows.
 ///
-/// One at a time, and pressing the open one closes it: the picker is drawn in
-/// the flow under its row, so two open at once would be two panels in a list
-/// that is already long.
-pub fn toggled(open: Option<String>, role: &str) -> Option<String> {
-    match open.as_deref() {
-        Some(now) if now == role => None,
-        _ => Some(role.to_string()),
-    }
+/// The panel sits between the preview and the list and is never empty: the row
+/// he pressed wins, then the role he picked in the preview, then the first role
+/// of the group he is looking at. An empty panel on open is what makes a window
+/// look broken before he has touched anything.
+pub fn panel_role(picker: Option<&str>, pick: Option<&str>, group_first: &str) -> String {
+    picker
+        .or(pick)
+        .filter(|r| !r.trim().is_empty())
+        .unwrap_or(group_first)
+        .to_string()
 }
 
 /// What the form cannot save without: the secret this protocol keeps.
@@ -414,17 +416,15 @@ mod tests {
         assert!(!s.mux && !s.fragment);
     }
 
-    /// Which row's picker is open: pressing a row opens it, pressing it again
-    /// closes it, pressing another row moves it there.
+    /// The picker panel always has a role to show, and the row he pressed wins
+    /// over the one he picked in the preview, which wins over the group's first.
     #[test]
-    fn one_picker_is_open_at_a_time() {
-        assert_eq!(super::toggled(None, "state_up"), Some("state_up".into()));
-        assert_eq!(super::toggled(Some("state_up".into()), "state_up"), None);
-        assert_eq!(
-            super::toggled(Some("state_up".into()), "text"),
-            Some("text".into())
-        );
-        assert_eq!(super::toggled(None, "bg"), Some("bg".into()));
+    fn the_picker_panel_is_never_empty() {
+        assert_eq!(super::panel_role(Some("state_up"), Some("text"), "bg"), "state_up");
+        assert_eq!(super::panel_role(None, Some("text"), "bg"), "text");
+        assert_eq!(super::panel_role(None, None, "bg"), "bg");
+        // a stale empty string is not a role
+        assert_eq!(super::panel_role(Some(""), None, "card"), "card");
     }
 
     /// The bug he hit: a trojan server saved with no password. The form has to

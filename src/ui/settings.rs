@@ -424,8 +424,66 @@ impl App {
                 self.reset_colours();
             }
         }
+        // The picker, in its own panel between the preview and the list: he
+        // said it three times - the list must not move under his pointer, and a
+        // popup in this layout is a thing that can fail to appear. It shows the
+        // row he pressed, and on open it shows the role he picked in the
+        // preview, so the window never looks empty.
+        let group_now = self.colour_group.min(Pal::GROUPS.len() - 1);
+        let group_first = Pal::GROUPS[group_now]
+            .1
+            .first()
+            .copied()
+            .unwrap_or(Pal::ROLE_NAMES[0]);
+        let shown_role = v2rayrust::editor::panel_role(
+            self.colour_picker.as_deref(),
+            self.colour_pick.as_deref(),
+            group_first,
+        );
+        Self::hairline(ui, p);
+        ui.add_space(6.0);
+        let mut panel_pick = p.get(&shown_role).unwrap_or(p.text);
+        let mut panel_moved = false;
+        let panel_w = ui.available_width();
+        egui::Frame::none()
+            .fill(p.card)
+            .stroke(Stroke::new(1.0_f32, p.accent))
+            .rounding(Rounding::same(9.0))
+            .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+            .show(ui, |ui| {
+                ui.set_width(panel_w - 28.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&shown_role)
+                            .size(px(12.5))
+                            .strong()
+                            .color(p.text),
+                    );
+                    ui.add_space(10.0);
+                    let ratio = p.reads(&shown_role).unwrap_or(0.0);
+                    let hex = v2rayrust::theme::hex_of(panel_pick);
+                    ui.label(
+                        RichText::new(format!("{hex}  ·  {ratio:.1}"))
+                            .size(px(10.5))
+                            .color(p.muted),
+                    );
+                });
+                ui.add_space(6.0);
+                if egui::color_picker::color_picker_color32(
+                    ui,
+                    &mut panel_pick,
+                    egui::color_picker::Alpha::Opaque,
+                ) {
+                    panel_moved = true;
+                }
+            });
+        if panel_moved {
+            self.colour_picker = Some(shown_role.clone());
+            self.set_colour(&shown_role, &v2rayrust::theme::hex_of(panel_pick));
+        }
+        ui.add_space(6.0);
         // the groups as tabs, one at a time
-        let mut group = self.colour_group.min(Pal::GROUPS.len() - 1);
+        let mut group = group_now;
         ui.add_space(8.0);
         // What to press, on the page, once: the swatch is a button and the
         // outline is a selection, and neither said so on its own.
@@ -494,9 +552,7 @@ impl App {
                 } else {
                     format!("{hex}  ·  {ratio:.1}")
                 };
-                let mut pick = cur;
                 let mut reset = false;
-                let mut moved = false;
                 let mut toggle: Option<&str> = None;
                 let row_top = ui.cursor().top();
                 Self::row(ui, p, role, Some(&hint), "", 168.0, |ui, cr| {
@@ -555,7 +611,7 @@ impl App {
                             reset = true;
                         }
                     });
-                    moved || reset
+                    reset
                 });
                 // the row's own rectangle, so the preview and the list can
                 // point at each other: a click on the row says which colour he
@@ -586,38 +642,11 @@ impl App {
                     );
                 }
                 if let Some(r) = toggle {
-                    // one open at a time, and pressing the open one closes it
-                    self.colour_picker = v2rayrust::editor::toggled(self.colour_picker.take(), r);
-                }
-                // the picker itself, in the flow under its row: the list grows
-                // by its height while it is open, and the row above it does not
-                // move, because nothing inside the row changes size
-                if self.colour_picker.as_deref() == Some(*role) {
-                    let w = ui.available_width();
-                    egui::Frame::none()
-                        .fill(p.card)
-                        .stroke(Stroke::new(1.0_f32, p.accent))
-                        .rounding(Rounding::same(8.0))
-                        .inner_margin(egui::Margin::symmetric(12.0, 10.0))
-                        .show(ui, |ui| {
-                            ui.set_width(w - 24.0);
-                            let mut picked = pick;
-                            if egui::color_picker::color_picker_color32(
-                                ui,
-                                &mut picked,
-                                egui::color_picker::Alpha::Opaque,
-                            ) {
-                                pick = picked;
-                                moved = true;
-                            }
-                        });
-                    ui.add_space(6.0);
+                    // the panel above the list shows this row now
+                    self.colour_picker = Some(r.to_string());
                 }
                 if reset {
-                    self.colour_picker = None;
                     self.reset_colour(role);
-                } else if moved {
-                    self.set_colour(role, &v2rayrust::theme::hex_of(pick));
                 }
             }
         }
