@@ -363,7 +363,17 @@ markers
 grep -E 'default interface' "$artifact/markers.txt" | tail -2 | tee -a "$artifact/smoke.txt"
 grep -q 'default interface' "$artifact/markers.txt" || {
   echo 'The core was never given a default interface, so nothing it sends can leave.' >&2; exit 1; }
-v4=$(fetch 1.2.3.4 || true)
+# The tunnel is a moment old here: the core has just been told which network to leave by
+# and is protecting its outbound sockets. One shot right after connect raced that setup in
+# a run where the relay served the banner and the device read nothing, so the request is
+# retried before the tunnel is called dead.
+v4=
+for attempt in 1 2 3 4; do
+  v4=$(fetch 1.2.3.4 || true)
+  [[ $v4 == *"v2rust network gate"* ]] && break
+  echo "ipv4 attempt $attempt came back empty" >> "$artifact/smoke.txt"
+  sleep 4
+done
 echo "ipv4 through the tunnel: ${v4:-<empty>}" | tee -a "$artifact/smoke.txt"
 [[ $v4 == *"v2rust network gate"* ]] || { echo 'An IPv4 request did not come back through the tunnel.' >&2; exit 1; }
 grep -Fq 'stream v=0 to 1.2.3.4:80' "$artifact/relay.log"
