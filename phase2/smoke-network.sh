@@ -268,6 +268,14 @@ done
 echo "fetch tool: $fetch_tool" | tee -a "$artifact/smoke.txt"
 
 # fetch HOST [v6]: one HTTP request from the device to HOST:80.
+# A complete HTTP request through the tunnel: the relay answers /sub with a proper response
+# and a Content-Length, where its banner path writes and then half-closes. The two shapes
+# tell a userspace-stack quirk apart from a broken inbound path.
+fetch_http() {
+  local host=$1 path=$2
+  adb_run shell "(printf 'GET $path HTTP/1.0\r\n\r\n'; sleep 6) | nc $host 80 2>&1" 2>&1 | tr -d '\r'
+}
+
 fetch() {
   local host=$1 family=${2:-v4}
   local url
@@ -375,6 +383,15 @@ for attempt in 1 2 3 4; do
   sleep 4
 done
 echo "ipv4 through the tunnel: ${v4:-<empty>}" | tee -a "$artifact/smoke.txt"
+# The same destination, asked for with a request that gets a complete response back.
+v4_http=
+for attempt in 1 2 3; do
+  v4_http=$(fetch_http 1.2.3.4 /sub || true)
+  [[ $v4_http == *subscription-userinfo* ]] && break
+  echo "http attempt $attempt came back without the body" >> "$artifact/smoke.txt"
+  sleep 4
+done
+echo "ipv4 http through the tunnel: $(printf '%s' "${v4_http:-<empty>}" | head -c 120)" | tee -a "$artifact/smoke.txt"
 [[ $v4 == *"v2rust network gate"* ]] || { echo 'An IPv4 request did not come back through the tunnel.' >&2; exit 1; }
 grep -Fq 'stream v=0 to 1.2.3.4:80' "$artifact/relay.log"
 adb_run shell dumpsys activity services "$app" > "$artifact/services-connected.txt" 2>&1 || true
