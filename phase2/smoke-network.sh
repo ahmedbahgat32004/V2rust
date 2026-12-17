@@ -337,14 +337,29 @@ fetch() {
 # --- the latency probe through the same outbound ---------------------------------
 # The probe needs a disconnected app, so it runs before the tunnel is brought up. On
 # the servers screen the first row carries the bolt that times one round trip.
-# The screen is opened through the CI build's test hook: an intent the app reads and acts
-# on itself. The taps below stay as the fallback, so a build without the hook still runs.
+# The screen is opened through the CI build's test hook: a file the app reads and acts on
+# itself. The taps below stay as the fallback for a build without the hook, and the run
+# says which path opened the screen. Until net-ci83 nothing ever wrote this hook: the step
+# grepped for a marker no code produced, so it burned twelve seconds and then handed the
+# decision to blind coordinate taps, and the run blamed the app when they missed.
 found=0
-for _ in 1 2 3 4 5 6; do
-  sleep 2
-  markers
-  grep -Fq 'mobile UI test action screen:servers' "$artifact/markers.txt" && found=1 && break
-done
+opened_by=none
+markers
+was_screen=$(marker_count 'mobile UI test action screen:servers')
+if ( hook screen:servers ); then
+  for _ in 1 2 3 4 5 6; do
+    sleep 2
+    markers
+    if (( $(marker_count 'mobile UI test action screen:servers') > was_screen )); then
+      found=1
+      opened_by=hook
+      break
+    fi
+  done
+else
+  echo 'the gate could not write the servers hook; falling back to the coordinate taps' \
+    >> "$artifact/smoke.txt"
+fi
 echo "opened the server list with the hook: $found" >> "$artifact/smoke.txt"
 if (( found == 0 )); then
 for y in $(( height - 420 )) $(( height - 440 )) $(( height - 400 )) $(( height - 460 )) $(( height - 380 )) $(( height - 480 )); do
@@ -364,6 +379,8 @@ if (( found == 0 )); then
   markers
   grep -Fq 'mobile UI tab proxy' "$artifact/markers.txt" && found=1
 fi
+if (( found == 1 )) && [[ $opened_by == none ]]; then opened_by=taps; fi
+echo "server list opened by: $opened_by" | tee -a "$artifact/smoke.txt"
 (( found == 1 )) || { echo 'The server list never opened.' >&2; exit 1; }
 sleep 1
 adb_run exec-out screencap -p > "$artifact/servers.png"
