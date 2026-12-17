@@ -746,8 +746,10 @@ struct Shared {
     wants_apps: bool,
     quit: bool,
     version: u64,
-    /// A finished subscription fetch, waiting for the next frame to apply it.
-    subscription: Option<(u32, Result<(u16, String), String>)>,
+    /// Finished subscription fetches, waiting for the next frame to apply them. A queue
+    /// rather than one slot: two refreshes can be in flight at once, and a single slot let
+    /// whichever landed first overwrite the other and drop its group's nodes.
+    subscriptions: Vec<(u32, Result<(u16, String), String>)>,
     /// The activity came back to the front; the next frame refreshes what went stale.
     resumed: bool,
     /// A CI gate's request, waiting for the next frame to act on it.
@@ -886,8 +888,9 @@ pub struct Mobile {
     bridge: Bridge,
     /// Kept so a fetch thread can wake the screen when it lands.
     context: egui::Context,
-    /// The group being refreshed right now, so the row can say so.
-    refreshing: Option<u32>,
+    /// The groups being refreshed right now, so each row can say so. A list, because the
+    /// resume path can start several at once.
+    refreshing: Vec<u32>,
     shared: std::sync::Arc<std::sync::Mutex<Shared>>,
     sample_version: u64,
     /// The screen on show, the one leaving, and the motion's own clock.
@@ -1038,7 +1041,7 @@ impl Mobile {
             wants_apps: false,
             quit: false,
             version: 0,
-            subscription: None,
+            subscriptions: Vec::new(),
             resumed: false,
         }));
         spawn_sampler(bridge, context.clone(), shared.clone(), hook_file);
@@ -1046,7 +1049,7 @@ impl Mobile {
             bridge,
             shared,
             context,
-            refreshing: None,
+            refreshing: Vec::new(),
             sample_version: 0,
             screen: Screen::Home,
             transition: None,
@@ -1374,7 +1377,9 @@ impl Mobile {
         else {
             return;
         };
-        self.refreshing = Some(id);
+        if !self.refreshing.contains(&id) {
+            self.refreshing.push(id);
+        }
         #[cfg(feature = "ui-ci")]
         crate::android_log(4, &format!("mobile UI subscription fetch start id={id}"));
         let bridge = self.bridge;
@@ -1383,7 +1388,7 @@ impl Mobile {
         std::thread::spawn(move || {
             let result = fetch_subscription(bridge, &url);
             let mut shared = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            shared.subscription = Some((id, result));
+            shared.subscriptions.push((id, result));
             drop(shared);
             context.request_repaint();
         });
@@ -1519,10 +1524,10 @@ impl Mobile {
         // handled before the version check that keeps a still screen from redrawing.
         let (finished, resumed) = {
             let mut shared = self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            (shared.subscription.take(), std::mem::replace(&mut shared.resumed, false))
+            (std::mem::take(&mut shared.subscriptions), std::mem::replace(&mut shared.resumed, false))
         };
-        if let Some((id, result)) = finished {
-            self.refreshing = None;
+        for (id, result) in finished {
+            self.refreshing.retain(|busy| *busy != id);
             match result {
                 Ok((200, body)) => self.apply_subscription(id, &body),
                 Ok((status, _)) => self.group_failed(id, format!("HTTP {status}")),
@@ -2844,7 +2849,7 @@ impl Mobile {
             for group in &self.state.groups {
                 let count =
                     self.state.servers.iter().filter(|s| s.group == Some(group.id)).count();
-                let busy = self.refreshing == Some(group.id);
+                let busy = self.refreshing.contains(&group.id);
                 p.card().show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
                     // The name is usually a Latin host, and a Latin run beside an Arabic

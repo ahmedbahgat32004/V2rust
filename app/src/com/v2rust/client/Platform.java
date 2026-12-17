@@ -69,16 +69,24 @@ public class Platform implements PlatformInterface {
      * tunnel and the core would otherwise be told nothing about what is underneath it.
      */
     public static void reportUnderlying() {
-        Platform platform = instance;
-        InterfaceUpdateListener listener = listenerRef;
+        final Platform platform = instance;
+        final InterfaceUpdateListener listener = listenerRef;
         if (platform == null || listener == null) return;
+        // Never on the caller's thread: openTun is called by the core from inside its own
+        // start, and calling back into the core from there is what a deadlock looks like.
+        Thread worker = new Thread(() -> platform.reportUnderlyingNow(listener), "v2rust-interface");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private void reportUnderlyingNow(InterfaceUpdateListener listener) {
         ConnectivityManager cm =
-            (ConnectivityManager) platform.ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
         if (cm == null) return;
         Network best = null;
         NetworkCapabilities bestCaps = null;
         for (Network network : cm.getAllNetworks()) {
-            if (!platform.carriesTraffic(cm, network)) continue;
+            if (!carriesTraffic(cm, network)) continue;
             NetworkCapabilities caps = cm.getNetworkCapabilities(network);
             if (caps == null) continue;
             // Wifi first: on a phone it is the network the user chose, and on the emulator
@@ -91,7 +99,7 @@ public class Platform implements PlatformInterface {
             }
         }
         if (best == null) return;
-        platform.reportInterface(cm, best, listener, true);
+        reportInterface(cm, best, listener, true);
     }
 
     @Override public boolean usePlatformAutoDetectInterfaceControl() { return true; }
