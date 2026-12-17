@@ -27,6 +27,17 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
     public static volatile long down = -1;
     public static volatile long up = -1;
     public static volatile String error = "";
+    /**
+     * Always-on VPN and Block connections without VPN are settings only the phone's owner
+     * can change, in Android's own VPN screen; no app can set them. Only a running
+     * VpnService can read them back, so the last values read live here: -1 means nothing
+     * has read them yet in this process, which is the honest answer when the service has
+     * never run.
+     */
+    public static volatile int alwaysOn = -1;
+    public static volatile int lockdown = -1;
+    private static volatile MobileVpn instance;
+    private static volatile long guardReadAt;
     private static final String CHANNEL = "v2rust-vpn";
     private static final int NOTIFICATION = 41;
     private static boolean initialized;
@@ -41,6 +52,46 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
     private boolean totalShown;
     /** How far the last start got, so a start that hangs says where. */
     private volatile String stage = "idle";
+
+    @Override public void onCreate() {
+        super.onCreate();
+        instance = this;
+        refreshGuard(true);
+    }
+
+    /**
+     * Re-read the two system switches. The owner changes them in Android's settings and
+     * nothing tells the app when they do, so it reads them again on every start and when
+     * the screen comes back; the two-second gate keeps that off the frame path.
+     */
+    public static void refreshGuard(boolean force) {
+        MobileVpn service = instance;
+        if (service == null) return;
+        long now = System.currentTimeMillis();
+        if (!force && now - guardReadAt < 2000) return;
+        guardReadAt = now;
+        try {
+            alwaysOn = service.isAlwaysOn() ? 1 : 0;
+            lockdown = service.isLockdownEnabled() ? 1 : 0;
+        } catch (RuntimeException ex) {
+            alwaysOn = -1;
+            lockdown = -1;
+        }
+    }
+
+    /**
+     * 0 when nothing can be read, otherwise bit 1 for always-on, bit 2 for lockdown and
+     * bit 4 to say a running service answered.
+     */
+    public static int guardState() {
+        MobileVpn service = instance;
+        if (service == null) return 0;
+        refreshGuard(false);
+        int bits = 4;
+        if (alwaysOn == 1) bits |= 1;
+        if (lockdown == 1) bits |= 2;
+        return bits;
+    }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
         if (intent == null || STOP.equals(intent.getAction())) {
@@ -314,6 +365,7 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
 
     @Override public void onRevoke() { end(0); }
     @Override public void onDestroy() {
+        if (instance == this) instance = null;
         ++generation;
         state = 0;
         bytes = -1;

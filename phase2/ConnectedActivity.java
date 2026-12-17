@@ -17,6 +17,30 @@ public class ConnectedActivity extends MobileActivity {
     private String pendingLink;
     private boolean pendingIpv6;
 
+    /**
+     * The two switches are changed in another app, so the app cannot be told when they
+     * move. Coming back to the screen is the moment it can look again.
+     */
+    @Override protected void onResume() {
+        super.onResume();
+        MobileVpn.refreshGuard(true);
+        Log.i("v2rust-phase4", "guard re-read on resume");
+    }
+
+    /** What the running service last read of the two system switches; 0 when nothing did. */
+    public int guardState() { return MobileVpn.guardState(); }
+
+    /** The two switches live in Android's VPN screen, and this is the only way in. */
+    public void openVpnSettings() {
+        runOnUiThread(() -> {
+            try {
+                startActivity(new Intent(android.provider.Settings.ACTION_VPN_SETTINGS));
+            } catch (RuntimeException ex) {
+                Log.w("v2rust-phase4", "vpn settings did not open: " + ex.getClass().getSimpleName());
+            }
+        });
+    }
+
     public void requestVpn(String link, boolean allowIpv6) {
         runOnUiThread(() -> {
             if (pendingLink != null || MobileVpn.state == 1 || MobileVpn.state == 2 || MobileVpn.state == 4) return;

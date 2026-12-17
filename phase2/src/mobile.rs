@@ -74,6 +74,9 @@ struct Settings {
     groups: Vec<Group>,
     /// How old a group may get before opening the app refreshes it.
     refresh_hours: u8,
+    /// Unix seconds when the always-on banner was dismissed; it returns after seven days.
+    #[serde(default)]
+    guard_dismissed_at: i64,
 }
 
 fn server_from_link(input: &str) -> Result<Server, &'static str> {
@@ -419,6 +422,37 @@ fn notification_missing(bridge: Bridge) -> bool {
     .unwrap_or(false)
 }
 
+/// What the running service last read of Android's two VPN switches: 0 when nothing
+/// could be read, else bit 1 always-on, bit 2 lockdown, bit 4 answered by a live service.
+fn guard_state(bridge: Bridge) -> i32 {
+    with_activity(bridge, |env, activity| {
+        env.call_method(activity, "guardState", "()I", &[])
+            .and_then(|value| value.i())
+    })
+    .unwrap_or(0)
+}
+
+fn open_vpn_settings(bridge: Bridge) {
+    let sent = with_activity(bridge, |env, activity| {
+        env.call_method(activity, "openVpnSettings", "()V", &[])
+            .map(|_| ())
+    });
+    if sent.is_none() {
+        crate::android_log_tag(6, "v2rust-phase4", "vpn settings bridge failed");
+    }
+}
+
+/// One of Android's two switches in words, including the case where nothing has read it.
+fn switch_word(known: bool, on: bool) -> &'static str {
+    if !known {
+        "غير معروف بعد"
+    } else if on {
+        "مفعّل"
+    } else {
+        "غير مفعّل"
+    }
+}
+
 fn size_text(bytes: i64) -> String {
     let value = bytes.max(0);
     let scaled = value as f64;
@@ -444,6 +478,7 @@ impl Default for Settings {
             colors: std::collections::BTreeMap::new(),
             groups: Vec::new(),
             refresh_hours: 12,
+            guard_dismissed_at: 0,
         }
     }
 }
@@ -739,6 +774,8 @@ struct Sample {
     apps_ok: bool,
     /// A tunnel whose notification the user cannot see: the screen has to say so.
     notification_missing: bool,
+    /// Android's always-on and lockdown switches, as the service last read them.
+    guard: i32,
 }
 
 struct Shared {
@@ -787,6 +824,7 @@ fn spawn_sampler(
                 latency: latency_result(bridge),
                 dark: system_dark(bridge),
                 notification_missing: notification_missing(bridge),
+                guard: guard_state(bridge),
                 ..Default::default()
             };
             if sample.state_code == 2 {
@@ -950,6 +988,10 @@ pub struct Mobile {
     rate_up: f64,
     /// Connected but nothing has moved for a few seconds: the ring goes honey.
     idle: bool,
+    /// Android's two VPN switches as the service last read them, and whether the banner
+    /// was on the last frame, so its marker is logged once per change instead of per frame.
+    guard: i32,
+    guard_shown: Option<bool>,
 }
 impl Mobile {
     pub fn new(app: AndroidApp, context: egui::Context) -> Self {
@@ -1092,6 +1134,8 @@ impl Mobile {
             rate_down: 0.0,
             rate_up: 0.0,
             idle: false,
+            guard: 0,
+            guard_shown: None,
         };
         crate::android_log_tag(
             4,
@@ -1573,6 +1617,14 @@ impl Mobile {
                             ("disconnect", 2) => self.toggle(),
                             _ => {}
                         }
+                    } else if other == "guard:dismiss" {
+                        self.dismiss_guard(now_secs() as i64);
+                    } else if other == "guard:dismiss-old" {
+                        // The gate cannot wait seven days, so it moves the dismissal back
+                        // instead and checks the banner returns.
+                        self.state.guard_dismissed_at = now_secs() as i64 - 8 * 24 * 60 * 60;
+                        self.save();
+                        self.guard_shown = None;
                     } else if let Some(state) = other.strip_prefix("ipv6:") {
                         self.set_ipv6(state == "on");
                     } else if let Some(name) = other.strip_prefix("screen:") {
@@ -1597,6 +1649,15 @@ impl Mobile {
         }
         self.sample_version = version;
         self.notification_missing = sample.notification_missing;
+        if self.guard != sample.guard {
+            self.guard = sample.guard;
+            #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+            crate::android_log_tag(
+                4,
+                "v2rust-phase4",
+                &format!("mobile UI guard state {}", sample.guard),
+            );
+        }
         // A tap during a stop is honoured once, when the stop lands. If the stop ends any
         // other way the request is dropped here: left standing, it would fire on the next
         // idle state the service happened to reach, long after the tap that asked for it.
@@ -3151,9 +3212,95 @@ impl Mobile {
         back
     }
 
+    /// Android owns always-on and lockdown: no app can set them, and only a running
+    /// VpnService can read them back. All this screen can do is say where they are, what
+    /// they cost, and open the system screen that holds them. A dismissal lasts seven
+    /// days, because a phone can change hands or be reset inside that time.
+    fn guard_banner(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let now = now_secs() as i64;
+        let known = self.guard & 4 != 0;
+        let always_on = self.guard & 1 != 0;
+        let lockdown = self.guard & 2 != 0;
+        let settled = known && always_on && lockdown;
+        let quiet_until = self.state.guard_dismissed_at + 7 * 24 * 60 * 60;
+        let show = !settled && now >= quiet_until;
+        if self.guard_shown != Some(show) {
+            self.guard_shown = Some(show);
+            #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+            crate::android_log_tag(
+                4,
+                "v2rust-phase4",
+                if show {
+                    "mobile UI guard banner shown"
+                } else {
+                    "mobile UI guard banner hidden"
+                },
+            );
+        }
+        if !show {
+            return;
+        }
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(label("الاتصال الدائم وقفل الشبكة", 13.0, p.ink).strong());
+            ui.add_space(2.0);
+            ui.label(label(
+                &format!("الاتصال الدائم: {}", switch_word(known, always_on)),
+                12.0,
+                p.quiet,
+            ));
+            ui.label(label(
+                &format!("قفل الشبكة: {}", switch_word(known, lockdown)),
+                12.0,
+                p.quiet,
+            ));
+            ui.add_space(2.0);
+            ui.label(label(
+                "الخياران في إعدادات Android، ولا يستطيع التطبيق تغييرهما. قفل الشبكة يقطع كل حركة المرور عندما يتوقف النفق، وهذا ما يجعله مفتاح إيقاف حقيقيًا.",
+                12.0,
+                p.quiet,
+            ));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let open = ui.add(
+                    egui::Button::new(label("فتح إعدادات VPN في النظام", 13.0, p.ink))
+                        .fill(p.tint)
+                        .rounding(10.0)
+                        .min_size(Vec2::new(196.0, 40.0)),
+                );
+                press_tint(ui, &open, 10.0, p);
+                if open.clicked() {
+                    open_vpn_settings(self.bridge);
+                    #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+                    crate::android_log_tag(4, "v2rust-phase4", "mobile UI guard open settings");
+                }
+                let later = ui.add(
+                    egui::Button::new(label("لاحقًا", 13.0, p.ink))
+                        .fill(p.card_hi)
+                        .rounding(10.0)
+                        .min_size(Vec2::new(78.0, 40.0)),
+                );
+                press_tint(ui, &later, 10.0, p);
+                if later.clicked() {
+                    self.dismiss_guard(now);
+                }
+            });
+        });
+    }
+
+    fn dismiss_guard(&mut self, now: i64) {
+        self.state.guard_dismissed_at = now;
+        self.save();
+        self.guard_shown = None;
+        #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+        crate::android_log_tag(4, "v2rust-phase4", "mobile UI guard dismissed");
+    }
+
     fn settings_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, p: &Palette) {
         let light = self.is_light();
         ui.label(label("الإعدادات", 25.0, p.ink).strong());
+        self.guard_banner(ui, p);
+        ui.add_space(3.0);
         let mut theme = self.state.theme;
         let mut scale = self.state.scale;
         let mut ipv6 = self.state.ipv6;
