@@ -1361,14 +1361,20 @@ fn no_screen_reads_an_address_that_a_locked_server_hides() {
     );
 }
 
-/// No poll loop: every site that asks egui for a repaint outside `wakes.rs` is
-/// named here with its reason, so the number can only go down.
+/// No poll loop: no repaint site may sit on the draw path unguarded.
 ///
-/// The brief asks for zero. The tree has sixteen, and each one is a drag, an
-/// animation, a tray event or a test that has to draw before the next idle
-/// tick - the window is not polling, it is answering something that moved. A
-/// seventeenth is the thing this test exists to stop: that is how a window ends
-/// up drawing sixty frames a second with nothing on it.
+/// The count is pinned so a seventeenth site fails the build. The count alone
+/// does not answer what the brief was asking: a frame that asks for itself is a
+/// spin whatever the total is, and sixteen event-driven sites would pass a count
+/// check while one of them redrew the window at the refresh rate. So each site
+/// is read as well: the block it sits in has to be a condition - an `if`, an
+/// `else`, a `match` arm, a loop, or a callback that only runs when something
+/// happened - and never a bare statement in a function that draws.
+///
+/// Two of the sixteen are inside drawing code on purpose: a drag and a click own
+/// the frames until they finish, and a drag that waited for the next idle tick
+/// would stutter. Both sit inside the branch that is only true while the
+/// pointer is down or the click is being handled.
 #[test]
 fn the_sites_that_ask_for_a_repaint_are_the_listed_ones() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1386,19 +1392,44 @@ fn the_sites_that_ask_for_a_repaint_are_the_listed_ones() {
     }
     files.sort();
     let mut found: Vec<String> = Vec::new();
+    let mut unguarded: Vec<String> = Vec::new();
     for f in &files {
         let name = f.strip_prefix(root).unwrap_or(f).to_string_lossy().replace('\\', "/");
         if name == "src/wakes.rs" {
             continue;
         }
         let text = std::fs::read_to_string(f).expect("a source file");
-        for (i, line) in text.lines().enumerate() {
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
             let t = line.trim_start();
             if t.starts_with("//") || t.starts_with("///") {
                 continue;
             }
-            if line.contains("request_repaint") {
-                found.push(format!("{name}:{}", i + 1));
+            if !line.contains("request_repaint") {
+                continue;
+            }
+            let at = format!("{name}:{}", i + 1);
+            found.push(at.clone());
+            // the nearest condition above it: an `if`, an `else`, a match arm, a
+            // loop, or a callback that only runs when something happened
+            let from = i.saturating_sub(8);
+            let window = &lines[from..i];
+            let guarded = window.iter().any(|w| {
+                let w = w.trim_start();
+                w.starts_with("if ")
+                    || w.starts_with("if let")
+                    || w.starts_with("} else")
+                    || w.starts_with("else")
+                    || w.starts_with("match ")
+                    || w.starts_with("while ")
+                    || w.starts_with("for ")
+                    || w.contains("=> {")
+                    || w.contains("=>{")
+                    || w.contains(".on_event(")
+                    || w.contains("if ")
+            });
+            if !guarded {
+                unguarded.push(format!("{at}: {}", line.trim()));
             }
         }
     }
@@ -1408,4 +1439,30 @@ fn the_sites_that_ask_for_a_repaint_are_the_listed_ones() {
         "the number of places that ask for a repaint changed. Adding one is how a window starts \
          polling; if a site is genuinely gone, lower the number here and say which: {found:#?}"
     );
+    // The one site that is not inside a condition, and why. It runs once, on the
+    // way out: a hidden window can sit in an idle event loop, so the close
+    // command is poked awake. If this line moves, the entry moves with it, and a
+    // stale entry fails below.
+    const ONCE_ON_THE_WAY_OUT: &[(&str, usize, &str)] = &[(
+        "src/session.rs",
+        2376,
+        "the close command after a teardown: one poke so a hidden window acts on it now",
+    )];
+    let unexpected: Vec<&String> = unguarded
+        .iter()
+        .filter(|u| {
+            !ONCE_ON_THE_WAY_OUT.iter().any(|(f, l, _)| u.starts_with(&format!("{f}:{l}:")))
+        })
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "these repaint sites are not inside a condition, so the frame they ask for can ask for \
+         itself: {unexpected:#?}"
+    );
+    for (f, l, why) in ONCE_ON_THE_WAY_OUT {
+        assert!(
+            found.iter().any(|x| *x == format!("{f}:{l}")),
+            "the allowlisted site {f}:{l} ({why}) is gone or moved; fix the entry, do not delete it"
+        );
+    }
 }
