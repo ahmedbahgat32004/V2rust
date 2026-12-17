@@ -98,8 +98,11 @@ if [[ $manifest == Phase4Manifest.xml || $manifest == ReleaseManifest.xml ]]; th
   # The CI gates drive the app through a test hook in ConnectedActivity. A release build
   # carries none of it: everything between the markers is removed before javac sees it, and
   # ci/verify-apk.py fails the release if any of it survives into the APK.
+  # The smoke-hook build is the release build plus the Rust reader the tab smoke asks its
+  # screens through, so the Java test hook is removed from it exactly as it is from the
+  # deliverable: the second shape has to differ by that reader and nothing else.
   activity=ConnectedActivity.java
-  if [[ $manifest == ReleaseManifest.xml && ${features[*]:-} == *release* ]]; then
+  if [[ $manifest == ReleaseManifest.xml && ( ${features[*]:-} == *release* || ${features[*]:-} == *smoke-hook* ) ]]; then
     sed '/<test-hook>/,/<\/test-hook>/d' ConnectedActivity.java > "$work/ConnectedActivity.java"
     activity="$work/ConnectedActivity.java"
   fi
