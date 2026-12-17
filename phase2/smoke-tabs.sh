@@ -150,10 +150,16 @@ hook() {
 # falls back to the taps when the marker does not follow.
 screen_until() {
   local marker=$1 action=$2 shot=$3
+  local hook_marker=${HOOK_MARKER:-}
   shift 3
   local before waited=0
   markers
-  before=$(marker_count "$marker")
+  # The tab and editor markers are written by the tap handlers, so a screen the hook opened
+  # never writes them: net-tabs-ci4 opened Settings through the hook at 22:51:07.797 and the
+  # "mobile UI tab settings" line only appeared 39 seconds later, when the fallback taps
+  # began. The hook path therefore waits for the transition line the app writes when the
+  # screen changes, which names the destination.
+  before=$(marker_count "$hook_marker")
   # The write's own exit status is a hint, the marker is the truth: a retry that recovered
   # root still leaves the first attempt's failure behind it, and net-tabs-ci2's first leg
   # fell through to the taps that way while the screen had already opened.
@@ -165,10 +171,10 @@ screen_until() {
   # recorded so the next run says how long it actually took.
   while (( waited < 25 )); do
     markers
-    if (( $(marker_count "$marker") > before )); then
+    if (( $(marker_count "$hook_marker") > before )); then
       sleep 2
       adb_run exec-out screencap -p > "$artifact/$shot"
-      echo "PASS: $marker opened by: hook after ${waited}s" | tee -a "$artifact/smoke.txt"
+      echo "PASS: $marker opened by: hook after ${waited}s (${hook_marker})" | tee -a "$artifact/smoke.txt"
       return 0
     fi
     sleep 1
@@ -187,18 +193,18 @@ back_y=(120 90 150 70 180 210 240 60)
 # The colours card sits under Appearance in Settings; its button is on the left.
 colours_y=(680 620 740 560 800 500 860 440 380)
 
-screen_until 'mobile UI tab settings' screen:settings tab-settings.png $(( width / 4 )) "${tab_y[@]}"
-screen_until 'mobile UI colours open' screen:colors tab-colours.png $(( width / 5 )) "${colours_y[@]}"
-screen_until 'mobile UI colours closed' screen:settings tab-colours-back.png 70 "${back_y[@]}"
-screen_until 'mobile UI tab home' screen:home tab-home-again.png $(( width * 3 / 4 )) "${tab_y[@]}"
-screen_until 'mobile UI tab proxy' screen:servers tab-proxy.png $(( width / 2 )) "${row_y[@]}"
-screen_until 'mobile UI tab home' screen:home tab-home-back.png 70 "${back_y[@]}"
+HOOK_MARKER='mobile UI transition .*->Settings' screen_until 'mobile UI tab settings' screen:settings tab-settings.png $(( width / 4 )) "${tab_y[@]}"
+HOOK_MARKER='mobile UI transition .*->Colors' screen_until 'mobile UI colours open' screen:colors tab-colours.png $(( width / 5 )) "${colours_y[@]}"
+HOOK_MARKER='mobile UI transition .*->Settings' screen_until 'mobile UI colours closed' screen:settings tab-colours-back.png 70 "${back_y[@]}"
+HOOK_MARKER='mobile UI transition .*->Home' screen_until 'mobile UI tab home' screen:home tab-home-again.png $(( width * 3 / 4 )) "${tab_y[@]}"
+HOOK_MARKER='mobile UI transition .*->Servers' screen_until 'mobile UI tab proxy' screen:servers tab-proxy.png $(( width / 2 )) "${row_y[@]}"
+HOOK_MARKER='mobile UI transition .*->Home' screen_until 'mobile UI tab home' screen:home tab-home-back.png 70 "${back_y[@]}"
 
 # --- the picker, and that a colour he picks is still there after a restart -------
 # Back on Settings first: the walk above ended on Home.
-screen_until 'mobile UI tab settings' screen:settings tab-settings-again.png $(( width / 4 )) "${tab_y[@]}"
+HOOK_MARKER='mobile UI transition .*->Settings' screen_until 'mobile UI tab settings' screen:settings tab-settings-again.png $(( width / 4 )) "${tab_y[@]}"
 # The editor opens at the top of its list, so the first swatch is at a known height.
-screen_until 'mobile UI colours open' screen:colors tab-colours-again.png $(( width / 5 )) "${colours_y[@]}"
+HOOK_MARKER='mobile UI transition .*->Colors' screen_until 'mobile UI colours open' screen:colors tab-colours-again.png $(( width / 5 )) "${colours_y[@]}"
 changed='mobile UI colours changed: [1-9]'
 markers
 before=$(marker_count "$changed")
