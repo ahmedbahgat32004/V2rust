@@ -169,6 +169,50 @@ pub fn shape(s: &str) -> Cow<'_, str> {
     shape_in(s, is_rtl_base(s))
 }
 
+/// A paragraph, wrapped in reading order and then shaped line by line.
+///
+/// `shape` puts the runs of a whole string in reading order, which is right for
+/// a label and wrong for a paragraph: egui wraps the string it is given from
+/// the left, and the string it is given has already been reversed, so the line
+/// breaks land at the wrong end and the wrapped lines come out bottom first -
+/// the sentence's first words sit alone on the last line and the paragraph
+/// reads backwards. Short labels never wrap, which is why this only showed on
+/// a paragraph.
+///
+/// This wraps the logical text first, at the width it will be drawn at, and
+/// shapes each line on its own. `measure` is the width of a string in the font
+/// it will be drawn in, which the caller has and this module does not.
+pub fn shape_wrapped(s: &str, max_w: f32, measure: &mut dyn FnMut(&str) -> f32) -> String {
+    if !needs_shaping(s) {
+        return s.to_string();
+    }
+    let rtl = is_rtl_base(s);
+    let mut out: Vec<String> = Vec::new();
+    for logical in s.split('\n') {
+        let mut line = String::new();
+        for word in logical.split(' ') {
+            let candidate = if line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{line} {word}")
+            };
+            // a word longer than the whole line goes on its own and overflows,
+            // the way every text field does it
+            if !line.is_empty() && measure(&candidate) > max_w {
+                out.push(line);
+                line = word.to_string();
+            } else {
+                line = candidate;
+            }
+        }
+        out.push(line);
+    }
+    out.iter()
+        .map(|l| shape_in(l, rtl).to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The same, with the direction of the line decided by the caller.
 ///
 /// A sentence out of the table is an Arabic sentence, and that is a fact about
@@ -342,8 +386,42 @@ fn cls(c: char) -> Cls {
     Cls::Neutral
 }
 
+
 #[cfg(test)]
 mod tests {
+    /// A wrapped paragraph reads top to bottom, in the order it was written.
+    ///
+    /// The bug this is about: `shape` reverses the runs of the whole string, so
+    /// the first words of a sentence end up at the end of the string, and a
+    /// wrapping layout puts them on the last line. The test measures each
+    /// character at 10 px so the wrap points are fixed, and asks which line the
+    /// first word landed on.
+    #[test]
+    fn a_wrapped_paragraph_starts_with_its_first_word() {
+        let sentence = "اقفل الترافيك لو النفق وقع ولو البرنامج نفسه وقع ويندوز بيشيل القفل معاه";
+        let mut measure = |s: &str| s.chars().count() as f32 * 10.0;
+        let wrapped = super::shape_wrapped(sentence, 120.0, &mut measure);
+        let lines: Vec<&str> = wrapped.split('\n').collect();
+        assert!(lines.len() > 2, "the sentence did not wrap: {lines:?}");
+        let first_word = sentence.split(' ').next().unwrap();
+        let shaped_first_word = super::shape(first_word).to_string();
+        // inside a shaped line the first word of that line sits at its right
+        // end, so the drawn first line has to end with it
+        let first_line = lines[0];
+        assert!(
+            first_line.ends_with(&shaped_first_word),
+            "the paragraph reads bottom first: first word {first_word:?} is not at the end of the first line {first_line:?}"
+        );
+        // and the whole-sentence shape is the broken input this replaces: there
+        // the first word of the sentence is the last thing in the string, which
+        // is exactly why a wrapping layout put it on the bottom line
+        let whole = super::shape(sentence).to_string();
+        assert!(
+            whole.ends_with(&shaped_first_word),
+            "the premise of this test no longer holds: shaping the whole sentence does not put its first word last"
+        );
+    }
+
     use super::*;
 
     fn sh(s: &str) -> String {

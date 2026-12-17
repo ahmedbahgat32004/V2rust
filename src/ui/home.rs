@@ -93,14 +93,7 @@ impl App {
                     let close_w = 22.0;
                     let tw = (w - 28.0 - 40.0 - close_w).max(120.0);
                     ui.allocate_ui(egui::vec2(tw, 0.0), |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(v2rayrust::arabic::shape(&text).as_ref())
-                                    .size(px(11.5))
-                                    .color(p.alert_text()),
-                            )
-                            .wrap(),
-                        );
+                        Self::paragraph(ui, &text, 11.5, p.alert_text());
                     });
                     ui.with_layout(Self::trailing_layout(), |ui| {
                         if !self.st.bad_servers.is_empty()

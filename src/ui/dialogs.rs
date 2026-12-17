@@ -724,10 +724,11 @@ impl App {
                                 .size(px(12.0))
                                 .color(self.pal.text),
                             );
-                            ui.label(
-                                RichText::new(tr("Several streams share one connection to the server. Turn it on if the server asks for it, or if the server drops connections when there are many: a server that does not carry it accepts the connection and then kills every stream inside it."))
-                                    .size(px(9.5))
-                                    .color(self.pal.dim_text),
+                            Self::paragraph(
+                                ui,
+                                "Several streams share one connection to the server. Turn it on if the server asks for it, or if the server drops connections when there are many: a server that does not carry it accepts the connection and then kills every stream inside it.",
+                                9.5,
+                                self.pal.dim_text,
                             );
                             ui.add_space(6.0);
                         }
@@ -740,10 +741,11 @@ impl App {
                                 .size(px(12.0))
                                 .color(self.pal.text),
                             );
-                            ui.label(
-                                RichText::new(tr("Splits the first TLS packet so a middlebox that inspects it sees less. Off unless the server or the network in front of it needs it."))
-                                    .size(px(9.5))
-                                    .color(self.pal.dim_text),
+                            Self::paragraph(
+                                ui,
+                                "Splits the first TLS packet so a middlebox that inspects it sees less. Off unless the server or the network in front of it needs it.",
+                                9.5,
+                                self.pal.dim_text,
                             );
                             ui.add_space(6.0);
                         }

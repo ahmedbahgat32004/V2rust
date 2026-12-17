@@ -843,6 +843,26 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
         resp.clicked()
     }
 
+    /// A paragraph, wrapped and then shaped line by line.
+    ///
+    /// `tr`/`shape` put the runs of a whole string in reading order, which is
+    /// right for a word and wrong for a paragraph: egui wraps from the left, so
+    /// wrapping an already reversed string puts the sentence's first words on
+    /// the bottom line and the paragraph reads backwards. This asks the font how
+    /// wide each candidate line is at the width it will be drawn at, wraps the
+    /// text in the order it was written, and shapes each line on its own.
+    pub(crate) fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, colour: egui::Color32) {
+        let width = ui.available_width();
+        let font = egui::FontId::proportional(px(size));
+        let shaped = {
+            let mut measure = |s: &str| {
+                ui.fonts(|f| f.layout_no_wrap(s.to_owned(), font.clone(), colour).size().x)
+            };
+            v2rayrust::arabic::shape_wrapped(text, width, &mut measure)
+        };
+        ui.label(RichText::new(shaped).size(px(size)).color(colour));
+    }
+
     /// A small chip that summarises a section, so its state is readable while
     /// the section is closed. The tone is a role, not a colour: a chip that
     /// carries a state gets ok/warn/err, and one that carries a count gets the

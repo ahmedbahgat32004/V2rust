@@ -1567,15 +1567,13 @@ impl App {
                     let note = if self.st.start_with_windows {
                         v2rayrust::autostart::note(self.mode == Mode::Vpn, &plan).to_string()
                     } else {
-                        v2rayrust::lang::tr_any_shaped(
-                            "Off. Nothing is added to Windows, and nothing starts on its own.",
-                        )
-                        .to_string()
+                        "Off. Nothing is added to Windows, and nothing starts on its own."
+                            .to_string()
                     };
                     // what was registered is a sentence, not a value: it sits
                     // under the switch at the size of a hint
                     Self::lead_row(ui, 18.0, |ui| {
-                        ui.label(RichText::new(note).size(px(10.5)).color(p.muted));
+                        Self::paragraph(ui, &note, 10.5, p.muted);
                     });
                     Self::hairline(ui, &p);
                     dirty |= Self::toggle_row(
