@@ -6,6 +6,57 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
+/// Where a dial to the server leaves from, once the tunnel is up.
+///
+/// This is the app's own socket, not the core's - the app cannot see inside the
+/// core's dialer - but the same routing table decides both. If the local address
+/// this connect gets is the tunnel's own address, then the server's address is
+/// being taken into the tunnel, and the core's dial is going the same way. That
+/// is the difference between "the network does not answer" and "we sent it into
+/// our own tunnel", which the absence of a log line cannot settle.
+///
+/// With the kill switch armed the app's own socket is not the core's and the
+/// filters will drop it, so the line says that instead of pretending to know.
+pub fn dial_source(addr: &str, port: u16, cap: std::time::Duration, switch_armed: bool) -> String {
+    use std::net::ToSocketAddrs;
+    let target = match (addr, port).to_socket_addrs() {
+        Ok(mut it) => match it.find(|a| a.is_ipv4()).or_else(|| it.next()) {
+            Some(a) => a,
+            None => return format!("the app could not look up {addr} to test where a dial to it leaves from."),
+        },
+        Err(e) => return format!("the app could not look up {addr} to test where a dial to it leaves from: {e}"),
+    };
+    if switch_armed {
+        return format!(
+            "where a dial to {target} leaves from is not measurable here: the kill switch is armed and \
+             the filters permit the core's process, not this one, so the app's own test socket would be \
+             dropped by design."
+        );
+    }
+    let t0 = std::time::Instant::now();
+    match TcpStream::connect_timeout(&target, cap) {
+        Ok(sock) => {
+            let local = sock
+                .local_addr()
+                .map(|l| l.ip().to_string())
+                .unwrap_or_else(|_| "?".to_string());
+            let ms = t0.elapsed().as_millis();
+            let tun = crate::vpn::TUN_ADDRESS.split('/').next().unwrap_or("");
+            let where_ = if local == tun {
+                "the tunnel's own address, so the server is being taken into the tunnel"
+            } else {
+                "the machine's own address, so the dial leaves the tunnel alone"
+            };
+            format!("a dial to {target} from this app left from {local} in {ms} ms: {where_}.")
+        }
+        Err(e) => format!(
+            "a dial to {target} from this app did not connect within {} ms: {e}. \
+             The core's dial takes the same route, so this is what it meets.",
+            cap.as_millis()
+        ),
+    }
+}
+
 pub const PROBE_HOST: &str = "example.com";
 
 /// VPN mode: the tunnel hijacks DNS, so the system resolver is the tunnel.
@@ -710,5 +761,33 @@ mod handshake_tests {
         }
         let again = r.scan(&log, later).expect("the next run is reported");
         assert_eq!(again.0, 3);
+    }
+}
+
+#[cfg(test)]
+mod dial_source_tests {
+    use super::dial_source;
+    use std::time::Duration;
+
+    /// With the switch armed the line says it cannot measure, instead of opening
+    /// a socket the filters will drop and reporting that as a network fault.
+    #[test]
+    fn an_armed_switch_is_named_instead_of_measured() {
+        let line = dial_source("127.0.0.1", 9, Duration::from_millis(200), true);
+        assert!(
+            line.contains("not measurable here") && line.contains("kill switch is armed"),
+            "the line has to say why it is not a measurement: {line}"
+        );
+        assert!(!line.contains("left from"), "and it must not claim a source: {line}");
+    }
+
+    /// A name that does not resolve is said, not guessed at.
+    #[test]
+    fn a_name_that_does_not_resolve_is_said() {
+        let line = dial_source("this name is not a host.invalid", 443, Duration::from_millis(50), false);
+        assert!(
+            line.contains("could not look up"),
+            "the line names the lookup as the failure: {line}"
+        );
     }
 }

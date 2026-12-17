@@ -171,6 +171,24 @@ pub(crate) fn prepare_config(
             Err(e) => return Err((e, false)),
         };
         lap("config", &mut phases);
+        // Whether the server's own address is kept out of the tunnel's routes.
+        // It can only be excluded when it is an address before the config is
+        // built: with a name, the tunnel's routes cover the server and the
+        // core's own dial to it goes into the tunnel it is trying to open.
+        let excluded = cfg["inbounds"][0]["route_exclude_address"].as_array().cloned().unwrap_or_default();
+        if excluded.is_empty() {
+            log_to(
+                logs,
+                format!(
+                    "the server's address is not kept out of the tunnel's routes: {} is not an address \
+                     before the config is built, so the tunnel covers it.",
+                    srv.address
+                ),
+            );
+        } else {
+            let list: Vec<String> = excluded.iter().filter_map(|v| v.as_str().map(|x| x.to_string())).collect();
+            log_to(logs, format!("the server's address is kept out of the tunnel's routes: {}.", list.join(", ")));
+        }
         // Every other server rides along as an extra outbound, so a "Ping all"
         // while the tunnel is up is answered by the core that is already
         // running: it dials each server itself and no test traffic goes through
@@ -2549,6 +2567,18 @@ impl App {
         if self.phase == Phase::Connected && self.session_start.is_none() {
             self.session_start = Some(Instant::now());
             self.log("Tunnel confirmed. Session timer started.");
+            // Where a dial to the server leaves from now that the tun is up. The
+            // absence of an inbound line was an argument from silence; this is a
+            // socket saying which address it got.
+            if let Some(s) = self.st.current().cloned() {
+                let armed = v2rayrust::killswitch::is_armed();
+                self.log(v2rayrust::probe::dial_source(
+                    &s.address,
+                    s.port,
+                    Duration::from_secs(3),
+                    armed,
+                ));
+            }
             self.start_ip_lookup();
         }
         if self.phase != Phase::Connected {
