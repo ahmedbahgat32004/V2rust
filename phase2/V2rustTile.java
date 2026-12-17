@@ -111,6 +111,10 @@ public class V2rustTile extends TileService {
         tile.setIcon(Icon.createWithResource(this,
             which == 2 ? android.R.drawable.ic_lock_lock : android.R.drawable.ic_lock_idle_lock));
         tile.updateTile();
+        // What the tile published, in one line: a gate can then check that the tile itself
+        // went connecting then on, rather than trusting the label it drew.
+        android.util.Log.i("v2rust-phase4", "mobile UI tile state " + which + " "
+            + (subtitle == null ? "" : subtitle));
     }
 
     private void openApp() {

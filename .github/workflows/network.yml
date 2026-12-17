@@ -97,6 +97,7 @@ jobs:
             bash phase2/smoke-network.sh build/v2rust-x86_64.apk evidence-network
             bash phase2/smoke-integration.sh build/v2rust-x86_64.apk evidence-integration
             bash phase2/smoke-subscription.sh build/v2rust-x86_64.apk evidence-subscription
+            bash phase2/smoke-tile.sh build/v2rust-x86_64.apk evidence-tile
       - name: Upload the network gate evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
