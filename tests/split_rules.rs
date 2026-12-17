@@ -1443,15 +1443,29 @@ fn the_sites_that_ask_for_a_repaint_are_the_listed_ones() {
     // way out: a hidden window can sit in an idle event loop, so the close
     // command is poked awake. If this line moves, the entry moves with it, and a
     // stale entry fails below.
-    const ONCE_ON_THE_WAY_OUT: &[(&str, usize, &str)] = &[(
+    // Keyed by a line of its own comment, not by a line number: a number moves
+    // whenever anything above it changes, and a guard that has to be renumbered
+    // is a guard somebody eventually deletes.
+    const ONCE_ON_THE_WAY_OUT: &[(&str, &str, &str)] = &[(
         "src/session.rs",
-        2385,
+        "a hidden window can sit in an idle event loop, so poke it",
         "the close command after a teardown: one poke so a hidden window acts on it now",
     )];
     let unexpected: Vec<&String> = unguarded
         .iter()
         .filter(|u| {
-            !ONCE_ON_THE_WAY_OUT.iter().any(|(f, l, _)| u.starts_with(&format!("{f}:{l}:")))
+            let file = u.split(':').next().unwrap_or("");
+            let line: usize = u.split(':').nth(1).and_then(|x| x.parse().ok()).unwrap_or(0);
+            !ONCE_ON_THE_WAY_OUT.iter().any(|(f, marker, _)| {
+                if *f != file || line == 0 {
+                    return false;
+                }
+                let text = std::fs::read_to_string(root.join(file)).unwrap_or_default();
+                let lines: Vec<&str> = text.lines().collect();
+                let from = line.saturating_sub(8);
+                let to = line.min(lines.len());
+                lines[from..to].iter().any(|l| l.contains(marker))
+            })
         })
         .collect();
     assert!(
@@ -1459,10 +1473,44 @@ fn the_sites_that_ask_for_a_repaint_are_the_listed_ones() {
         "these repaint sites are not inside a condition, so the frame they ask for can ask for \
          itself: {unexpected:#?}"
     );
-    for (f, l, why) in ONCE_ON_THE_WAY_OUT {
+    for (f, marker, why) in ONCE_ON_THE_WAY_OUT {
+        let text = std::fs::read_to_string(root.join(f)).unwrap_or_default();
         assert!(
-            found.iter().any(|x| *x == format!("{f}:{l}")),
-            "the allowlisted site {f}:{l} ({why}) is gone or moved; fix the entry, do not delete it"
+            text.contains(marker),
+            "the allowlisted site in {f} ({why}) is gone: its marker {marker:?} is not in the file"
         );
     }
+}
+
+/// Two causes, two sentences: the server's name, and the DNS server's name.
+///
+/// They fail for different reasons and the reader has to be told which one he
+/// is looking at. The server's name failing means his server address or his
+/// network; the DNS server failing means the resolver in Settings. One shared
+/// sentence would send him to the wrong place, which is why this asserts the two
+/// are distinct and that each names its own subject.
+#[test]
+fn a_name_that_cannot_be_resolved_is_refused_with_the_sentence_about_it() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("src").join("session.rs")).expect("session.rs");
+    let server = "Could not look up {} before connecting: {reason}. Check the server's address";
+    let dns = "The DNS server {host} could not be looked up before connecting: {reason}";
+    assert!(
+        text.contains(server),
+        "the sentence for the server's own name is gone: it is the one that tells him to check the address"
+    );
+    assert!(
+        text.contains(dns),
+        "the sentence for the DNS server is gone: it is the one that sends him to Settings"
+    );
+    assert_ne!(server, dns, "two causes must not share one sentence");
+    // and each is reached from its own failure, not from a shared flag
+    assert!(
+        text.contains("if let Some(reason) = lookup_failed"),
+        "the server's name refusal is gone from bring_up"
+    );
+    assert!(
+        text.contains("if let Some(reason) = doh_failed"),
+        "the DNS server refusal is gone from prepare_config"
+    );
 }

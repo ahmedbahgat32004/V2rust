@@ -173,6 +173,17 @@ fn doh_parts(url: &str) -> (String, Option<u16>, String) {
     (host.to_string(), port, path.to_string())
 }
 
+/// The host name inside a DoH URL, for a sentence that has to name it.
+pub fn doh_host_of(r: &Resolver) -> String {
+    let url = match r {
+        Resolver::Automatic | Resolver::Cloudflare => CLOUDFLARE_DOH,
+        Resolver::Google => GOOGLE_DOH,
+        Resolver::Custom(v) if v.starts_with("https://") => v.as_str(),
+        Resolver::Custom(v) => return v.to_string(),
+    };
+    doh_parts(url).0
+}
+
 /// The DoH host's address, resolved before the core starts, and the line to log.
 ///
 /// The circular path this removes: `domain_resolver: local` means the core asks
@@ -189,16 +200,16 @@ fn doh_parts(url: &str) -> (String, Option<u16>, String) {
 ///
 /// A resolver that is already an address needs no lookup, and a plain resolver
 /// has no host name at all: both return `None` and the entry is unchanged.
-pub fn pin_doh_host(r: &Resolver, cap: std::time::Duration) -> (Option<String>, String) {
+pub fn pin_doh_host(r: &Resolver, cap: std::time::Duration) -> (Option<String>, String, Option<String>) {
     let url = match r {
         Resolver::Automatic | Resolver::Cloudflare => CLOUDFLARE_DOH,
         Resolver::Google => GOOGLE_DOH,
         Resolver::Custom(v) if v.starts_with("https://") => v.as_str(),
-        Resolver::Custom(_) => return (None, String::new()),
+        Resolver::Custom(_) => return (None, String::new(), None),
     };
     let (host, _, _) = doh_parts(url);
     if host.parse::<std::net::IpAddr>().is_ok() {
-        return (Some(host), String::new());
+        return (Some(host), String::new(), None);
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let name = host.clone();
@@ -215,22 +226,24 @@ pub fn pin_doh_host(r: &Resolver, cap: std::time::Duration) -> (Option<String>, 
         Ok(Some(ip)) => (
             Some(ip.to_string()),
             format!("The DNS server {host} is {ip}, looked up before the core started."),
-        ),
-        Ok(None) => (
             None,
-            format!(
-                "warning: the DNS server {host} could not be looked up here, so the core will \
-                 resolve it itself and the first lookups after connecting will be slow."
-            ),
         ),
-        Err(_) => (
-            None,
-            format!(
-                "warning: looking up the DNS server {host} took longer than {} s, so the core \
-                 will resolve it itself and the first lookups after connecting will be slow.",
-                cap.as_secs()
-            ),
-        ),
+        Ok(None) => {
+            let reason = "no address came back for it".to_string();
+            (
+                None,
+                format!("warning: the DNS server {host} could not be looked up here: {reason}."),
+                Some(reason),
+            )
+        }
+        Err(_) => {
+            let reason = format!("looking it up took longer than {} s", cap.as_secs());
+            (
+                None,
+                format!("warning: the DNS server {host} {reason}."),
+                Some(reason),
+            )
+        }
     }
 }
 
@@ -338,13 +351,14 @@ mod tests {
     #[test]
     fn a_resolver_that_is_already_an_address_needs_no_lookup() {
         for r in [super::Resolver::Custom("1.1.1.1".to_string()), super::Resolver::Custom("9.9.9.9".to_string())] {
-            let (ip, note) = super::pin_doh_host(&r, std::time::Duration::from_millis(5));
+            let (ip, note, why) = super::pin_doh_host(&r, std::time::Duration::from_millis(5));
             assert!(ip.is_none(), "a plain resolver has no DoH host: {ip:?}");
             assert!(note.is_empty(), "and nothing to say: {note}");
+            assert!(why.is_none(), "and nothing failed: {why:?}");
         }
         // a DoH URL that already names an address is handed back without a
         // lookup, which is what makes the pin idempotent
-        let (ip, note) = super::pin_doh_host(
+        let (ip, note, _why) = super::pin_doh_host(
             &super::Resolver::Custom("https://203.0.113.10/dns-query".to_string()),
             std::time::Duration::from_millis(5),
         );

@@ -129,8 +129,24 @@ pub(crate) fn prepare_config(
         // through the tunnel it provides is a circle, and the circle is the
         // twenty dead seconds at the start of every session in his 18 December
         // log. The cap keeps a dead resolver from holding the connect.
-        let (doh_ip, doh_note) = v2rayrust::dns::pin_doh_host(&resolver, Duration::from_millis(1500));
+        let (doh_ip, doh_note, doh_failed) =
+            v2rayrust::dns::pin_doh_host(&resolver, Duration::from_millis(1500));
         log_to(logs, doh_note);
+        // Two different causes, two different sentences. This one is the DNS
+        // server itself: the machine cannot look it up, so the tunnel would have
+        // to resolve the resolver through the tunnel. The server's own name is
+        // the other one, and it is refused in bring_up before this is reached.
+        if let Some(reason) = doh_failed {
+            let host = v2rayrust::dns::doh_host_of(&resolver);
+            return Err((
+                format!(
+                    "The DNS server {host} could not be looked up before connecting: {reason}. \
+                     Change the resolver in Settings to one this machine can reach, then connect \
+                     again."
+                ),
+                false,
+            ));
+        }
         let dns_opts = v2rayrust::dns::DnsOpts {
             udp: st.dns_proto == "udp",
             h3: st.dns_h3,
@@ -517,9 +533,25 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
         );
     }
     let lookup_t0 = std::time::Instant::now();
-    let (srv, note) = vpn::pin_dial_within(&w.srv, Duration::from_millis(1500));
+    let pinned = vpn::pin_dial_within(&w.srv, Duration::from_millis(1500));
+    let (srv, note, lookup_failed) = (pinned.srv, pinned.note, pinned.failed);
     let lookup_ms = lookup_t0.elapsed().as_secs_f64() * 1000.0;
     log_to(&w.logs, note);
+    // The name of the server he picked could not be resolved before the tunnel
+    // came up. Letting the core try means the core resolves it through the
+    // tunnel that is not carrying anything yet, and the session then dies at a
+    // 10-second deadline over and over - 236 times in his 18 December bundle.
+    // One sentence, naming the server, is worth more than that.
+    if let Some(reason) = lookup_failed {
+        return Brought::Failed {
+            message: format!(
+                "Could not look up {} before connecting: {reason}. Check the server's address, or \
+                 change the resolver in Settings, then connect again.",
+                w.srv.address
+            ),
+            from_core: false,
+        };
+    }
     phases.push(("lookup", lookup_ms));
     if w.cancel.load(Ordering::Relaxed) {
         return Brought::Cancelled;

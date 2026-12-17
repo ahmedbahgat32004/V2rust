@@ -25,9 +25,14 @@ fn main() {
     // The entry as it ships: the DoH host is resolved here, before the block is
     // built, exactly the way the app does it at bring-up. A probe that skipped
     // this would be testing a shape the app no longer emits.
-    let (doh_ip, note) = v2rayrust::dns::pin_doh_host(&dns, std::time::Duration::from_secs(3));
+    let (doh_ip, note, why) = v2rayrust::dns::pin_doh_host(&dns, std::time::Duration::from_secs(3));
     if !note.is_empty() {
         println!("{note}");
+    }
+    if let Some(reason) = why {
+        // the probe is a gate, not a product: it says the pin failed and keeps
+        // going, because what it checks is the entry the app would refuse
+        println!("pin failed: {reason}");
     }
     let opts = v2rayrust::dns::DnsOpts { doh_ip, ..Default::default() };
     let mut block = v2rayrust::vpn::dns_block(&dns, &opts, true);

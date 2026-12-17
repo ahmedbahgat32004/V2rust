@@ -869,26 +869,42 @@ pub fn with_test_outbounds(cfg: &mut Value, servers: &[Server], connected: usize
 /// A resolver that never answers must not freeze the window: the lookup runs on
 /// its own thread and the caller gives up after `cap`. When it gives up, the
 /// name goes to the core exactly as it did before 1.46, and the log says so.
-pub fn pin_dial_within(srv: &Server, cap: std::time::Duration) -> (Server, String) {
+/// What came of resolving the server's name before the tunnel came up.
+pub struct Pinned {
+    pub srv: Server,
+    /// the line for the log, success or warning
+    pub note: String,
+    /// why it failed, for the caller that refuses the connect instead of
+    /// letting the core try: a name the core then resolves through a tunnel
+    /// that is not up yet is the twenty dead seconds in his 18 December logs
+    pub failed: Option<String>,
+}
+
+pub fn pin_dial_within(srv: &Server, cap: std::time::Duration) -> Pinned {
     let (tx, rx) = std::sync::mpsc::channel();
     let s = srv.clone();
     std::thread::spawn(move || {
         let _ = tx.send(pin_dial(&s));
     });
     match rx.recv_timeout(cap) {
-        Ok(Ok(v)) => v,
-        Ok(Err(e)) => (
-            srv.clone(),
-            format!("warning: {e} The core will try to resolve it itself."),
-        ),
-        Err(_) => (
-            srv.clone(),
-            format!(
-                "warning: looking up {} took longer than {} s, so the core will resolve it itself.",
-                srv.address,
-                cap.as_secs()
-            ),
-        ),
+        // the third value is why it failed, for the caller that refuses the
+        // connect instead of letting the core try: a name the core then has to
+        // resolve through a tunnel that is not up yet is the twenty dead seconds
+        // in his 18 December logs
+        Ok(Ok((srv, note))) => Pinned { srv, note, failed: None },
+        Ok(Err(e)) => Pinned {
+            srv: srv.clone(),
+            note: format!("warning: {e} The core will try to resolve it itself."),
+            failed: Some(e),
+        },
+        Err(_) => {
+            let reason = format!("looking it up took longer than {} s", cap.as_secs());
+            Pinned {
+                srv: srv.clone(),
+                note: format!("warning: looking up {} {reason}, so the core will resolve it itself.", srv.address),
+                failed: Some(reason),
+            }
+        }
     }
 }
 
@@ -1957,7 +1973,8 @@ mod dial_tests {
     fn the_lookup_is_capped_and_still_pins_when_it_answers() {
         let mut s = srv();
         s.address = "localhost".into();
-        let (p, note) = pin_dial_within(&s, std::time::Duration::from_secs(2));
+        let pinned = pin_dial_within(&s, std::time::Duration::from_secs(2));
+        let (p, note) = (pinned.srv, pinned.note);
         assert_eq!(p.address, "127.0.0.1");
         assert!(note.contains("localhost"), "{note}");
     }
