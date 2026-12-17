@@ -12,7 +12,6 @@ use crate::palette as pal;
 use serde::Deserialize;
 use std::{
     fs,
-    path::PathBuf,
     time::{Duration, Instant},
 };
 use url::Url;
@@ -179,6 +178,70 @@ fn with_activity<R>(
 
 /// The app's own store is sealed with a key the Android keystore keeps: the file on
 /// disk is ciphertext, and the key cannot be read out of the app or backed up with it.
+/// The store's write side, on its own thread.
+///
+/// Sealing goes through the keystore, which is a JNI round trip, and it used to run on the
+/// drawing thread. net-ci86 showed what that costs: a configuration change arrived one
+/// second after the first frame, the activity's teardown waited for the loop to acknowledge
+/// it, the loop was inside the keystore call, and the two waited on each other until the
+/// system declared the app unresponsive. Nothing about a save needs the drawing thread:
+/// the state is serialized there (it is cheap) and the sealing and the file are here.
+struct Writer {
+    tx: std::sync::mpsc::Sender<Vec<u8>>,
+}
+
+fn spawn_writer(bridge: Bridge, path: std::path::PathBuf) -> Option<Writer> {
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    std::thread::Builder::new()
+        .name("store-writer".into())
+        .spawn(move || {
+            while let Ok(mut blob) = rx.recv() {
+                // Only the newest state matters: a burst of changes should cost one keystore
+                // round trip, not one each.
+                while let Ok(newer) = rx.try_recv() {
+                    blob = newer;
+                }
+                write_store(bridge, &path, &blob);
+            }
+        })
+        .ok()?;
+    Some(Writer { tx })
+}
+
+fn write_store(bridge: Bridge, path: &std::path::Path, blob: &[u8]) {
+    #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+    crate::android_log_tag(4, "v2rust-phase4", "mobile UI store write start");
+    #[allow(unused_variables)]
+    let written = (|| -> Option<()> {
+        let text = std::str::from_utf8(blob).ok()?;
+        let sealed = seal_state(bridge, text)?;
+        let temp = path.with_extension("tmp");
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&temp)
+            .ok()?;
+        out.write_all(sealed.as_bytes()).ok()?;
+        out.sync_all().ok()?;
+        fs::rename(&temp, path).ok()?;
+        Some(())
+    })();
+    #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
+    crate::android_log_tag(
+        4,
+        "v2rust-phase4",
+        if written.is_some() {
+            "mobile UI store written"
+        } else {
+            "mobile UI store write failed"
+        },
+    );
+}
+
 fn seal_state(bridge: Bridge, plain: &str) -> Option<String> {
     with_activity(bridge, |env, activity| -> jni::errors::Result<String> {
         let text = env.new_string(plain)?;
@@ -849,6 +912,8 @@ fn spawn_sampler(
 }
 
 pub struct Mobile {
+    /// The store's write side; the drawing thread never touches the keystore.
+    writer: Option<Writer>,
     bridge: Bridge,
     /// Kept so a fetch thread can wake the screen when it lands.
     context: egui::Context,
@@ -881,7 +946,6 @@ pub struct Mobile {
     last_activity: f64,
     frames: u64,
     burst: Option<(u64, f32, &'static str)>,
-    file: Option<PathBuf>,
     state: Settings,
     input: String,
     notice: Option<String>,
@@ -923,6 +987,7 @@ impl Mobile {
     pub fn new(app: AndroidApp, context: egui::Context) -> Self {
         let bridge = Bridge::of(&app);
         let file = app.internal_data_path().map(|p| p.join("phase3-ui.json"));
+        let writer = file.as_ref().and_then(|path| spawn_writer(bridge, path.clone()));
         // The gate's hook file sits beside the store: the sampler reads it, and a release
         // build carries neither the reader nor the name.
         #[cfg(any(feature = "ui-ci", feature = "net-ci"))]
@@ -1023,6 +1088,8 @@ impl Mobile {
                 protocol: "VLESS".into(),
                 raw: String::new(),
                 latency: 0,
+                group: None,
+                pinned: false,
             });
         }
         let dark_system = system_dark(bridge);
@@ -1041,6 +1108,7 @@ impl Mobile {
         spawn_sampler(bridge, context.clone(), shared.clone(), hook_file);
         let ui = Self {
             bridge,
+            writer,
             shared,
             context,
             refreshing: Vec::new(),
@@ -1060,7 +1128,6 @@ impl Mobile {
             last_activity: 0.0,
             frames: 0,
             burst: None,
-            file,
             state,
             input: String::new(),
             notice: None,
@@ -1245,49 +1312,36 @@ impl Mobile {
     }
 
     fn save(&mut self) {
-        let bridge = self.bridge;
-        let result = (|| -> Option<()> {
-            let path = self.file.as_ref()?;
-            // Example-only rows are never persisted or eligible for a VPN connection.
-            let selected = self
-                .state
-                .servers
-                .iter()
-                .take(self.state.selected)
-                .filter(|s| !s.raw.is_empty())
-                .count();
-            let real: Vec<_> = self
-                .state
-                .servers
-                .iter()
-                .filter(|s| !s.raw.is_empty())
-                .collect();
-            // Example-only rows stay out of the store, and the selection is stored as the
-            // index it becomes once they are gone.
-            let mut stored = self.state.clone();
-            stored.servers = real.into_iter().cloned().collect();
-            stored.selected = selected;
-            // A subscription is its group row plus the nodes that name it. Saved without
-            // the row, a restart kept the nodes and lost the URL, the account line and the
-            // ability to refresh it again, which is most of what a subscription is.
-            let blob = crate::store::encode(&stored)?;
-            let blob = seal_state(bridge, &blob)?;
-            let temp = path.with_extension("tmp");
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut out = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&temp)
-                .ok()?;
-            out.write_all(blob.as_bytes()).ok()?;
-            out.sync_all().ok()?;
-            fs::rename(temp, path).ok()?;
-            Some(())
-        })();
-        if result.is_none() {
+        // Example-only rows stay out of the store, and the selection is stored as the index
+        // it becomes once they are gone.
+        let mut stored = self.state.clone();
+        stored.servers = self
+            .state
+            .servers
+            .iter()
+            .filter(|s| !s.raw.is_empty())
+            .cloned()
+            .collect();
+        stored.selected = self
+            .state
+            .servers
+            .iter()
+            .take(self.state.selected)
+            .filter(|s| !s.raw.is_empty())
+            .count();
+        // A subscription is its group row plus the nodes that name it. Saved without the
+        // row, a restart kept the nodes and lost the URL, the account line and the ability
+        // to refresh it again, which is most of what a subscription is.
+        let Some(blob) = crate::store::encode(&stored) else {
+            self.notice = Some("تعذّر حفظ التغييرات على هذا الجهاز.".into());
+            return;
+        };
+        let sent = self
+            .writer
+            .as_ref()
+            .map(|writer| writer.tx.send(blob.into_bytes()).is_ok())
+            .unwrap_or(false);
+        if !sent {
             self.notice = Some("تعذّر حفظ التغييرات على هذا الجهاز.".into());
         }
     }

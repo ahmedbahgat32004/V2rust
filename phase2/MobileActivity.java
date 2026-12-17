@@ -14,6 +14,23 @@ public class MobileActivity extends NativeActivity {
      * teardown cannot say whether the system relaunched the activity or merely
      * redrew it, and the log of the last three red runs said neither.
      */
+    /**
+     * The configuration the activity was created with. A relaunch is a destroy followed by
+     * an onCreate with a different configuration, and this line is the only place the
+     * second half of that pair is recorded: net-ci86 lost its activity to a configuration
+     * change nobody could name afterwards, because the handled changes log themselves and
+     * the relaunching one did not.
+     */
+    @Override
+    protected void onCreate(android.os.Bundle state) {
+        super.onCreate(state);
+        android.content.res.Configuration c = getResources().getConfiguration();
+        android.util.Log.i("v2rust-phase4", "activity created density=" + c.densityDpi
+            + " uiMode=" + c.uiMode + " smallestWidth=" + c.smallestScreenWidthDp
+            + " fontScale=" + c.fontScale + " locale=" + c.getLocales().get(0)
+            + " screenLayout=" + c.screenLayout + " orientation=" + c.orientation);
+    }
+
     @Override
     public void onConfigurationChanged(android.content.res.Configuration change) {
         super.onConfigurationChanged(change);
@@ -28,10 +45,17 @@ public class MobileActivity extends NativeActivity {
         // could not say which. isFinishing is true when the activity finished itself,
         // isChangingConfigurations when a relaunch is on its way; false on both means the
         // system destroyed it.
+        //
+        // Entered and returned are separate lines because super.onDestroy() is where the
+        // native teardown waits for the Rust loop to acknowledge the destroy: a run whose
+        // log has "entered" and no "returned" names the side that was still waiting, and
+        // net-ci86's hang was exactly that with nothing in the log to say so.
+        android.util.Log.i("v2rust-phase4", "activity destroy entered finishing=" + isFinishing()
+            + " changingConfig=" + isChangingConfigurations());
+        super.onDestroy();
         android.util.Log.i("v2rust-phase4", "activity destroyed finishing=" + isFinishing()
             + " changingConfig=" + isChangingConfigurations()
             + " state=" + (getIntent() != null ? "intent" : "none"));
-        super.onDestroy();
     }
 
     @Override

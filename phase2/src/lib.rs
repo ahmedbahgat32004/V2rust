@@ -65,6 +65,10 @@ fn android_main(app: AndroidApp) {
             }
         }),
     );
+    // The other half of the ordering: the activity's teardown waits for this thread to
+    // acknowledge the destroy, so a run that hangs has to say whether the loop ever got
+    // here. net-ci86's log had neither of these lines, which is how the hang was found.
+    android_log(4, "android_main returning");
     match result {
         Ok(()) => android_log(4, "event loop exited"),
         Err(e) => android_log(6, &format!("event loop failed: {e}")),

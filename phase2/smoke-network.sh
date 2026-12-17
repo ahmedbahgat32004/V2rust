@@ -709,6 +709,37 @@ else
   fi
 fi
 
+# --- a configuration change while a store write is in flight ----------------------
+# This is the hang net-ci86 died of, forced on purpose: the activity was destroyed for a
+# configuration change one second after its first frame, its teardown waited for the Rust
+# loop to acknowledge the destroy, and the loop was inside the store's keystore write. The
+# write now runs on its own thread, so the collision has to cost nothing: same process, a
+# live window, the store written, the tunnel still up, and no destroy at all.
+before_destroy=$(marker_count 'activity destroyed')
+before_written=$(marker_count 'mobile UI store written')
+before_connected=$(marker_count 'mobile UI state connected')
+( hook guard:dismiss ) || true
+adb_run shell cmd uimode night yes > /dev/null 2>&1 || true
+for _ in 1 2 3 4 5; do
+  sleep 2
+  markers
+  (( $(marker_count 'mobile UI store written') > before_written )) && break
+done
+sleep 2
+markers
+writes=$(( $(marker_count 'mobile UI store written') - before_written ))
+destroys=$(( $(marker_count 'activity destroyed') - before_destroy ))
+[[ $(adb_run shell pidof "$app" | tr -d '\r') == "$pid" ]] \
+  || { echo 'The app was replaced by a configuration change forced mid-session.' >&2; exit 1; }
+front || true
+(( destroys == 0 )) || { echo "A configuration change destroyed the activity $destroys time(s) while a store write was in flight." >&2; exit 1; }
+(( writes > 0 )) || { echo 'The store write never completed across the configuration change.' >&2; exit 1; }
+(( $(marker_count 'mobile UI state connected') == before_connected )) \
+  || { echo 'The tunnel changed state across the configuration change.' >&2; exit 1; }
+echo "PASS: a configuration change forced mid-session with the tunnel up and a store write in flight kept the same process, a live window, the tunnel connected and 0 destroys ($writes store write(s))" | tee -a "$artifact/smoke.txt"
+adb_run shell cmd uimode night no > /dev/null 2>&1 || true
+sleep 2
+
 disconnect
 sleep 2
 adb_run shell dumpsys activity services "$app" > "$artifact/services-after.txt"
