@@ -376,7 +376,53 @@ impl App {
                     .with_min_inner_size([420.0, 420.0])
                     .with_resizable(true);
                 let mut close = false;
+                let mut save_clicked = false;
+                let mut cancel_clicked = false;
                 ctx.show_viewport_immediate(id, builder, |ctx, _class| {
+                    // Save and Cancel are pinned to the bottom of the window:
+                    // a form that scrolls should not take its own buttons with
+                    // it, and the error sits beside them where he is looking.
+                    egui::TopBottomPanel::bottom("edit-actions")
+                        .frame(
+                            egui::Frame::none()
+                                .fill(self.pal.bg)
+                                .inner_margin(egui::Margin::symmetric(14.0, 10.0)),
+                        )
+                        .show(ctx, |ui| {
+                            ui.horizontal(|ui| {
+                                let save = egui::Button::new(
+                                    RichText::new(crate::t("Save"))
+                                        .size(px(13.0))
+                                        .color(self.pal.on_accent)
+                                        .strong(),
+                                )
+                                .fill(self.pal.accent)
+                                .rounding(Rounding::same(7.0))
+                                .min_size(egui::vec2(96.0, 30.0));
+                                if ui.add(save).clicked() {
+                                    save_clicked = true;
+                                }
+                                let cancel = egui::Button::new(
+                                    RichText::new(crate::t("Cancel"))
+                                        .size(px(12.5))
+                                        .color(self.pal.muted),
+                                )
+                                .fill(self.pal.card_hi)
+                                .rounding(Rounding::same(7.0))
+                                .min_size(egui::vec2(96.0, 30.0));
+                                if ui.add(cancel).clicked() {
+                                    cancel_clicked = true;
+                                }
+                                if let Some(e) = &self.dialog_error {
+                                    ui.add_space(10.0);
+                                    ui.label(
+                                        RichText::new(e.clone())
+                                            .size(px(11.5))
+                                            .color(self.pal.err),
+                                    );
+                                }
+                            });
+                        });
                     let frame = egui::Frame::none()
                         .fill(self.pal.bg)
                         .inner_margin(egui::Margin::same(14.0));
@@ -392,48 +438,113 @@ impl App {
                             .color(self.pal.muted),
                         );
                         ui.add_space(10.0);
-                        let label_w = 112.0;
-                        // The design build groups the editor into the brief's
-                        // sections and puts each label above its value, so the
-                        // form reads top to bottom instead of label, value,
-                        // label, value. The fields themselves are the same ones
-                        // in the same order: nothing moves between protocols,
-                        // because the protocol is not a page here.
+                        // A heading is a word and a rule, the way the Settings
+                        // page writes one: it separates the form into what it
+                        // is about, instead of being one more line of the same
+                        // weight as the fields under it.
                         let heading = |ui: &mut egui::Ui, text: &str| {
-                                                        {
-                                ui.add_space(6.0);
-                                ui.label(
-                                    RichText::new(v2rayrust::lang::tr_any_shaped(text))
-                                        .size(px(9.5))
-                                        .strong()
-                                        .color(self.pal.muted),
-                                );
-                                ui.add_space(2.0);
-                            }
-                            
+                            ui.add_space(14.0);
+                            ui.label(
+                                RichText::new(v2rayrust::lang::tr_any_shaped(text))
+                                    .size(px(10.0))
+                                    .strong()
+                                    .color(self.pal.accent),
+                            );
+                            ui.add_space(3.0);
+                            let w = ui.available_width();
+                            let (r, _) = ui.allocate_exact_size(
+                                egui::vec2(w, 1.0),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter().rect_filled(r, Rounding::same(0.5), self.pal.border);
+                            ui.add_space(8.0);
                         };
+                        // One field: its label above its box, at a width it is
+                        // given, so two short fields can stand on one line.
+                        let field_w =
+                            |ui: &mut egui::Ui, label: &str, buf: &mut String, hint: &str, w: f32| {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(w, 0.0),
+                                    egui::Layout::top_down(Align::Min),
+                                    |ui| {
+                                        ui.set_width(w);
+                                        ui.label(
+                                            RichText::new(v2rayrust::lang::tr_any_shaped(label))
+                                                .size(px(10.0))
+                                                .color(self.pal.muted),
+                                        );
+                                        ui.add_space(2.0);
+                                        ui.add(
+                                            egui::TextEdit::singleline(buf)
+                                                .desired_width(w)
+                                                .hint_text(v2rayrust::lang::tr_any_shaped(hint))
+                                                .font(TextStyle::Monospace),
+                                        );
+                                    },
+                                );
+                            };
                         let field = |ui: &mut egui::Ui, label: &str, buf: &mut String, hint: &str| {
-                                                        {
-                                ui.label(
-                                    RichText::new(v2rayrust::lang::tr_any_shaped(label))
-                                        .size(px(10.0))
-                                        .color(self.pal.muted),
-                                );
-                                ui.add(
-                                    egui::TextEdit::singleline(buf)
-                                        .desired_width(460.0)
-                                        .hint_text(v2rayrust::lang::tr_any_shaped(hint))
-                                        .font(TextStyle::Monospace),
-                                );
-                                ui.add_space(6.0);
-                            }
-                            
-                            
+                            field_w(ui, label, buf, hint, 470.0);
+                            ui.add_space(8.0);
                         };
+                        // A picker, same shape as a field: label above, the
+                        // control at the width it is given.
+                        let combo_w = |ui: &mut egui::Ui,
+                                       label: &str,
+                                       buf: &mut String,
+                                       id: &str,
+                                       opts: &[&str],
+                                       w: f32| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(w, 0.0),
+                                egui::Layout::top_down(Align::Min),
+                                |ui| {
+                                    ui.set_width(w);
+                                    ui.label(
+                                        RichText::new(v2rayrust::lang::tr_any_shaped(label))
+                                            .size(px(10.0))
+                                            .color(self.pal.muted),
+                                    );
+                                    ui.add_space(2.0);
+                                    let shown = if buf.trim().is_empty() {
+                                        "none".to_string()
+                                    } else {
+                                        buf.clone()
+                                    };
+                                    egui::ComboBox::from_id_salt(id)
+                                        .selected_text(
+                                            RichText::new(shown).size(px(12.0)).color(self.pal.text),
+                                        )
+                                        .width(w)
+                                        .show_ui(ui, |ui| {
+                                            for o in opts {
+                                                let val = if *o == "none" {
+                                                    String::new()
+                                                } else {
+                                                    (*o).to_string()
+                                                };
+                                                ui.selectable_value(
+                                                    buf,
+                                                    val,
+                                                    RichText::new(*o).size(px(12.0)),
+                                                );
+                                            }
+                                        });
+                                },
+                            );
+                        };
+                        // ---- the address block: the name on its own line, the
+                        // address and its port on one, because a port is four
+                        // digits and a line of its own says it is as important
+                        // as the address
                         heading(ui, "ADDRESS");
                         field(ui, "Name", &mut self.edit_name, "a label for the list");
-                        field(ui, "Address", &mut self.edit_addr, "example.com or 1.2.3.4");
-                        field(ui, "Port", &mut self.edit_port, "443");
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            field_w(ui, "Address", &mut self.edit_addr, "example.com or 1.2.3.4", 330.0);
+                            field_w(ui, "Port", &mut self.edit_port, "443", 120.0);
+                        });
+                        ui.add_space(8.0);
                         // Which secret this protocol keeps, and what the field
                         // over it is called, come from one mapping: a trojan
                         // server asks for a password and keeps it in `password`,
@@ -450,121 +561,138 @@ impl App {
                         // vless server is never asked for a method.
                         let rows = v2rayrust::editor::rows(&protocol);
                         let has = |r: v2rayrust::editor::Row| rows.contains(&r);
-                        if has(v2rayrust::editor::Row::Method) {
-                            field(ui, "Method", &mut self.edit_method, "aes-256-gcm or chacha20-ietf-poly1305");
-                        }
-                        if has(v2rayrust::editor::Row::Uuid) || has(v2rayrust::editor::Row::Password) {
-                            field(
-                                ui,
-                                v2rayrust::editor::label(&protocol),
-                                &mut self.edit_uuid,
-                                v2rayrust::editor::hint(&protocol),
-                            );
-                        }
-                        if has(v2rayrust::editor::Row::Flow) {
-                            field(ui, "Flow", &mut self.edit_flow, "only if the server asks for it");
-                        }
-                        if has(v2rayrust::editor::Row::AlterId) {
-                            field(ui, "Alter ID", &mut self.edit_alter, "usually 0");
-                        }
+                        heading(ui, "SECRET");
+                        let secret_label = v2rayrust::editor::label(&protocol);
+                        let secret_hint = v2rayrust::editor::hint(&protocol);
+                        let method = has(v2rayrust::editor::Row::Method);
+                        let flow = has(v2rayrust::editor::Row::Flow);
+                        let alter = has(v2rayrust::editor::Row::AlterId);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            if method {
+                                field_w(ui, secret_label, &mut self.edit_uuid, secret_hint, 300.0);
+                                field_w(
+                                    ui,
+                                    "Method",
+                                    &mut self.edit_method,
+                                    "aes-256-gcm",
+                                    200.0,
+                                );
+                            } else if flow {
+                                field_w(ui, secret_label, &mut self.edit_uuid, secret_hint, 330.0);
+                                field_w(ui, "Flow", &mut self.edit_flow, "usually empty", 170.0);
+                            } else if alter {
+                                field_w(ui, secret_label, &mut self.edit_uuid, secret_hint, 330.0);
+                                field_w(ui, "Alter ID", &mut self.edit_alter, "usually 0", 120.0);
+                            } else {
+                                field_w(ui, secret_label, &mut self.edit_uuid, secret_hint, 470.0);
+                            }
+                        });
+                        ui.add_space(8.0);
                         // only the fields that mean something for the chosen
                         // transport are shown, so a tcp server never asks for a
                         // ws path and a plain one never asks for a fingerprint
-                        let combo = |ui: &mut egui::Ui,
-                                     label: &str,
-                                     buf: &mut String,
-                                     id: &str,
-                                     opts: &[&str]| {
-                            ui.horizontal(|ui| {
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(label_w, 22.0),
-                                    egui::Layout::left_to_right(Align::Center),
-                                    |ui| {
-                                        ui.label(
-                                            RichText::new(v2rayrust::lang::tr_any_shaped(label))
-                                                .size(px(12.0))
-                                                .color(self.pal.muted),
-                                        );
-                                    },
-                                );
-                                let shown = if buf.trim().is_empty() {
-                                    "none".to_string()
-                                } else {
-                                    buf.clone()
-                                };
-                                egui::ComboBox::from_id_salt(id)
-                                    .selected_text(RichText::new(shown).size(px(12.0)).color(self.pal.text))
-                                    .width(348.0)
-                                    .show_ui(ui, |ui| {
-                                        for o in opts {
-                                            let val = if *o == "none" { String::new() } else { (*o).to_string() };
-                                            ui.selectable_value(buf, val, RichText::new(*o).size(px(12.0)));
-                                        }
-                                    });
-                            });
-                            ui.add_space(6.0);
-                        };
                         heading(ui, "TRANSPORT");
-                        combo(
-                            ui,
-                            "Transport",
-                            &mut self.edit_network,
-                            "edit_network",
-                            &["tcp", "ws", "grpc", "h2", "httpupgrade"],
-                        );
-                        if self.edit_network == "grpc" {
-                            field(
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            combo_w(
                                 ui,
-                                "Service name",
-                                &mut self.edit_service,
-                                "the gRPC service name, if the server sets one",
+                                "Transport",
+                                &mut self.edit_network,
+                                "edit_network",
+                                &["tcp", "ws", "grpc", "h2", "httpupgrade"],
+                                220.0,
                             );
-                        } else if self.edit_network == "ws" || self.edit_network == "h2" {
-                            field(ui, "Path", &mut self.edit_path, "/the path the server uses");
-                            field(ui, "Host header", &mut self.edit_host, "the Host the server expects");
+                            if self.edit_network == "grpc" {
+                                field_w(
+                                    ui,
+                                    "Service name",
+                                    &mut self.edit_service,
+                                    "the gRPC service name",
+                                    240.0,
+                                );
+                            } else if self.edit_network == "ws" || self.edit_network == "h2" {
+                                field_w(ui, "Path", &mut self.edit_path, "/the path", 230.0);
+                            }
+                        });
+                        if self.edit_network == "ws" || self.edit_network == "h2" {
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 12.0;
+                                field_w(
+                                    ui,
+                                    "Host header",
+                                    &mut self.edit_host,
+                                    "the Host the server expects",
+                                    330.0,
+                                );
+                            });
                         }
+                        ui.add_space(8.0);
                         heading(ui, "TLS");
-                        combo(
-                            ui,
-                            "TLS",
-                            &mut self.edit_security,
-                            "edit_security",
-                            &["none", "tls", "reality"],
-                        );
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            combo_w(
+                                ui,
+                                "TLS",
+                                &mut self.edit_security,
+                                "edit_security",
+                                &["none", "tls", "reality"],
+                                200.0,
+                            );
+                            if self.edit_security != "none" {
+                                field_w(
+                                    ui,
+                                    "SNI",
+                                    &mut self.edit_sni,
+                                    "the name the server presents",
+                                    260.0,
+                                );
+                            }
+                        });
                         if self.edit_security != "none" {
-                            field(ui, "SNI", &mut self.edit_sni, "the name the server presents");
-                            combo(
-                                ui,
-                                "Fingerprint",
-                                &mut self.edit_fp,
-                                "edit_fp",
-                                &[
-                                    "none",
-                                    "chrome",
-                                    "firefox",
-                                    "safari",
-                                    "ios",
-                                    "android",
-                                    "edge",
-                                    "360",
-                                    "qq",
-                                    "random",
-                                    "randomized",
-                                ],
-                            );
-                            combo(
-                                ui,
-                                "ALPN",
-                                &mut self.edit_alpn,
-                                "edit_alpn",
-                                &["none", "h2", "http/1.1", "h2,http/1.1"],
-                            );
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 12.0;
+                                combo_w(
+                                    ui,
+                                    "Fingerprint",
+                                    &mut self.edit_fp,
+                                    "edit_fp",
+                                    &[
+                                        "none",
+                                        "chrome",
+                                        "firefox",
+                                        "safari",
+                                        "ios",
+                                        "android",
+                                        "edge",
+                                        "360",
+                                        "qq",
+                                        "random",
+                                        "randomized",
+                                    ],
+                                    230.0,
+                                );
+                                combo_w(
+                                    ui,
+                                    "ALPN",
+                                    &mut self.edit_alpn,
+                                    "edit_alpn",
+                                    &["none", "h2", "http/1.1", "h2,http/1.1"],
+                                    230.0,
+                                );
+                            });
+                            // the note under the pair, at the weight of a note:
+                            // it explains the two controls above it, it is not a
+                            // field of its own
+                            ui.add_space(6.0);
                             ui.label(
                                 RichText::new(
                                     tr("none = no list of our own. A fingerprint sends its own list, and WebSocket always speaks HTTP/1.1."),
                                 )
-                                .size(px(10.5))
-                                .color(self.pal.muted),
+                                .size(px(9.5))
+                                .color(self.pal.dim_text),
                             );
                             if self.edit_network == "ws" && !self.edit_fp.trim().is_empty() {
                                 ui.add_space(4.0);
@@ -572,8 +700,8 @@ impl App {
                                     RichText::new(
                                         tr("With a fingerprint set, the WebSocket request carries the browser headers Xray sends, so the server sees the same request v2rayN sends."),
                                     )
-                                    .size(px(10.5))
-                                    .color(self.pal.muted),
+                                    .size(px(9.5))
+                                    .color(self.pal.dim_text),
                                 );
                             }
                         }
@@ -597,125 +725,21 @@ impl App {
                                 self.open_qr(ui.ctx());
                             }
                         }
-                        if let Some(e) = &self.dialog_error {
-                            ui.add_space(8.0);
-                            ui.label(RichText::new(e.clone()).size(px(11.5)).color(self.pal.err));
-                        }
                         ui.add_space(12.0);
-                        ui.horizontal(|ui| {
-                            let save = egui::Button::new(
-                                RichText::new(crate::t("Save")).size(px(13.0)).color(self.pal.on_accent).strong(),
-                            )
-                            .fill(self.pal.accent)
-                            .rounding(Rounding::same(7.0))
-                            .min_size(egui::vec2(90.0, 30.0));
-                            if ui.add(save).clicked() {
-                                let addr = self.edit_addr.trim().to_string();
-                                let port: u16 = self.edit_port.trim().parse().unwrap_or(0);
-                                if addr.is_empty() {
-                                    self.dialog_error = Some("Address cannot be empty.".into());
-                                } else if port == 0 {
-                                    self.dialog_error =
-                                        Some("Port must be a number between 1 and 65535.".into());
-                                } else {
-                                    let idx = self.edit_idx;
-                                    let name = self.edit_name.trim().to_string();
-                                    let uuid = self.edit_uuid.trim().to_string();
-                                    let method = self.edit_method.trim().to_string();
-                                    let path = self.edit_path.trim().to_string();
-                                    let host = self.edit_host.trim().to_string();
-                                    let network = self.edit_network.trim().to_string();
-                                    let service = self.edit_service.trim().to_string();
-                                    let security = self.edit_security.trim().to_string();
-                                    let sni = self.edit_sni.trim().to_string();
-                                    let fp = self.edit_fp.trim().to_string();
-                                    let alpn = self.edit_alpn.trim().to_string();
-                                    // The server as it will be saved, checked before it
-                                    // is saved: the same call the import path and connect()
-                                    // make, so a transport this core cannot carry is refused
-                                    // here, where the user can still change it, instead of
-                                    // at the next connection attempt.
-                                    // The secret its protocol keeps is not
-                                    // optional: a trojan server saved without
-                                    // its password is a server that cannot
-                                    // connect, and the empty field looks filled
-                                    // because it shows a hint.
-                                    let protocol_now = self
-                                        .st
-                                        .servers
-                                        .get(idx)
-                                        .map(|s| s.protocol.clone())
-                                        .unwrap_or_default();
-                                    let missing =
-                                        v2rayrust::editor::missing_secret(&protocol_now, &uuid);
-                                    if let Some(what) = missing {
-                                        let what: &dyn std::fmt::Display = &what;
-                                        self.dialog_error = Some(trf(
-                                            "This server needs its {} before it can be saved.",
-                                            &[what],
-                                        ));
-                                    } else if let Some(existing) = self.st.servers.get(idx).cloned() {
-                                        let mut cand = existing;
-                                        if !name.is_empty() {
-                                            cand.name = name;
-                                        }
-                                        cand.address = addr;
-                                        cand.port = port;
-                                        // the secret goes to the field this
-                                        // protocol keeps, and nowhere else
-                                        v2rayrust::editor::store(&mut cand, &uuid);
-                                        if v2rayrust::editor::needs_method(&cand.protocol) {
-                                            cand.method = method;
-                                        }
-                                        cand.path = path;
-                                        cand.host = host;
-                                        cand.network = if network.is_empty() { "tcp".to_string() } else { network };
-                                        cand.service_name = service;
-                                        cand.security = if security.is_empty() { "none".to_string() } else { security };
-                                        cand.sni = sni;
-                                        cand.fingerprint = fp;
-                                        cand.alpn = alpn;
-                                        cand.mux = self.edit_mux;
-                                        cand.fragment = self.edit_fragment;
-                                        cand.flow = self.edit_flow.trim().to_string();
-                                        cand.alter_id = self.edit_alter.trim().parse().unwrap_or(0);
-                                        // and nothing the protocol does not use
-                                        // is carried over from what was there
-                                        v2rayrust::editor::clear_unused(&mut cand);
-                                        match vpn::check_supported(&cand, self.mode) {
-                                            Ok(()) => {
-                                                // these fields are now the source of truth
-                                                cand.raw.clear();
-                                                self.st.servers[idx] = cand;
-                                                self.latency = None;
-                                                self.dialog = Dialog::None;
-                                                self.dialog_error = None;
-                                                self.log("Server updated.");
-                                                self.save();
-                                            }
-                                            Err(e) => self.dialog_error = Some(e),
-                                        }
-                                    }
-                                }
-                            }
-                            if ui
-                                .add(
-                                    egui::Button::new(RichText::new(crate::t("Cancel")).size(px(12.5)).color(self.pal.muted))
-                                        .fill(self.pal.card_hi)
-                                        .rounding(Rounding::same(7.0)),
-                                )
-                                .clicked()
-                            {
-                                self.dialog = Dialog::None;
-                                self.dialog_error = None;
-                            }
-                            });
+
                         });
                     });
                     if ctx.input(|i| i.viewport().close_requested()) {
                         close = true;
                     }
                 });
+                if save_clicked {
+                    self.save_edited_server();
+                }
+                if cancel_clicked {
+                    self.dialog = Dialog::None;
+                    self.dialog_error = None;
+                }
                 if close {
                     self.dialog = Dialog::None;
                     self.dialog_error = None;
@@ -1012,6 +1036,103 @@ impl App {
         self.edit_fragment = srv.fragment;
         self.dialog = Dialog::Edit;
         self.dialog_error = None;
+    }
+
+    /// Write the form's values into the server it was opened on.
+    ///
+    /// Called from the Save button in the window's own bottom bar. Everything
+    /// is checked before it is written: the address, the port, and the secret
+    /// the protocol keeps.
+    pub(crate) fn save_edited_server(&mut self) {
+
+let addr = self.edit_addr.trim().to_string();
+let port: u16 = self.edit_port.trim().parse().unwrap_or(0);
+if addr.is_empty() {
+    self.dialog_error = Some("Address cannot be empty.".into());
+} else if port == 0 {
+    self.dialog_error =
+        Some("Port must be a number between 1 and 65535.".into());
+} else {
+    let idx = self.edit_idx;
+    let name = self.edit_name.trim().to_string();
+    let uuid = self.edit_uuid.trim().to_string();
+    let method = self.edit_method.trim().to_string();
+    let path = self.edit_path.trim().to_string();
+    let host = self.edit_host.trim().to_string();
+    let network = self.edit_network.trim().to_string();
+    let service = self.edit_service.trim().to_string();
+    let security = self.edit_security.trim().to_string();
+    let sni = self.edit_sni.trim().to_string();
+    let fp = self.edit_fp.trim().to_string();
+    let alpn = self.edit_alpn.trim().to_string();
+    // The server as it will be saved, checked before it
+    // is saved: the same call the import path and connect()
+    // make, so a transport this core cannot carry is refused
+    // here, where the user can still change it, instead of
+    // at the next connection attempt.
+    // The secret its protocol keeps is not
+    // optional: a trojan server saved without
+    // its password is a server that cannot
+    // connect, and the empty field looks filled
+    // because it shows a hint.
+    let protocol_now = self
+        .st
+        .servers
+        .get(idx)
+        .map(|s| s.protocol.clone())
+        .unwrap_or_default();
+    let missing =
+        v2rayrust::editor::missing_secret(&protocol_now, &uuid);
+    if let Some(what) = missing {
+        let what: &dyn std::fmt::Display = &what;
+        self.dialog_error = Some(trf(
+            "This server needs its {} before it can be saved.",
+            &[what],
+        ));
+    } else if let Some(existing) = self.st.servers.get(idx).cloned() {
+        let mut cand = existing;
+        if !name.is_empty() {
+            cand.name = name;
+        }
+        cand.address = addr;
+        cand.port = port;
+        // the secret goes to the field this
+        // protocol keeps, and nowhere else
+        v2rayrust::editor::store(&mut cand, &uuid);
+        if v2rayrust::editor::needs_method(&cand.protocol) {
+            cand.method = method;
+        }
+        cand.path = path;
+        cand.host = host;
+        cand.network = if network.is_empty() { "tcp".to_string() } else { network };
+        cand.service_name = service;
+        cand.security = if security.is_empty() { "none".to_string() } else { security };
+        cand.sni = sni;
+        cand.fingerprint = fp;
+        cand.alpn = alpn;
+        cand.mux = self.edit_mux;
+        cand.fragment = self.edit_fragment;
+        cand.flow = self.edit_flow.trim().to_string();
+        cand.alter_id = self.edit_alter.trim().parse().unwrap_or(0);
+        // and nothing the protocol does not use
+        // is carried over from what was there
+        v2rayrust::editor::clear_unused(&mut cand);
+        match vpn::check_supported(&cand, self.mode) {
+            Ok(()) => {
+                // these fields are now the source of truth
+                cand.raw.clear();
+                self.st.servers[idx] = cand;
+                self.latency = None;
+                self.dialog = Dialog::None;
+                self.dialog_error = None;
+                self.log("Server updated.");
+                self.save();
+            }
+            Err(e) => self.dialog_error = Some(e),
+        }
+    }
+}
+
     }
 
 }
