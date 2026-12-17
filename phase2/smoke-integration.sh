@@ -118,6 +118,13 @@ grep -E 'mobile UI guard state' "$artifact/markers.txt" | tail -1 | tee -a "$art
 echo "PASS: the always-on and lockdown state was read from the running VPN service" | tee -a "$artifact/smoke.txt"
 
 # --- the banner, on the screen it belongs to --------------------------------------
+# This gate owns the banner, so it starts from a known state: the network gate runs first on
+# the same install and puts the banner away so its own coordinate taps cannot land on it,
+# and that dismissal is stored for seven days. Moving the dismissal back eight days is the
+# app's own way of making the banner due again, and the dismissal leg below then proves the
+# whole cycle from a banner that is up.
+( hook guard:dismiss-old ) || true
+sleep 2
 hook screen:settings
 shown=0
 for _ in $(seq 1 10); do
