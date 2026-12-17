@@ -86,8 +86,11 @@ pub fn build_redacted(
     let d = crate::dials::stats();
     out.push_str("\n---- outbound dials (this session) ----\n");
     out.push_str(&format!(
-        "opened: {}\ntimeouts: {}\nclosed: {}\nopen now: {}\nin flight at the last timeout: {}\nmost in flight at a timeout: {}\n",
-        d.opened, d.timeouts, d.closed, d.open_now, d.at_last_timeout, d.max_at_timeout
+        "dials asked for: {}\ndials opened: {}\ntimed out: {}\nrefused: {}\n\
+         opens since the last timeout: {} (most between two timeouts: {})\n\
+         a dial that never opened is still counted as asked for: the core does not \
+         log a close at this level, so no number here claims to be in flight\n",
+        d.attempted, d.opened, d.timeouts, d.refused, d.opens_since_timeout, d.max_opens_since_timeout
     ));
     out.push_str(&format!(
         "frames drawn while minimised: {}\n",

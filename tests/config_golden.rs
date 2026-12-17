@@ -53,6 +53,7 @@ fn everything_on() -> (RouteOpts, DnsOpts) {
         udp: true,
         h3: false,
         fakeip: true,
+        doh_ip: None,
     };
     (opts, dns)
 }
@@ -182,4 +183,77 @@ fn the_log_line_names_the_state_of_multiplexing() {
     assert_eq!(vpn::mux_line(&srv), "mux off");
     srv.mux = true;
     assert_eq!(vpn::mux_line(&srv), "mux on");
+}
+
+/// The resolver the tunnel needs is not itself looked up through the tunnel.
+///
+/// His 18 December log: connect at 00:20:35, then from 00:20:36 to 00:20:54
+/// every exchange failed with "lookup cloudflare-dns.com: context deadline
+/// exceeded", and the first success came at 00:20:57. The DNS entry asked the
+/// system resolver for its own host, the system resolver's query went into the
+/// tun, and the core carried it through the tunnel whose DNS entry was the
+/// server being looked up. With the host resolved before the core starts, the
+/// entry is an address plus a TLS name and the circle is gone.
+#[test]
+fn the_dns_entry_needs_no_lookup_when_the_host_was_resolved_first() {
+    let srv = server();
+    let dns = v2rayrust::dns::DnsOpts {
+        doh_ip: Some("203.0.113.10".to_string()),
+        ..Default::default()
+    };
+    let cfg = vpn::build_config_opts(
+        &srv,
+        &Resolver::Cloudflare,
+        false,
+        false,
+        &vpn::RouteOpts::current(),
+        &dns,
+    )
+    .expect("builds");
+    let servers = cfg["dns"]["servers"].as_array().expect("a server list");
+    let remote = servers
+        .iter()
+        .find(|s| s["tag"] == serde_json::json!("remote"))
+        .expect("the remote entry is there");
+    assert_eq!(remote["server"], serde_json::json!("203.0.113.10"), "{remote}");
+    assert_eq!(
+        remote["tls"]["server_name"],
+        serde_json::json!("cloudflare-dns.com"),
+        "the name the certificate is checked against: {remote}"
+    );
+    assert!(
+        remote.get("domain_resolver").is_none(),
+        "nothing is left for the core to look up: {remote}"
+    );
+    // and the config without a pin is the one that was captured
+    let plain = vpn::build_config(&srv, &Resolver::Cloudflare, false, false).expect("builds");
+    let want = rendered("config-default", &plain);
+    let got = serde_json::to_string_pretty(&plain).expect("serialises");
+    assert_eq!(got, want, "without a pin nothing changed");
+}
+
+/// The system resolver the outbounds use leaves the tunnel, not through it.
+///
+/// `auto_route` sends the machine's DNS into the tun, so a `local` resolver on
+/// the default route asks the tunnel to carry the query the tunnel needs
+/// answered. His 18 December logs are that circle: the trojan session connected
+/// and then failed every lookup at a 10-second deadline, and the vmess session
+/// only recovered after twenty seconds. `detour: direct` is the fix: the
+/// resolver's own queries go out of the physical interface, which the kill
+/// switch permits by process path.
+#[test]
+fn the_local_resolver_leaves_through_the_physical_interface() {
+    let srv = server();
+    let cfg = vpn::build_config(&srv, &Resolver::Automatic, false, false).expect("builds");
+    let servers = cfg["dns"]["servers"].as_array().expect("a server list");
+    let local = servers
+        .iter()
+        .find(|s| s["tag"] == serde_json::json!("local"))
+        .expect("the local entry is there");
+    assert_eq!(local["type"], serde_json::json!("local"), "{local}");
+    assert_eq!(
+        local["detour"],
+        serde_json::json!("direct"),
+        "the system resolver has to leave the tunnel, or the tunnel cannot resolve its own server: {local}"
+    );
 }

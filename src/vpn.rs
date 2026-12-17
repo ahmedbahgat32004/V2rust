@@ -986,7 +986,21 @@ pub fn build_config(
 /// `sing-box check`, started the core, and failed every lookup, because nothing
 /// in the pipeline ever asked the core to resolve a name.
 pub fn dns_block(dns: &crate::dns::Resolver, dns_opts: &crate::dns::DnsOpts, ipv6: bool) -> Value {
-    let mut dns_servers = vec![dns.server_json_opts(dns_opts), json!({ "type": "local", "tag": "local" })];
+    // `local` is the system resolver, and it is the one the outbounds use to
+    // resolve their own server's name. With `auto_route` the machine's DNS
+    // traffic goes into the tun, so a local resolver left on the default route
+    // asks the tunnel to carry the query that the tunnel needs answered: the
+    // circle in his 18 December logs, where every exchange died at a 10-second
+    // deadline and the session only recovered when something else broke it.
+    //
+    // `detour: direct` sends the resolver's own queries out of the physical
+    // interface instead. The core's sockets are permitted by the kill switch by
+    // process path, so this works with the switch armed; without it the tunnel
+    // cannot resolve its own server.
+    let mut dns_servers = vec![
+        dns.server_json_opts(dns_opts),
+        json!({ "type": "local", "tag": "local", "detour": "direct" }),
+    ];
     if dns_opts.fakeip {
         dns_servers.insert(0, crate::dns::fakeip_server());
     }

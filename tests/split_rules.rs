@@ -1445,7 +1445,7 @@ fn the_sites_that_ask_for_a_repaint_are_the_listed_ones() {
     // stale entry fails below.
     const ONCE_ON_THE_WAY_OUT: &[(&str, usize, &str)] = &[(
         "src/session.rs",
-        2376,
+        2385,
         "the close command after a teardown: one poke so a hidden window acts on it now",
     )];
     let unexpected: Vec<&String> = unguarded

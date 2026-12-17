@@ -124,10 +124,18 @@ pub(crate) fn prepare_config(
             },
             dial_timeout_secs: if st.dial_timeout_10s { 10 } else { 0 },
         };
+        // The DoH host is resolved here, before the core runs, for the same
+        // reason the server's own name is: a resolver that has to be resolved
+        // through the tunnel it provides is a circle, and the circle is the
+        // twenty dead seconds at the start of every session in his 18 December
+        // log. The cap keeps a dead resolver from holding the connect.
+        let (doh_ip, doh_note) = v2rayrust::dns::pin_doh_host(&resolver, Duration::from_millis(1500));
+        log_to(logs, doh_note);
         let dns_opts = v2rayrust::dns::DnsOpts {
             udp: st.dns_proto == "udp",
             h3: st.dns_h3,
             fakeip: st.dns_fakeip,
+            doh_ip,
         };
         let built = match mode {
             Mode::Vpn => vpn::build_config_opts(
@@ -1916,6 +1924,7 @@ impl App {
             udp: self.st.dns_proto == "udp",
             h3: self.st.dns_h3,
             fakeip: self.st.dns_fakeip,
+            doh_ip: None,
         };
         let mut cfg = match self.mode {
             Mode::Vpn => vpn::build_config_opts(

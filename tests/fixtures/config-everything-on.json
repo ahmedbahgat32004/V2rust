@@ -25,6 +25,7 @@
         "type": "https"
       },
       {
+        "detour": "direct",
         "tag": "local",
         "type": "local"
       }

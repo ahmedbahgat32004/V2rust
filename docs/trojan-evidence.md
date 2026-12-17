@@ -26,29 +26,31 @@ for `mux on` or `mux off`. A run without that line cannot be compared with anyth
 
 ## What to read after each run
 
-Diagnostics (Settings → Save diagnostics) now opens with a block of counters taken from the core's
-own log, for that session:
+Diagnostics (Settings → Save diagnostics) opens with a block of counters taken from the core's own
+log, for that session:
 
 ```
 ---- outbound dials (this session) ----
-opened:
-timeouts:
-closed:
-open now:
-in flight at the last timeout:
-most in flight at a timeout:
+dials asked for:
+dials opened:
+timed out:
+refused:
+opens since the last timeout: (most between two timeouts: )
 ```
 
 What each one means, and what it can and cannot tell you:
 
 | Counter | Meaning | Limit |
 |---|---|---|
-| `opened` | outbound connections the core opened | counts packet connections too, which is what the tunnel does for DNS |
-| `timeouts` | dials that ended in `i/o timeout` | the core's own words, not an inference |
-| `closed` | connections the core said it closed | a close the core does not log stays counted as open |
-| `open now` | opened minus closed minus timed out | an upper bound when closes are not logged |
-| `in flight at the last timeout` | how many were open when the last timeout landed | the number that matters, and it does not depend on closes being logged |
-| `most in flight at a timeout` | the high-water mark of the same | one spike shows up here even if the last timeout was quiet |
+| `dials asked for` | every dial the core started, including the ones that never reached the server | the number the failures come out of |
+| `dials opened` | dials that got as far as opening a connection | a dial that failed before this line is only in the line above |
+| `timed out` | dials that ended in `i/o timeout`, at the dial timeout in force | the core's own words, not an inference |
+| `refused` | dials the other end refused outright | a dead port, not a slow server |
+| `opens since the last timeout` | how many dials opened between two failures, and the most that ever did | a rate, not a count in flight |
+
+The core does not log a close at this level. An earlier version of this block reported `open now`,
+and it read 115 on a session with one timeout: it was counting every dial that had ever opened. No
+counter here claims to know what is open now, because nothing in the log says.
 
 ## How to read the three runs
 

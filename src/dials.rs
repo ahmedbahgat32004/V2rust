@@ -21,37 +21,53 @@
 /// the question, and they do not depend on that.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DialStats {
-    /// outbound connections the core opened
+    /// dials the core asked for, whether or not they reached the server
+    pub attempted: u64,
+    /// dials that got as far as opening a connection to the destination
     pub opened: u64,
     /// dials that ended in `i/o timeout`
     pub timeouts: u64,
-    /// connections the core said it closed
-    pub closed: u64,
-    /// opened minus closed minus timed out, as of the last line read
-    pub open_now: u64,
-    /// how many were in flight when the last timeout landed
-    pub at_last_timeout: u64,
-    /// the most that were ever in flight at a timeout
-    pub max_at_timeout: u64,
+    /// dials the other end refused outright
+    pub refused: u64,
+    /// outbound opens since the previous timeout, and the most that ever were.
+    /// A rate, not a count in flight: the core does not log a close at this
+    /// level, so anything called "in flight" would be a guess wearing a label.
+    pub opens_since_timeout: u64,
+    pub max_opens_since_timeout: u64,
 }
 
 impl DialStats {
-    /// One core log line. Only the three shapes the core writes are read, so a
-    /// change of log format makes the counters stand still instead of lie.
+    /// One core log line. The shapes are the ones his own sessions carry:
+    ///
+    /// - `connection: open connection to <dst> using outbound/...[proxy]` is a
+    ///   dial being asked for, and it is where a failed dial says so;
+    /// - `outbound/...[proxy]: outbound connection to <dst>` is a dial that got
+    ///   as far as opening;
+    /// - `i/o timeout` and `actively refused` are the two ways one ends badly.
+    ///
+    /// Nothing here counts a close, because the core does not print one at this
+    /// log level: a counter called `open now` read 115 on a session with one
+    /// timeout, which is the number that made this rewrite necessary.
     pub fn feed(&mut self, line: &str) {
+        if line.contains("i/o timeout") {
+            self.timeouts += 1;
+            self.max_opens_since_timeout = self.max_opens_since_timeout.max(self.opens_since_timeout);
+            self.opens_since_timeout = 0;
+            self.attempted += 1;
+            return;
+        }
+        if line.contains("actively refused") {
+            self.refused += 1;
+            self.attempted += 1;
+            return;
+        }
         if line.contains("outbound connection to ") || line.contains("outbound packet connection to ") {
             self.opened += 1;
-            self.open_now += 1;
-        } else if line.contains("i/o timeout") {
-            self.timeouts += 1;
-            // the snapshot is taken before the failed dial leaves the count:
-            // the question is how many were in flight when it landed
-            self.at_last_timeout = self.open_now;
-            self.max_at_timeout = self.max_at_timeout.max(self.open_now);
-            self.open_now = self.open_now.saturating_sub(1);
-        } else if line.contains("connection closed") || line.contains("closed:") {
-            self.closed += 1;
-            self.open_now = self.open_now.saturating_sub(1);
+            self.opens_since_timeout += 1;
+            return;
+        }
+        if line.contains("connection: open connection to") || line.contains("connection: listen packet connection") {
+            self.attempted += 1;
         }
     }
 }

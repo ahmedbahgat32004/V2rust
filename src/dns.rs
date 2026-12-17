@@ -72,25 +72,25 @@ impl Resolver {
         "example.com"
     }
 
-    /// The `remote` entry of `dns.servers`.
+    /// The `remote` entry of `dns.servers`, with no pinned address: the shape
+    /// every caller that has not resolved the host itself gets.
     pub fn server_json(&self) -> Value {
-        match self {
-            Resolver::Automatic => doh(AUTO_DOH),
-            Resolver::Google => doh(GOOGLE_DOH),
-            Resolver::Cloudflare => doh(CLOUDFLARE_DOH),
-            Resolver::Custom(v) if v.starts_with("https://") => doh(v),
-            Resolver::Custom(v) => plain(v),
-        }
+        self.server_json_opts(&DnsOpts::default())
     }
 }
 
 /// The shapes the DNS section can take, as settings. Every one of them keeps
 /// today's behaviour at its default.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DnsOpts {
     /// plain resolvers: tcp (this app's default) or udp
     pub udp: bool,
+    /// The DoH host's address, resolved before the core starts. When it is
+    /// here, the entry carries the address and the name as its TLS name, and
+    /// nothing has to look the resolver up at run time. When it is not, the
+    /// entry falls back to `domain_resolver: local`, which is the circular path
+    /// this exists to remove.
+    pub doh_ip: Option<String>,
     /// an https resolver over HTTP/3 instead of HTTP/2
     pub h3: bool,
     /// a fake address per name, so the tunnel carries the name itself
@@ -106,7 +106,7 @@ impl Resolver {
     pub fn server_json_opts(&self, o: &DnsOpts) -> Value {
         match self {
             Resolver::Custom(v) if v.starts_with("https://") => {
-                let mut entry = doh(v);
+                let mut entry = doh(v, o.doh_ip.as_deref());
                 if o.h3 {
                     entry["type"] = json!("h3");
                 }
@@ -116,15 +116,10 @@ impl Resolver {
                 // The built-in resolvers are DoH now, and the plain path is
                 // kept for a custom address the user typed as an IP.
                 match other {
-                    Resolver::Automatic => doh(AUTO_DOH),
-                    Resolver::Google => doh(GOOGLE_DOH),
-                    Resolver::Cloudflare => doh(CLOUDFLARE_DOH),
-                    Resolver::Custom(v) => json!({
-                        "type": if o.udp { "udp" } else { "tcp" },
-                        "tag": "remote",
-                        "server": v,
-                        "detour": "proxy"
-                    }),
+                    Resolver::Automatic => doh(AUTO_DOH, o.doh_ip.as_deref()),
+                    Resolver::Google => doh(GOOGLE_DOH, o.doh_ip.as_deref()),
+                    Resolver::Cloudflare => doh(CLOUDFLARE_DOH, o.doh_ip.as_deref()),
+                    Resolver::Custom(v) => plain_with(v, o.udp),
                 }
             }
         }
@@ -178,28 +173,104 @@ fn doh_parts(url: &str) -> (String, Option<u16>, String) {
     (host.to_string(), port, path.to_string())
 }
 
-/// The `remote` entry for a DoH URL.
-fn doh(url: &str) -> Value {
-    let (host, port, path) = doh_parts(url);
-    let mut v = json!({
-        "type": "https",
-        "tag": "remote",
-        "server": host,
-        "path": path,
-        "detour": "proxy",
-        // the DoH hostname itself has to be resolved before the tunnel is up,
-        // so let the system resolver do that one
-        "domain_resolver": "local"
+/// The DoH host's address, resolved before the core starts, and the line to log.
+///
+/// The circular path this removes: `domain_resolver: local` means the core asks
+/// the system resolver for the DoH host's own name. The system resolver asks the
+/// address in the machine's network settings, and that query goes into the tun,
+/// so the core has to carry it through the tunnel - the tunnel whose DNS entry
+/// is the very server being looked up. His 18 December log is that circle: from
+/// 00:20:36 to 00:20:54 every exchange failed with "lookup cloudflare-dns.com:
+/// context deadline exceeded", and the first success came at 00:20:57.
+///
+/// Resolving it here, on the machine's own resolver before anything is captured,
+/// is what the app already does for the server's own name, and it makes the DNS
+/// entry an address plus a TLS name with nothing left to look up.
+///
+/// A resolver that is already an address needs no lookup, and a plain resolver
+/// has no host name at all: both return `None` and the entry is unchanged.
+pub fn pin_doh_host(r: &Resolver, cap: std::time::Duration) -> (Option<String>, String) {
+    let url = match r {
+        Resolver::Automatic | Resolver::Cloudflare => CLOUDFLARE_DOH,
+        Resolver::Google => GOOGLE_DOH,
+        Resolver::Custom(v) if v.starts_with("https://") => v.as_str(),
+        Resolver::Custom(_) => return (None, String::new()),
+    };
+    let (host, _, _) = doh_parts(url);
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return (Some(host), String::new());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let name = host.clone();
+    std::thread::spawn(move || {
+        use std::net::ToSocketAddrs;
+        let found = (name.as_str(), 443u16)
+            .to_socket_addrs()
+            .map(|mut a| a.find(|x| x.is_ipv4()).or_else(|| a.next()).map(|x| x.ip()))
+            .ok()
+            .flatten();
+        let _ = tx.send(found);
     });
+    match rx.recv_timeout(cap) {
+        Ok(Some(ip)) => (
+            Some(ip.to_string()),
+            format!("The DNS server {host} is {ip}, looked up before the core started."),
+        ),
+        Ok(None) => (
+            None,
+            format!(
+                "warning: the DNS server {host} could not be looked up here, so the core will \
+                 resolve it itself and the first lookups after connecting will be slow."
+            ),
+        ),
+        Err(_) => (
+            None,
+            format!(
+                "warning: looking up the DNS server {host} took longer than {} s, so the core \
+                 will resolve it itself and the first lookups after connecting will be slow.",
+                cap.as_secs()
+            ),
+        ),
+    }
+}
+
+/// The `remote` entry for a DoH URL.
+fn doh(url: &str, pinned: Option<&str>) -> Value {
+    let (host, port, path) = doh_parts(url);
+    let mut v = if let Some(ip) = pinned {
+        // The address was resolved before the core started, so the entry needs
+        // no lookup at all: the IP is the server and the name is the TLS name.
+        // This is the difference between a connect that works and one that
+        // spends twenty seconds resolving the resolver through itself.
+        json!({
+            "type": "https",
+            "tag": "remote",
+            "server": ip,
+            "path": path,
+            "detour": "proxy",
+            "tls": { "enabled": true, "server_name": host }
+        })
+    } else {
+        json!({
+            "type": "https",
+            "tag": "remote",
+            "server": host,
+            "path": path,
+            "detour": "proxy",
+            // the DoH hostname itself has to be resolved before the tunnel is
+            // up, so let the system resolver do that one
+            "domain_resolver": "local"
+        })
+    };
     if let Some(p) = port {
         v["server_port"] = json!(p);
     }
     v
 }
 
-fn plain(addr: &str) -> Value {
+fn plain_with(addr: &str, udp: bool) -> Value {
     json!({
-        "type": "tcp",
+        "type": if udp { "udp" } else { "tcp" },
         "tag": "remote",
         "server": addr,
         "detour": "proxy"
@@ -241,6 +312,45 @@ pub fn validate_input(raw: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// The DoH entry with the host already resolved: an address, the name as
+    /// its TLS name, and nothing left to look up.
+    #[test]
+    fn a_pinned_doh_host_carries_its_address_and_no_lookup() {
+        let o = super::DnsOpts { doh_ip: Some("203.0.113.10".to_string()), ..Default::default() };
+        let j = super::Resolver::Cloudflare.server_json_opts(&o);
+        assert_eq!(j["server"], "203.0.113.10", "{j}");
+        assert_eq!(j["tls"]["server_name"], "cloudflare-dns.com", "{j}");
+        assert_eq!(j["tls"]["enabled"], true, "{j}");
+        assert_eq!(j["detour"], "proxy", "{j}");
+        assert!(
+            j.get("domain_resolver").is_none(),
+            "with the address in hand there is nothing to resolve: {j}"
+        );
+        // and with no pin the shape is exactly what it was
+        let plain = super::Resolver::Cloudflare.server_json_opts(&super::DnsOpts::default());
+        assert_eq!(plain["server"], "cloudflare-dns.com", "{plain}");
+        assert_eq!(plain["domain_resolver"], "local", "{plain}");
+    }
+
+    /// A resolver that is already an address, or a plain one, has no host to
+    /// look up: nothing is resolved and nothing is logged.
+    #[test]
+    fn a_resolver_that_is_already_an_address_needs_no_lookup() {
+        for r in [super::Resolver::Custom("1.1.1.1".to_string()), super::Resolver::Custom("9.9.9.9".to_string())] {
+            let (ip, note) = super::pin_doh_host(&r, std::time::Duration::from_millis(5));
+            assert!(ip.is_none(), "a plain resolver has no DoH host: {ip:?}");
+            assert!(note.is_empty(), "and nothing to say: {note}");
+        }
+        // a DoH URL that already names an address is handed back without a
+        // lookup, which is what makes the pin idempotent
+        let (ip, note) = super::pin_doh_host(
+            &super::Resolver::Custom("https://203.0.113.10/dns-query".to_string()),
+            std::time::Duration::from_millis(5),
+        );
+        assert_eq!(ip.as_deref(), Some("203.0.113.10"));
+        assert!(note.is_empty());
+    }
     use super::*;
 
     #[test]
@@ -301,16 +411,16 @@ mod tests {
     /// The port in a URL goes to its own field, and a plain URL gets none.
     #[test]
     fn a_port_in_the_url_is_its_own_field() {
-        let j = doh("https://dns.quad9.net:443/dns-query");
+        let j = doh("https://dns.quad9.net:443/dns-query", None);
         assert_eq!(j["server"], "dns.quad9.net");
         assert_eq!(j["server_port"], 443);
         assert_eq!(j["path"], "/dns-query");
-        let j = doh("https://cloudflare-dns.com/dns-query");
+        let j = doh("https://cloudflare-dns.com/dns-query", None);
         assert_eq!(j["server"], "cloudflare-dns.com");
         assert_eq!(j["path"], "/dns-query");
         assert!(j.get("server_port").is_none(), "a plain URL invented a port");
         // a URL with no path still asks for a path, not the host root
-        assert_eq!(doh("https://dns.google")["path"], "/dns-query");
+        assert_eq!(doh("https://dns.google", None)["path"], "/dns-query");
     }
 
     #[test]

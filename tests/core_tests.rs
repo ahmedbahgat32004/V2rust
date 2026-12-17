@@ -611,18 +611,18 @@ fn the_dns_shapes_are_what_the_settings_ask_for() {
     let plain = Resolver::Automatic;
     assert_eq!(plain.server_json_opts(&DnsOpts::default())["type"], "https");
     assert_eq!(
-        plain.server_json_opts(&DnsOpts { udp: true, h3: false, fakeip: false })["type"],
+        plain.server_json_opts(&DnsOpts { udp: true, h3: false, fakeip: false, doh_ip: None })["type"],
         "https"
     );
     let ip = Resolver::Custom("9.9.9.9".to_string());
     assert_eq!(ip.server_json_opts(&DnsOpts::default())["type"], "tcp");
     assert_eq!(
-        ip.server_json_opts(&DnsOpts { udp: true, h3: false, fakeip: false })["type"],
+        ip.server_json_opts(&DnsOpts { udp: true, h3: false, fakeip: false, doh_ip: None })["type"],
         "udp"
     );
     let doh = Resolver::Custom("https://dns.google/dns-query".to_string());
     assert_eq!(doh.server_json_opts(&DnsOpts::default())["type"], "https");
-    assert_eq!(doh.server_json_opts(&DnsOpts { udp: false, h3: true, fakeip: false })["type"], "h3");
+    assert_eq!(doh.server_json_opts(&DnsOpts { udp: false, h3: true, fakeip: false, doh_ip: None })["type"], "h3");
 
     // fakeip is a server plus the rule that sends names to it
     let cfg = vpn::build_config_opts(
@@ -631,7 +631,7 @@ fn the_dns_shapes_are_what_the_settings_ask_for() {
         false,
         false,
         &vpn::RouteOpts::current(),
-        &DnsOpts { udp: false, h3: false, fakeip: true },
+        &DnsOpts { udp: false, h3: false, fakeip: true, doh_ip: None },
     )
     .unwrap();
     let servers = cfg["dns"]["servers"].as_array().unwrap();
@@ -641,36 +641,38 @@ fn the_dns_shapes_are_what_the_settings_ask_for() {
 
 /// The dial counters read the shapes the core actually writes.
 ///
-/// The lines here are the format of a real session log: a timestamp, a level, a
-/// connection id with elapsed time, then the sentence. The addresses are the
-/// documentation ranges, so nothing here points at a real server.
+/// The lines are the format of a real session log, taken from his own files: a
+/// timestamp, a level, a connection id with elapsed time, then the sentence. The
+/// addresses are the documentation ranges, so nothing here points at a server.
+/// The last part is the reason this was rewritten: the core logs no close at
+/// this level, so a counter that subtracted closes reported 115 connections
+/// open on a session with one timeout.
 #[test]
 fn the_dial_counters_read_the_core_log_the_way_it_writes_it() {
     use v2rayrust::dials::DialStats;
     let mut d = DialStats::default();
-    d.feed("+0200 2026-12-16 19:53:28 INFO [1101985829 0ms] outbound/trojan[proxy]: outbound connection to 198.51.100.10:443");
-    d.feed("+0200 2026-12-16 19:53:28 INFO [1303919350 5ms] outbound/trojan[proxy]: outbound connection to 198.51.100.11:443");
-    d.feed("+0200 2026-12-16 19:53:28 INFO [2100875582 0ms] outbound/trojan[proxy]: outbound packet connection to 198.51.100.12:500");
-    assert_eq!((d.opened, d.open_now), (3, 3), "three dials opened, none resolved");
-    d.feed("+0200 2026-12-16 19:53:33 ERROR [1303919350 5.0s] connection: open connection to 203.0.113.20:443 using outbound/trojan[proxy]: dial tcp 198.51.100.10:8443: i/o timeout");
+    // a dial that got as far as opening
+    d.feed("+0200 2026-12-18 00:20:39 INFO [1791650657 2ms] outbound/vmess[proxy]: outbound connection to 198.51.100.10:443");
+    d.feed("+0200 2026-12-18 00:20:39 INFO [2100875582 0ms] outbound/vmess[proxy]: outbound packet connection to 198.51.100.11:500");
+    assert_eq!((d.opened, d.attempted), (2, 0), "opened, and not yet asked for in the failing shape");
+    // a dial that timed out: one line, both a request and a failure
+    d.feed("+0200 2026-12-18 00:20:46 ERROR [1303919350 10.0s] connection: open connection to 203.0.113.20:443 using outbound/trojan[proxy]: dial tcp 198.51.100.10:8443: i/o timeout");
     assert_eq!(d.timeouts, 1);
-    assert_eq!(
-        d.at_last_timeout, 3,
-        "the snapshot is taken before the failed dial leaves the count: how many were in flight when it landed"
-    );
-    assert_eq!(d.open_now, 2);
-    d.feed("+0200 2026-12-16 19:53:33 ERROR [3313319879 2.34s] connection: connection download closed: close tcp 172.19.0.1:55630->203.0.113.20:443: endpoint not connected");
-    assert_eq!((d.closed, d.open_now), (1, 1), "a close takes one out of the count");
-    // the counters do not drift on lines that are not about dials
+    assert_eq!(d.attempted, 1, "the failure line is also the dial being asked for");
+    assert_eq!(d.max_opens_since_timeout, 2, "two opens happened before it failed");
+    assert_eq!(d.opens_since_timeout, 0, "and the count starts again from the timeout");
+    // a refusal is its own shape
+    d.feed("+0200 2026-12-18 00:07:12 ERROR [1 0ms] connection: open connection to 203.0.113.30:443 using outbound/vless[proxy]: connectex: No connection could be made because the target machine actively refused it.");
+    assert_eq!((d.refused, d.attempted), (1, 2));
+    // and nothing else moves the numbers
     for line in [
-        "+0200 2026-12-16 19:53:28 INFO [1303919350 0ms] inbound/tun[tun-in]: inbound connection from 172.19.0.1:63552",
-        "+0200 2026-12-16 19:53:29 INFO router: found available outbound",
+        "+0200 2026-12-18 00:20:28 INFO [1303919350 0ms] inbound/tun[tun-in]: inbound connection from 172.19.0.1:63552",
+        "+0200 2026-12-18 00:20:53 ERROR [3772588636 9.86s] dns: exchange failed for example.com. IN A: use of closed network connection",
     ] {
         let before = d.clone();
         d.feed(line);
         assert_eq!(d, before, "a line that is not a dial changed the counters: {line}");
     }
-    assert_eq!(d.max_at_timeout, 3, "the high-water mark stays");
     v2rayrust::dials::reset();
     assert_eq!(v2rayrust::dials::stats(), DialStats::default(), "a new session counts from zero");
 }
