@@ -2,15 +2,19 @@
 # The order a person actually uses, as a gate of its own.
 #
 # Fetch a subscription, then connect. That is the ordinary sequence - a link arrives, it is
-# pasted, the tunnel goes up - and it is the one that has twice left the core saying
-# "missing default interface" while the app said connected. net-ci94 caught the second
-# sighting from the tile's cold start, after the subscription gate had left nodes behind; the
-# network gate's own ordering comment describes the first and calls it isolated.
+# pasted, the tunnel goes up - and it is the order in which the store first holds nodes, so
+# it is the order worth proving carries traffic.
 #
-# This gate reproduces it on purpose and in order, and requires traffic at the end. It is the
-# last gate in the workflow so a failure here never hides the others, and it is expected to be
-# red until the core's default-interface problem is fixed: a test that passes before the fix
-# would be testing nothing.
+# This gate runs it in order and requires a real HTTP round trip at the end. It is the last
+# gate in the workflow so a failure here never hides the others.
+#
+# One correction, because it cost a night: this gate used to say it was expected to be red
+# until "the core's default-interface problem" was fixed, on the strength of a core.log line.
+# That line - "ERROR network: missing default interface" - is in the network gate's core.log
+# on green runs too, including the 28-PASS run 0.1.3 was released on. It is a startup-order
+# message the core writes before the platform's first interface report lands, not a verdict
+# on the tunnel. The line is reported verbatim as a diagnostic when this gate fails, and it
+# is never the reason by itself.
 set -euo pipefail
 apk=${1:?Pass the x86_64 APK built with the net-ci feature}
 artifact=${2:-evidence-order}
@@ -126,15 +130,19 @@ done
 echo "PASS: the tunnel came up after the subscription" | tee -a "$artifact/smoke.txt"
 
 # --- 3. and it has to carry something ---------------------------------------------
-answer=
-for attempt in 1 2 3; do
-  answer=$(adb_run shell "sleep 6 | nc 1.2.3.4 80 2>&1" | tr -d '\r' || true)
-  echo "request attempt $attempt after a subscription: ${answer:-<empty>}" | tee -a "$artifact/smoke.txt"
-  [[ $answer == *"v2rust network gate"* ]] && break
-  sleep 5
+# An HTTP round trip, because that is what a tunnel carrying looks like: a bare connection
+# sends no request line, the relay answers only after the client half-closes, and nc is gone
+# by then. net-ci97 ran both through one tunnel - bare empty, HTTP whole - and the earlier
+# reading of the bare one is what put this gate red against a tunnel that was working.
+http=
+for attempt in 1 2 3 4; do
+  http=$(adb_run shell "(printf 'GET /sub HTTP/1.0\r\n\r\n'; sleep 6) | nc 1.2.3.4 80 2>&1" | tr -d '\r' || true)
+  echo "http attempt $attempt after a subscription: $(printf '%s' "${http:-<empty>}" | head -c 160)" \
+    | tee -a "$artifact/smoke.txt"
+  [[ $http == *"200 OK"* && $http == *subscription-userinfo* ]] && break
+  sleep 4
 done
-if [[ $answer != *"v2rust network gate"* ]]; then
-  grep -E 'missing default interface' "$artifact/core.log" | tail -1 >> "$artifact/smoke.txt" || true
+if [[ $http != *"200 OK"* || $http != *"subscription-userinfo"* ]]; then
   echo 'A tunnel started after a subscription carried no traffic.' >&2
   exit 1
 fi
