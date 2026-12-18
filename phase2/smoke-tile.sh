@@ -125,6 +125,15 @@ echo "the app process is gone before the tile is tapped: $(adb_run shell pidof "
   | tee -a "$artifact/smoke.txt"
 
 # --- the cold start from the tile --------------------------------------------------
+# A tile an app declares is not in the shade until it is added: the system keeps its own
+# list and the app has no say in it. net-ci91 expanded the shade and found no tile at all,
+# which is correct behaviour, not a bug. The gate adds it first and records the list it is in.
+adb_run shell cmd statusbar add-tile "$tile" > "$artifact/add-tile.txt" 2>&1 || true
+adb_run shell settings get secure sysui_qs_tiles > "$artifact/qs-tiles.txt" 2>&1 || true
+grep -Fq "$tile" "$artifact/qs-tiles.txt" \
+  || echo "the tile is not in the system's list after add-tile: $(cat "$artifact/qs-tiles.txt")" \
+     | tee -a "$artifact/smoke.txt"
+
 adb_run logcat -c
 adb_run shell cmd statusbar expand-settings > /dev/null 2>&1 || true
 sleep 3
