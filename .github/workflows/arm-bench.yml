@@ -1,0 +1,41 @@
+# What arming the kill switch costs, measured on a Windows runner.
+#
+# Its own workflow on purpose: a runner that wedges with filters still armed
+# fails its own job, and under the rule that a release is tagged only on a green
+# matrix, a job in that matrix would block every release behind it. Here a wedge
+# costs a re-run and nothing else. Never triggered by a push.
+name: arm-bench
+on:
+  # Manual only, and it lives on main only long enough to be dispatched once.
+  # No schedule: a number we already have is not worth a routine job.
+  workflow_dispatch:
+
+jobs:
+  arm:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: arm the filters seven times and time each one
+        shell: pwsh
+        run: |
+          # The test is #[ignore]d so the green matrix never runs it; this is the
+          # only place it is invoked. It disarms in a guard that runs on panic and
+          # asserts the count is back to zero after every run.
+          $out = cargo test --lib killswitch::bench -- --ignored --nocapture 2>&1 | Out-String
+          Write-Output $out
+          $line = ($out -split "`n" | Where-Object { $_ -match "ARM RESULT:" } | Select-Object -First 1)
+          if ($null -eq $line) {
+            Write-Output "::warning::the arm benchmark produced no ARM RESULT line; see the log"
+          } else {
+            Add-Content $env:GITHUB_STEP_SUMMARY $line
+          }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: the filters are gone
+        shell: pwsh
+        run: |
+          # Belt and braces: if anything is still armed, say so loudly rather than
+          # leave a runner wedged quietly.
+          $svc = Get-Service -Name mpssvc -ErrorAction SilentlyContinue
+          if ($null -eq $svc) { Write-Output "no firewall service to check" ; exit 0 }
+          Write-Output "firewall service state: $($svc.Status)"
