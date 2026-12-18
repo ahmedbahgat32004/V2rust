@@ -83,11 +83,20 @@ pub fn core_failure(output: &str) -> Option<String> {
         || low.contains("invalid config")
         || low.contains("initialize config")
     {
-        return Some(
-            "The core refused the config this server produces. The exact line is in the log; \
-             check the link, or try Proxy mode."
+        // Name the part the core refused, in the core's own words. "The core
+        // refused the config" is not a diagnosable sentence: the core says which
+        // field, and until this line said so too, a future core change would
+        // read as a blank "connection failed".
+        let named = refused_part(output);
+        return Some(match named {
+            Some(part) => format!(
+                "The core refused the config this server produces: {part}. The full line is in \
+                 the log; check the link, or try Proxy mode."
+            ),
+            None => "The core refused the config this server produces. The exact line is in the \
+                     log; check the link, or try Proxy mode."
                 .into(),
-        );
+        });
     }
     if low.contains("no such host") || low.contains("lookup ") {
         return Some(
@@ -104,6 +113,41 @@ pub fn core_failure(output: &str) -> Option<String> {
         );
     }
     None
+}
+
+/// The part of a config the core named when it refused it.
+///
+/// sing-box prints `decode config at <path>: outbounds[0]: unknown field "tls"`,
+/// and the useful half is after the path: the section and the field. Kept short
+/// and never invented: what comes back is a slice of the core's own line, or
+/// nothing at all when the line does not carry one.
+fn refused_part(output: &str) -> Option<String> {
+    let line = output
+        .lines()
+        .find(|l| {
+            let low = l.to_lowercase();
+            low.contains("decode config") || low.contains("unknown field") || low.contains("invalid config")
+                || low.contains("initialize config")
+        })?;
+    // after the last ".json" or after the last ": " that follows it, whichever
+    // leaves something to read
+    let tail = match line.rfind(".json") {
+        Some(i) => &line[i + 5..],
+        None => match line.rfind(':') {
+            Some(i) => &line[i + 1..],
+            None => line,
+        },
+    };
+    let part = tail.trim().trim_start_matches(':').trim();
+    if part.is_empty() {
+        return None;
+    }
+    let mut out = part.to_string();
+    if out.len() > 160 {
+        out.truncate(160);
+        out.push('\u{2026}');
+    }
+    Some(out)
 }
 
 /// A sentence for a certificate the connection's name does not match.
@@ -317,5 +361,21 @@ mod tun_tests {
             .expect("a sentence");
         assert!(s.contains("a.example"), "{s}");
         assert!(!s.contains("The certificate is for"), "no invented names: {s}");
+    }
+
+    /// The refusal names the section and the field, from the core's own line:
+    /// "the core refused the config" alone is not diagnosable.
+    #[test]
+    fn a_refused_config_names_the_part_that_was_refused() {
+        let raw = "FATAL[0000] decode config at C:\\Users\\me\\cfg.json: outbounds[0]: unknown \
+                   field \"tls\"";
+        let s = core_failure(raw).expect("a sentence");
+        assert!(s.contains("outbounds[0]"), "the section is named: {s}");
+        assert!(s.contains("unknown field"), "and the field, in the core's words: {s}");
+        assert!(!s.contains("C:\\Users"), "the path is not part of the sentence: {s}");
+        // a line with nothing usable still gets the plain sentence rather than a
+        // guess
+        let plain = core_failure("FATAL[0000] decode config").expect("a sentence");
+        assert!(plain.contains("refused the config"), "{plain}");
     }
 }
