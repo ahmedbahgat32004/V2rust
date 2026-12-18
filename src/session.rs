@@ -94,6 +94,7 @@ pub(crate) fn prepare_config(
     core: &std::path::Path,
     checked_cfg: Option<&str>,
     logs: &core_proc::Logs,
+    doh_pin: Option<(Option<String>, String, Option<String>)>,
 ) -> Result<Prepared, (String, bool)> {
     let mut phases: Vec<(&'static str, f64)> = Vec::new();
     let mut mark = std::time::Instant::now();
@@ -129,8 +130,13 @@ pub(crate) fn prepare_config(
         // through the tunnel it provides is a circle, and the circle is the
         // twenty dead seconds at the start of every session in his 18 December
         // log. The cap keeps a dead resolver from holding the connect.
-        let (doh_ip, doh_note, doh_failed) =
-            v2rayrust::dns::pin_doh_host(&resolver, Duration::from_millis(1500));
+        // Resolved next to the server's name, before this was called, so the
+        // two lookups share the wall clock instead of adding up. `None` means
+        // the caller had no answer for this resolver, and it is done here.
+        let (doh_ip, doh_note, doh_failed) = match doh_pin {
+            Some((ip, note, failed)) => (ip, note, failed),
+            None => v2rayrust::dns::pin_doh_host(&resolver, Duration::from_millis(1500)),
+        };
         log_to(logs, doh_note);
         // Two different causes, two different sentences. This one is the DNS
         // server itself: the machine cannot look it up, so the tunnel would have
@@ -551,6 +557,21 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
         );
     }
     let lookup_t0 = std::time::Instant::now();
+    // Both lookups at once, under one budget each rather than one after the
+    // other. The server's name and the DoH host are two names nobody waits on in
+    // sequence for a reason: connecting used to pay 1.5 s for the first and then
+    // 1.5 s for the second before anything was dialled, and three seconds of a
+    // connect that used to be instant is the thing he notices.
+    let resolver_for_dns = v2rayrust::dns::Resolver::from_stored(&w.st.dns);
+    let (dns_tx, dns_rx) = std::sync::mpsc::channel();
+    let dns_thread = std::thread::spawn(move || {
+        let t0 = std::time::Instant::now();
+        let pin = v2rayrust::dns::pin_doh_host(&resolver_for_dns, Duration::from_millis(1500));
+        // its own duration, not the wall clock since the other lookup started:
+        // the two run at once, so a number that covers both would be a number
+        // about neither
+        let _ = dns_tx.send((pin, t0.elapsed().as_secs_f64() * 1000.0));
+    });
     let mut pinned = vpn::pin_dial_within(&w.srv, Duration::from_millis(1500));
     if pinned.failed.is_some() {
         // A slow resolver is not a broken one. One more try with a longer cap,
@@ -573,6 +594,18 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
     }
     let (srv, lookup_failed) = (pinned.srv, pinned.failed);
     let lookup_ms = lookup_t0.elapsed().as_secs_f64() * 1000.0;
+    // The DNS host's answer, which has been running since the line above: it is
+    // already done, or it has its own cap and this wait is the shorter of the
+    // two, never the sum.
+    let (doh_pin, dns_ms) = match dns_rx.recv_timeout(Duration::from_millis(2000)) {
+        Ok((pin, ms)) => (pin, ms),
+        Err(_) => (
+            (None, String::new(), Some("the lookup did not answer in time".to_string())),
+            lookup_t0.elapsed().as_secs_f64() * 1000.0,
+        ),
+    };
+    let _ = dns_thread.join();
+    phases.push(("dns", dns_ms));
     // The name of the server he picked could not be resolved before the tunnel
     // came up. Letting the core try means the core resolves it through the
     // tunnel that is not carrying anything yet, and the session then dies at a
@@ -599,6 +632,7 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
         &w.core,
         w.checked_cfg.as_deref(),
         &w.logs,
+        Some(doh_pin),
     ) {
         Ok(p) => p,
         Err((message, from_core)) => return Brought::Failed { message, from_core },

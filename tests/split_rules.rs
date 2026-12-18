@@ -1654,3 +1654,39 @@ fn a_stop_keeps_a_frame_armed_and_a_late_frame_leaves_a_line() {
         "a late frame no longer reaches the gap recorder"
     );
 }
+
+/// The two lookups a connect needs run at once, not one after the other.
+///
+/// A connect used to pay up to 1.5 s for the server's name and then up to 1.5 s
+/// for the DoH host before anything was dialled. The reviewer called it out as
+/// three seconds of a connect that used to be instant, and his bundles show the
+/// same shape: "lookup 1512 ms" in every connect line.
+#[test]
+fn the_server_and_the_resolver_are_looked_up_at_once() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("src").join("session.rs")).expect("session.rs");
+    let dns_start = text
+        .find("let dns_thread = std::thread::spawn(")
+        .expect("the DNS host lookup is not started before the server's");
+    let server = text
+        .find("let mut pinned = vpn::pin_dial_within(&w.srv, Duration::from_millis(1500));")
+        .expect("the server's lookup is gone");
+    assert!(
+        dns_start < server,
+        "the DNS lookup has to start before the server's lookup blocks the thread"
+    );
+    // and the answer is handed to the config rather than looked up again there
+    assert!(
+        text.contains("match doh_pin {"),
+        "prepare_config no longer takes the answer that was already found"
+    );
+    assert!(
+        !text.contains("let (doh_ip, doh_note, doh_failed) =\n            v2rayrust::dns::pin_doh_host(&resolver, Duration::from_millis(1500));"),
+        "the config still runs its own lookup after the connect already did"
+    );
+    // each lookup keeps its own cap, so neither can wait out the other
+    assert!(
+        text.matches("Duration::from_millis(1500)").count() >= 2,
+        "both lookups need their own cap"
+    );
+}
