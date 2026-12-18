@@ -518,28 +518,37 @@ def last(pred, after=None):
             found = (t, line.strip())
     return found
 
-stop = last(lambda l: 'mobile UI state disconnecting' in l)
-stopping = last(lambda l: 'mobile UI tile state 1' in l, after=stop[0] if stop else None)
-off = last(lambda l: 'VPN disconnected' in l)
-tile_off = last(lambda l: 'mobile UI tile state 0' in l, after=off[0] if off else None)
-bad = []
-if stopping:
-    print("the tile published stopping %.0f ms after the service did" % ((stopping[0] - stop[0]) * 1000))
-else:
-    # Not a failure: the stop can finish inside one frame, and a state that lives for less
-    # than a frame cannot be drawn. net-ci102 measured the whole stop at 1 ms. What matters is
-    # the state the person is left looking at, and that is checked below.
-    print("the stopping state was not drawn: the stop finished inside one frame, and the tile went straight to off")
-if not (off and tile_off):
-    bad.append('the tile never published off after the service said disconnected')
-else:
+try:
+    # Anchored on the service's own "VPN disconnected", because that line is what the leg
+    # above already requires. net-ci103 keyed on the app's "state disconnecting" marker, which
+    # the UI writes when the UI drives the change; the stop came from the notification, so the
+    # marker was not there at all and the measurement crashed on a missing anchor.
+    off = last(lambda l: 'VPN disconnected' in l)
+    if off is None:
+        print('refresh within one second: the service never said it disconnected')
+        raise SystemExit(1)
+    tile_off = last(lambda l: 'mobile UI tile state 0' in l, after=off[0])
+    stopping = last(lambda l: 'mobile UI tile state 1' in l, after=off[0] - 5.0)
+    if stopping and stopping[0] <= off[0]:
+        print("the tile drew the stopping state %.0f ms before the service finished" % ((off[0] - stopping[0]) * 1000))
+    else:
+        # Not a failure: the stop can finish inside one frame, and a state that lives under a
+        # frame cannot be drawn. net-ci102 measured the whole stop at 1 ms.
+        print("the stopping state was not drawn: the stop finished inside one frame")
+    if tile_off is None:
+        print('refresh within one second: the tile never published off after the service said disconnected')
+        raise SystemExit(1)
     d = (tile_off[0] - off[0]) * 1000
     print("tile followed off in %.0f ms" % d)
     if d > 1000:
-        bad.append('the tile took %.0f ms to publish off' % d)
-if bad:
-    print('refresh within one second: ' + '; '.join(bad))
+        print('refresh within one second: the tile took %.0f ms to publish off' % d)
+        raise SystemExit(1)
+except SystemExit:
+    raise
+except Exception as ex:
+    print('refresh within one second: the measurement itself failed: %s: %s' % (type(ex).__name__, ex))
     raise SystemExit(1)
 print('PASS: the tile followed the service into the state the person is left with, inside one second, measured from the log')
+PY
 PY
 PY
