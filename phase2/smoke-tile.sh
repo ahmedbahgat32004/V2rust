@@ -111,6 +111,16 @@ PY
 done
 (( connected == 1 )) || { echo 'The app never connected, so the tile has no consent to rely on.' >&2; exit 1; }
 echo "PASS: the app connected once, which is the consent the tile needs" | tee -a "$artifact/smoke.txt"
+# A known IPv6 state before the cold start. The gates before this one run on the same
+# install and can leave the switch wherever they left it: net-ci92's cold start came up with
+# ipv6=true, and no gate has ever carried IPv4 traffic on that config. The tile's leg is about
+# the tile, so the switch is put where the traffic legs prove traffic: off.
+hook ipv6:off
+sleep 2
+markers
+echo "ipv6 before the cold start: $(grep -c 'mobile UI ipv6 off' "$artifact/markers.txt") off marker(s)" \
+  | tee -a "$artifact/smoke.txt"
+
 # Back to a clean cold state: the tunnel down and the process gone.
 hook tunnel:disconnect
 for _ in $(seq 1 30); do
@@ -223,8 +233,22 @@ for attempt in 1 2 3; do
   [[ $answer == *"v2rust network gate"* ]] && break
   sleep 5
 done
-[[ $answer == *"v2rust network gate"* ]] \
-  || { echo 'A request through the tile tunnel did not reach the relay.' >&2; exit 1; }
+if [[ $answer != *"v2rust network gate"* ]]; then
+  # The tunnel said connected and carried nothing: that needs a reason, not a retry. The
+  # next run gets the device's own routing, the tunnel's addresses and the core's log.
+  adb_run shell "ip route; echo --- rules; ip rule show; echo --- addrs; ip -o addr" \
+    > "$artifact/routes.txt" 2>&1 || true
+  adb_run shell "nc 1.2.3.4 80 < /dev/null; echo rc=\$?" > "$artifact/nc.txt" 2>&1 || true
+  adb_run root > /dev/null 2>&1 || true
+  for _ in $(seq 1 10); do
+    [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]] && break
+    sleep 2
+  done
+  adb_run shell cat /data/data/$app/files/core.log > "$artifact/core.log" 2>&1 || true
+  grep -E 'config ipv6|tun fd' "$artifact/markers.txt" | tail -2 >> "$artifact/smoke.txt" || true
+  echo 'A request through the tile tunnel did not reach the relay.' >&2
+  exit 1
+fi
 echo "PASS: a real request crossed the tunnel the tile started" | tee -a "$artifact/smoke.txt"
 
 # The UI, opened afterwards, must agree with the service: no second connection, no
