@@ -516,3 +516,80 @@ fn main() -> eframe::Result<()> {
     }
     out
 }
+
+#[cfg(test)]
+mod header_width {
+    //! Does the switch's own state still fit in the card's heading row?
+    //!
+    //! The heading is one line: the section name, then the chips that carry what
+    //! is in force. Nothing in it wraps and nothing in it is clipped on purpose,
+    //! so a chip that is too long pushes the last chip past the card's edge. The
+    //! state chip grew by eleven characters when the switch learned to say it was
+    //! covering new connections only, and that is the kind of change nobody sees
+    //! until it is cut off on a small window.
+    //!
+    //! This measures with the real font instead of guessing, and it fails on
+    //! negative slack rather than printing it, so a later change that lengthens a
+    //! chip cannot land quietly. It runs where the window compiles: `cargo test
+    //! --bins --features gui` is a Windows job.
+
+    use super::*;
+
+    /// The width of one run of text at one size, from the font the window draws
+    /// with.
+    fn width_at(text: &str, size: f32) -> f32 {
+        // the bundled face, which is the one every install has
+        let family = v2rayrust::fonts::offered()
+            .into_iter()
+            .find(|f| f.file.is_none())
+            .map(|f| f.id)
+            .unwrap_or("");
+        let ctx = egui::Context::default();
+        ctx.set_fonts(v2rayrust::fonts::definitions(family));
+        let mut out = 0.0_f32;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            out = ctx.fonts(|f| {
+                f.layout_no_wrap(
+                    text.to_string(),
+                    egui::FontId::proportional(px(size)),
+                    egui::Color32::WHITE,
+                )
+                .size()
+                .x
+            });
+        });
+        out
+    }
+
+    /// A chip is its label plus five points of margin on each side.
+    fn chip_w(text: &str) -> f32 {
+        width_at(text, 9.5) + 10.0
+    }
+
+    #[test]
+    fn the_armed_chip_still_leaves_the_heading_row_room() {
+        // the section's own chip: the title at 11.5 with eight points either side
+        let title = width_at("Connection", 11.5) + 16.0;
+        let old = chip_w("armed · kill switch");
+        let new = chip_w("armed · new connections only");
+        let gvisor = chip_w("gvisor");
+        let spacing = 6.0;
+        let row_old = title + old + gvisor + spacing * 2.0;
+        let row_new = title + new + gvisor + spacing * 2.0;
+        // the card is the page width minus its own 18-point margins, and the page
+        // keeps a margin either side of the card
+        let card_at_min = 520.0 - 2.0 * 24.0 - 2.0 * 18.0;
+        let slack = card_at_min - row_new;
+        eprintln!(
+            "heading row: armed chip {new:.0} pt against {old:.0} pt before, so the row is {row_new:.0} pt \
+             against {row_old:.0} pt; the card has {card_at_min:.0} pt at the 520-pt window, leaving \
+             {slack:.0} pt"
+        );
+        assert!(
+            slack >= 0.0,
+            "the heading row is {row_new:.0} pt in a {card_at_min:.0} pt card at the smallest window, \
+             so the last chip is cut at the card's edge by {:.0} pt; shorten a chip or drop one",
+            -slack
+        );
+    }
+}

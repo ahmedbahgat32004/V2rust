@@ -66,7 +66,8 @@ jobs:
       - run: cargo test --tests
       # `mod ui` is declared in main.rs, so nothing but the binary target ever
       # compiles the window code and its tests have never run on this platform.
-      - run: cargo test --bins --features gui
+      # --nocapture so the heading-row measurement prints its slack in the log
+      - run: cargo test --bins --features gui -- --nocapture
       # A ratchet. The count is only meaningful from a clean checkout: clippy
       # caches, so a local run prints the lints of the crates it re-linted and
       # not the total. 54 was the first clean measurement with --all-features;
