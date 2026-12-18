@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 # The Quick Settings tile gate.
 #
-# The daily loop the brief is about: one tap on the tile, no 65 MB native window. The hard
-# part is the cold start - the app process is killed, so nothing of the Rust UI exists, and
-# the tile has to bring the tunnel up from what the store says. This gate does exactly that
-# and proves it three ways, because the tile's own label is the least trustworthy of them:
+# The daily loop the brief is about: one tap on the tile, no 65 MB native window. It runs the
+# two states a first run actually passes through, in order, and each has its own PASS line:
 #
-#   * the tile published connecting and then on (its own marker);
-#   * the service reached the connected state;
-#   * a real request crossed the tunnel and the relay on this machine answered it.
+#   1. nothing saved yet. The tile says it needs the app, with the store's own reason in its
+#      subtitle, and hands over to the app. That is C1's needs-the-app acceptance, proven on a
+#      device rather than described.
+#   2. a server saved and selected through the app, the consent given, the process killed. The
+#      tile brings the tunnel up cold, and a real HTTP request crosses it to the relay on this
+#      machine.
+#
+# The cold start is proved three ways, because the tile's own label is the least trustworthy
+# of them: the tile published connecting and then on (its own marker), the service reached the
+# connected state, and a real request crossed the tunnel and was answered.
 #
 # The tile is found by its content description in the window hierarchy, not by a coordinate:
 # the shade is system UI, so it is visible to uiautomator, and a missing tile fails with a
@@ -57,34 +62,154 @@ adb_run shell input keyevent KEYCODE_WAKEUP > /dev/null 2>&1 || true
 adb_run shell wm dismiss-keyguard > /dev/null 2>&1 || true
 adb_run install --no-streaming -t "$apk" | tee "$artifact/install.txt"
 grep -Fxq 'Success' "$artifact/install.txt"
-# A fresh store. The gates before this one run on the same install, and the subscription gate
-# leaves nodes and a selection behind: net-ci94's cold start then logged "missing default
-# interface" from the core and carried nothing, which is the interaction the network gate's
-# own comment describes - a subscription fetched before the tunnel comes up leaves the core
-# with no usable default interface. That is an app defect worth its own item, and this gate is
-# about the tile, so it starts from the state a first run has: no store at all.
+# A fresh store, because that is the first state a person has and this gate proves what the
+# tile does in it. net-ci94 and ci97 both blamed the core for the empty traffic that followed
+# a subscription gate; the core's "missing default interface" line is in green runs too, and
+# the empty traffic was this gate's own bare-connection check, which cannot pass by
+# construction. The store is cleared here for the state, not to escape a defect.
 adb_run shell pm clear "$app" > "$artifact/clear.txt" 2>&1 || true
 cat "$artifact/clear.txt" >> "$artifact/smoke.txt"
 adb_run shell pm grant "$app" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1 || true
 
-# --- consent and a selection, once, from the app itself ----------------------------
-# The tile cannot ask for VPN consent: only an activity can. The gate therefore does what a
-# person does the first time - open the app, connect once - and everything after that is the
-# tile's own cold start.
-adb_run shell am start -S -n "$entry" > /dev/null
-for _ in $(seq 1 30); do
+# --- what the tile does with nothing saved -----------------------------------------
+# The first run a person actually has: installed, store empty, tile tapped before anything
+# was ever saved. The honest answer is "needs the app", with the reason in the subtitle, and
+# the app opened where the person can fix it - not a tile that reads off and does nothing.
+# net-ci97 published exactly this (state 3, "\u0644\u0627 \u062a\u0648\u062c\u062f
+# \u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0645\u062d\u0641\u0648\u0638\u0629."),
+# so it is proven behaviour and it gets its own PASS line rather than being a step on the way
+# to another one.
+add_tile() {
+  # A tile an app declares is not in the shade until it is added: the system keeps its own
+  # list and the app has no say in it. net-ci91 expanded the shade and found no tile at all,
+  # which is correct behaviour, not a bug. The gate adds it and records the list it is in.
+  adb_run shell cmd statusbar add-tile "$tile" > "$artifact/add-tile.txt" 2>&1 || true
+  adb_run shell settings get secure sysui_qs_tiles > "$artifact/qs-tiles.txt" 2>&1 || true
+  grep -Fq ".V2rustTile" "$artifact/qs-tiles.txt" \
+    || echo "the tile is not in the system's list after add-tile: $(cat "$artifact/qs-tiles.txt")" \
+       | tee -a "$artifact/smoke.txt"
+}
+
+# The shade opens on whichever page it was left on - net-ci92's dump was page two of three,
+# showing Security & privacy and Dump SysUI while our tile sat on page one - so the leg turns
+# back a page at a time and looks for the tile after each turn, by label, never by position.
+find_tile() {
+  adb_run shell uiautomator dump /sdcard/tile-shade.xml > /dev/null 2>&1 || return 1
+  adb_run pull /sdcard/tile-shade.xml "$artifact/shade-$1.xml" > /dev/null 2>&1 || return 1
+  python3 - "$artifact/shade-$1.xml" <<'PY'
+import re, sys
+import xml.etree.ElementTree as ET
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    raise SystemExit(1)
+for node in root.iter('node'):
+    label = ' '.join(filter(None, [node.get('text'), node.get('content-desc')])).lower()
+    if 'v2rust' in label:
+        m = re.match(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds') or '')
+        if m:
+            x1, y1, x2, y2 = (int(v) for v in m.groups())
+            print((x1 + x2) // 2, (y1 + y2) // 2)
+            raise SystemExit(0)
+raise SystemExit(1)
+PY
+}
+
+# Tap the tile: by its label in the shade, or, when the shade cannot be dumped, through the
+# platform's own click command. proved_by says which one it was, so the report never implies
+# the shade's hit testing was exercised when it was not.
+tap_tile() {
+  proved_by=none
+  local point=
+  adb_run shell cmd statusbar expand-settings > /dev/null 2>&1 || true
+  sleep 3
+  adb_run exec-out screencap -p > "$artifact/shade.png"
+  for page in 1 2 3 4; do
+    point=$(find_tile "$page") || point=
+    [[ -n $point ]] && break
+    adb_run shell input swipe 200 700 900 700 250 > /dev/null 2>&1 || true
+    sleep 2
+  done
+  adb_run exec-out screencap -p > "$artifact/shade-final.png"
+  if [[ -n $point ]]; then
+    echo "the tile is in the shade at $point" | tee -a "$artifact/smoke.txt"
+    adb_run shell input tap $point
+    proved_by=shade
+  else
+    echo 'no tile with that label in the shade: asking the platform to click the tile instead' \
+      | tee -a "$artifact/smoke.txt"
+    adb_run shell cmd statusbar click-tile "$tile" > "$artifact/click-tile.txt" 2>&1 \
+      || { echo 'The shade showed no tile with that label and this image has no click-tile command.' >&2; exit 1; }
+    proved_by=click-tile
+  fi
+  sleep 3
+  adb_run shell cmd statusbar collapse > /dev/null 2>&1 || true
+}
+
+add_tile
+adb_run logcat -c
+tap_tile
+needs_app=0
+for _ in $(seq 1 20); do
+  sleep 1
   markers
-  grep -Fq 'mobile UI ready' "$artifact/markers.txt" && break
-  sleep 2
+  grep -Fq 'mobile UI tile state 3' "$artifact/markers.txt" && { needs_app=1; break; }
 done
-grep -Fq 'mobile UI ready' "$artifact/markers.txt" || { echo 'The UI never rendered.' >&2; exit 1; }
-# The CI build seeds the relay as its server, so a connect here both proves the endpoint and
-# gives the app the consent the tile will later rely on.
+(( needs_app == 1 )) || {
+  echo "The tile did not say it needs the app on a store with nothing saved (proved by: $proved_by)." >&2
+  grep -F 'tile state' "$artifact/markers.txt" | tail -2 >&2 || true
+  exit 1; }
+# The reason, not just the state: a needs-the-app tile with an empty subtitle tells the person
+# nothing, and the store's own sentence is what says which of the three things is missing.
+grep -Eq 'tile state 3 .+' "$artifact/markers.txt" \
+  || { echo 'The tile reported needs-the-app with no reason in its subtitle.' >&2; exit 1; }
+grep -F 'tile state 3 ' "$artifact/markers.txt" | tail -1 | tee -a "$artifact/smoke.txt"
+echo "PASS: with nothing saved the tile says it needs the app, with the store's own reason (state 3; proved by: $proved_by)" \
+  | tee -a "$artifact/smoke.txt"
+
+# The click in that state opens the app - that is the tile's own code path, not the gate's -
+# and the app is where the consent and a saved server come from.
+opened_app=0
+for _ in $(seq 1 30); do
+  sleep 2
+  markers
+  grep -Fq 'mobile UI ready' "$artifact/markers.txt" && { opened_app=1; break; }
+done
+if (( opened_app == 1 )); then
+  echo "PASS: the needs-the-app click opened the app where the person can fix it" | tee -a "$artifact/smoke.txt"
+else
+  # The tile's own open path did not deliver here. That is worth a line of its own, not a
+  # stopped run: the needs-the-app state above is proven either way, and the rest of the gate
+  # still has to answer whether a saved server brings the tunnel up cold. The run says which
+  # it was, and the PASS line for the open is only written when the tile did it.
+  echo 'the tile did not open the app from the click; starting it directly so the gate can go on' \
+    | tee -a "$artifact/smoke.txt"
+  grep -F 'tile could not open the app' "$artifact/markers.txt" | tail -1 >> "$artifact/smoke.txt" || true
+  adb_run shell am start -n "$entry" > /dev/null 2>&1 || true
+  for _ in $(seq 1 30); do
+    sleep 2
+    markers
+    grep -Fq 'mobile UI ready' "$artifact/markers.txt" && break
+  done
+  grep -Fq 'mobile UI ready' "$artifact/markers.txt" \
+    || { echo 'The app never rendered, so the rest of the gate cannot run.' >&2; exit 1; }
+fi
+
+# --- consent and a saved selection, once, from the app itself ----------------------
+# The tile cannot ask for VPN consent: only an activity can. The gate therefore does what a
+# person does the first time - save a server, connect once - and everything after that is the
+# tile's own cold start.
 adb_run root > /dev/null 2>&1 || true
 for _ in $(seq 1 20); do
   [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]] && break
   sleep 2
 done
+tap() {
+  local rc=0 out
+  out=$(adb_run shell input tap "$1" "$2" 2>&1) || rc=$?
+  printf 'tap %s %s rc=%s %s\n' "$1" "$2" "$rc" "$(printf '%s' "$out" | tr -d '\r' | head -c 120)" \
+    >> "$artifact/taps.txt"
+}
 # The hook is a file in the app's own files directory. This gate clears the store first, and
 # pm clear takes that directory with it: net-ci95's hook then died with "No such file or
 # directory" while the app was still up, the connect action was never delivered, and the run
@@ -108,6 +233,48 @@ hook() {
   echo "hook $1 rc=$rc" >> "$artifact/hook-log.txt"
   (( rc == 0 )) || { echo "The gate could not deliver its hook action: $1" >&2; exit 1; }
 }
+# A server saved through the app's own paste box, because the store is what the tile reads
+# and an empty store has nothing for it. The subscription fixture cannot seed this state: its
+# nodes point at sub.example:443, which nothing here can dial. The relay this build dials is
+# 10.0.2.2:8443, so the gate pastes that link under its own name, which makes it a new row
+# the app selects and saves rather than a duplicate it skips.
+size=$(adb_run shell wm size | tr -d '\r' | sed -n 's/.* \([0-9][0-9]*\)x\([0-9][0-9]*\).*/\1 \2/p')
+width=${size%% *}
+height=${size##* }
+[[ -n $width && -n $height ]] || { echo "The device did not report its screen size: $size" >&2; exit 1; }
+hook screen:servers
+servers_open=0
+for _ in $(seq 1 10); do
+  sleep 1
+  markers
+  grep -Fq 'mobile UI transition .*->Servers' "$artifact/markers.txt" && { servers_open=1; break; }
+done
+(( servers_open == 1 )) || { echo 'The servers screen never opened.' >&2; exit 1; }
+sleep 1
+adb_run exec-out screencap -p > "$artifact/servers.png"
+before_link=$(marker_count 'mobile UI link added')
+tap $(( width / 2 )) $(( height * 23 / 100 ))
+sleep 1
+adb_run shell "input text 'vless://11111111-2222-3333-4444-555555555555@10.0.2.2:8443?type=tcp&security=none&encryption=none#Saved%20relay'" \
+  > /dev/null 2>&1
+sleep 1
+adb_run exec-out screencap -p > "$artifact/typed.png"
+saved=0
+# The add control shares its row with the paste button, so both halves of the row are tried.
+for y in $(( height * 29 / 100 )) $(( height * 31 / 100 )) $(( height * 27 / 100 )) $(( height * 33 / 100 )); do
+  for x in $(( width * 3 / 4 )) $(( width / 4 )); do
+    tap "$x" "$y"
+    for _ in 1 2 3 4 5; do
+      sleep 2
+      markers
+      (( $(marker_count 'mobile UI link added') > before_link )) && { saved=1; break 3; }
+    done
+  done
+done
+echo "a server saved through the app's own paste box: $saved" | tee -a "$artifact/smoke.txt"
+grep -F 'mobile UI link added' "$artifact/markers.txt" | tail -1 >> "$artifact/smoke.txt" || true
+(( saved == 1 )) || { echo 'The pasted server was never saved, so the store is still empty.' >&2; exit 1; }
+
 hook tunnel:connect
 connected=0
 for _ in $(seq 1 60); do
@@ -162,73 +329,8 @@ echo "the app process is gone before the tile is tapped: $(adb_run shell pidof "
   | tee -a "$artifact/smoke.txt"
 
 # --- the cold start from the tile --------------------------------------------------
-# A tile an app declares is not in the shade until it is added: the system keeps its own
-# list and the app has no say in it. net-ci91 expanded the shade and found no tile at all,
-# which is correct behaviour, not a bug. The gate adds it first and records the list it is in.
-adb_run shell cmd statusbar add-tile "$tile" > "$artifact/add-tile.txt" 2>&1 || true
-adb_run shell settings get secure sysui_qs_tiles > "$artifact/qs-tiles.txt" 2>&1 || true
-grep -Fq ".V2rustTile" "$artifact/qs-tiles.txt" \
-  || echo "the tile is not in the system's list after add-tile: $(cat "$artifact/qs-tiles.txt")" \
-     | tee -a "$artifact/smoke.txt"
-
 adb_run logcat -c
-adb_run shell cmd statusbar expand-settings > /dev/null 2>&1 || true
-sleep 3
-adb_run exec-out screencap -p > "$artifact/shade.png"
-point=
-# The shade opens on whichever page it was left on - net-ci92's dump was page two of three,
-# showing Security & privacy and Dump SysUI while our tile sat on page one - so the leg turns
-# back a page at a time and looks for the tile after each turn, by label, never by position.
-find_tile() {
-  adb_run shell uiautomator dump /sdcard/tile-shade.xml > /dev/null 2>&1 || return 1
-  adb_run pull /sdcard/tile-shade.xml "$artifact/shade-$1.xml" > /dev/null 2>&1 || return 1
-  python3 - "$artifact/shade-$1.xml" <<'PY'
-import re, sys
-import xml.etree.ElementTree as ET
-try:
-    root = ET.parse(sys.argv[1]).getroot()
-except Exception:
-    raise SystemExit(1)
-for node in root.iter('node'):
-    label = ' '.join(filter(None, [node.get('text'), node.get('content-desc')])).lower()
-    if 'v2rust' in label:
-        m = re.match(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds') or '')
-        if m:
-            x1, y1, x2, y2 = (int(v) for v in m.groups())
-            print((x1 + x2) // 2, (y1 + y2) // 2)
-            raise SystemExit(0)
-raise SystemExit(1)
-PY
-}
-for page in 1 2 3 4; do
-  point=$(find_tile "$page") || point=
-  [[ -n $point ]] && break
-  # The first page is the leftmost: a swipe to the right turns back one page.
-  adb_run shell input swipe 200 700 900 700 250 > /dev/null 2>&1 || true
-  sleep 2
-done
-adb_run exec-out screencap -p > "$artifact/shade-final.png"
-
-proved_by=none
-if [[ -n $point ]]; then
-  echo "the tile is in the shade at $point" | tee -a "$artifact/smoke.txt"
-  adb_run shell input tap $point
-  proved_by=shade
-else
-  # The fallback is the platform's own click command, when the image has one. It exercises
-  # the tile's click path without the shade, so the run can still prove the cold start; it
-  # cannot prove the shade's hit testing, and the report says so.
-  echo 'no tile with that label in the shade: asking the platform to click the tile instead' \
-    | tee -a "$artifact/smoke.txt"
-  if adb_run shell cmd statusbar click-tile "$tile" > "$artifact/click-tile.txt" 2>&1; then
-    proved_by=click-tile
-  else
-    echo 'The shade showed no tile with that label and this image has no click-tile command.' >&2
-    exit 1
-  fi
-fi
-sleep 3
-adb_run shell cmd statusbar collapse > /dev/null 2>&1 || true
+tap_tile
 
 # --- what has to be true afterwards ------------------------------------------------
 tile_on=0
@@ -251,16 +353,30 @@ echo "PASS: the service reached the connected state from a cold process" | tee -
 # A real request, through the tunnel, answered by the relay on this machine: the label is
 # the tile's word, this is the tunnel's.
 # The tunnel is up the moment the service says so, but the routes take a moment to settle
-# behind it: net-ci92 asked once, six seconds in, and got nothing. Three attempts, five
-# seconds apart, each recorded, so an empty answer means the tunnel and not the clock.
+# behind it: net-ci92 asked once, six seconds in, and got nothing. Each attempt is recorded,
+# so an empty answer means the tunnel and not the clock.
+# The criterion is an HTTP round trip, not the bare connection this leg used to read: a bare
+# connection sends no request line, the relay answers only after the client half-closes, and
+# nc has already exited by then. net-ci97 ran both through one tunnel and the bare read came
+# back empty while the HTTP one came back whole with 200 OK, which is what the network gate's
+# own comment says about its bare diagnostic. Reading the bare one as the verdict kept this
+# leg red for a tunnel that was carrying.
 answer=
 for attempt in 1 2 3; do
   answer=$(adb_run shell "sleep 6 | nc 1.2.3.4 80 2>&1" | tr -d '\r' || true)
-  echo "request attempt $attempt through the tile's tunnel: ${answer:-<empty>}" | tee -a "$artifact/smoke.txt"
+  echo "bare request attempt $attempt through the tile's tunnel (diagnostic): ${answer:-<empty>}" | tee -a "$artifact/smoke.txt"
   [[ $answer == *"v2rust network gate"* ]] && break
   sleep 5
 done
-if [[ $answer != *"v2rust network gate"* ]]; then
+http=
+for attempt in 1 2 3 4; do
+  http=$(adb_run shell "(printf 'GET /sub HTTP/1.0\r\n\r\n'; sleep 6) | nc 1.2.3.4 80 2>&1" | tr -d '\r' || true)
+  echo "http attempt $attempt through the tile's tunnel: $(printf '%s' "${http:-<empty>}" | head -c 160)" \
+    | tee -a "$artifact/smoke.txt"
+  [[ $http == *"200 OK"* && $http == *subscription-userinfo* ]] && break
+  sleep 4
+done
+if [[ $http != *"200 OK"* || $http != *subscription-userinfo* ]]; then
   # The tunnel said connected and carried nothing: that needs a reason, not a retry. The
   # next run gets the device's own routing, the tunnel's addresses and the core's log.
   adb_run shell "ip route; echo --- rules; ip rule show; echo --- addrs; ip -o addr" \
