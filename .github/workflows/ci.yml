@@ -189,13 +189,11 @@ jobs:
       - name: a ws outbound negotiates http/1.1, never h2
         shell: pwsh
         run: |
-          openssl req -x509 -newkey rsa:2048 -keyout stability-key.pem -out stability-cert.pem -days 2 -nodes -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" 2>&1 | Out-Null
-          if ($LASTEXITCODE -ne 0) {
-            Write-Output "::error::no certificate for the loopback endpoint"
-            exit 1
-          }
           $seen = Join-Path $PWD "alpn-seen.json"
-          Start-Process -FilePath "python" -ArgumentList @("ci/stability-alpn.py","--port","20041","--out",$seen,"--cert","stability-cert.pem","--key","stability-key.pem","--want","1","--timeout","120") -NoNewWindow
+          # no certificate: this endpoint reads the ClientHello and answers with
+          # an alert, so the only thing that can fail the run is the ALPN list
+          # the client actually offered
+          Start-Process -FilePath "python" -ArgumentList @("ci/stability-alpn.py","--port","20041","--out",$seen,"--want","1","--timeout","120") -NoNewWindow
           Start-Sleep -Seconds 2
           $env:V2R_STABILITY_CORE = (Resolve-Path "built-core/sing-box.exe").Path
           $env:V2R_STABILITY_ALPN = $seen
@@ -206,8 +204,8 @@ jobs:
             exit 1
           }
           $got = Get-Content $seen -Raw
-          Write-Output "ws alpn negotiated: $got"
-          Add-Content $env:GITHUB_STEP_SUMMARY "ws alpn negotiated: $got"
+          Write-Output "ws alpn offered: $got"
+          Add-Content $env:GITHUB_STEP_SUMMARY "ws alpn offered: $got"
 
       # Size is not acceptance. A core built without one of the options this app
       # writes into its config would load a small config happily and refuse the

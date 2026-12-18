@@ -694,19 +694,26 @@ mod stability {
         let _ = child.wait();
 
         let text = std::fs::read_to_string(&seen_path).expect("the endpoint wrote what it saw");
-        let seen: Vec<String> = serde_json::from_str(&text).expect("the endpoint writes a list");
-        assert!(
-            !seen.is_empty(),
-            "the core never reached the loopback endpoint, so nothing was measured: {}",
+        // the endpoint records the ALPN list each ClientHello carried
+        let seen: Vec<Vec<String>> = serde_json::from_str(&text).expect("the endpoint writes a list");
+        let log = || {
             logs.lock()
                 .map(|g| g.iter().rev().take(20).cloned().collect::<Vec<_>>().join(" | "))
                 .unwrap_or_default()
+        };
+        assert!(
+            !seen.is_empty(),
+            "the core never reached the loopback endpoint, so nothing was measured: {}",
+            log()
         );
+        let offered = seen[0].clone();
         assert_eq!(
-            seen[0], "http/1.1",
-            "a ws outbound negotiated {:?}: a WebSocket upgrade cannot exist over h2, and this \
-             is the defect that closed every proxied connection",
-            seen[0]
+            offered,
+            vec!["http/1.1".to_string()],
+            "a ws outbound offered {:?}: a WebSocket upgrade cannot exist over h2, and this is \
+             the defect that closed every proxied connection. The core said: {}",
+            offered,
+            log()
         );
     }
 
