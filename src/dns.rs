@@ -200,6 +200,27 @@ pub fn doh_host_of(r: &Resolver) -> String {
 ///
 /// A resolver that is already an address needs no lookup, and a plain resolver
 /// has no host name at all: both return `None` and the entry is unchanged.
+/// The address a preset's DoH host is known by.
+///
+/// A filtered network can block a DoH hostname while ordinary names resolve,
+/// which is the normal shape of the problem this app is used in. Refusing the
+/// connect there turns a degraded tunnel into no tunnel, so a preset falls back
+/// to the address its operator publishes, with the hostname kept as the TLS
+/// name: the certificate is still checked against the name, and only the lookup
+/// is skipped. The one thing this must not do is ship an address nobody
+/// verified, so the list is the operators' own published addresses and nothing
+/// else.
+pub fn known_doh_address(r: &Resolver) -> Option<&'static str> {
+    match r {
+        Resolver::Automatic | Resolver::Cloudflare => Some("1.1.1.1"),
+        Resolver::Google => Some("8.8.8.8"),
+        // a custom URL names a server we know nothing about: there is no
+        // address of ours to fall back to, and the plain shape below is the
+        // honest fallback instead of a guess
+        Resolver::Custom(_) => None,
+    }
+}
+
 pub fn pin_doh_host(r: &Resolver, cap: std::time::Duration) -> (Option<String>, String, Option<String>) {
     let url = match r {
         Resolver::Automatic | Resolver::Cloudflare => CLOUDFLARE_DOH,
@@ -228,22 +249,55 @@ pub fn pin_doh_host(r: &Resolver, cap: std::time::Duration) -> (Option<String>, 
             format!("The DNS server {host} is {ip}, looked up before the core started."),
             None,
         ),
-        Ok(None) => {
-            let reason = "no address came back for it".to_string();
-            (
+        Ok(None) => fallback(r, &host, "no address came back for it"),
+        Err(_) => fallback(
+            r,
+            &host,
+            &format!("looking it up took longer than {} s", cap.as_secs()),
+        ),
+    }
+}
+
+/// What a connect does when the DNS server's own name will not resolve.
+///
+/// Two answers, in this order, and a refusal only after both are impossible:
+///
+/// 1. A resolver we ship has an address its operator publishes. Use it, keep the
+///    hostname as the TLS name so the certificate is still checked, and say so in
+///    one line. A filtered network that blocks the DoH hostname while ordinary
+///    names resolve is the shape of the problem this app is used in, and refusing
+///    there turns a degraded tunnel into no tunnel.
+/// 2. A custom resolver names a server we know nothing about, so there is no
+///    address of ours to fall back to: the entry keeps its hostname and the core
+///    resolves it through the proxy, which is slower at first and works.
+/// 3. A preset with no address in our table is the one case left to refuse: we
+///    would be guessing an address, and a guessed address is a DNS server that
+///    silently is not the one he chose.
+fn fallback(r: &Resolver, host: &str, reason: &str) -> (Option<String>, String, Option<String>) {
+    match known_doh_address(r) {
+        Some(ip) => (
+            Some(ip.to_string()),
+            format!(
+                "warning: the DNS server {host} could not be looked up here ({reason}), so its \
+                 published address {ip} is used; the certificate is still checked against {host}."
+            ),
+            None,
+        ),
+        None => match r {
+            Resolver::Custom(_) => (
                 None,
-                format!("warning: the DNS server {host} could not be looked up here: {reason}."),
-                Some(reason),
-            )
-        }
-        Err(_) => {
-            let reason = format!("looking it up took longer than {} s", cap.as_secs());
-            (
+                format!(
+                    "warning: the DNS server {host} could not be looked up here ({reason}). The \
+                     tunnel will resolve it through the proxy, so name lookups may be slow at first."
+                ),
                 None,
-                format!("warning: the DNS server {host} {reason}."),
-                Some(reason),
-            )
-        }
+            ),
+            _ => (
+                None,
+                format!("warning: the DNS server {host} {reason}, and this app has no address to fall back to."),
+                Some(reason.to_string()),
+            ),
+        },
     }
 }
 
@@ -507,5 +561,32 @@ mod tests {
             Resolver::from_stored("custom:not a dns"),
             Resolver::Automatic
         );
+    }
+
+    /// A blocked DoH hostname does not stop the connect: a preset falls back to
+    /// the address its operator publishes, with the name kept for the
+    /// certificate, and a custom resolver keeps its name for the core to resolve.
+    #[test]
+    fn a_dns_host_that_will_not_resolve_falls_back_instead_of_refusing() {
+        let (ip, note, failed) = fallback(&Resolver::Cloudflare, "cloudflare-dns.com", "no address");
+        assert_eq!(ip.as_deref(), Some("1.1.1.1"), "the published address is used");
+        assert!(failed.is_none(), "a preset never refuses the connect");
+        assert!(note.contains("certificate is still checked"), "{note}");
+
+        let (ip, note, failed) =
+            fallback(&Resolver::Custom("https://dns.example/dns-query".into()), "dns.example", "no address");
+        assert!(ip.is_none(), "nothing is invented for a custom resolver");
+        assert!(failed.is_none(), "the core resolves it through the proxy instead of refusing");
+        assert!(note.contains("through the proxy"), "{note}");
+    }
+
+    /// The address the app falls back to is the operator's own, and Google's is
+    /// not Cloudflare's.
+    #[test]
+    fn each_preset_falls_back_to_its_own_address() {
+        assert_eq!(known_doh_address(&Resolver::Automatic), Some("1.1.1.1"));
+        assert_eq!(known_doh_address(&Resolver::Cloudflare), Some("1.1.1.1"));
+        assert_eq!(known_doh_address(&Resolver::Google), Some("8.8.8.8"));
+        assert_eq!(known_doh_address(&Resolver::Custom("1.2.3.4".into())), None);
     }
 }
