@@ -1715,11 +1715,13 @@ impl App {
                     use v2rayrust::killswitch::Outcome;
                     self.log(v2rayrust::killswitch::arm_line(&o));
                     if matches!(o, v2rayrust::killswitch::Outcome::Armed(_)) {
-                        // the filter set is at the authorisation layer, so it
-                        // decides about connections that are opened from now on:
-                        // anything already open keeps going until it closes
+                        // Since 1.210 the filters are at two layers: the
+                        // authorisation layer decides about connections that
+                        // are opened from now on, and the packet layer holds
+                        // back the ones that were already open. The sentence
+                        // has to say what the switch really does.
                         self.log(
-                            "The switch filters new connections from here on: connections that were already open keep going until they close.",
+                            "The switch filters every packet from here on: a connection that was already open is held back too, unless it is one the switch permits.",
                         );
                     }
                     match o {

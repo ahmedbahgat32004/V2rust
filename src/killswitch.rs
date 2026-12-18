@@ -1416,8 +1416,11 @@ mod tests {
 ///
 /// It is `#[ignore]`d, so the green matrix never runs it: a runner that wedges
 /// with filters still armed fails its own job, and under tag-only-on-green that
-/// would block every release behind it. `.github/workflows/arm-bench.yml` runs it
-/// on its own, where a wedge costs a re-run and nothing else.
+/// would block every release behind it. It is run by hand on a Windows runner
+/// instead, where a wedge costs a re-run and nothing else. It was measured once,
+/// at 1.209: 4 ms median over seven runs with 20 filters. The workflow that
+/// dispatched it lived on main for that one run and was then removed, so no
+/// routine push pays for this.
 #[cfg(all(windows, test))]
 mod bench {
     use super::*;
@@ -1440,7 +1443,7 @@ mod bench {
     }
 
     #[test]
-    #[ignore = "arms the Windows firewall: run it from the arm-bench workflow, never in the matrix"]
+    #[ignore = "arms the Windows firewall: run it by hand on a Windows runner, never in the matrix"]
     fn the_arm_costs_what_it_costs() {
         if !crate::admin::is_elevated() {
             eprintln!("not elevated, so the filters cannot be armed here: no measurement");
