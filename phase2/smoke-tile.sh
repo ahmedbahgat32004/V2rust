@@ -85,9 +85,28 @@ for _ in $(seq 1 20); do
   [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]] && break
   sleep 2
 done
+# The hook is a file in the app's own files directory. This gate clears the store first, and
+# pm clear takes that directory with it: net-ci95's hook then died with "No such file or
+# directory" while the app was still up, the connect action was never delivered, and the run
+# reported that the app never connected. The directory is made first, a failed write is
+# retried once after taking root again, and a write that still fails stops the run by name
+# instead of being swallowed - a leg that depends on a delivered action must not pass on hope.
 hook() {
-  adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook.tmp && mv /data/data/$app/files/v2rust-hook.tmp /data/data/$app/files/v2rust-hook" \
-    >> "$artifact/hook-log.txt" 2>&1 || true
+  local rc=0
+  adb_run shell "mkdir -p /data/data/$app/files && printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook.tmp && mv /data/data/$app/files/v2rust-hook.tmp /data/data/$app/files/v2rust-hook" \
+    >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+  if (( rc != 0 )); then
+    adb_run root >> "$artifact/hook-log.txt" 2>&1 || true
+    for _ in $(seq 1 15); do
+      [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]] && break
+      sleep 2
+    done
+    adb_run shell "mkdir -p /data/data/$app/files && printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook.tmp && mv /data/data/$app/files/v2rust-hook.tmp /data/data/$app/files/v2rust-hook" \
+      >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+  fi
+  adb_run shell "chmod 644 /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || true
+  echo "hook $1 rc=$rc" >> "$artifact/hook-log.txt"
+  (( rc == 0 )) || { echo "The gate could not deliver its hook action: $1" >&2; exit 1; }
 }
 hook tunnel:connect
 connected=0
