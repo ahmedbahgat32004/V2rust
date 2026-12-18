@@ -57,6 +57,14 @@ adb_run shell input keyevent KEYCODE_WAKEUP > /dev/null 2>&1 || true
 adb_run shell wm dismiss-keyguard > /dev/null 2>&1 || true
 adb_run install --no-streaming -t "$apk" | tee "$artifact/install.txt"
 grep -Fxq 'Success' "$artifact/install.txt"
+# A fresh store. The gates before this one run on the same install, and the subscription gate
+# leaves nodes and a selection behind: net-ci94's cold start then logged "missing default
+# interface" from the core and carried nothing, which is the interaction the network gate's
+# own comment describes - a subscription fetched before the tunnel comes up leaves the core
+# with no usable default interface. That is an app defect worth its own item, and this gate is
+# about the tile, so it starts from the state a first run has: no store at all.
+adb_run shell pm clear "$app" > "$artifact/clear.txt" 2>&1 || true
+cat "$artifact/clear.txt" >> "$artifact/smoke.txt"
 adb_run shell pm grant "$app" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1 || true
 
 # --- consent and a selection, once, from the app itself ----------------------------
