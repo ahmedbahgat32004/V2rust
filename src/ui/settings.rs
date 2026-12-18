@@ -1226,6 +1226,11 @@ impl App {
             if Self::section_on(&q, "Connection") {
                 let ks_chip = if !self.st.kill_switch {
                     ("kill switch off", ChipTone::Neutral)
+                } else if self.ks_reduced {
+                    // armed, but covering new connections only: he chose
+                    // fail-closed, so this is a smaller promise and it is said
+                    // here, where the switch's own state already shows
+                    ("armed · new connections only", ChipTone::Warn)
                 } else if self.mode == Mode::Vpn {
                     ("armed · kill switch", ChipTone::Ok)
                 } else {
@@ -1246,6 +1251,15 @@ impl App {
                         "Off is the normal setting. With it on, a tunnel that drops takes the machine offline instead of letting traffic out unguarded, and a failed reconnect leaves you offline until you press Disconnect. The block belongs to this program: close the app and it is gone.",
                         &mut self.st.kill_switch,
                     );
+                    if self.st.kill_switch && self.ks_reduced {
+                        ui.label(
+                            RichText::new(v2rayrust::lang::tr(
+                                "The switch is covering new connections only: the server's address could not be resolved before connecting, so a connection that was already open is not held back.",
+                            ))
+                            .size(px(11.0))
+                            .color(p.warn),
+                        );
+                    }
                     if self.st.kill_switch != was_kill {
                         if self.st.kill_switch {
                             if self.phase != Phase::Idle {

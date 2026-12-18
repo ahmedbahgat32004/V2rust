@@ -113,6 +113,13 @@ struct App {
     attempts: u32,
     /// the filters the kill switch put in the firewall, from the arming plan
     ks_filters: usize,
+    /// the switch is armed for this session but at one layer only: the server's
+    /// address could not be resolved before connecting, so nothing at the
+    /// packet layer can permit the core's own dial and the connections that
+    /// were already open are not held back. He chose fail-closed, so a session
+    /// covered this way is a smaller promise than the page makes and the
+    /// window says so rather than leaving it in the log.
+    ks_reduced: bool,
     last_error: Option<String>,
     /// the failure was the core refusing the config, not the network: retrying
     /// the same config would fail the same way, so it stops and offers a retry

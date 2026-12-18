@@ -1021,6 +1021,7 @@ impl App {
             reconnect_at: None,
             attempts: 0,
             ks_filters: 0,
+            ks_reduced: false,
             last_error: None,
             config_error: false,
             tun_stuck: false,
@@ -1732,6 +1733,7 @@ impl App {
                     match o {
                         Outcome::Armed(n) => {
                             self.ks_filters = n;
+                            self.ks_reduced = v2rayrust::killswitch::last_was_one_layer();
                             let _ = std::fs::write(
                                 store::data_dir().join("killswitch-active"),
                                 b"1",
@@ -1739,6 +1741,7 @@ impl App {
                         }
                         Outcome::Refused(why) => {
                             self.ks_filters = 0;
+                            self.ks_reduced = false;
                             self.notice = Some(v2rayrust::killswitch::failure_sentence(&why));
                         }
                         Outcome::NoAddress => {}
@@ -2262,10 +2265,12 @@ impl App {
         match o {
             Outcome::Armed(n) => {
                 self.ks_filters = n;
+                self.ks_reduced = v2rayrust::killswitch::last_was_one_layer();
                 let _ = std::fs::write(store::data_dir().join("killswitch-active"), b"1");
             }
             Outcome::Refused(why) => {
                 self.ks_filters = 0;
+                self.ks_reduced = false;
                 self.notice = Some(v2rayrust::killswitch::failure_sentence(&why));
             }
             Outcome::NoAddress => {}
@@ -2279,6 +2284,7 @@ impl App {
     /// when the switch itself is turned off.
     pub(crate) fn disarm_kill_switch(&mut self) {
         self.ks_filters = 0;
+        self.ks_reduced = false;
         match v2rayrust::killswitch::disarm() {
             Ok(0) => {}
             Ok(n) => {
