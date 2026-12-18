@@ -244,10 +244,13 @@ height=${size##* }
 [[ -n $width && -n $height ]] || { echo "The device did not report its screen size: $size" >&2; exit 1; }
 hook screen:servers
 servers_open=0
-for _ in $(seq 1 10); do
+for _ in $(seq 1 15); do
   sleep 1
   markers
-  grep -Fq 'mobile UI transition .*->Servers' "$artifact/markers.txt" && { servers_open=1; break; }
+  # -E, not -F: net-ci98 wrote this as a fixed string, so the pattern looked for the literal
+  # characters ".*" and missed the transition the app had logged five seconds earlier. The
+  # screen was open and the gate said it never opened.
+  grep -Eq 'mobile UI transition .*->Servers' "$artifact/markers.txt" && { servers_open=1; break; }
 done
 (( servers_open == 1 )) || { echo 'The servers screen never opened.' >&2; exit 1; }
 sleep 1
