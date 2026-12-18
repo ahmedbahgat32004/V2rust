@@ -130,7 +130,7 @@ echo "the app process is gone before the tile is tapped: $(adb_run shell pidof "
 # which is correct behaviour, not a bug. The gate adds it first and records the list it is in.
 adb_run shell cmd statusbar add-tile "$tile" > "$artifact/add-tile.txt" 2>&1 || true
 adb_run shell settings get secure sysui_qs_tiles > "$artifact/qs-tiles.txt" 2>&1 || true
-grep -Fq "$tile" "$artifact/qs-tiles.txt" \
+grep -Fq ".V2rustTile" "$artifact/qs-tiles.txt" \
   || echo "the tile is not in the system's list after add-tile: $(cat "$artifact/qs-tiles.txt")" \
      | tee -a "$artifact/smoke.txt"
 
@@ -139,10 +139,13 @@ adb_run shell cmd statusbar expand-settings > /dev/null 2>&1 || true
 sleep 3
 adb_run exec-out screencap -p > "$artifact/shade.png"
 point=
-adb_run shell uiautomator dump /sdcard/tile-shade.xml > /dev/null 2>&1 || true
-adb_run pull /sdcard/tile-shade.xml "$artifact/shade.xml" > /dev/null 2>&1 || true
-if [[ -f $artifact/shade.xml ]]; then
-  point=$(python3 - "$artifact/shade.xml" <<'PY'
+# The shade opens on whichever page it was left on - net-ci92's dump was page two of three,
+# showing Security & privacy and Dump SysUI while our tile sat on page one - so the leg turns
+# back a page at a time and looks for the tile after each turn, by label, never by position.
+find_tile() {
+  adb_run shell uiautomator dump /sdcard/tile-shade.xml > /dev/null 2>&1 || return 1
+  adb_run pull /sdcard/tile-shade.xml "$artifact/shade-$1.xml" > /dev/null 2>&1 || return 1
+  python3 - "$artifact/shade-$1.xml" <<'PY'
 import re, sys
 import xml.etree.ElementTree as ET
 try:
@@ -159,8 +162,16 @@ for node in root.iter('node'):
             raise SystemExit(0)
 raise SystemExit(1)
 PY
-  ) || point=
-fi
+}
+for page in 1 2 3 4; do
+  point=$(find_tile "$page") || point=
+  [[ -n $point ]] && break
+  # The first page is the leftmost: a swipe to the right turns back one page.
+  adb_run shell input swipe 200 700 900 700 250 > /dev/null 2>&1 || true
+  sleep 2
+done
+adb_run exec-out screencap -p > "$artifact/shade-final.png"
+
 proved_by=none
 if [[ -n $point ]]; then
   echo "the tile is in the shade at $point" | tee -a "$artifact/smoke.txt"
@@ -202,8 +213,16 @@ echo "PASS: the service reached the connected state from a cold process" | tee -
 
 # A real request, through the tunnel, answered by the relay on this machine: the label is
 # the tile's word, this is the tunnel's.
-answer=$(adb_run shell "sleep 6 | nc 1.2.3.4 80 2>&1" | tr -d '\r' || true)
-echo "request through the tile's tunnel: ${answer:-<empty>}" | tee -a "$artifact/smoke.txt"
+# The tunnel is up the moment the service says so, but the routes take a moment to settle
+# behind it: net-ci92 asked once, six seconds in, and got nothing. Three attempts, five
+# seconds apart, each recorded, so an empty answer means the tunnel and not the clock.
+answer=
+for attempt in 1 2 3; do
+  answer=$(adb_run shell "sleep 6 | nc 1.2.3.4 80 2>&1" | tr -d '\r' || true)
+  echo "request attempt $attempt through the tile's tunnel: ${answer:-<empty>}" | tee -a "$artifact/smoke.txt"
+  [[ $answer == *"v2rust network gate"* ]] && break
+  sleep 5
+done
 [[ $answer == *"v2rust network gate"* ]] \
   || { echo 'A request through the tile tunnel did not reach the relay.' >&2; exit 1; }
 echo "PASS: a real request crossed the tunnel the tile started" | tee -a "$artifact/smoke.txt"
