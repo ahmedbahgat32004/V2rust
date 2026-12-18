@@ -550,5 +550,3 @@ except Exception as ex:
     raise SystemExit(1)
 print('PASS: the tile followed the service into the state the person is left with, inside one second, measured from the log')
 PY
-PY
-PY
