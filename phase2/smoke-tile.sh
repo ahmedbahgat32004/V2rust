@@ -414,3 +414,114 @@ grep -Fq 'mobile UI state connected' "$artifact/markers.txt" \
   || { echo 'The UI asked for a second connection when it opened.' >&2; exit 1; }
 echo "PASS: the UI opened onto the tunnel the tile started, with no second connection" | tee -a "$artifact/smoke.txt"
 echo "PASS: the tile brought the tunnel up cold, proved by: $proved_by" | tee -a "$artifact/smoke.txt"
+
+# --- the notification's two controls, and the tile following the service -----------
+# The tunnel is up and the app is in front. The notification is the one place the tunnel can
+# be stopped from outside the app, so it carries two named controls; the brief asks for both
+# of them, so the gate reads them off the shade itself rather than trusting the code that
+# built them. The shade is system UI, so the labels are in the hierarchy dump and the tap is
+# on a found node, never a coordinate.
+adb_run shell cmd statusbar expand-notifications > /dev/null 2>&1 || true
+sleep 3
+adb_run shell uiautomator dump /sdcard/notification.xml > /dev/null 2>&1 || true
+adb_run pull /sdcard/notification.xml "$artifact/notification.xml" > /dev/null 2>&1 || true
+adb_run exec-out screencap -p > "$artifact/notification.png"
+points=$(python3 - "$artifact/notification.xml" <<'PY'
+import re, sys
+import xml.etree.ElementTree as ET
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    print("0 0 none none")
+    raise SystemExit(0)
+found = {}
+for node in root.iter('node'):
+    label = (node.get('text') or '').strip() or (node.get('content-desc') or '').strip()
+    if label not in ('\u0625\u064a\u0642\u0627\u0641', '\u0641\u062a\u062d'):
+        continue
+    m = re.match(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds') or '')
+    if m:
+        x1, y1, x2, y2 = (int(v) for v in m.groups())
+        found[label] = ((x1 + x2) // 2, (y1 + y2) // 2)
+stop = found.get('\u0625\u064a\u0642\u0627\u0641')
+opening = found.get('\u0641\u062a\u062d')
+print(
+    ("%d %d" % stop if stop else "0 0"),
+    ("%d %d" % opening if opening else "0 0"),
+    "stop" if stop else "no-stop",
+    "open" if opening else "no-open",
+)
+PY
+)
+set -- $points
+stop_x=$1; stop_y=$2; open_x=$3; open_y=$4; stop_found=$5; open_found=$6
+echo "notification controls: stop=$stop_found open=$open_found" | tee -a "$artifact/smoke.txt"
+[[ $stop_found == stop && $open_found == open ]] || {
+  echo "The notification did not carry both named controls (stop=$stop_found open=$open_found)." >&2
+  exit 1; }
+echo "PASS: the running tunnel's notification carries both named controls, read off the shade (إيقاف and فتح)" \
+  | tee -a "$artifact/smoke.txt"
+
+# One second is what the code promises: every state the service publishes asks the tile to
+# listen again, and the tile re-reads the service when it does. Measured, not asserted from
+# the code: the stop is tapped, then the log's own timestamps say how long the tile took to
+# publish stopping and then off.
+epoch_markers() { adb_run logcat -d -v epoch -s v2rust-phase2 v2rust-phase4 > "$artifact/markers-epoch.txt" 2>&1 || true; }
+epoch_markers
+adb_run shell input tap $stop_x $stop_y > "$artifact/stop-tap.txt" 2>&1 || true
+stopped=0
+for _ in $(seq 1 20); do
+  sleep 1
+  epoch_markers
+  grep -Fq 'VPN disconnected' "$artifact/markers-epoch.txt" && { stopped=1; break; }
+done
+adb_run shell cmd statusbar collapse > /dev/null 2>&1 || true
+(( stopped == 1 )) || { echo 'The notification control did not stop the tunnel.' >&2; exit 1; }
+echo "PASS: the notification's إيقاف control stopped the tunnel" | tee -a "$artifact/smoke.txt"
+python3 - "$artifact/markers-epoch.txt" <<'PY' | tee -a "$artifact/smoke.txt"
+import sys
+rows = []
+for line in open(sys.argv[1], errors='replace'):
+    parts = line.split(None, 1)
+    if not parts:
+        continue
+    try:
+        t = float(parts[0])
+    except ValueError:
+        continue
+    rows.append((t, line))
+
+def last(pred, after=None):
+    found = None
+    for t, line in rows:
+        if after is not None and t < after:
+            continue
+        if pred(line):
+            found = (t, line.strip())
+    return found
+
+stop = last(lambda l: 'mobile UI state disconnecting' in l)
+stopping = last(lambda l: 'mobile UI tile state 1' in l, after=stop[0] if stop else None)
+off = last(lambda l: 'VPN disconnected' in l)
+tile_off = last(lambda l: 'mobile UI tile state 0' in l, after=off[0] if off else None)
+bad = []
+if not (stop and stopping):
+    bad.append('the tile never published stopping')
+else:
+    d = (stopping[0] - stop[0]) * 1000
+    print("tile followed the stop in %.0f ms (service: %s | tile: %s)"
+          % (d, stop[1].split('I v2rust')[0].strip(), stopping[1].split('I v2rust')[0].strip()))
+    if d > 1000:
+        bad.append('the tile took %.0f ms to publish stopping' % d)
+if not (off and tile_off):
+    bad.append('the tile never published off after the service did')
+else:
+    d = (tile_off[0] - off[0]) * 1000
+    print("tile followed off in %.0f ms" % d)
+    if d > 1000:
+        bad.append('the tile took %.0f ms to publish off' % d)
+if bad:
+    print('refresh within one second: ' + '; '.join(bad))
+    raise SystemExit(1)
+print('PASS: the tile followed the service into stopping and off within one second, measured from the log')
+PY

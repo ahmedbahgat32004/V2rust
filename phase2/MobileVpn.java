@@ -362,8 +362,8 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
                 up = -1;
                 state = 0;
                 // The tile follows every state the service publishes, and off is one of them:
-                // without this the tile sat on "جارٍ الإيقاف" until the shade was next opened,
-                // which is the one state a person would notice being wrong.
+                // without this the tile sat on the stopping label until the shade was next
+                // opened, which is the one state a person would notice being wrong.
                 announce();
                 stopForeground(true);
                 if (id == 0) stopSelf(); else stopSelf(id);
