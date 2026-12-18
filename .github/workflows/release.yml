@@ -206,6 +206,21 @@ jobs:
             exit 0
           fi
           [[ $code == 200 ]] || { echo "::error::the release for $tag could not be read (HTTP $code)"; exit 1; }
+          # A dispatch input can name any tag, and replacing that release's asset with a build of
+          # a different commit would quietly rewrite a published file while this run's own check
+          # passed, because the bytes would match what it had just uploaded. So the input is only
+          # honoured when the tag is this run's commit; a tag run needs no check, since the ref
+          # that triggered it is the commit being built.
+          if [[ -n $TAG_INPUT ]]; then
+            tag_sha=$(curl -s -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/commits/$tag" | jq -r '.sha // empty')
+            [[ -n $tag_sha ]] || { echo "::error::$tag does not resolve to a commit, so it is not a release this run may publish to"; exit 1; }
+            if [[ $tag_sha != "$GITHUB_SHA" ]]; then
+              echo "::error::refusing to publish to $tag: that tag is commit $tag_sha and this run built $GITHUB_SHA"
+              exit 1
+            fi
+            echo "$tag is this run's commit ($GITHUB_SHA)"
+          fi
           release_id=$(jq -r '.id' /tmp/release.json)
           while read -r asset_id; do
             [[ -n $asset_id ]] || continue
