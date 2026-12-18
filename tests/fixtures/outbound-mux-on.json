@@ -9,6 +9,9 @@
   "server_port": 443,
   "tag": "proxy",
   "tls": {
+    "alpn": [
+      "http/1.1"
+    ],
     "enabled": true,
     "insecure": false,
     "server_name": "example.com",

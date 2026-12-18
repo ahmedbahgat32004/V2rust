@@ -488,21 +488,38 @@ fn tls_block(srv: &Server) -> Option<Value> {
             if !srv.fingerprint.is_empty() {
                 tls["utls"] = json!({ "enabled": true, "fingerprint": srv.fingerprint });
             }
-            // ALPN and the fingerprint are passed through exactly as the link
-            // gives them. Measured against our own core, a chrome fingerprint
-            // on a WebSocket config still negotiates http/1.1 with a server
-            // that offers h2, so rewriting either here would change working
-            // configs to fix a fault they do not have.
-            if !srv.alpn.is_empty() {
-                let alpn: Vec<String> = srv
-                    .alpn
-                    .split(',')
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
+            // ALPN: a WebSocket request is an HTTP/1.1 upgrade, and there is no
+            // such thing over HTTP/2. A server that offers both picks h2 from
+            // our list and then answers the upgrade with 400, which reaches the
+            // window as every proxied connection closing with an empty reply -
+            // his 1.212 bundle, 37 of them, with the dial counters healthy. So a
+            // ws transport offers http/1.1 and nothing else, whether the link
+            // named a list or not. Every other transport passes its list through
+            // exactly as the link gives it.
+            let ws = srv.network == "ws";
+            let named: Vec<String> = srv
+                .alpn
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let alpn: Vec<String> = if ws {
+                // an h2 offer can only break the upgrade, so it is not offered
+                let only_http1: Vec<String> = named
+                    .iter()
+                    .filter(|s| s.as_str() == "http/1.1")
+                    .cloned()
                     .collect();
-                if !alpn.is_empty() {
-                    tls["alpn"] = json!(alpn);
+                if only_http1.is_empty() {
+                    vec!["http/1.1".to_string()]
+                } else {
+                    only_http1
                 }
+            } else {
+                named
+            };
+            if !alpn.is_empty() {
+                tls["alpn"] = json!(alpn);
             }
             Some(tls)
         }
@@ -682,10 +699,10 @@ pub fn describe(srv: &Server) -> String {
     };
     let host = if srv.host.is_empty() { srv.address.clone() } else { srv.host.clone() };
     let sni = if srv.sni.is_empty() { srv.address.clone() } else { srv.sni.clone() };
-    let alpn = if !srv.alpn.trim().is_empty() {
+    let alpn = if srv.network == "ws" {
+        "http/1.1 (a WebSocket upgrade is HTTP/1.1; h2 is never offered)".into()
+    } else if !srv.alpn.trim().is_empty() {
         srv.alpn.clone()
-    } else if srv.network == "ws" {
-        "http/1.1 (the core's own list for WebSocket)".into()
     } else if !srv.fingerprint.trim().is_empty() {
         format!("the {} fingerprint's own list", srv.fingerprint)
     } else {
@@ -1752,17 +1769,46 @@ mod stats_tests {
         s.fingerprint = "chrome".into();
         assert!(describe(&s).contains("the chrome fingerprint's own list"), "{}", describe(&s));
         s.network = "ws".into();
-        assert!(describe(&s).contains("the core's own list for WebSocket"), "{}", describe(&s));
-        s.alpn = "h2".into();
-        assert!(describe(&s).contains("ALPN h2"), "{}", describe(&s));
+        assert!(
+            describe(&s).contains("a WebSocket upgrade is HTTP/1.1"),
+            "{}",
+            describe(&s)
+        );
+        // the line prints what is really sent, not what the link asked for
+        s.alpn = "h2,http/1.1".into();
+        assert!(
+            describe(&s).contains("a WebSocket upgrade is HTTP/1.1"),
+            "{}",
+            describe(&s)
+        );
+        // a transport that is not ws prints the link's list as before
+        s.network = "tcp".into();
+        assert!(describe(&s).contains("ALPN h2,http/1.1"), "{}", describe(&s));
     }
 
+    /// A WebSocket request is an HTTP/1.1 upgrade and there is no such thing
+    /// over HTTP/2. A server that offers both picks h2 from our list, answers
+    /// the upgrade with 400, and every proxied connection closes with an empty
+    /// reply while the dial counters look healthy - his 1.212 bundle.
     #[test]
-    fn a_websocket_tls_config_keeps_what_the_link_gave_it() {
-        let s = Server { address: "a.example".into(), port: 443, network: "ws".into(), security: "tls".into(), fingerprint: "chrome".into(), alpn: "h2,http/1.1".into(), ..Default::default() };
+    fn a_websocket_never_offers_h2() {
+        let mut s = Server { address: "a.example".into(), port: 443, network: "ws".into(), security: "tls".into(), fingerprint: "chrome".into(), alpn: "h2,http/1.1".into(), ..Default::default() };
         let tls = tls_block(&s).expect("a tls block");
         assert_eq!(tls["utls"]["fingerprint"], json!("chrome"));
-        assert_eq!(tls["alpn"], json!(["h2", "http/1.1"]));
+        assert_eq!(tls["alpn"], json!(["http/1.1"]), "h2 must never be offered to a ws endpoint");
+        // a link that names h2 alone still gets the one protocol ws can use
+        s.alpn = "h2".into();
+        assert_eq!(tls_block(&s).unwrap()["alpn"], json!(["http/1.1"]));
+        // and one that names http/1.1 keeps exactly what it asked for
+        s.alpn = "http/1.1".into();
+        assert_eq!(tls_block(&s).unwrap()["alpn"], json!(["http/1.1"]));
+        // no list at all is the same list
+        s.alpn.clear();
+        assert_eq!(tls_block(&s).unwrap()["alpn"], json!(["http/1.1"]));
+        // every other transport still passes its list through untouched
+        s.network = "tcp".into();
+        s.alpn = "h2,http/1.1".into();
+        assert_eq!(tls_block(&s).unwrap()["alpn"], json!(["h2", "http/1.1"]));
     }
 }
 
