@@ -95,8 +95,9 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
 
     /** The tile follows the app: every state the service publishes is announced to it. */
     private static void announce() {
+        if (instance == null) return;
         try {
-            V2rustTile.requestListening(instance);
+            V2rustTile.push(instance);
         } catch (Throwable ignored) {
             // No tile, no listener: announcing is best effort and never a reason to fail.
         }

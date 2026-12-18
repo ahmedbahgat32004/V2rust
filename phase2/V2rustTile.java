@@ -24,9 +24,37 @@ import android.service.quicksettings.TileService;
 public class V2rustTile extends TileService {
     private static final int NEEDS_APP = 3;
 
+    /**
+     * The instance the platform is using right now, so a state change can reach a tile that is
+     * already listening. Asking the platform for a listening pass does nothing in that case -
+     * the tile only re-reads the service in onStartListening - so a tile on screen kept its old
+     * state until it was next shown. net-ci101 measured exactly that: the tunnel stopped, the
+     * tile published neither stopping nor off, and the shade was open the whole time.
+     */
+    private static volatile V2rustTile live;
+
     @Override public void onStartListening() {
         super.onStartListening();
+        live = this;
         refresh();
+    }
+
+    @Override public void onDestroy() {
+        if (live == this) live = null;
+        super.onDestroy();
+    }
+
+    /**
+     * One call from the service on every state it publishes: repaint the tile if it is on
+     * screen, and otherwise ask the platform for the listening pass that will repaint it.
+     */
+    public static void push(android.content.Context ctx) {
+        V2rustTile tile = live;
+        if (tile == null) {
+            if (ctx != null) requestListening(ctx);
+            return;
+        }
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(tile::refresh);
     }
 
     @Override public void onClick() {
