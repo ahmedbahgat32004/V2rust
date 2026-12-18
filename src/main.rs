@@ -800,4 +800,38 @@ mod stability {
         );
     }
 
+
+    /// A server that accepts the connection and then says nothing must cost a
+    /// deadline, not a wait.
+    ///
+    /// This is the shape of the freeze: with a tunnel that carried nothing, the
+    /// address reading sat on a request with no timeout at all, and the window
+    /// said "checking…" while the message loop was blocked. The fix is four
+    /// deadlines on every WinHTTP session; this is the behaviour behind the
+    /// source guard, measured against a listener that never answers.
+    #[test]
+    fn a_fetch_to_a_silent_server_fails_on_a_deadline() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a listener");
+        let port = listener.local_addr().expect("an address").port();
+        // accept and hold: a connection that is open and never answered
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for s in listener.incoming() {
+                match s {
+                    Ok(s) => held.push(s),
+                    Err(_) => break,
+                }
+            }
+        });
+        let t0 = std::time::Instant::now();
+        let r = v2rayrust::net::fetch_text_direct(&format!("http://127.0.0.1:{port}/"));
+        let took = t0.elapsed().as_secs_f64();
+        eprintln!("a fetch to a silent server returned {r:?} after {took:.1} s");
+        assert!(r.is_err(), "a silent server answered: {r:?}");
+        assert!(
+            took < 25.0,
+            "the fetch took {took:.1} s: a request with no deadline is what blocked the window"
+        );
+    }
+
 }
