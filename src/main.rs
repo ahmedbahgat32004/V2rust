@@ -593,3 +593,120 @@ mod header_width {
         );
     }
 }
+
+#[cfg(all(windows, test))]
+mod stability {
+    //! The gate for the defect that cost a day: a ws outbound must not offer h2.
+    //!
+    //! A WebSocket request is an HTTP/1.1 upgrade. Our client offered
+    //! `["h2","http/1.1"]`, the server picked h2, the upgrade was rejected and
+    //! every proxied connection closed with an empty reply - with the dial
+    //! counters healthy, which is why it took a bundle and a server to find.
+    //!
+    //! The job starts `ci/stability-alpn.py`, a loopback TLS endpoint that
+    //! offers both protocols and writes down which one was negotiated. This test
+    //! builds the config the way the app does - from a server whose link names
+    //! `h2,http/1.1`, with a chrome fingerprint - runs the real core against it,
+    //! and asserts the negotiated protocol is http/1.1. A future change that
+    //! puts h2 back in a ws list fails here instead of reaching him.
+
+    use v2rayrust::link::Server;
+    use v2rayrust::vpn;
+
+    fn env(name: &str) -> Option<String> {
+        std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+    }
+
+    fn socks_connect(socks_port: u16, host: &str, port: u16) {
+        use std::io::Write;
+        let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", socks_port)) else {
+            return;
+        };
+        let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(6)));
+        let _ = s.write_all(&[5, 1, 0]);
+        let mut b = [0u8; 2];
+        let _ = std::io::Read::read_exact(&mut s, &mut b);
+        let mut req = vec![5, 1, 0, 3, host.len() as u8];
+        req.extend_from_slice(host.as_bytes());
+        req.extend_from_slice(&port.to_be_bytes());
+        let _ = s.write_all(&req);
+        let mut reply = [0u8; 10];
+        let _ = std::io::Read::read(&mut s, &mut reply);
+    }
+
+    #[test]
+    fn a_websocket_outbound_negotiates_http1_and_never_h2() {
+        let Some(core) = env("V2R_STABILITY_CORE") else {
+            eprintln!("V2R_STABILITY_CORE is not set: no core to run, nothing measured");
+            return;
+        };
+        let Some(seen_path) = env("V2R_STABILITY_ALPN") else {
+            eprintln!("V2R_STABILITY_ALPN is not set: the loopback endpoint is not running");
+            return;
+        };
+        let port: u16 = env("V2R_STABILITY_PORT")
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(20041);
+        let socks_port = port + 100;
+
+        // the exact hostile input: a link that names h2,http/1.1 on a ws transport
+        let srv = Server {
+            protocol: "vless".into(),
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            address: "127.0.0.1".into(),
+            port,
+            network: "ws".into(),
+            security: "tls".into(),
+            path: "/stability".into(),
+            host: "127.0.0.1".into(),
+            sni: "127.0.0.1".into(),
+            fingerprint: "chrome".into(),
+            alpn: "h2,http/1.1".into(),
+            ..Default::default()
+        };
+        let mut cfg = vpn::build_proxy_config(
+            &srv,
+            socks_port,
+            socks_port + 1,
+            &v2rayrust::dns::Resolver::Automatic,
+        )
+        .expect("the config builds");
+        vpn::apply_insecure(&mut cfg);
+
+        let dir = std::env::temp_dir().join("v2r-stability");
+        std::fs::create_dir_all(&dir).expect("a temp folder");
+        let path = dir.join("stability.json");
+        std::fs::write(&path, serde_json::to_string_pretty(&cfg).unwrap()).expect("the config writes");
+
+        let logs: v2rayrust::core_proc::Logs = v2rayrust::core_proc::new_logs();
+        let mut child = v2rayrust::core_proc::start(
+            std::path::Path::new(&core),
+            &path,
+            logs.clone(),
+            false,
+        )
+        .expect("the core starts");
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        // one proxied request, so the core dials the loopback endpoint
+        socks_connect(socks_port, "example.com", 80);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let _ = child.kill();
+        let _ = child.wait();
+
+        let text = std::fs::read_to_string(&seen_path).expect("the endpoint wrote what it saw");
+        let seen: Vec<String> = serde_json::from_str(&text).expect("the endpoint writes a list");
+        assert!(
+            !seen.is_empty(),
+            "the core never reached the loopback endpoint, so nothing was measured: {}",
+            logs.lock()
+                .map(|g| g.iter().rev().take(20).cloned().collect::<Vec<_>>().join(" | "))
+                .unwrap_or_default()
+        );
+        assert_eq!(
+            seen[0], "http/1.1",
+            "a ws outbound negotiated {:?}: a WebSocket upgrade cannot exist over h2, and this \
+             is the defect that closed every proxied connection",
+            seen[0]
+        );
+    }
+}

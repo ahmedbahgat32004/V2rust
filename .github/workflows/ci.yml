@@ -179,6 +179,36 @@ jobs:
             exit 1
           }
 
+      # The gate for the defect that cost a day: a WebSocket outbound must never
+      # offer h2. Our client offered ["h2","http/1.1"], the server picked h2, the
+      # upgrade was rejected and every proxied connection closed with an empty
+      # reply while the dial counters looked healthy. The loopback endpoint below
+      # offers both protocols, exactly as that server did, and writes down which
+      # one was negotiated; the test builds the config from a link that names
+      # h2,http/1.1 and fails if the answer is not http/1.1.
+      - name: a ws outbound negotiates http/1.1, never h2
+        shell: pwsh
+        run: |
+          openssl req -x509 -newkey rsa:2048 -keyout stability-key.pem -out stability-cert.pem -days 2 -nodes -subj "/CN=127.0.0.1" -addext "subjectAltName=IP:127.0.0.1" 2>&1 | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::error::no certificate for the loopback endpoint"
+            exit 1
+          }
+          $seen = Join-Path $PWD "alpn-seen.json"
+          Start-Process -FilePath "python" -ArgumentList @("ci/stability-alpn.py","--port","20041","--out",$seen,"--cert","stability-cert.pem","--key","stability-key.pem","--want","1","--timeout","120") -NoNewWindow
+          Start-Sleep -Seconds 2
+          $env:V2R_STABILITY_CORE = (Resolve-Path "built-core/sing-box.exe").Path
+          $env:V2R_STABILITY_ALPN = $seen
+          $env:V2R_STABILITY_PORT = "20041"
+          cargo test --bins --features gui stability:: -- --nocapture
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::error::a ws outbound offered h2, or the loopback endpoint was never reached"
+            exit 1
+          }
+          $got = Get-Content $seen -Raw
+          Write-Output "ws alpn negotiated: $got"
+          Add-Content $env:GITHUB_STEP_SUMMARY "ws alpn negotiated: $got"
+
       # Size is not acceptance. A core built without one of the options this app
       # writes into its config would load a small config happily and refuse the
       # real one on a user's machine, so every config the app can write is
