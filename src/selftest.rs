@@ -342,8 +342,18 @@ fn step_start(ctx: &mut Ctx) -> Result<String, String> {
         let why = diag::core_failure(&log).unwrap_or_else(|| format!("core output: {log}"));
         return Err(format!("the core did not open its ports in 20 s: {why}"));
     }
+    // The two halves of a start, measured on the machine that runs this: the
+    // digest through the held handle, and the process creation. His connect line
+    // carried one number for both, and they are fixed differently, so a CI run
+    // now reports them rather than waiting on a bundle from him.
+    let parts = match core_proc::last_start_parts() {
+        Some((hash_ms, spawn_ms)) => format!(
+            "; core start: digest {hash_ms:.0} ms through the held handle, spawn {spawn_ms:.0} ms"
+        ),
+        None => String::new(),
+    };
     Ok(format!(
-        "core up in {} ms, listening on {} (socks) and {} (http)",
+        "core up in {} ms, listening on {} (socks) and {} (http){parts}",
         started.elapsed().as_millis(),
         ctx.socks,
         ctx.http

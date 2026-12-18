@@ -712,7 +712,15 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
         let _ = c.wait();
         return Brought::Cancelled;
     }
-        phases.push(("start", start_t0.elapsed().as_secs_f64() * 1000.0));
+        // Two costs behind one number until now: reading and hashing the core
+        // through the held handle, and the process creation that follows.
+        match core_proc::last_start_parts() {
+            Some((hash_ms, spawn_ms)) => {
+                phases.push(("core_hash", hash_ms));
+                phases.push(("spawn", spawn_ms));
+            }
+            None => phases.push(("start", start_t0.elapsed().as_secs_f64() * 1000.0)),
+        }
         // Said only when it is worth a line: a connection that cost the window
         // fifty milliseconds or more names the parts, and one that cost less
         // says nothing, because most of them do.

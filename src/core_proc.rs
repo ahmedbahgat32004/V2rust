@@ -163,6 +163,20 @@ mod job {
     }
 }
 
+/// The last start's two halves, in milliseconds: the digest taken through the
+/// held handle, and the spawn that followed it.
+///
+/// "start 969 ms" is one number for two very different costs - reading and
+/// hashing 58 MB of exe, and asking Windows to create a process out of it - and
+/// they are fixed in different ways. Kept here rather than threaded through the
+/// return type so every caller reports it without changing its signature.
+static LAST_START_MS: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+
+/// `(digest_ms, spawn_ms)` for the most recent start on this thread's process.
+pub fn last_start_parts() -> Option<(f64, f64)> {
+    LAST_START_MS.lock().ok().and_then(|v| *v)
+}
+
 pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> Result<Child, String> {
     // The file that runs is the file that was verified. Everything below this
     // line ends in Administrator: this process creates the adapter, rewrites the
@@ -174,6 +188,7 @@ pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> 
     // and run whatever is at that path a moment later; this handle is held until
     // the child exists, and on Windows it cannot be written, renamed or deleted
     // while it is held, so the bytes that were checked are the bytes that run.
+    let hash_t0 = std::time::Instant::now();
     let mut pinned = crate::hashfile::open_pinned(core)
         .map_err(|e| format!("the core at {} {e}", core.display()))?;
     let (size, digest) = pinned
@@ -207,9 +222,15 @@ pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> 
         // cipher, with it the RSA handshake completes.
         cmd.env("GODEBUG", "tlsrsakex=1");
     }
+    let digest_ms = hash_t0.elapsed().as_secs_f64() * 1000.0;
+    let spawn_t0 = std::time::Instant::now();
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("could not start the core: {e}"))?;
+    let spawn_ms = spawn_t0.elapsed().as_secs_f64() * 1000.0;
+    if let Ok(mut v) = LAST_START_MS.lock() {
+        *v = Some((digest_ms, spawn_ms));
+    }
     // The check and the start are done with: the file can be replaced again, and
     // this process no longer needs to hold it.
     drop(pinned);
