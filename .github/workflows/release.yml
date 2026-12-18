@@ -2,13 +2,22 @@ name: Release APK build and launch smoke test
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Tag whose published asset to publish and verify with this build (empty: the tag of this run)'
+        required: false
+        default: ''
   push:
     tags:
       - 'v*-release-ci*'
       - 'android-*'
 
+# Write, not read: this job is the only thing that puts the APK on the release, and it then
+# downloads that asset back and compares it with what it built. Until now the asset was
+# uploaded by hand after the run, so "the published file is the artifact" was a coincidence
+# kept by whoever remembered the digest.
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   release-apk:
@@ -165,6 +174,92 @@ jobs:
           # under a running app (net-ci83), which reads as an app failure and is not one.
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -accel on -memory 3072
           script: bash phase2/smoke-tabs.sh build/v2rust-x86_64.apk evidence-release
+      # The asset and the artifact are the same file, enforced here rather than remembered.
+      # The upload is skipped when the tag has no release yet - the release is where the notes
+      # are written, and a build must not publish an empty one - and the run says so with the
+      # digest to publish, so the first hand upload has a number to check against.
+      - name: Publish this build to the release for the tag
+        if: ${{ always() && (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_INPUT: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          apk=build/v2rust-arm64.apk
+          [[ -f $apk ]] || { echo '::error::there is no built APK to publish'; exit 1; }
+          tag="$TAG_INPUT"
+          [[ -n $tag ]] || tag="$GITHUB_REF_NAME"
+          echo "release tag: $tag"
+          code=$(curl -s -o /tmp/release.json -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag")
+          if [[ $code == 404 ]]; then
+            {
+              echo "### No release for $tag yet"
+              echo
+              echo "This run built the deliverable and nothing published it. The digest to publish is"
+              echo "\`$(sha256sum "$apk" | cut -d' ' -f1)\` ($(stat -c %s "$apk") bytes)."
+              echo "Create the release with its notes, then run this workflow again on this tag: it"
+              echo "will put this build's asset on the release and prove the asset is the artifact."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "no release for $tag yet: this build is the one to publish"
+            exit 0
+          fi
+          [[ $code == 200 ]] || { echo "::error::the release for $tag could not be read (HTTP $code)"; exit 1; }
+          release_id=$(jq -r '.id' /tmp/release.json)
+          while read -r asset_id; do
+            [[ -n $asset_id ]] || continue
+            echo "removing the old asset $asset_id"
+            curl -s -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" > /dev/null
+          done < <(jq -r '.assets[] | select(.name | endswith(".apk")) | .id' /tmp/release.json)
+          curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Content-Type: application/vnd.android.package-archive' \
+            --data-binary "@$apk" \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$release_id/assets?name=v2rust-arm64.apk" \
+            -o /tmp/uploaded.json -w 'upload HTTP %{http_code}\n'
+          jq -r '"uploaded: \(.name) \(.size) \(.state)"' /tmp/uploaded.json
+          jq -e '.state == "uploaded"' /tmp/uploaded.json > /dev/null \
+            || { echo '::error::the asset did not finish uploading'; exit 1; }
+
+      # The check the release needed: what a person downloads from the release is byte for byte
+      # what this run built. Without it the two were kept in step by hand.
+      - name: The published asset is this build
+        if: ${{ always() && (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_INPUT: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          apk=build/v2rust-arm64.apk
+          want=$(sha256sum "$apk" | cut -d' ' -f1)
+          echo "this build: $want ($(stat -c %s "$apk") bytes)"
+          tag="$TAG_INPUT"
+          [[ -n $tag ]] || tag="$GITHUB_REF_NAME"
+          code=$(curl -s -o /tmp/release.json -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag")
+          if [[ $code == 404 ]]; then
+            echo "PASS: no release for $tag exists yet, so there is no published asset to disagree with this build"
+            exit 0
+          fi
+          [[ $code == 200 ]] || { echo "::error::the release for $tag could not be read (HTTP $code)"; exit 1; }
+          # The asset is fetched through the API with the token, not through the download URL:
+          # the URL needs a session for a release that is still a draft, and this check has to
+          # read the asset the same way whether the release is public yet or not.
+          asset_id=$(jq -r '[.assets[] | select(.name | endswith(".apk"))][0].id // empty' /tmp/release.json)
+          [[ -n $asset_id ]] || { echo "::error::the release for $tag carries no APK asset"; exit 1; }
+          curl -sSL -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' \
+            -o /tmp/published.apk \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$asset_id"
+          got=$(sha256sum /tmp/published.apk | cut -d' ' -f1)
+          echo "published: $got ($(stat -c %s /tmp/published.apk) bytes), asset $asset_id"
+          if [[ $got != "$want" ]]; then
+            echo "::error::the published asset is not this build: published $got, built $want"
+            exit 1
+          fi
+          echo "PASS: the published asset is this build, byte for byte ($want)"
+
       - name: Upload the deliverable APK and the evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
