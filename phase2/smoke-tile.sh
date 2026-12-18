@@ -315,7 +315,12 @@ echo "PASS: the app connected once, which is the consent the tile needs" | tee -
 hook ipv6:off
 sleep 2
 markers
-echo "ipv6 before the cold start: $(grep -c 'mobile UI ipv6 off' "$artifact/markers.txt") off marker(s)" \
+# The hook is silent when the value is already what it asks for - set_ipv6 returns early - so
+# a count of its marker is not evidence that the switch is off, and three runs printed "0 off
+# marker(s)" while the switch was off the whole time. What the traffic legs need is the value
+# the app actually built the config with, and the service logs that at every start; the check
+# on it is below, after the cold start.
+echo "ipv6 marker after asking for off: $(grep -c 'mobile UI ipv6 off' "$artifact/markers.txt") (silent when it was already off)" \
   | tee -a "$artifact/smoke.txt"
 
 # Back to a clean cold state: the tunnel down and the process gone.
@@ -360,6 +365,11 @@ echo "PASS: the tile published connecting and then on, and the tunnel came up wi
 grep -Fq 'tun and core connected' "$artifact/markers.txt" \
   || { echo 'The service never reached the connected state.' >&2; exit 1; }
 echo "PASS: the service reached the connected state from a cold process" | tee -a "$artifact/smoke.txt"
+# The switch the traffic legs below prove is the one the app built the config with, and the
+# service says so in its own line. This is the evidence the marker count above is not.
+grep -F 'mobile UI config ipv6=' "$artifact/markers.txt" | tail -1 | tee -a "$artifact/smoke.txt"
+grep -Fq 'mobile UI config ipv6=false' "$artifact/markers.txt" \
+  || { echo 'The cold start came up with the IPv6 switch on, so the traffic legs would prove nothing about IPv4.' >&2; exit 1; }
 
 # A real request, through the tunnel, answered by the relay on this machine: the label is
 # the tile's word, this is the tunnel's.
