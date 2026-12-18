@@ -34,6 +34,23 @@ impl Pinned {
     pub fn measure(&mut self) -> Result<(u64, String), String> {
         measure_open(&mut self.file)
     }
+
+    /// Give the handle up so it can be held for longer than this call: the
+    /// caller keeps it open, and while it is open nothing can write, rename or
+    /// delete the file. That is what makes a digest taken once mean the same
+    /// thing on the next connect.
+    pub fn into_file(self) -> File {
+        self.file
+    }
+}
+
+/// Whether a held handle really stops the file being swapped on this platform.
+///
+/// On Windows it does: `open_pinned` asks for `FILE_SHARE_READ` alone. Anywhere
+/// else there is no such flag to ask for, so a digest cannot be reused and every
+/// check hashes the file again.
+pub fn can_pin() -> bool {
+    cfg!(windows)
 }
 
 /// Open a file for checking so that it cannot be swapped between the check and

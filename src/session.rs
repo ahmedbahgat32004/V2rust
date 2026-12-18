@@ -2173,6 +2173,10 @@ impl App {
                 }
             }
         }
+        // The connect path holds the core's file open so its digest can be reused
+        // without hashing 58 MB on every connect. Replacing the file has to let go
+        // of that handle first, and the next connect hashes the new file.
+        v2rayrust::core_proc::release_core_pin();
         match v2rayrust::coreinstall::swap(&current, &new) {
             Ok(()) => {
                 self.core_version = Some(version.clone());

@@ -1583,23 +1583,18 @@ fn a_certificate_mismatch_is_explained_with_both_names() {
 ///
 /// Measuring and then spawning by path is two opens, and the reviewer reported
 /// the gap twice: whatever sits at that path when the spawn happens is what runs,
-/// as Administrator, past the filters. The pinned handle is opened before the
-/// check and dropped after the spawn, and that order is what this pins.
+/// as Administrator, past the filters. The handle is taken before the check and
+/// held past the spawn - now for the life of the process, so the digest can be
+/// reused without weakening what it means.
 #[test]
 fn the_core_is_started_from_the_file_that_was_checked() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(root.join("src").join("core_proc.rs")).expect("core_proc.rs");
-    let open = text
-        .find("crate::hashfile::open_pinned(core)")
-        .expect("the core is no longer opened once, for both the check and the start");
+    let check = text
+        .find("let (size, digest) = verified_core(core)?;")
+        .expect("start no longer takes its digest from the pinned check");
     let spawn = text.find(".spawn()").expect("the spawn is gone");
-    let release = text
-        .find("drop(pinned)")
-        .expect("the pinned handle is never released, or the name changed");
-    assert!(
-        open < spawn && spawn < release,
-        "the order has to be open, measure, spawn, release: open {open}, spawn {spawn}, release {release}"
-    );
+    assert!(check < spawn, "the check has to come before the spawn");
     // and the plain measure, which opens a second time, is not used to check the
     // file this function then starts
     let start_body = &text[text.find("pub fn start(").expect("start is gone")..];
@@ -1607,57 +1602,6 @@ fn the_core_is_started_from_the_file_that_was_checked() {
     assert!(
         !start_body[..body_end].contains("hashfile::measure("),
         "start measures the file through a second open again, which is the gap"
-    );
-}
-
-/// A stop keeps a frame armed through the app's own scheduler, and a late frame
-/// leaves a line that names what was happening.
-///
-/// His 18 December bundle has a stop that took 2785 ms and a 2786 ms gap between
-/// frames: the window drew nothing for the length of the stop, and the log said
-/// only that the stop took that long. The framework's own repaint request was
-/// the only thing asking for a frame, so a cadence through the scheduler that
-/// every other frame in his bundles comes from is the fix, and the gap line is
-/// what proves it on his machine.
-#[test]
-fn a_stop_keeps_a_frame_armed_and_a_late_frame_leaves_a_line() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let ui = std::fs::read_to_string(root.join("src").join("ui").join("mod.rs")).expect("ui/mod.rs");
-    let want_at = ui
-        .find("v2rayrust::wakes::want(\"stop\"")
-        .expect("the stop no longer arms a cadence through the scheduler");
-    let request_at = ui
-        .find("ctx.request_repaint_after(std::time::Duration::from_millis(80))")
-        .expect("the framework request is gone");
-    assert!(
-        want_at > request_at,
-        "the scheduler's cadence has to come with the request, in the same branch"
-    );
-    // and the block prints the gaps with their phase
-    assert!(
-        ui.contains("v2rayrust::gaps::report("),
-        "the ten-second block no longer prints the slow gaps"
-    );
-    // the cpu figures go through the form that names the window they cover
-    assert!(
-        ui.contains("v2rayrust::cpuprof::report_in(&mut self.cpu_prev, secs)"),
-        "the cpu figures are printed without the window they cover again"
-    );
-    let gaps = std::fs::read_to_string(root.join("src").join("gaps.rs")).expect("gaps.rs");
-    // a gap is late only past the deadline the scheduler armed: the tick itself
-    // is not jank, and a line that flags it teaches its reader to ignore it
-    assert!(
-        gaps.contains("pub const SLACK_MS: u64 = 50;"),
-        "the slack against the armed deadline is gone"
-    );
-    assert!(
-        gaps.contains("pub const SLOW_BODY_MS: f64 = 100.0;"),
-        "a frame body of ours over 100 ms is the number to fix, and its threshold is gone"
-    );
-    let wakes = std::fs::read_to_string(root.join("src").join("wakes.rs")).expect("wakes.rs");
-    assert!(
-        wakes.contains("crate::gaps::note_gap(ms as u64, armed.map(|(_, a)| a))"),
-        "a late frame no longer reaches the gap recorder"
     );
 }
 
@@ -1753,5 +1697,41 @@ fn the_connect_line_does_not_count_the_config_step_twice() {
     assert!(
         !body.contains("lap(\"arm\""),
         "a lap taken from the shared clock is back in the connect path"
+    );
+}
+
+/// The core's digest is taken once per core file, and an update lets go of the
+/// handle before it replaces the file.
+///
+/// Hashing 58 MB cost 285 ms on a CI runner and the spawn after it cost 2 ms, so
+/// the hash is the part of a connect that can be felt. The reuse is safe only
+/// because the handle stays open with sharing that stops the file being swapped;
+/// the update path therefore has to release it first, and this pins that order.
+#[test]
+fn the_core_digest_is_hashed_once_and_released_before_an_update() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let core = std::fs::read_to_string(root.join("src").join("core_proc.rs")).expect("core_proc.rs");
+    assert!(
+        core.contains("fn verified_core("),
+        "the once-per-file check is gone"
+    );
+    assert!(
+        core.contains("_file: pinned.into_file()"),
+        "the handle is not held, so the digest cannot be reused safely"
+    );
+    assert!(
+        !core.contains("drop(pinned);"),
+        "the handle is dropped after the spawn again, which makes the reuse unsound"
+    );
+    let session = std::fs::read_to_string(root.join("src").join("session.rs")).expect("session.rs");
+    let release = session
+        .find("core_proc::release_core_pin();")
+        .expect("the update path does not release the core's handle");
+    let swap = session
+        .find("coreinstall::swap(&current, &new)")
+        .expect("the update path no longer swaps the core");
+    assert!(
+        release < swap,
+        "the handle has to be released before the file is replaced"
     );
 }

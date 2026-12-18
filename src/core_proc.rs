@@ -177,6 +177,82 @@ pub fn last_start_parts() -> Option<(f64, f64)> {
     LAST_START_MS.lock().ok().and_then(|v| *v)
 }
 
+/// The core's digest, hashed once per core file for the life of the process.
+///
+/// Hashing 58 MB cost 285 ms on a CI runner and the spawn that followed cost 2 ms
+/// (the self-test prints both), so the hash is the part of a connect he can feel.
+/// The handle taken by `open_pinned` is kept here rather than dropped after the
+/// spawn: with `FILE_SHARE_READ` held, nothing can write, rename or delete the
+/// file, so the digest taken through it still means the same thing on the next
+/// connect. The reuse is not a cache with a weak key; it is the same file, still
+/// unswappable, already hashed.
+///
+/// Where the platform cannot hold a file that way, the pin is not used and every
+/// check hashes again. `release_core_pin` is for the update path, which has to
+/// replace the file: it drops the handle, and the next connect hashes the new one.
+struct PinnedCore {
+    path: std::path::PathBuf,
+    size: u64,
+    digest: String,
+    _file: std::fs::File,
+}
+
+static PINNED_CORE: std::sync::Mutex<Option<PinnedCore>> = std::sync::Mutex::new(None);
+
+/// What a check decided: reuse the digest taken earlier, or hash now.
+#[derive(Debug, PartialEq, Eq)]
+enum Check {
+    Reuse,
+    Hash,
+}
+
+/// The rule, in one place so it can be tested: reuse only when the platform can
+/// hold the file, and only for the same path.
+fn decide(cached: Option<&std::path::Path>, core: &Path, can_pin: bool) -> Check {
+    match cached {
+        Some(p) if can_pin && p == core => Check::Reuse,
+        _ => Check::Hash,
+    }
+}
+
+/// Drop the held handle, so the file can be replaced. Called by the update path.
+pub fn release_core_pin() {
+    if let Ok(mut g) = PINNED_CORE.lock() {
+        *g = None;
+    }
+}
+
+/// `(bytes, sha256)` for the core, from the held handle when there is one.
+fn verified_core(core: &Path) -> Result<(u64, String), String> {
+    let cached_path = PINNED_CORE
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|p| p.path.clone()));
+    if decide(cached_path.as_deref(), core, crate::hashfile::can_pin()) == Check::Reuse {
+        if let Ok(g) = PINNED_CORE.lock() {
+            if let Some(p) = g.as_ref() {
+                return Ok((p.size, p.digest.clone()));
+            }
+        }
+    }
+    let mut pinned = crate::hashfile::open_pinned(core)
+        .map_err(|e| format!("the core at {} {e}", core.display()))?;
+    let (size, digest) = pinned
+        .measure()
+        .map_err(|e| format!("the core at {} {e}", core.display()))?;
+    if crate::hashfile::can_pin() {
+        if let Ok(mut g) = PINNED_CORE.lock() {
+            *g = Some(PinnedCore {
+                path: core.to_path_buf(),
+                size,
+                digest: digest.clone(),
+                _file: pinned.into_file(),
+            });
+        }
+    }
+    Ok((size, digest))
+}
+
 pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> Result<Child, String> {
     // The file that runs is the file that was verified. Everything below this
     // line ends in Administrator: this process creates the adapter, rewrites the
@@ -189,11 +265,7 @@ pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> 
     // the child exists, and on Windows it cannot be written, renamed or deleted
     // while it is held, so the bytes that were checked are the bytes that run.
     let hash_t0 = std::time::Instant::now();
-    let mut pinned = crate::hashfile::open_pinned(core)
-        .map_err(|e| format!("the core at {} {e}", core.display()))?;
-    let (size, digest) = pinned
-        .measure()
-        .map_err(|e| format!("the core at {} {e}", core.display()))?;
+    let (size, digest) = verified_core(core)?;
     if let Err(why) = crate::coresrc::check(size, &digest) {
         return Err(format!(
             "{why} (found at {}, {size} bytes, sha256 {digest})",
@@ -231,9 +303,9 @@ pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> 
     if let Ok(mut v) = LAST_START_MS.lock() {
         *v = Some((digest_ms, spawn_ms));
     }
-    // The check and the start are done with: the file can be replaced again, and
-    // this process no longer needs to hold it.
-    drop(pinned);
+    // The handle stays held, in PINNED_CORE, for the next connect: the digest
+    // above is only worth reusing while nothing can swap the file, and holding it
+    // is what guarantees that. The update path calls release_core_pin first.
     // Before anything reads its output: a core that is not in the job is a core
     // that can outlive this process, and that is the orphan the fixed ports
     // belong to. A failure here is said rather than swallowed, because the
@@ -343,5 +415,35 @@ fn check_with(core: &Path, args: &[&str], config: &Path) -> Result<(), String> {
         let mut msg = String::from_utf8_lossy(&out.stderr).to_string();
         msg.push_str(&String::from_utf8_lossy(&out.stdout));
         Err(format!("the core rejected this config: {}", msg.trim()))
+    }
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::*;
+
+    /// The reuse rule: only for the same path, and only where the platform can
+    /// hold the file open against replacement. Anywhere else the check hashes
+    /// again rather than trusting a digest that could describe another file.
+    #[test]
+    fn a_digest_is_reused_only_where_it_still_means_the_same_file() {
+        let p = std::path::Path::new("C:/app/core/sing-box.exe");
+        let other = std::path::Path::new("C:/app/core/other.exe");
+        assert_eq!(decide(Some(p), p, true), Check::Reuse);
+        assert_eq!(decide(Some(p), other, true), Check::Hash, "a different core is a different file");
+        assert_eq!(
+            decide(Some(p), p, false),
+            Check::Hash,
+            "without a handle that stops replacement, the digest is not worth reusing"
+        );
+        assert_eq!(decide(None, p, true), Check::Hash, "nothing hashed yet");
+    }
+
+    /// Releasing the pin is what lets an update replace the file, and the next
+    /// check hashes again.
+    #[test]
+    fn releasing_the_pin_makes_the_next_check_hash_again() {
+        release_core_pin();
+        assert!(PINNED_CORE.lock().map(|g| g.is_none()).unwrap_or(false));
     }
 }
