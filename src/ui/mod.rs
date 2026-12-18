@@ -1254,12 +1254,15 @@ impl eframe::App for App {
                 ));
                 // and the gaps themselves, with what the app had just done: the
                 // line that turns "984 ms and nothing in the log" into a cause
+                let phase = if self.phase == Phase::Idle { "idle" } else { "up" };
                 let (slow, actions) = v2rayrust::gaps::take_slow();
-                if let Some(line) = v2rayrust::gaps::report(
-                    &slow,
-                    &actions,
-                    if self.phase == Phase::Idle { "idle" } else { "up" },
-                ) {
+                if let Some(line) = v2rayrust::gaps::report(&slow, &actions, phase) {
+                    self.log(line);
+                }
+                // and the frames that were slow in our own code, which is a
+                // different question from a gap between frames
+                let bodies = v2rayrust::gaps::take_bodies();
+                if let Some(line) = v2rayrust::gaps::report_bodies(&bodies, phase) {
                     self.log(line);
                 }
             }

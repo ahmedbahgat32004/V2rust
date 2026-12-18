@@ -1644,13 +1644,19 @@ fn a_stop_keeps_a_frame_armed_and_a_late_frame_leaves_a_line() {
         "the cpu figures are printed without the window they cover again"
     );
     let gaps = std::fs::read_to_string(root.join("src").join("gaps.rs")).expect("gaps.rs");
+    // a gap is late only past the deadline the scheduler armed: the tick itself
+    // is not jank, and a line that flags it teaches its reader to ignore it
     assert!(
-        gaps.contains("pub const SLOW_MS: u64 = 100;"),
-        "the threshold the brief asked for is 100 ms"
+        gaps.contains("pub const SLACK_MS: u64 = 50;"),
+        "the slack against the armed deadline is gone"
+    );
+    assert!(
+        gaps.contains("pub const SLOW_BODY_MS: f64 = 100.0;"),
+        "a frame body of ours over 100 ms is the number to fix, and its threshold is gone"
     );
     let wakes = std::fs::read_to_string(root.join("src").join("wakes.rs")).expect("wakes.rs");
     assert!(
-        wakes.contains("crate::gaps::note_gap(ms as u64)"),
+        wakes.contains("crate::gaps::note_gap(ms as u64, armed.map(|(_, a)| a))"),
         "a late frame no longer reaches the gap recorder"
     );
 }

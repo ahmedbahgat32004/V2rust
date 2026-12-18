@@ -2511,6 +2511,7 @@ impl App {
         if let Some(rx) = &self.rx_probe {
             if let Ok(res) = rx.try_recv() {
                 self.rx_probe = None;
+                v2rayrust::gaps::note("dns probe answered");
                 match res {
                     Ok(ms) => self.log(format!(
                         "DNS probe: {} resolved through the tunnel in {} ms.",
@@ -2534,6 +2535,7 @@ impl App {
         if let Some(rx) = &self.rx_real {
             if let Ok(res) = rx.try_recv() {
                 self.rx_real = None;
+                v2rayrust::gaps::note("idle address answered");
                 if let Ok(ip) = res {
                     self.real_ip = Some(ip);
                 }
