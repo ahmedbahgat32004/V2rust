@@ -151,6 +151,34 @@ pub fn take_bodies() -> Vec<Body> {
         .unwrap_or_default()
 }
 
+/// Which part of the frame body took the time, when one part took it.
+///
+/// The body line said how long the whole body was, which is enough to know a
+/// frame was late and not enough to know why: his 13.2 s frame body named no
+/// part of the window. Every part that can be timed says how long it took, and
+/// the worst one over the floor is kept for the line.
+static SLOW_SECTION: std::sync::Mutex<Option<(&'static str, f64)>> =
+    std::sync::Mutex::new(None);
+
+/// A part of the frame body is over before it is called this.
+pub const SECTION_FLOOR_MS: f64 = 50.0;
+
+pub fn note_section(what: &'static str, ms: f64) {
+    if ms < SECTION_FLOOR_MS {
+        return;
+    }
+    if let Ok(mut g) = SLOW_SECTION.lock() {
+        let keep = !matches!(*g, Some((_, worst)) if worst >= ms);
+        if keep {
+            *g = Some((what, ms));
+        }
+    }
+}
+
+pub fn take_section() -> Option<(&'static str, f64)> {
+    SLOW_SECTION.lock().ok().and_then(|mut g| g.take())
+}
+
 /// One line per block, or nothing when no frame was late.
 ///
 /// The shape is chosen so the answer is readable without a chart: the longest
@@ -165,6 +193,9 @@ pub fn report_bodies(bodies: &[Body], phase: &str) -> Option<String> {
         "slow bodies: {} frame(s) of ours over {SLOW_BODY_MS:.0} ms in this block, worst {worst:.1} ms, phase {phase}",
         bodies.len()
     );
+    if let Some((what, ms)) = take_section() {
+        out.push_str(&format!("; the slowest part was {what} at {ms:.1} ms"));
+    }
     if let Some((ms, acts)) = bodies.iter().max_by(|a, b| a.0.total_cmp(&b.0)) {
         out.push_str(&format!("; the {ms:.1} ms frame ran after: "));
         if acts.is_empty() {
@@ -301,5 +332,43 @@ mod tests {
         assert!(line.contains("410.8 ms"), "{line}");
         assert!(line.contains("stats answer"), "{line}");
         assert!(report_bodies(&[], "up").is_none(), "nothing slow, nothing said");
+    }
+}
+
+#[cfg(test)]
+mod section_tests {
+    use super::*;
+
+    /// The body line has to name the part that took the time, and it has to name
+    /// the worst one rather than whichever was recorded last.
+    #[test]
+    fn the_worst_section_over_the_floor_is_the_one_reported() {
+        let _ = take_section();
+        // below the floor: not worth a line
+        note_section("rail", SECTION_FLOOR_MS - 1.0);
+        assert!(take_section().is_none(), "a part under the floor was kept");
+        // two over the floor: the longer one wins, whatever order they arrive in
+        note_section("top bar", 900.0);
+        note_section("the Home page", 12_000.0);
+        note_section("rail", 200.0);
+        let (what, ms) = take_section().expect("the worst part was kept");
+        assert_eq!(what, "the Home page");
+        assert_eq!(ms, 12_000.0);
+        // and taking it clears it, so the next block starts empty
+        assert!(take_section().is_none());
+    }
+
+    #[test]
+    fn the_line_carries_the_section_only_when_one_was_slow() {
+        let _ = take_section();
+        let body = vec![(200.0_f64, Vec::new())];
+        let line = report_bodies(&body, "up").expect("a line for a slow body");
+        assert!(!line.contains("slowest part"), "{line}");
+        note_section("the Settings page", 400.0);
+        let line = report_bodies(&body, "up").expect("a line for a slow body");
+        assert!(
+            line.contains("the slowest part was the Settings page at 400.0 ms"),
+            "{line}"
+        );
     }
 }

@@ -1497,6 +1497,7 @@ impl eframe::App for App {
         } else {
             egui::SidePanel::left("rail")
         };
+        let rail_t = Instant::now();
         rail_panel
             .resizable(false)
             .exact_width(60.0)
@@ -1506,6 +1507,7 @@ impl eframe::App for App {
                 ..Default::default()
             })
             .show(ctx, |ui| self.draw_rail(ui));
+        v2rayrust::gaps::note_section("rail", rail_t.elapsed().as_secs_f64() * 1000.0);
 
         // a 1 px gradient rule under the top bar, instead of a flat border
         {
@@ -1526,6 +1528,7 @@ impl eframe::App for App {
                 0.45,
             );
         }
+        let top_t = Instant::now();
         egui::TopBottomPanel::top("top")
             .exact_height(56.0)
             .frame(egui::Frame {
@@ -1534,6 +1537,7 @@ impl eframe::App for App {
                 ..Default::default()
             })
             .show(ctx, |ui| self.draw_top(ui));
+        v2rayrust::gaps::note_section("top bar", top_t.elapsed().as_secs_f64() * 1000.0);
 
         if self.mode == Mode::Vpn && !self.elevated {
             egui::TopBottomPanel::top("admin")
@@ -1587,6 +1591,7 @@ impl eframe::App for App {
             // keeping the tick at its fast rate for the rest of the session
             self.page_anim = None;
         }
+        let page_t0 = Instant::now();
         egui::CentralPanel::default()
             .frame(egui::Frame {
                 fill: self.pal.bg,
@@ -1628,6 +1633,17 @@ impl eframe::App for App {
                     }
                 }
             });
+
+        v2rayrust::gaps::note_section(
+            match self.page {
+                Page::Home => "the Home page",
+                Page::Log => "the Log page",
+                Page::Traffic => "the Traffic page",
+                Page::Apps => "the Apps page",
+                Page::Settings => "the Settings page",
+            },
+            page_t0.elapsed().as_secs_f64() * 1000.0,
+        );
 
         self.dialogs(ctx);
 

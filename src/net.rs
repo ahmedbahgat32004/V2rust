@@ -12,6 +12,19 @@ const QUERY_STATUS_CODE: u32 = 0x0000_0013;
 const QUERY_RAW_HEADERS_CRLF: u32 = 0x0000_0016;
 const QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
 
+/// Every request this app makes has a deadline, in milliseconds.
+///
+/// Without these the session inherits WinHTTP's own defaults, and the default
+/// for name resolution is no deadline at all: a lookup that never answers holds
+/// the thread until the request is given up on, which on a tunnel that carries
+/// nothing is exactly what the address reading does. The numbers are the ones
+/// the app already uses elsewhere for a lookup (5 s) and a dial (10 s), with a
+/// shorter receive because a subscription or a JSON answer is small.
+pub const TIMEOUT_RESOLVE_MS: i32 = 5_000;
+pub const TIMEOUT_CONNECT_MS: i32 = 10_000;
+pub const TIMEOUT_SEND_MS: i32 = 10_000;
+pub const TIMEOUT_RECEIVE_MS: i32 = 15_000;
+
 #[link(name = "winhttp")]
 extern "system" {
     fn WinHttpOpen(
@@ -22,6 +35,13 @@ extern "system" {
         flags: u32,
     ) -> *mut c_void;
     fn WinHttpConnect(session: *mut c_void, server: *const u16, port: u16, reserved: u32) -> *mut c_void;
+    fn WinHttpSetTimeouts(
+        session: *mut c_void,
+        resolve: i32,
+        connect: i32,
+        send: i32,
+        receive: i32,
+    ) -> i32;
     fn WinHttpOpenRequest(
         connect: *mut c_void,
         verb: *const u16,
@@ -179,6 +199,14 @@ fn fetch_verb(url: &str, proxy: Option<&str>, auto: bool, verb: &str) -> Result<
         if session.0.is_null() {
             return Err("could not open an HTTPS session".into());
         }
+        // the deadlines first, so no request on this session can outlive them
+        WinHttpSetTimeouts(
+            session.0,
+            TIMEOUT_RESOLVE_MS,
+            TIMEOUT_CONNECT_MS,
+            TIMEOUT_SEND_MS,
+            TIMEOUT_RECEIVE_MS,
+        );
         let connect = Handle(WinHttpConnect(session.0, hostw.as_ptr(), port, 0));
         if connect.0.is_null() {
             return Err(format!("could not connect to {host}"));
