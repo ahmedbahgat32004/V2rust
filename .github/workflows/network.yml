@@ -106,8 +106,9 @@ jobs:
           name: v2rust-network-evidence
           path: |
             evidence-network/
-            evidence-subscription
+            evidence-subscription/
             evidence-tile/
             evidence-integration/
+            evidence-order/
           if-no-files-found: warn
           retention-days: 7

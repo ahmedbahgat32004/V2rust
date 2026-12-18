@@ -69,15 +69,6 @@ cat "$artifact/clear.txt" >> "$artifact/smoke.txt"
 adb_run install --no-streaming -t "$apk" | tee "$artifact/install.txt"
 grep -Fxq 'Success' "$artifact/install.txt"
 adb_run shell pm grant "$app" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1 || true
-adb_run root > /dev/null 2>&1 || true
-for _ in $(seq 1 20); do
-  [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]] && break
-  sleep 2
-done
-hook() {
-  adb_run shell "printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook.tmp && mv /data/data/$app/files/v2rust-hook.tmp /data/data/$app/files/v2rust-hook" \
-    >> "$artifact/hook-log.txt" 2>&1 || true
-}
 adb_run shell am start -S -n "$entry" > /dev/null
 for _ in $(seq 1 30); do
   markers
@@ -85,6 +76,33 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 grep -Fq 'mobile UI ready' "$artifact/markers.txt" || { echo 'The UI never rendered.' >&2; exit 1; }
+# Root after the app has run, not before it: pm clear takes the app's files directory with
+# it, and net-ci99's first hook write died on "No such file or directory" while the gate
+# reported that the subscription was never fetched. The directory is made first, a failed
+# write is retried once after taking root again, and a write that still fails stops the run
+# by name instead of being swallowed.
+adb_run root > /dev/null 2>&1 || true
+for _ in $(seq 1 20); do
+  [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]] && break
+  sleep 2
+done
+hook() {
+  local rc=0
+  adb_run shell "mkdir -p /data/data/$app/files && printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook.tmp && mv /data/data/$app/files/v2rust-hook.tmp /data/data/$app/files/v2rust-hook" \
+    >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+  if (( rc != 0 )); then
+    adb_run root >> "$artifact/hook-log.txt" 2>&1 || true
+    for _ in $(seq 1 15); do
+      [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]] && break
+      sleep 2
+    done
+    adb_run shell "mkdir -p /data/data/$app/files && printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook.tmp && mv /data/data/$app/files/v2rust-hook.tmp /data/data/$app/files/v2rust-hook" \
+      >> "$artifact/hook-log.txt" 2>&1 || rc=$?
+  fi
+  adb_run shell "chmod 644 /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || true
+  echo "hook $1 rc=$rc" >> "$artifact/hook-log.txt"
+  (( rc == 0 )) || { echo "The gate could not deliver its hook action: $1" >&2; exit 1; }
+}
 
 # --- 1. a subscription, the way one arrives ---------------------------------------
 hook "sub:http://10.0.2.2:8081/sub"
