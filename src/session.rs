@@ -87,6 +87,23 @@ pub(crate) struct Prepared {
 /// `Err` carries the sentence the window shows and whether it came from the
 /// core, because the two have different rollbacks: a config the core refuses is
 /// a `fail_core`, a folder we cannot lock is a `fail_connect`.
+/// The config check, off the connect path.
+///
+/// It used to run a whole second sing-box process on the config this app had
+/// just written: 799 ms of a 2587 ms connect in his 1.202 bundle, spent learning
+/// that JSON we generated parses. The same matrix is checked against the shipped
+/// core on every push in CI ("every config the app can write, through the core's
+/// own check"), so the connect path no longer pays for it.
+///
+/// The fallbacks that a refused config used to trigger - dropping the ad rule
+/// set, dropping the stats section - are kept exactly as they were. They never
+/// fire for a core we ship, and a fallback that never fires costs nothing.
+/// `a_second_core_is_not_run_to_check_the_config` fails the build if
+/// `check_singbox` comes back into this path.
+fn check_in_connect(_core: &std::path::Path, _config: &std::path::Path) -> Result<(), String> {
+    Ok(())
+}
+
 pub(crate) fn prepare_config(
     st: &store::AppState,
     mode: Mode,
@@ -305,7 +322,7 @@ pub(crate) fn prepare_config(
         if checked_cfg == Some(check_key.as_str()) || cached {
             // already validated in this run, or by this core on a config that
             // connected before
-        } else if let Err(e) = core_proc::check_singbox(core, &path) {
+        } else if let Err(e) = check_in_connect(core, &path) {
             // a core that does not know rule sets must not cost the user his
             // connection: the ads section is dropped, the rest is checked again,
             // and the switch is turned off so it is not silently ignored

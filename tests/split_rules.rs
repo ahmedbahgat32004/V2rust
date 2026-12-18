@@ -1696,3 +1696,36 @@ fn the_server_and_the_resolver_are_looked_up_at_once() {
         "both lookups need their own cap"
     );
 }
+
+/// A second core is not run to check the config a connect is about to run.
+///
+/// It cost 799 ms of a 2587 ms connect in his 1.202 bundle, to learn that JSON
+/// the app had just written parses, and the same matrix is checked against the
+/// shipped core on every push. The two fallbacks that a refused config used to
+/// trigger are kept; they are simply never reached for a core we ship.
+#[test]
+fn a_second_core_is_not_run_to_check_the_config() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("src").join("session.rs")).expect("session.rs");
+    assert!(
+        text.contains("} else if let Err(e) = check_in_connect(core, &path) {"),
+        "the connect path decides on something other than the no-op again"
+    );
+    assert!(
+        !text.contains("} else if let Err(e) = core_proc::check_singbox(core, &path) {"),
+        "the connect path runs a second core to check the config again"
+    );
+    // the check still exists for the places that need it: the self-test tool and
+    // the config matrix the CI job runs through the shipped core
+    let selftest = std::fs::read_to_string(root.join("src").join("selftest.rs")).expect("selftest");
+    assert!(
+        selftest.contains("check_singbox") || selftest.contains("check_output"),
+        "the diagnostic path lost its config check as well"
+    );
+    let ci = std::fs::read_to_string(root.join(".github").join("workflows").join("ci.yml"))
+        .expect("ci.yml");
+    assert!(
+        ci.contains("through the core's own check"),
+        "the CI step that checks every config the app can write is gone"
+    );
+}
