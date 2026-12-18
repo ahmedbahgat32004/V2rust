@@ -31,6 +31,7 @@ const PER_BLOCK: usize = 6;
 struct Done {
     at: Instant,
     what: &'static str,
+    on_window: bool,
 }
 
 static ACTIONS_RING: Mutex<VecDeque<Done>> = Mutex::new(VecDeque::new());
@@ -40,11 +41,14 @@ static LAST_BODY_MS: Mutex<Option<f64>> = Mutex::new(None);
 /// Note something the app did, for the next gap line to name.
 pub fn note(what: &'static str) {
     let at = Instant::now();
+    // where it ran, decided here rather than guessed at the report: the action
+    // and the thread are known at the same moment and never again
+    let on_window = crate::cpuprof::on_window_thread();
     if let Ok(mut ring) = ACTIONS_RING.lock() {
         if ring.len() == ACTIONS {
             ring.pop_front();
         }
-        ring.push_back(Done { at, what });
+        ring.push_back(Done { at, what, on_window });
     }
 }
 
@@ -78,8 +82,9 @@ pub fn note_gap(gap_ms: u64) {
 /// body that ended just before it.
 pub type Gap = (u64, f64);
 
-/// One action: its name and how long ago it happened.
-pub type Action = (&'static str, u64);
+/// One action: its name, how long ago it happened, and whether it ran on the
+/// window's own thread.
+pub type Action = (&'static str, u64, bool);
 
 /// The slow gaps of this block, and the actions that led to them, drained once
 /// per report. The actions are printed with their age at the report, which is
@@ -91,7 +96,7 @@ pub fn take_slow() -> (Vec<Gap>, Vec<Action>) {
         .lock()
         .map(|r| {
             r.iter()
-                .map(|a| (a.what, now.duration_since(a.at).as_millis() as u64))
+                .map(|a| (a.what, now.duration_since(a.at).as_millis() as u64, a.on_window))
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
@@ -114,7 +119,15 @@ pub fn report(gaps: &[Gap], actions: &[Action], phase: &str) -> Option<String> {
         .collect();
     let mut out = format!("slow frames: {} in this block, worst {worst} ms, phase {phase}; {}", gaps.len(), bodies.join(", "));
     if !actions.is_empty() {
-        let list: Vec<String> = actions.iter().map(|(w, age)| format!("{w} {age} ms ago")).collect();
+        let list: Vec<String> = actions
+            .iter()
+            .map(|(w, age, on_window)| {
+                format!(
+                    "{w} {age} ms ago on the {}",
+                    if *on_window { "window thread" } else { "worker" }
+                )
+            })
+            .collect();
         out.push_str("; before it: ");
         out.push_str(&list.join(", "));
     }
@@ -149,9 +162,9 @@ mod tests {
         }
         let (_, actions) = take_slow();
         assert_eq!(actions.len(), ACTIONS);
-        assert_eq!(actions.last().map(|(w, _)| *w), Some("seven"));
+        assert_eq!(actions.last().map(|(w, _, _)| *w), Some("seven"));
         assert!(
-            !actions.iter().any(|(w, _)| *w == "one"),
+            !actions.iter().any(|(w, _, _)| *w == "one"),
             "the oldest action is gone: {actions:?}"
         );
     }
@@ -161,11 +174,27 @@ mod tests {
     #[test]
     fn the_line_reads_as_an_answer_or_does_not_exist() {
         assert!(report(&[], &[], "idle").is_none());
-        let s = report(&[(984, 1.3), (537, 0.7)], &[("stop clicked", 900)], "up")
+        let s = report(&[(984, 1.3), (537, 0.7)], &[("stop clicked", 900, true)], "up")
             .expect("a line");
         assert!(s.contains("worst 984 ms"), "{s}");
         assert!(s.contains("phase up"), "{s}");
         assert!(s.contains("our body before it 1.3 ms"), "{s}");
         assert!(s.contains("stop clicked"), "{s}");
+        assert!(s.contains("on the window thread"), "the action says where it ran: {s}");
+    }
+
+    /// An action records where it ran, and the line says so: "stop clicked" on
+    /// the window thread is the click handler's cost, the same action on a
+    /// worker is not, and a line that does not distinguish them is not an answer.
+    #[test]
+    fn an_action_says_which_thread_it_ran_on() {
+        let _ = take_slow();
+        crate::cpuprof::register_here("ui");
+        note("on the window");
+        let (_, actions) = take_slow();
+        let (_, _, on_window) = *actions.last().expect("the action was kept");
+        assert!(on_window, "the window's own thread is recognised as such: {actions:?}");
+        let line = report(&[(120, 1.0)], &actions, "idle").expect("a line");
+        assert!(line.contains("on the window thread"), "{line}");
     }
 }

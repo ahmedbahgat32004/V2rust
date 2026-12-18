@@ -11,10 +11,16 @@
 //! The registry is portable and the times are Windows-only, so the module still
 //! compiles and its tests still run in a Linux build.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
 /// Threads that have registered themselves: their platform id and their name.
 static REGISTRY: Mutex<Vec<(u32, &'static str)>> = Mutex::new(Vec::new());
+
+/// The thread id the window's own update body runs on. Kept apart from the
+/// registry so an action can ask "was this on the window thread" without
+/// searching a list, and so the answer survives the thread being renamed.
+static WINDOW_THREAD: AtomicU32 = AtomicU32::new(0);
 
 /// Start a thread under a name, so the CPU report can say whose cost it is.
 pub fn spawn_named<F>(name: &'static str, f: F)
@@ -31,7 +37,21 @@ where
 /// itself: the UI thread is created by the platform, and it is the one thread the
 /// per-thread report could not see.
 pub fn register_here(name: &'static str) {
+    if name == "ui" {
+        WINDOW_THREAD.store(current_id(), Ordering::Relaxed);
+    }
     register(name);
+}
+
+/// Whether the code asking is running on the window's own thread.
+///
+/// The gap line names the actions before a slow frame, and an action is only
+/// worth naming if it says where it ran: a stop clicked on the window thread
+/// that then took a second is the click handler's fault, and the same action on
+/// a worker is not.
+pub fn on_window_thread() -> bool {
+    let id = WINDOW_THREAD.load(Ordering::Relaxed);
+    id != 0 && id == current_id()
 }
 
 fn register(name: &'static str) {
