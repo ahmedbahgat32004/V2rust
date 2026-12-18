@@ -326,8 +326,16 @@ for _ in $(seq 1 30); do
   if grep -Fq 'mobile UI state disconnected' "$artifact/markers.txt"; then break; fi
 done
 adb_run shell am force-stop "$app"
-sleep 2
-[[ -z $(adb_run shell pidof "$app" | tr -d '\r') ]] || { echo 'The app process survived the kill.' >&2; exit 1; }
+# A fixed two seconds was not enough once: net-ci100's app had just saved a server through the
+# paste box, so the kill landed while the store write was finishing and the process was still
+# there two seconds later. The gate waits for the process to go and says how long it took.
+gone_after=
+for waited in $(seq 1 15); do
+  sleep 1
+  if [[ -z $(adb_run shell pidof "$app" | tr -d '\r') ]]; then gone_after=$waited; break; fi
+done
+[[ -n $gone_after ]] || { echo 'The app process survived the kill.' >&2; exit 1; }
+echo "the process was gone ${gone_after}s after the force-stop" >> "$artifact/smoke.txt"
 echo "the app process is gone before the tile is tapped: $(adb_run shell pidof "$app" | tr -d '\r')<none>" \
   | tee -a "$artifact/smoke.txt"
 
