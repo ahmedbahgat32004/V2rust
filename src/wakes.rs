@@ -177,6 +177,9 @@ pub fn frame_start(input: bool) {
     if let Some(prev) = prev {
         let ms = now.duration_since(prev).as_millis().min(u32::MAX as u128) as u32;
         FRAME_MS.store(ms as u64, Ordering::Relaxed);
+        // a frame that arrives late is kept with the body time before it and the
+        // actions that led to it, so "nothing in the log" stops being the answer
+        crate::gaps::note_gap(ms as u64);
         if let Ok(mut v) = INTERVALS.lock() {
             if v.len() < 4096 {
                 v.push(ms);

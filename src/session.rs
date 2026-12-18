@@ -1464,6 +1464,7 @@ impl App {
         if self.phase != Phase::Idle {
             return;
         }
+        v2rayrust::gaps::note("connect clicked");
         // The last stop may still be putting the machine back on its own
         // thread. Connecting now would race it for the proxy and the adapter,
         // so this waits for the worker's answer instead of starting a second
@@ -2202,6 +2203,7 @@ impl App {
     }
 
     pub(crate) fn disconnect(&mut self, manual: bool) {
+        v2rayrust::gaps::note(if manual { "stop clicked" } else { "quiet stop" });
         self.probed = false;
         self.rx_probe = None;
         // The address this machine has with no tunnel up is learned while idle

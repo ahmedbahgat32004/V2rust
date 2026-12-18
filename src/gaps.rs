@@ -1,0 +1,171 @@
+//! The gaps nobody can explain, and what was happening just before them.
+//!
+//! His bundles carry a ten-second line with the frame gaps in it, and for a
+//! whole evening the answer to "why did the window stop for 984 ms" was "there
+//! is nothing in the log" - the app recorded who *asked* for a frame, never why
+//! a frame arrived late. A cause guessed from that is a guess.
+//!
+//! So: every gap over [`SLOW_MS`] is kept with the length of our own frame body
+//! that preceded it, and the last few actions the app took, with their age. The
+//! line this produces either names the holder of the frame or proves it was not
+//! in our frame body at all, which is a different bug with a different fix.
+//!
+//! What it costs: one `Instant::now()` and one lock per action, and actions are
+//! clicks, connects, stops and answers, not frames. The frame path pays nothing
+//! but the comparison it already made.
+
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::time::Instant;
+
+/// A gap at or over this is worth a line. Below it is jitter, not a freeze.
+pub const SLOW_MS: u64 = 100;
+
+/// How many actions are kept. The gap line prints them all, oldest first.
+const ACTIONS: usize = 6;
+
+/// How many slow gaps one ten-second block reports. Beyond this the block is
+/// already telling the story and the rest is repetition.
+const PER_BLOCK: usize = 6;
+
+struct Done {
+    at: Instant,
+    what: &'static str,
+}
+
+static ACTIONS_RING: Mutex<VecDeque<Done>> = Mutex::new(VecDeque::new());
+static SLOW: Mutex<Vec<(u64, f64)>> = Mutex::new(Vec::new());
+static LAST_BODY_MS: Mutex<Option<f64>> = Mutex::new(None);
+
+/// Note something the app did, for the next gap line to name.
+pub fn note(what: &'static str) {
+    let at = Instant::now();
+    if let Ok(mut ring) = ACTIONS_RING.lock() {
+        if ring.len() == ACTIONS {
+            ring.pop_front();
+        }
+        ring.push_back(Done { at, what });
+    }
+}
+
+/// The end of a frame: how long our own body took. The gap that follows is
+/// either ours (the body ran long) or not (the body was cheap and the frame
+/// still did not arrive), and that difference decides which fix is the real one.
+pub fn note_body(body_ms: f64) {
+    if let Ok(mut last) = LAST_BODY_MS.lock() {
+        *last = Some(body_ms);
+    }
+}
+
+/// A frame started `gap_ms` after the last one: keep it if it is slow.
+pub fn note_gap(gap_ms: u64) {
+    if gap_ms < SLOW_MS {
+        return;
+    }
+    let body = LAST_BODY_MS
+        .lock()
+        .ok()
+        .and_then(|b| *b)
+        .unwrap_or(0.0);
+    if let Ok(mut slow) = SLOW.lock() {
+        if slow.len() < PER_BLOCK {
+            slow.push((gap_ms, body));
+        }
+    }
+}
+
+/// One slow gap: its length in milliseconds, and the length of our own frame
+/// body that ended just before it.
+pub type Gap = (u64, f64);
+
+/// One action: its name and how long ago it happened.
+pub type Action = (&'static str, u64);
+
+/// The slow gaps of this block, and the actions that led to them, drained once
+/// per report. The actions are printed with their age at the report, which is
+/// enough to line them up with a gap inside the same ten seconds.
+pub fn take_slow() -> (Vec<Gap>, Vec<Action>) {
+    let gaps = SLOW.lock().map(|mut g| std::mem::take(&mut *g)).unwrap_or_default();
+    let now = Instant::now();
+    let actions = ACTIONS_RING
+        .lock()
+        .map(|r| {
+            r.iter()
+                .map(|a| (a.what, now.duration_since(a.at).as_millis() as u64))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    (gaps, actions)
+}
+
+/// One line per block, or nothing when no frame was late.
+///
+/// The shape is chosen so the answer is readable without a chart: the longest
+/// gap first, then whether our own body was the cost, then what the app had
+/// just done.
+pub fn report(gaps: &[Gap], actions: &[Action], phase: &str) -> Option<String> {
+    if gaps.is_empty() {
+        return None;
+    }
+    let worst = gaps.iter().map(|(g, _)| *g).max().unwrap_or(0);
+    let bodies: Vec<String> = gaps
+        .iter()
+        .map(|(g, b)| format!("{g} ms (our body before it {b:.1} ms)"))
+        .collect();
+    let mut out = format!("slow frames: {} in this block, worst {worst} ms, phase {phase}; {}", gaps.len(), bodies.join(", "));
+    if !actions.is_empty() {
+        let list: Vec<String> = actions.iter().map(|(w, age)| format!("{w} {age} ms ago")).collect();
+        out.push_str("; before it: ");
+        out.push_str(&list.join(", "));
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The gaps below the threshold are dropped, and the slow ones keep the body
+    /// time of the frame that ended them: a 900 ms gap after a 2 ms body is not
+    /// our frame's fault, and the line has to be able to say so.
+    #[test]
+    fn a_slow_gap_keeps_the_body_time_of_the_frame_before_it() {
+        let _ = take_slow();
+        note_body(2.5);
+        note_gap(99);
+        note_gap(984);
+        let (gaps, _) = take_slow();
+        assert_eq!(gaps.len(), 1, "only the slow gap is kept: {gaps:?}");
+        assert_eq!(gaps[0], (984, 2.5));
+    }
+
+    /// The ring keeps the last few actions in order and forgets the oldest, so a
+    /// long session cannot grow it.
+    #[test]
+    fn the_action_ring_keeps_the_newest_actions() {
+        let _ = take_slow();
+        for w in ["one", "two", "three", "four", "five", "six", "seven"] {
+            note(w);
+        }
+        let (_, actions) = take_slow();
+        assert_eq!(actions.len(), ACTIONS);
+        assert_eq!(actions.last().map(|(w, _)| *w), Some("seven"));
+        assert!(
+            !actions.iter().any(|(w, _)| *w == "one"),
+            "the oldest action is gone: {actions:?}"
+        );
+    }
+
+    /// The line names the gap, the body and the phase, and says nothing at all
+    /// when no frame was late.
+    #[test]
+    fn the_line_reads_as_an_answer_or_does_not_exist() {
+        assert!(report(&[], &[], "idle").is_none());
+        let s = report(&[(984, 1.3), (537, 0.7)], &[("stop clicked", 900)], "up")
+            .expect("a line");
+        assert!(s.contains("worst 984 ms"), "{s}");
+        assert!(s.contains("phase up"), "{s}");
+        assert!(s.contains("our body before it 1.3 ms"), "{s}");
+        assert!(s.contains("stop clicked"), "{s}");
+    }
+}

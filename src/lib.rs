@@ -24,6 +24,7 @@ pub mod cost;
 pub mod crash;
 pub mod dials;
 pub mod frames;
+pub mod gaps;
 pub mod diag;
 pub mod diagbundle;
 pub mod dayfile;

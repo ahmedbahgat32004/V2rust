@@ -1081,14 +1081,24 @@ impl eframe::App for App {
         // sender is gone, which is when every worker has finished.
         match self.release.poll() {
             v2rayrust::releasechan::Answer::Done(d) => {
+                v2rayrust::gaps::note("stop answered");
                 self.apply_released(d.work, d.steps, d.hold);
                 self.say_stopped(d.kind, d.clicked);
             }
             v2rayrust::releasechan::Answer::Empty => {
-                // a worker is still finishing: come back for its answer even
-                // when nothing else in the window is moving
+                // A worker is still finishing: come back for its answer even
+                // when nothing else in the window is moving.
+                //
+                // Two ways, and the second one is the fix for a window that drew
+                // nothing for the length of a stop: egui's own request is a
+                // deadline the framework merges and may drop, while a want() goes
+                // through this app's scheduler, which is the mechanism that
+                // produces every frame his bundles do show. His 18 December
+                // bundle has a stop that took 2785 ms with a 2786 ms gap between
+                // frames, so the request alone was not enough.
                 if self.release.busy() {
                     ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                    v2rayrust::wakes::want("stop", v2rayrust::wakes::Cadence::from_ms(50));
                 }
             }
             v2rayrust::releasechan::Answer::Lost => {
@@ -1130,7 +1140,7 @@ impl eframe::App for App {
             if self.st.detailed_log {
                 // frames first, then whose processor time it was: the second
                 // half is what names the cost when the first half is innocent
-                let threads = v2rayrust::cpuprof::report(&mut self.cpu_prev);
+                let threads = v2rayrust::cpuprof::report_in(&mut self.cpu_prev, secs);
                 // kernel against user, so a cost that no thread of ours is
                 // paying shows up as kernel time rather than as a mystery
                 let split = match v2rayrust::cpuprof::process_times() {
@@ -1242,6 +1252,16 @@ impl eframe::App for App {
                 self.log(format!(
                     "intervals: p50 {p50} ms, p99 {p99} ms, worst {worst} ms, over budget {over} of {n}"
                 ));
+                // and the gaps themselves, with what the app had just done: the
+                // line that turns "984 ms and nothing in the log" into a cause
+                let (slow, actions) = v2rayrust::gaps::take_slow();
+                if let Some(line) = v2rayrust::gaps::report(
+                    &slow,
+                    &actions,
+                    if self.phase == Phase::Idle { "idle" } else { "up" },
+                ) {
+                    self.log(line);
+                }
             }
             self.frames_drawn = 0;
             self.updates = 0;
@@ -1447,6 +1467,7 @@ impl eframe::App for App {
             // is the cadence the tick thread wakes the state machine at
             self.tick_ms.store(1000, Ordering::Relaxed);
             self.frame_build_ms += build_t0.elapsed().as_secs_f64() * 1000.0;
+            v2rayrust::gaps::note_body(build_t0.elapsed().as_secs_f64() * 1000.0);
             self.last_frame_end = Some(std::time::Instant::now());
             // taken and dropped: nothing of ours is worth a frame nobody can see
             let _ = v2rayrust::wakes::arm(self.hidden);
@@ -1676,6 +1697,8 @@ impl eframe::App for App {
                 self.colours_open = false;
             }
         }
+        // what this frame cost us, for the next gap to be read against
+        v2rayrust::gaps::note_body(build_t0.elapsed().as_secs_f64() * 1000.0);
         // one repaint per frame, at the shortest cadence any site asked for, and
         // none at all when nothing asked
         if let Some(ms) = v2rayrust::wakes::arm(self.hidden) {

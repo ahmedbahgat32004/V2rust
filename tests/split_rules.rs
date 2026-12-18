@@ -1609,3 +1609,48 @@ fn the_core_is_started_from_the_file_that_was_checked() {
         "start measures the file through a second open again, which is the gap"
     );
 }
+
+/// A stop keeps a frame armed through the app's own scheduler, and a late frame
+/// leaves a line that names what was happening.
+///
+/// His 18 December bundle has a stop that took 2785 ms and a 2786 ms gap between
+/// frames: the window drew nothing for the length of the stop, and the log said
+/// only that the stop took that long. The framework's own repaint request was
+/// the only thing asking for a frame, so a cadence through the scheduler that
+/// every other frame in his bundles comes from is the fix, and the gap line is
+/// what proves it on his machine.
+#[test]
+fn a_stop_keeps_a_frame_armed_and_a_late_frame_leaves_a_line() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ui = std::fs::read_to_string(root.join("src").join("ui").join("mod.rs")).expect("ui/mod.rs");
+    let want_at = ui
+        .find("v2rayrust::wakes::want(\"stop\"")
+        .expect("the stop no longer arms a cadence through the scheduler");
+    let request_at = ui
+        .find("ctx.request_repaint_after(std::time::Duration::from_millis(80))")
+        .expect("the framework request is gone");
+    assert!(
+        want_at > request_at,
+        "the scheduler's cadence has to come with the request, in the same branch"
+    );
+    // and the block prints the gaps with their phase
+    assert!(
+        ui.contains("v2rayrust::gaps::report("),
+        "the ten-second block no longer prints the slow gaps"
+    );
+    // the cpu figures go through the form that names the window they cover
+    assert!(
+        ui.contains("v2rayrust::cpuprof::report_in(&mut self.cpu_prev, secs)"),
+        "the cpu figures are printed without the window they cover again"
+    );
+    let gaps = std::fs::read_to_string(root.join("src").join("gaps.rs")).expect("gaps.rs");
+    assert!(
+        gaps.contains("pub const SLOW_MS: u64 = 100;"),
+        "the threshold the brief asked for is 100 ms"
+    );
+    let wakes = std::fs::read_to_string(root.join("src").join("wakes.rs")).expect("wakes.rs");
+    assert!(
+        wakes.contains("crate::gaps::note_gap(ms as u64)"),
+        "a late frame no longer reaches the gap recorder"
+    );
+}

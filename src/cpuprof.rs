@@ -170,9 +170,20 @@ pub fn process_times() -> Option<(f64, f64)> {
 
 /// The report line: each thread's share of the last period, biggest first, and
 /// nothing at all when the platform cannot answer.
-pub fn report(prev: &mut Vec<(&'static str, f64)>) -> String {
+/// The named threads' processor time, said for what it is.
+///
+/// `window_s` is the wall time the line it will be printed on covers. A figure
+/// larger than that window is not a slow thread, it is a figure whose baseline
+/// is older than the line it sits on: his bundles carried "ui 36.03s" inside a
+/// ten-second block, and a reviewer would be right to quote that back at us as
+/// a claim. Two rules keep it honest: the first report says "since start"
+/// instead of pretending to be a delta, and a delta that outruns the window says
+/// so in the line rather than being printed as if it were per-block.
+pub fn report_in(prev: &mut Vec<(&'static str, f64)>, window_s: f32) -> String {
     let now = usage();
+    let first = prev.is_empty();
     let mut parts: Vec<(String, f64)> = Vec::new();
+    let mut biggest = 0.0f64;
     for (name, total) in &now {
         let before = prev
             .iter()
@@ -181,16 +192,44 @@ pub fn report(prev: &mut Vec<(&'static str, f64)>) -> String {
             .unwrap_or(0.0);
         let delta = (total - before).max(0.0);
         if delta >= 0.001 {
+            biggest = biggest.max(delta);
             parts.push((name.to_string(), delta));
         }
     }
     *prev = now;
     parts.sort_by(|a, b| b.1.total_cmp(&a.1));
-    parts
+    let list = parts
         .iter()
         .map(|(n, s)| format!("{n} {s:.2}s"))
         .collect::<Vec<_>>()
-        .join(", ")
+        .join(", ");
+    label(&list, first, biggest, window_s)
+}
+
+/// The sentence the figures get, split out so the rule can be tested without a
+/// machine that has Windows threads to measure.
+fn label(list: &str, first: bool, biggest: f64, window_s: f32) -> String {
+    if list.is_empty() {
+        return String::new();
+    }
+    // a figure bigger than the window it prints on is not a slow thread, it is a
+    // baseline older than the line: it is labelled rather than printed as a claim
+    let overruns = !first && window_s > 0.0 && biggest > f64::from(window_s) * 1.25;
+    if first {
+        format!("{list} since the process started (no baseline yet)")
+    } else if overruns {
+        format!(
+            "{list} over more than this block: the previous report was skipped, so these are not per-block figures"
+        )
+    } else {
+        format!("{list} in {window_s:.1} s")
+    }
+}
+
+/// The same, with no window to compare against. Kept for callers that have no
+/// block to name; the window form is the one to use in a report line.
+pub fn report(prev: &mut Vec<(&'static str, f64)>) -> String {
+    report_in(prev, 0.0)
 }
 
 #[cfg(test)]
@@ -234,5 +273,34 @@ mod tests {
         let mut prev: Vec<(&'static str, f64)> = Vec::new();
         let empty = report(&mut prev);
         assert!(empty.is_empty() || !empty.contains("nan"), "{empty}");
+    }
+
+    /// A figure that outruns its own window is labelled, not printed as if it
+    /// were per-block: "ui 36.03s" inside a ten-second block is the defect this
+    /// test exists to keep out of the log.
+    #[test]
+    fn a_figure_is_labelled_for_the_window_it_covers() {
+        assert_eq!(
+            label("ui 7.06s", false, 7.06, 10.0),
+            "ui 7.06s in 10.0 s",
+            "an ordinary delta names its window"
+        );
+        assert!(
+            label("ui 36.03s", false, 36.03, 10.0).contains("over more than this block"),
+            "a delta larger than its window has to say so"
+        );
+        assert!(
+            label("ui 28.41s", true, 28.41, 10.0).contains("since the process started"),
+            "the first report has no baseline and must not claim a delta"
+        );
+        assert_eq!(label("", false, 0.0, 10.0), "", "nothing measured, nothing said");
+    }
+
+    /// The window a delta is judged against comes from the line it prints on, so
+    /// a block that lasted sixteen seconds is allowed a sixteen-second figure.
+    #[test]
+    fn the_judgement_uses_the_window_it_is_given() {
+        assert!(!label("ui 15.0s", false, 15.0, 16.3).contains("over more"));
+        assert!(label("ui 15.0s", false, 15.0, 10.0).contains("over more"));
     }
 }
