@@ -328,7 +328,13 @@ connect() {
     if (( consent_done == 0 )) && (( $(marker_count 'mobile UI connect requested') > was_requested )); then
       consent_tap || true
       consent_done=1
-    elif (( taps < ${#orb[@]} )); then
+    elif (( $(marker_count 'mobile UI connect requested') <= was_requested )) && (( taps < ${#orb[@]} )); then
+      # Only tap the disc while no request has been registered. The disc is a toggle: once
+      # the request is in, a tap is a cancel. net-ci96's consent dialog took five seconds,
+      # the loop's next blind tap landed 0.1 s after the state reached connected, and the
+      # tunnel was gone 0.2 s later - every traffic leg after it then measured a tunnel that
+      # was already down and reported empty. The taps are for a build without the hook or a
+      # tap that missed; once the app has said it took the request, waiting is the only move.
       y_good=${orb[taps]}
       tap "$x" "$y_good"
       taps=$(( taps + 1 ))
