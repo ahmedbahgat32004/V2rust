@@ -1724,6 +1724,11 @@ impl App {
                             "The switch filters every packet from here on: a connection that was already open is held back too, unless it is one the switch permits.",
                         );
                     }
+                    if matches!(o, v2rayrust::killswitch::Outcome::Armed(_))
+                        && v2rayrust::killswitch::last_was_one_layer()
+                    {
+                        self.log(v2rayrust::killswitch::one_layer_line());
+                    }
                     match o {
                         Outcome::Armed(n) => {
                             self.ks_filters = n;
@@ -2251,6 +2256,9 @@ impl App {
         };
         use v2rayrust::killswitch::Outcome;
         self.log(v2rayrust::killswitch::arm_line(&o));
+        if matches!(o, Outcome::Armed(_)) && v2rayrust::killswitch::last_was_one_layer() {
+            self.log(v2rayrust::killswitch::one_layer_line());
+        }
         match o {
             Outcome::Armed(n) => {
                 self.ks_filters = n;

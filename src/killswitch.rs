@@ -198,6 +198,16 @@ pub fn arm_for_core(addr: &str, port: u16, core: Option<&std::path::Path>) -> Ou
 /// a tunnel that is already running.
 static LAST_DOH: std::sync::Mutex<Option<IpAddr>> = std::sync::Mutex::new(None);
 
+/// Whether the last arm covered the session with one layer only, which the
+/// window has to say out loud: a switch that is on and covers new connections
+/// but not the ones already open is a smaller promise than the page makes.
+static LAST_ONE_LAYER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The answer for the window, from the plan the last arm really used.
+pub fn last_was_one_layer() -> bool {
+    LAST_ONE_LAYER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn arm_for_core_full(
     addr: &str,
     port: u16,
@@ -224,6 +234,7 @@ pub fn arm_for_core_full(
     if !can_arm(&p) {
         return Outcome::NoAddress;
     }
+    LAST_ONE_LAYER.store(!packet_layer_covers(&p), std::sync::atomic::Ordering::Relaxed);
     match arm(&p) {
         Ok(n) => Outcome::Armed(n),
         Err(e) => Outcome::Refused(e),
@@ -517,6 +528,37 @@ fn ale_filters(p: &Plan) -> Vec<Filter> {
 }
 
 
+/// Whether the packet layer can cover this session at all.
+///
+/// It cannot when the plan has no server address: the block at that layer would
+/// drop the core's own dial to a server it has to resolve itself, and the tunnel
+/// would never come up. Nothing at the packet layer knows the process, so there
+/// is nothing there to permit it by. The authorisation layer still arms, because
+/// it permits the core by path, and the window says which of the two is
+/// covering the session.
+pub fn packet_layer_covers(p: &Plan) -> bool {
+    p.server.is_some()
+}
+
+/// The same rule, asked with what the window holds: the address as configured.
+pub fn packet_layer_covers_addr(addr: &str) -> bool {
+    addr.trim().parse::<std::net::IpAddr>().is_ok()
+}
+
+/// The sentence for the window when only one layer is covering the session.
+pub fn one_layer_line() -> String {
+    "The switch is covering new connections only this session: the server's address could not be resolved in advance, so the packet layer is not armed and a connection that was already open is not held back."
+        .to_string()
+}
+
+/// Whether arming has to replace what is already there. A second session can be
+/// pointed at a different server while the first is still holding, and the
+/// filters name one address: returning the old set would keep permitting the old
+/// server and drop the new one.
+pub fn arm_replaces(old: &Plan, new: &Plan) -> bool {
+    old != new
+}
+
 /// The same switch, one layer down.
 ///
 /// The authorisation layer only sees a connection when it is opened, so a
@@ -531,6 +573,9 @@ fn ale_filters(p: &Plan) -> Vec<Filter> {
 /// carries anything, its DoH endpoint and its plain resolver, are named in the
 /// plan by address instead.
 fn transport_filters(p: &Plan, ale: &[Filter]) -> Vec<Filter> {
+    if !packet_layer_covers(p) {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     for (v6, name) in [
         (false, "block every packet (IPv4)"),
@@ -651,6 +696,7 @@ mod wfp {
     struct State {
         engine: HANDLE,
         count: usize,
+        plan: Plan,
     }
     unsafe impl Send for State {}
 
@@ -852,7 +898,17 @@ mod wfp {
         may_arm(p)?;
         let mut guard = STATE.lock().map_err(|_| "kill switch state".to_string())?;
         if let Some(s) = guard.as_ref() {
-            return Ok(s.count);
+            if !arm_replaces(&s.plan, p) {
+                return Ok(s.count);
+            }
+            // a different plan, so the old filters describe a server this
+            // session is not using: they go before the new ones are added.
+            // Closing the dynamic session takes every one of them with it.
+            if let Some(old) = guard.take() {
+                unsafe {
+                    FwpmEngineClose0(old.engine);
+                }
+            }
         }
         let mut name = wide(NAME);
         unsafe {
@@ -904,6 +960,7 @@ mod wfp {
                     *guard = Some(State {
                         engine,
                         count: n,
+                        plan: p.clone(),
                     });
                     Ok(n)
                 }
@@ -977,6 +1034,39 @@ mod wfp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_that_could_not_be_pinned_arms_one_layer_only() {
+        // the packet layer has nothing to permit the core's own dial with, so it
+        // is not armed at all rather than blocking the tunnel it guards
+        let named = plan_with_core(None, Some("C:\\apps\\core.exe".to_string()));
+        assert!(!packet_layer_covers(&named));
+        assert!(filters_for(&named).iter().all(|f| !f.transport));
+        // and the authorisation layer still arms, because it permits the core by
+        // path: the session is covered, just by one layer
+        assert!(filters_for(&named).iter().any(|f| f.permit && !f.transport));
+        assert!(may_arm(&named).is_ok());
+
+        let pinned = plan_with_core(Some((IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7)), 8443)), None);
+        assert!(packet_layer_covers(&pinned));
+        assert!(filters_for(&pinned).iter().any(|f| f.transport));
+        assert!(!packet_layer_covers_addr("a-name.example"));
+        assert!(packet_layer_covers_addr("192.0.2.7"));
+    }
+
+    #[test]
+    fn a_second_session_on_another_server_replaces_the_filters() {
+        let core = Some("C:\\apps\\core.exe".to_string());
+        let a = plan_with_core(Some((IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7)), 8443)), core.clone());
+        let b = plan_with_core(Some((IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9)), 443)), core.clone());
+        assert!(arm_replaces(&a, &b), "a different server must replace the filters");
+        assert!(!arm_replaces(&a, &a.clone()), "the same plan is already armed");
+        // the two plans really do name different addresses at both layers
+        for p in [&a, &b] {
+            let addr = p.server.unwrap().0;
+            assert!(filters_for(p).iter().filter(|f| f.transport).any(|f| f.conds.contains(&Cond::Addr(addr, 32))));
+        }
+    }
 
     /// The authorisation layer alone, which is what most of these tests are
     /// about: the packet layer is the same permits again, and its own tests are
