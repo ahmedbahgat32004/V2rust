@@ -1729,3 +1729,29 @@ fn a_second_core_is_not_run_to_check_the_config() {
         "the CI step that checks every config the app can write is gone"
     );
 }
+
+/// The connect line's parts do not overlap.
+///
+/// The clock the laps read was last set before the config was built, and
+/// prepare_config's own laps are appended to the same list, so a lap taken after
+/// it carried the whole config step again: his 1.202 bundle read "check 799 ms,
+/// arm 807 ms" for a session whose kill switch was off, which is one 799 ms
+/// counted twice and a total too big by the same amount.
+#[test]
+fn the_connect_line_does_not_count_the_config_step_twice() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("src").join("session.rs")).expect("session.rs");
+    let body = &text[text.find("pub(crate) fn bring_up").expect("bring_up is gone")..];
+    assert!(
+        body.contains("let arm_t0 = std::time::Instant::now();"),
+        "the arm is timed from its own clock again, so it carries the config step"
+    );
+    assert!(
+        body.contains("let start_t0 = std::time::Instant::now();"),
+        "the start is timed from its own clock"
+    );
+    assert!(
+        !body.contains("lap(\"arm\""),
+        "a lap taken from the shared clock is back in the connect path"
+    );
+}

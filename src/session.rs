@@ -558,11 +558,11 @@ pub(crate) struct BroughtUp {
 /// log is why it is here: 1802 ms, of which the arm was 1081 and the lookup 506.
 pub(crate) fn bring_up(w: BringUp) -> Brought {
     let mut phases: Vec<(&'static str, f64)> = Vec::new();
-    let mut mark = std::time::Instant::now();
-    let mut lap = |name: &'static str, phases: &mut Vec<(&'static str, f64)>| {
-        phases.push((name, mark.elapsed().as_secs_f64() * 1000.0));
-        mark = std::time::Instant::now();
-    };
+    // The arm and the start are timed on their own clocks below: the shared mark
+    // was last set before the config was built, so a lap taken from it carried
+    // the whole config step again - his 1.202 line read "check 799 ms, arm
+    // 807 ms" for a session whose kill switch was off, which is one 799 ms
+    // counted twice, and a total too big by the same amount.
     let waited = w.session.claim();
     if waited >= Duration::from_millis(50) {
         log_to(
@@ -675,14 +675,16 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
             let _ = std::fs::write(store::data_dir().join("tunnel-active"), b"1");
             // the filters go on before the core dials, so there is no moment
             // where the tunnel is up and nothing is blocked
+            let arm_t0 = std::time::Instant::now();
             ks = arm_kill_switch_for(&w.st, &srv, Some(&w.core));
-            lap("arm", &mut phases);
+            phases.push(("arm", arm_t0.elapsed().as_secs_f64() * 1000.0));
         }
         // The file was written, checked by a second core, and is about to be run
         // by the one that keeps the tunnel. In between it sat in a folder any
         // process running as this user can write, and this process is elevated,
         // so the bytes are read back and compared with what was written. A file
         // that changed stops here instead of running.
+        let start_t0 = std::time::Instant::now();
         if let Err(e) = v2rayrust::cfgfile::verify(&path, digest) {
             log_to(&w.logs, format!("warning: {e}"));
             return Brought::Failed { message: e, from_core: true };
@@ -710,7 +712,7 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
         let _ = c.wait();
         return Brought::Cancelled;
     }
-        lap("start", &mut phases);
+        phases.push(("start", start_t0.elapsed().as_secs_f64() * 1000.0));
         // Said only when it is worth a line: a connection that cost the window
         // fifty milliseconds or more names the parts, and one that cost less
         // says nothing, because most of them do.
