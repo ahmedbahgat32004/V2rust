@@ -70,6 +70,13 @@ pub struct Plan {
     /// armed with this even when the server is a name that has not been resolved
     /// yet, because the permit does not depend on the address.
     pub core: Option<String>,
+    /// The address of the DoH endpoint the core will dial for its own lookups.
+    /// Named here because the packet layer has no app id: a permit by path
+    /// cannot be repeated there, and the tunnel's own DNS is the one flow that
+    /// must never be held back.
+    pub doh: Option<IpAddr>,
+    /// Plain resolver addresses the core may send queries to, on port 53.
+    pub dns: Vec<IpAddr>,
     pub permits: Vec<Permit>,
 }
 
@@ -82,9 +89,23 @@ pub fn plan(server: Option<(IpAddr, u16)>) -> Plan {
 /// The plan for a real session: the server address the core will dial, and the
 /// path of the core itself.
 pub fn plan_with_core(server: Option<(IpAddr, u16)>, core: Option<String>) -> Plan {
+    plan_full(server, core, None, Vec::new())
+}
+
+/// The whole plan, including the two addresses the core dials before the
+/// tunnel can carry anything: its DoH endpoint and, if the resolver is a plain
+/// one, that resolver.
+pub fn plan_full(
+    server: Option<(IpAddr, u16)>,
+    core: Option<String>,
+    doh: Option<IpAddr>,
+    dns: Vec<IpAddr>,
+) -> Plan {
     Plan {
         server,
         core,
+        doh,
+        dns,
         permits: vec![
             Permit::Server,
             Permit::Core,
@@ -165,10 +186,40 @@ pub fn arm_for(addr: &str, port: u16) -> Outcome {
 /// server that has not been resolved - or that resolves to a different address
 /// on the next lookup - can no longer leave the switch unarmed.
 pub fn arm_for_core(addr: &str, port: u16, core: Option<&std::path::Path>) -> Outcome {
+    arm_for_core_full(addr, port, core, None, &[])
+}
+
+/// The same, for a real session: `doh` is the address the core's own DNS goes
+/// to, and `dns` the plain resolver it may ask. Both are known before the core
+/// starts, which is the only moment they can be named.
+/// The address of the tunnel's own DoH endpoint, kept from the last session.
+/// The window can turn the switch on with no session in hand, and the packet
+/// layer has no app id: without this, arming by hand would hold back the DNS of
+/// a tunnel that is already running.
+static LAST_DOH: std::sync::Mutex<Option<IpAddr>> = std::sync::Mutex::new(None);
+
+pub fn arm_for_core_full(
+    addr: &str,
+    port: u16,
+    core: Option<&std::path::Path>,
+    doh: Option<IpAddr>,
+    dns: &[IpAddr],
+) -> Outcome {
     let ip = addr.trim().parse::<std::net::IpAddr>().ok();
-    let p = plan_with_core(
+    let doh = match doh {
+        Some(ip) => {
+            if let Ok(mut g) = LAST_DOH.lock() {
+                *g = Some(ip);
+            }
+            Some(ip)
+        }
+        None => LAST_DOH.lock().ok().and_then(|g| *g),
+    };
+    let p = plan_full(
         ip.map(|ip| (ip, port)),
         core.map(|c| c.to_string_lossy().to_string()),
+        doh,
+        dns.to_vec(),
     );
     if !can_arm(&p) {
         return Outcome::NoAddress;
@@ -192,9 +243,14 @@ pub fn arm_line(o: &Outcome) -> String {
 
 /// The sentence for the window, because a switch that is on and not in force is
 /// worse than one that is off: the user has to be told, not only the log.
+///
+/// The last sentence is the one that matters for a connect that fails after
+/// this: the switch's own filters are what the tunnel's lookups go through, so
+/// a server that suddenly cannot be reached with the switch on is the switch
+/// refusing them, not the server being down.
 pub fn failure_sentence(why: &str) -> String {
     format!(
-        "The kill switch is on but Windows would not accept its filters ({why}), so nothing is being blocked. The tunnel itself is fine; if it drops, traffic is not held back. The exact message is in the log."
+        "The kill switch is on but Windows would not accept its filters ({why}), so nothing is being blocked. The tunnel itself is fine; if it drops, traffic is not held back. If connecting fails from here, read it as the switch refusing, not as the server being unreachable. The exact message is in the log."
     )
 }
 
@@ -253,6 +309,11 @@ pub enum Cond {
 pub struct Filter {
     pub name: &'static str,
     pub v6: bool,
+    /// The packet layer instead of the authorisation layer. The authorisation
+    /// layer only sees a connection when it is opened, so anything already open
+    /// when the switch goes on keeps going; the packet layer sees every packet
+    /// of every flow, which is what closes that.
+    pub transport: bool,
     pub permit: bool,
     pub weight: u8,
     pub conds: Vec<Cond>,
@@ -278,6 +339,7 @@ fn server_filters(ip: IpAddr, port: u16, out: &mut Vec<Filter>) {
             name,
             v6,
             permit: true,
+            transport: false,
             weight: W_PERMIT,
             conds: vec![Cond::Addr(ip, prefix), Cond::Port(port), Cond::Proto(proto)],
         });
@@ -287,11 +349,21 @@ fn server_filters(ip: IpAddr, port: u16, out: &mut Vec<Filter>) {
 /// The filters a plan becomes, in the order they are added. This is the only
 /// place the shape of the switch is decided.
 pub fn filters_for(p: &Plan) -> Vec<Filter> {
+    let ale = ale_filters(p);
+    let mut out = ale.clone();
+    out.extend(transport_filters(p, &ale));
+    out
+}
+
+/// The authorisation layer: the filters that decide about a connection when it
+/// is opened.
+fn ale_filters(p: &Plan) -> Vec<Filter> {
     let mut out = vec![
         Filter {
             name: "block every connection (IPv4)",
             v6: false,
             permit: false,
+            transport: false,
             weight: W_BLOCK,
             conds: vec![],
         },
@@ -299,6 +371,7 @@ pub fn filters_for(p: &Plan) -> Vec<Filter> {
             name: "block every connection (IPv6)",
             v6: true,
             permit: false,
+            transport: false,
             weight: W_BLOCK,
             conds: vec![],
         },
@@ -323,6 +396,7 @@ pub fn filters_for(p: &Plan) -> Vec<Filter> {
                             },
                             v6,
                             permit: true,
+                            transport: false,
                             weight: W_PERMIT,
                             conds: vec![Cond::App(path.clone())],
                         });
@@ -338,6 +412,7 @@ pub fn filters_for(p: &Plan) -> Vec<Filter> {
                     name: "permit loopback (IPv4)",
                     v6: false,
                     permit: true,
+                    transport: false,
                     weight: W_PERMIT,
                     conds: vec![Cond::Addr(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 0)), 8)],
                 });
@@ -345,6 +420,7 @@ pub fn filters_for(p: &Plan) -> Vec<Filter> {
                     name: "permit loopback (IPv6)",
                     v6: true,
                     permit: true,
+                    transport: false,
                     weight: W_PERMIT,
                     conds: vec![Cond::Addr(IpAddr::V6(Ipv6Addr::LOCALHOST), 128)],
                 });
@@ -359,6 +435,7 @@ pub fn filters_for(p: &Plan) -> Vec<Filter> {
                         },
                         v6: ip.is_ipv6(),
                         permit: true,
+                        transport: false,
                         weight: W_PERMIT,
                         conds: vec![Cond::LocalAddr(ip, prefix)],
                     });
@@ -378,6 +455,7 @@ pub fn filters_for(p: &Plan) -> Vec<Filter> {
                             name: "permit the local resolver",
                             v6: false,
                             permit: true,
+                            transport: false,
                             weight: W_PERMIT,
                             conds: vec![
                                 Cond::Addr(IpAddr::V4(lo), mask_prefix(lo, hi)),
@@ -393,6 +471,7 @@ pub fn filters_for(p: &Plan) -> Vec<Filter> {
                     name: "permit link-local (IPv4)",
                     v6: false,
                     permit: true,
+                    transport: false,
                     weight: W_PERMIT,
                     conds: vec![Cond::Addr(IpAddr::V4(Ipv4Addr::new(169, 254, 0, 0)), 16)],
                 });
@@ -400,6 +479,7 @@ pub fn filters_for(p: &Plan) -> Vec<Filter> {
                     name: "permit link-local (IPv6)",
                     v6: true,
                     permit: true,
+                    transport: false,
                     weight: W_PERMIT,
                     conds: vec![Cond::Addr(IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0)), 10)],
                 });
@@ -410,6 +490,7 @@ pub fn filters_for(p: &Plan) -> Vec<Filter> {
                         name: "permit DHCP",
                         v6: false,
                         permit: true,
+                        transport: false,
                         weight: W_PERMIT,
                         conds: vec![Cond::Proto(UDP), Cond::Port(port)],
                     });
@@ -424,11 +505,89 @@ pub fn filters_for(p: &Plan) -> Vec<Filter> {
                         name: "permit multicast and mDNS",
                         v6: ip.is_ipv6(),
                         permit: true,
+                        transport: false,
                         weight: W_PERMIT,
                         conds: vec![Cond::Addr(ip, prefix), Cond::Proto(UDP), Cond::Port(5353)],
                     });
                 }
             }
+        }
+    }
+    out
+}
+
+
+/// The same switch, one layer down.
+///
+/// The authorisation layer only sees a connection when it is opened, so a
+/// connection that was already open when the switch went on keeps going until
+/// it closes - the one hole a switch like this has always had. The packet layer
+/// sees every packet of every flow, so a filter there covers those too.
+///
+/// Nothing at that layer knows which process sent a packet: an app id is an
+/// authorisation-layer condition and Windows has no equivalent there. So every
+/// permit that names an address gets a twin, and the permits that are a path
+/// do not - which is why the two addresses the core dials before the tunnel
+/// carries anything, its DoH endpoint and its plain resolver, are named in the
+/// plan by address instead.
+fn transport_filters(p: &Plan, ale: &[Filter]) -> Vec<Filter> {
+    let mut out = Vec::new();
+    for (v6, name) in [
+        (false, "block every packet (IPv4)"),
+        (true, "block every packet (IPv6)"),
+    ] {
+        out.push(Filter {
+            name,
+            v6,
+            transport: true,
+            permit: false,
+            weight: W_BLOCK,
+            conds: vec![],
+        });
+    }
+    for f in ale {
+        // the two blocks: a filter with no conditions is already here in its
+        // packet form, and adding it twice would only inflate the count
+        if f.conds.is_empty() {
+            continue;
+        }
+        // an app id cannot be a condition at this layer
+        if f.conds.iter().any(|c| matches!(c, Cond::App(_))) {
+            continue;
+        }
+        out.push(Filter {
+            transport: true,
+            ..f.clone()
+        });
+    }
+    if let Some(ip) = p.doh {
+        out.push(Filter {
+            name: "permit the tunnel's own DNS (DoH)",
+            v6: ip.is_ipv6(),
+            transport: true,
+            permit: true,
+            weight: W_PERMIT,
+            conds: vec![
+                Cond::Addr(ip, if ip.is_ipv6() { 128 } else { 32 }),
+                Cond::Port(443),
+                Cond::Proto(TCP),
+            ],
+        });
+    }
+    for ip in &p.dns {
+        for proto in [UDP, TCP] {
+            out.push(Filter {
+                name: "permit the tunnel's own resolver",
+                v6: ip.is_ipv6(),
+                transport: true,
+                permit: true,
+                weight: W_PERMIT,
+                conds: vec![
+                    Cond::Addr(*ip, if ip.is_ipv6() { 128 } else { 32 }),
+                    Cond::Port(53),
+                    Cond::Proto(proto),
+                ],
+            });
         }
     }
     out
@@ -729,10 +888,11 @@ mod wfp {
                 for f in &filters {
                     let mut keep = Vec::new();
                     let mut conds = wfp_conds(&f.conds, &mut keep);
-                    let layer = if f.v6 {
-                        FWPM_LAYER_ALE_AUTH_CONNECT_V6
-                    } else {
-                        FWPM_LAYER_ALE_AUTH_CONNECT_V4
+                    let layer = match (f.transport, f.v6) {
+                        (false, false) => FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+                        (false, true) => FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+                        (true, false) => FWPM_LAYER_OUTBOUND_TRANSPORT_V4,
+                        (true, true) => FWPM_LAYER_OUTBOUND_TRANSPORT_V6,
                     };
                     let action = if f.permit { FWP_ACTION_PERMIT } else { FWP_ACTION_BLOCK };
                     add(engine, layer, action, f.weight, &mut conds, &keep, f.name)?;
@@ -818,6 +978,92 @@ mod wfp {
 mod tests {
     use super::*;
 
+    /// The authorisation layer alone, which is what most of these tests are
+    /// about: the packet layer is the same permits again, and its own tests are
+    /// the three that ask for it by name.
+    fn ale(p: &Plan) -> Vec<Filter> {
+        filters_for(p).into_iter().filter(|f| !f.transport).collect()
+    }
+
+    #[test]
+    fn every_address_permit_has_a_packet_twin() {
+        let p = plan_full(
+            Some((IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7)), 8443)),
+            Some("C:\\apps\\core.exe".to_string()),
+            Some(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))),
+            vec![IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9))],
+        );
+        let fs = filters_for(&p);
+        for f in fs.iter().filter(|f| !f.transport && !f.conds.is_empty()) {
+            if f.conds.iter().any(|c| matches!(c, Cond::App(_))) {
+                // a path cannot be a condition at the packet layer, so this one
+                // is named by address there instead (the DoH and resolver tests)
+                assert!(
+                    !fs.iter().any(|t| t.transport && t.conds == f.conds),
+                    "{} put an app id on the packet layer",
+                    f.name
+                );
+                continue;
+            }
+            assert!(
+                fs.iter().any(|t| t.transport
+                    && t.conds == f.conds
+                    && t.permit == f.permit
+                    && t.v6 == f.v6
+                    && t.weight == f.weight),
+                "{} has no twin at the packet layer, so a flow opened before the switch went on would still go out",
+                f.name
+            );
+        }
+    }
+
+    #[test]
+    fn the_packet_layer_blocks_both_families_and_names_no_app() {
+        let fs = filters_for(&plan_with_core(
+            Some((IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7)), 8443)),
+            Some("C:\\apps\\core.exe".to_string()),
+        ));
+        for v6 in [false, true] {
+            assert!(
+                fs.iter().any(|f| f.transport && f.v6 == v6 && !f.permit && f.conds.is_empty()),
+                "the packet layer has no block for {}",
+                if v6 { "IPv6" } else { "IPv4" }
+            );
+        }
+        assert!(!fs
+            .iter()
+            .any(|f| f.transport && f.conds.iter().any(|c| matches!(c, Cond::App(_)))));
+    }
+
+    #[test]
+    fn the_tunnels_own_lookups_are_named_by_address() {
+        let doh = IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1));
+        let dns = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
+        let fs = filters_for(&plan_full(
+            Some((IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7)), 8443)),
+            Some("C:\\apps\\core.exe".to_string()),
+            Some(doh),
+            vec![dns],
+        ));
+        assert!(
+            fs.iter().any(|f| f.transport
+                && f.permit
+                && f.conds.contains(&Cond::Addr(doh, 32))
+                && f.conds.contains(&Cond::Port(443))),
+            "the core's DoH endpoint is not permitted at the packet layer, so the tunnel could not resolve anything"
+        );
+        for proto in [UDP, TCP] {
+            assert!(
+                fs.iter().any(|f| f.transport
+                    && f.permit
+                    && f.conds.contains(&Cond::Addr(dns, 32))
+                    && f.conds.contains(&Cond::Port(53))
+                    && f.conds.contains(&Cond::Proto(proto))),
+                "the core's plain resolver is not permitted at the packet layer"
+            );
+        }
+    }
+
     /// The bug that reached a user: the switch armed for a hostname server,
     /// sixteen filters, and the tunnel's own socket was aborted by the host a
     /// second later. The permits were all address-and-port, and the core dials
@@ -827,7 +1073,7 @@ mod tests {
         let core = "C:\\Program Files\\V2RayRust\\sing-box.exe".to_string();
         let p = plan_with_core(None, Some(core.clone()));
         assert!(can_arm(&p), "a core is enough to arm: the permit is the process");
-        let f = filters_for(&p);
+        let f = ale(&p);
         let core_permits: Vec<&Filter> = f
             .iter()
             .filter(|x| x.conds == vec![Cond::App(core.clone())])
@@ -852,7 +1098,7 @@ mod tests {
         let c = plan_with_core(None, Some(core));
         for p in [a, b, c] {
             assert!(can_arm(&p));
-            assert!(filters_for(&p).iter().any(|f| f.permit && f.conds == vec![Cond::App(p.core.clone().unwrap())]));
+            assert!(ale(&p).iter().any(|f| f.permit && f.conds == vec![Cond::App(p.core.clone().unwrap())]));
         }
     }
 
@@ -910,7 +1156,7 @@ mod tests {
         // mDNS on both families. The LAN permit was four filters of any port and
         // any protocol until 1.163 and is eight narrower ones now, which is the
         // only reason this number moved.
-        assert_eq!(filters_for(&p).len(), 20);
+        assert_eq!(ale(&p).len(), 20);
     }
 
     /// The paired run on his machine: with the switch off the per-app fetch
@@ -919,7 +1165,7 @@ mod tests {
     #[test]
     fn loopback_and_the_tunnel_itself_are_permitted_by_address() {
         let p = plan(Some((IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)), 443)));
-        let f = filters_for(&p);
+        let f = ale(&p);
         // loopback by address, both families: the flags-based condition did not
         // match the app's own fetch to its clash API
         let lo4 = f
@@ -952,13 +1198,13 @@ mod tests {
         assert!(!can_arm(&p), "without the server the tunnel's own dial would be blocked");
         // four fewer than an armed plan: the server's TCP and UDP and its two
         // families, and the same narrowed LAN permit as above
-        assert_eq!(filters_for(&p).len(), 18);
+        assert_eq!(ale(&p).len(), 18);
     }
 
     /// Item 8 of the 1.66 brief: with the switch really arming, discovery has
     /// to keep working or the user reads it as the app breaking his network.
     fn server_filter_names(p: &Plan) -> Vec<&'static str> {
-        filters_for(p)
+        ale(p)
             .into_iter()
             .filter(|f| f.name.starts_with("permit the server"))
             .map(|f| f.name)
@@ -975,7 +1221,7 @@ mod tests {
             names,
             vec!["permit the server, TCP (IPv4)", "permit the server, UDP (IPv4)"]
         );
-        for f in filters_for(&p) {
+        for f in ale(&p) {
             if f.name.starts_with("permit the server") {
                 assert!(!f.v6, "{} is a v6 filter for a v4 server", f.name);
                 assert_eq!(f.conds[0], Cond::Addr(ip, 32));
@@ -997,7 +1243,7 @@ mod tests {
             vec!["permit the server, TCP (IPv6)", "permit the server, UDP (IPv6)"],
             "a v6 server needs both, and neither is a v4 filter"
         );
-        let v6_udp = filters_for(&p)
+        let v6_udp = ale(&p)
             .into_iter()
             .find(|f| f.name == "permit the server, UDP (IPv6)")
             .expect("the UDP permit exists");
@@ -1014,7 +1260,7 @@ mod tests {
         assert!(server_filter_names(&p).is_empty());
         assert!(!can_arm(&p));
         // the block is still there, so the plan is not empty by accident
-        assert!(filters_for(&p).iter().any(|f| !f.permit));
+        assert!(ale(&p).iter().any(|f| !f.permit));
     }
 
     /// Every filter the plan makes has a name, which is what Windows refused
@@ -1022,7 +1268,7 @@ mod tests {
     #[test]
     fn every_filter_carries_a_name_and_a_weight() {
         for p in [plan(None), plan(Some(("203.0.113.9".parse().unwrap(), 443))), plan(Some(("2001:db8::1".parse().unwrap(), 443)))] {
-            let filters = filters_for(&p);
+            let filters = ale(&p);
             assert!(!filters.is_empty());
             for f in &filters {
                 assert!(!f.name.is_empty(), "a filter without a name is refused by Windows");
@@ -1033,7 +1279,7 @@ mod tests {
             }
             // and the number the log reports is the list's length, by
             // construction: arm returns filters.len()
-            assert_eq!(filters.len(), filters_for(&p).len());
+            assert_eq!(filters.len(), ale(&p).len());
         }
     }
 
@@ -1058,11 +1304,13 @@ mod tests {
         // 224.0.0.0/4 and ff00::/8 on UDP 5353: one filter per family, and two
         // blocks plus the server's TCP and UDP make six in all
         let only = Plan {
+            doh: None,
+            dns: Vec::new(),
             server: Some(("203.0.113.9".parse().unwrap(), 443)),
             core: None,
             permits: vec![Permit::Server, Permit::Multicast],
         };
-        assert_eq!(filters_for(&only).len(), 6);
+        assert_eq!(ale(&only).len(), 6);
         let v6 = plan(Some(("2001:db8::1".parse().unwrap(), 443)));
         assert!(v6.permits.contains(&Permit::Multicast));
     }
@@ -1089,7 +1337,7 @@ mod tests {
     #[test]
     fn the_local_network_permit_is_dns_and_link_local_only() {
         let p = plan(Some((IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)), 443)));
-        let lan: Vec<_> = filters_for(&p)
+        let lan: Vec<_> = ale(&p)
             .into_iter()
             .filter(|f| f.name.contains("local resolver") || f.name.contains("link-local"))
             .collect();
@@ -1117,7 +1365,7 @@ mod tests {
             }
         }
         // and no private range is permitted on any other port
-        for f in filters_for(&p) {
+        for f in ale(&p) {
             if f.name == "permit the local network" {
                 panic!("the wide local-network permit is back");
             }

@@ -51,14 +51,25 @@ pub(crate) fn arm_kill_switch_for(
     st: &store::AppState,
     srv: &Server,
     core: Option<&std::path::Path>,
+    doh: Option<&str>,
 ) -> Option<v2rayrust::killswitch::Outcome> {
     if !st.kill_switch {
         return None;
     }
-    Some(v2rayrust::killswitch::arm_for_core(
+    // The packet layer has no app id, so the two addresses the core dials for
+    // its own lookups are named by address instead: its DoH endpoint, resolved
+    // before the core starts, and the plain resolver when the setting is one.
+    let doh = doh.and_then(|s| s.trim().parse::<std::net::IpAddr>().ok());
+    let dns: Vec<std::net::IpAddr> = v2rayrust::dns::Resolver::from_stored(&st.dns)
+        .plain_addr()
+        .into_iter()
+        .collect();
+    Some(v2rayrust::killswitch::arm_for_core_full(
         &srv.address,
         srv.port,
         core,
+        doh,
+        &dns,
     ))
 }
 
@@ -622,6 +633,9 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
         ),
     };
     let _ = dns_thread.join();
+    // the address the core's own DNS goes to, which the switch has to permit at
+    // the packet layer where a path cannot be a condition
+    let doh_addr = doh_pin.0.clone();
     phases.push(("dns", dns_ms));
     // The name of the server he picked could not be resolved before the tunnel
     // came up. Letting the core try means the core resolves it through the
@@ -676,7 +690,7 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
             // the filters go on before the core dials, so there is no moment
             // where the tunnel is up and nothing is blocked
             let arm_t0 = std::time::Instant::now();
-            ks = arm_kill_switch_for(&w.st, &srv, Some(&w.core));
+            ks = arm_kill_switch_for(&w.st, &srv, Some(&w.core), doh_addr.as_deref());
             phases.push(("arm", arm_t0.elapsed().as_secs_f64() * 1000.0));
         }
         // The file was written, checked by a second core, and is about to be run
@@ -2230,7 +2244,7 @@ impl App {
     }
 
     pub(crate) fn arm_kill_switch(&mut self, srv: &Server) {
-        let Some(o) = arm_kill_switch_for(&self.st, srv, self.core_path.as_deref()) else {
+        let Some(o) = arm_kill_switch_for(&self.st, srv, self.core_path.as_deref(), None) else {
             return;
         };
         use v2rayrust::killswitch::Outcome;

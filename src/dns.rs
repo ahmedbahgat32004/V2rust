@@ -67,6 +67,19 @@ impl Resolver {
         }
     }
 
+    /// The address the core sends plain queries to, when the resolver is one.
+    /// An https resolver has no address of its own to name: its DoH endpoint is
+    /// carried separately, and it is the one the switch permits on 443.
+    pub fn plain_addr(&self) -> Option<std::net::IpAddr> {
+        let s = match self {
+            Resolver::Automatic => AUTO_ADDR,
+            Resolver::Google => "8.8.8.8",
+            Resolver::Cloudflare => "1.1.1.1",
+            Resolver::Custom(v) => v.trim(),
+        };
+        s.parse().ok()
+    }
+
     /// What the DNS probe should try to resolve through.
     pub fn probe_target(&self) -> &'static str {
         "example.com"

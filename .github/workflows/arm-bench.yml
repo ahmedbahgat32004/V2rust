@@ -6,10 +6,9 @@
 # costs a re-run and nothing else. Never triggered by a push.
 name: arm-bench
 on:
+  # Manual only, and it lives on main only long enough to be dispatched once.
+  # No schedule: a number we already have is not worth a routine job.
   workflow_dispatch:
-  schedule:
-    # once a week, so a change in cost shows up without anyone asking
-    - cron: "0 6 * * 1"
 
 jobs:
   arm:
