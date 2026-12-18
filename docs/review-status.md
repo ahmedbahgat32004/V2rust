@@ -52,6 +52,38 @@ Nothing on the list is open. Two items carry a limit worth writing down rather t
 - **S2** proves the zip came from the run; it does not prove the exe behaves, which is what the
   self-test job and the Windows job are for.
 
+## The first gate in this repo that proves a behaviour, not a compile
+
+Every other gate here reads the tree: a source guard, a golden config, a count
+that may not grow. They catch a change that was made, and they cannot catch a
+change that compiles, passes its guards and still does the wrong thing on the
+wire. The ALPN defect was exactly that: a ws outbound offered `["h2","http/1.1"]`,
+the server picked h2, our ws transport then spoke an HTTP/1.1 upgrade over an h2
+connection, and the server closed every one. Nothing in the tree was wrong. The
+client was.
+
+So the gate runs both sides. `ci/stability-alpn.py` is a loopback TLS endpoint
+that offers h2 and http/1.1, exactly as that server did, and writes down which
+one the client negotiated. A test in the binary builds the config the way the app
+builds it - from a link that names `h2,http/1.1`, with a chrome fingerprint - runs
+the real pinned core against that endpoint, and asserts the answer is http/1.1.
+
+Two measurements on the same endpoint, before the gate was committed:
+
+| client config | what the endpoint negotiated |
+|---|---|
+| `alpn: ["h2","http/1.1"]`, utls chrome - what 1.212 emitted | `h2` |
+| `alpn: ["http/1.1"]` - the fix | `http/1.1` |
+
+Opposite answers from the same test is what makes it a gate rather than a
+decoration: it turns red for the defect and green for the fix. A first attempt
+gated against a sing-box server that merely *offered* h2, and that server answers
+a ws client on h2 with 200, so it would have passed either way - which is why the
+endpoint records the negotiated protocol and closes, instead of serving.
+
+The windows job runs it, and the publish job needs that job, so a regression here
+cannot be tagged.
+
 ## Closed since the review
 
 | Item | Closed by | Held closed by |

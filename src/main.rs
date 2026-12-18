@@ -709,4 +709,95 @@ mod stability {
             seen[0]
         );
     }
+
+    /// Five real connect and disconnect cycles through the app's own bring-up,
+    /// against the loopback server the job starts, with no tun and no window.
+    ///
+    /// This is the stability half of the gate: a build that cannot connect five
+    /// times in a row to a server on its own machine without a timed-out dial
+    /// is not a build to hand to someone who has just said the last twenty-five
+    /// felt unstable. It runs in proxy mode on purpose - no adapter, no routes,
+    /// no administrator - so what it exercises is the config, the ws upgrade,
+    /// the start and the stop, which is everything the last day went wrong in.
+    #[test]
+    fn five_connect_and_disconnect_cycles_leave_no_timed_out_dial() {
+        let Some(core) = env("V2R_STABILITY_CORE") else {
+            eprintln!("V2R_STABILITY_CORE is not set: no core to run, nothing measured");
+            return;
+        };
+        let port: u16 = env("V2R_STABILITY_PORT")
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(20041);
+        let core_path = std::path::PathBuf::from(&core);
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+            eprintln!("no loopback server on {port}: nothing measured");
+            return;
+        }
+        let mut worst = 0.0_f64;
+        for cycle in 1..=5 {
+            let mut st = v2rayrust::store::AppState::default();
+            st.kill_switch = false;
+            st.socks_port = port + 200;
+            st.http_port = port + 201;
+            let srv = Server {
+                protocol: "vless".into(),
+                uuid: "11111111-2222-3333-4444-555555555555".into(),
+                name: "stability".into(),
+                address: "127.0.0.1".into(),
+                port,
+                network: "ws".into(),
+                security: "tls".into(),
+                path: "/stability".into(),
+                host: "127.0.0.1".into(),
+                sni: "127.0.0.1".into(),
+                fingerprint: "chrome".into(),
+                alpn: "h2,http/1.1".into(),
+                ..Default::default()
+            };
+            let logs = v2rayrust::core_proc::new_logs();
+            let w = crate::session::BringUp {
+                st,
+                mode: v2rayrust::vpn::Mode::Proxy,
+                core: core_path.clone(),
+                srv,
+                logs: logs.clone(),
+                proxy_backup: None,
+                checked_cfg: None,
+                cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                session: v2rayrust::startup::Gate::new(),
+            };
+            let t0 = std::time::Instant::now();
+            let brought = crate::session::bring_up(w);
+            let took = t0.elapsed().as_secs_f64() * 1000.0;
+            worst = worst.max(took);
+            let lines: Vec<String> = logs
+                .lock()
+                .map(|g| g.iter().cloned().collect())
+                .unwrap_or_default();
+            let timed_out: Vec<&String> = lines.iter().filter(|l| l.contains("i/o timeout")).collect();
+            assert!(
+                timed_out.is_empty(),
+                "cycle {cycle} logged a timed-out dial: {:?}",
+                timed_out
+            );
+            match brought {
+                crate::session::Brought::Up(u) => {
+                    let mut child = u.child;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                crate::session::Brought::Failed { message, .. } => {
+                    panic!("cycle {cycle} failed to connect: {message}")
+                }
+                crate::session::Brought::Cancelled => panic!("cycle {cycle} was cancelled"),
+            }
+            eprintln!("cycle {cycle}: connected and stopped in {took:.0} ms");
+        }
+        eprintln!("five cycles, worst {worst:.0} ms");
+        assert!(
+            worst < 30_000.0,
+            "a cycle took {worst:.0} ms: a connect that takes half a minute is the freeze he reported"
+        );
+    }
+
 }
