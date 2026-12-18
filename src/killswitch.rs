@@ -1158,3 +1158,78 @@ mod tests {
         assert!(arm_line(&o).starts_with("Kill switch on"));
     }
 }
+
+/// The arm's cost, measured on the machine that runs it.
+///
+/// The connect line's arm figure has never been honest: the only bundles with
+/// one had the kill switch off, so it measured nothing, and the one number we
+/// did have turned out to be the config check counted twice. This is how the
+/// figure gets taken without waiting on a bundle from him.
+///
+/// It is `#[ignore]`d, so the green matrix never runs it: a runner that wedges
+/// with filters still armed fails its own job, and under tag-only-on-green that
+/// would block every release behind it. `.github/workflows/arm-bench.yml` runs it
+/// on its own, where a wedge costs a re-run and nothing else.
+#[cfg(all(windows, test))]
+mod bench {
+    use super::*;
+
+    /// Puts the machine back whatever happens, including a panic in the middle
+    /// of the measurement.
+    struct DisarmOnDrop;
+    impl Drop for DisarmOnDrop {
+        fn drop(&mut self) {
+            let _ = super::disarm();
+        }
+    }
+
+    fn median(v: &mut [f64]) -> f64 {
+        v.sort_by(|a, b| a.total_cmp(b));
+        if v.is_empty() {
+            return 0.0;
+        }
+        v[v.len() / 2]
+    }
+
+    #[test]
+    #[ignore = "arms the Windows firewall: run it from the arm-bench workflow, never in the matrix"]
+    fn the_arm_costs_what_it_costs() {
+        if !crate::admin::is_elevated() {
+            eprintln!("not elevated, so the filters cannot be armed here: no measurement");
+            return;
+        }
+        // TEST-NET-1: a documented address that is nobody's server, so the
+        // permit this writes can never let real traffic through by accident
+        let mut ms: Vec<f64> = Vec::new();
+        for i in 1..=7 {
+            let guard = DisarmOnDrop;
+            let t0 = std::time::Instant::now();
+            let outcome = super::arm_for_core("192.0.2.7", 8443, None);
+            let took = t0.elapsed().as_secs_f64() * 1000.0;
+            match &outcome {
+                Outcome::Armed(n) => {
+                    eprintln!("run {i}: armed {n} filter(s) in {took:.0} ms");
+                    ms.push(took);
+                }
+                other => eprintln!("run {i}: not armed ({other:?}), not counted"),
+            }
+            drop(guard);
+            assert!(
+                !super::is_armed(),
+                "the filters are still armed after run {i}: the guard did not disarm them"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        if ms.is_empty() {
+            eprintln!("no run armed anything, so there is no arm cost to report");
+            return;
+        }
+        let med = median(&mut ms);
+        let lo = ms.first().copied().unwrap_or(0.0);
+        let hi = ms.last().copied().unwrap_or(0.0);
+        eprintln!(
+            "ARM RESULT: {} run(s), median {med:.0} ms, spread {lo:.0} to {hi:.0} ms",
+            ms.len()
+        );
+    }
+}
