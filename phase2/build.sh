@@ -111,7 +111,8 @@ if [[ $manifest == Phase4Manifest.xml || $manifest == ReleaseManifest.xml ]]; th
     Tunnel.java V2rustTile.java \
     "$root/../app/src/com/v2rust/client/Config.java" \
     "$root/../app/src/com/v2rust/client/Builder.java" \
-    "$root/../app/src/com/v2rust/client/Platform.java"
+    "$root/../app/src/com/v2rust/client/Platform.java" \
+    "$root/../app/src/com/v2rust/client/AppList.java"
   jar --create --file "$work/activity.jar" -C "$work/classes" .
   # The library classes must be inside the dex: Android has no libbox on the device.
   "$bt/d8" --lib "$aj" --min-api 24 --output "$work/dex" "$work/activity.jar" "$libjars"
