@@ -166,6 +166,15 @@ sleep 3
 wakefulness=$(adb_run shell dumpsys power 2>/dev/null | tr -d '\r' | grep -m1 'mWakefulness=' || true)
 echo "power: ${wakefulness:-<empty>}" | tee -a "$artifact/smoke.txt"
 echo "$wakefulness" | grep -q 'Asleep' || { echo 'The screen did not go to sleep, so an idle CPU sample would measure the screen.' >&2; exit 1; }
+# The screen going off is itself work: the surface is destroyed and the activity pauses. A
+# window that begins in that second measures the transition, not the idle state, and the first
+# run of this gate showed exactly that - six samples at 55-64% and then 0-1% for the rest, a
+# 0.0% median against a 6% mean. Ten seconds of settle, then the window.
+sleep 10
+# Frames drawn while nothing can see them are a defect the brief names outright, and this is
+# the only window where the app is invisible with the tunnel up, so it is counted here rather
+# than trusted: logcat is cleared, the window runs, and any frame marker inside it fails.
+adb_run logcat -c > /dev/null 2>&1 || true
 # One sample a second for a minute, and the percentage comes from ci/top-cpu.py, which is
 # tested on the host against both shapes of top's header rather than in a comment.
 adb_run shell top -b -d 1 -n 60 > "$artifact/top-screen-off.txt" 2>&1 || true
@@ -200,11 +209,19 @@ if value > 2.0:
 print(f"PASS: idle CPU with the screen off is {value}% of one core, inside the 2% the brief allows")
 PY
 
-# The other state the brief names: app open, tunnel up, screen on. Same method, same window.
+# What drew while the screen was off. The markers file was cleared above, so anything in it
+# now happened inside the invisible window.
+markers
+frames_hidden=$(grep -cE 'mobile UI frame cause=' "$artifact/markers.txt" 2>/dev/null || true)
+echo "frames drawn while the screen was off: ${frames_hidden:-0}" | tee -a "$artifact/smoke.txt"
+(( frames_hidden == 0 )) || { echo "The app drew $frames_hidden frame(s) while the screen was off and the tunnel was up." >&2; exit 1; }
+
+# The other state the brief names: app open, tunnel up, screen on. Same method, same window,
+# with the same settle after the app comes to the foreground.
 adb_run shell input keyevent KEYCODE_WAKEUP > /dev/null 2>&1 || true
 sleep 2
 adb_run shell am start -n "$entry" > /dev/null 2>&1 || true
-sleep 5
+sleep 20
 markers
 disconnected_before_on=$(marker_count 'mobile UI state disconnected')
 adb_run shell top -b -d 1 -n 60 > "$artifact/top-screen-on.txt" 2>&1 || true
