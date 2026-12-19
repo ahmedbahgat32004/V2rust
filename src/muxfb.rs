@@ -75,17 +75,6 @@ mod tests {
         assert!(!should_fall_back(true, false, false, 0, 0), "nothing failed either");
     }
 
-    /// The sentence is drawn in the window, so it has to be translatable: the
-    /// gate cannot see this module, and a notice nobody translated would be the
-    /// same defect as the card's English sentences in an Arabic window.
-    #[test]
-    fn the_sentence_the_window_keeps_is_in_the_table() {
-        assert!(
-            crate::lang::table_has(super::SENTENCE),
-            "the mux notice has no table entry"
-        );
-    }
-
     #[test]
     fn the_note_is_one_line_and_resets() {
         reset();

@@ -465,7 +465,11 @@ fn every_literal_in_a_ui_file_is_a_decision() {
     let allow = allowlist(&root.join("tests").join("allowlist").join("untranslated.txt"));
     let mut red: Vec<String> = Vec::new();
     let mut counts: Vec<String> = Vec::new();
-    for f in ui_files(root).into_iter().chain(design_files(root)) {
+    for f in ui_files(root)
+        .into_iter()
+        .chain(design_files(root))
+        .chain(drawn_text_files(root))
+    {
         let raw = std::fs::read_to_string(&f).expect("a ui source file");
         let text = without_tests(&raw);
         let name = f.file_name().and_then(|x| x.to_str()).unwrap_or("?");
@@ -686,6 +690,23 @@ fn without_tests(text: &str) -> String {
     out
 }
 
+/// A module listed as drawn text has to exist, or the scan silently covers
+/// nothing: a rename would otherwise turn the entry into a no-op.
+#[test]
+fn every_listed_drawn_text_module_is_there_and_is_scanned() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(!DRAWN_TEXT_MODULES.is_empty(), "the list cannot be empty");
+    for name in DRAWN_TEXT_MODULES {
+        let p = root.join("src").join(name);
+        assert!(p.exists(), "src/{name} is listed as drawn text but is not there");
+        let text = without_tests(&std::fs::read_to_string(&p).expect("a source file"));
+        assert!(
+            text.chars().any(|c| c.is_alphabetic()),
+            "src/{name} has nothing to scan"
+        );
+    }
+}
+
 /// The stripping above must actually strip, or the scan silently reads the
 /// tests as if they were the window.
 #[test]
@@ -707,6 +728,23 @@ fn the_test_modules_are_cut_out_and_the_code_after_them_is_not() {
         }
     }
     assert!(cut >= 8, "only {cut} design files had a test module to cut");
+}
+
+/// Modules outside `src/ui` and `src/design` that produce text the window draws.
+///
+/// `muxfb` builds the notice the Home page keeps after a mux fallback, so it is
+/// drawn text in a file the scan would otherwise not open. Listing it here is
+/// the same move as adding `src/design` was: the scan protects the string the
+/// next person adds, and a per-string test protects only the one that was
+/// remembered.
+const DRAWN_TEXT_MODULES: &[&str] = &["muxfb.rs"];
+
+fn drawn_text_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    DRAWN_TEXT_MODULES
+        .iter()
+        .map(|name| root.join("src").join(name))
+        .filter(|p| p.exists())
+        .collect()
 }
 
 fn ui_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
