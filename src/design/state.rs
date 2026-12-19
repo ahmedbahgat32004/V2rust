@@ -128,54 +128,68 @@ pub fn status(f: &Flags) -> Status {
     if f.core_missing {
         return st(
             Level::Err,
-            "sing-box.exe is missing. Unzip the whole folder.".to_string(),
+            crate::lang::trf_plain("sing-box.exe is missing. Unzip the whole folder.", &[]),
             &[Action::LocateCore],
         );
     }
     if f.config_refused {
         return st(
             Level::Err,
-            "This server's config was refused by the core.".to_string(),
+            crate::lang::trf_plain("This server's config was refused by the core.", &[]),
             &[Action::EditServer, Action::CopyDetails],
         );
     }
     if f.phase == Some(Phase::Connected) && f.kill_switch_on && !f.kill_switch_in_force {
         return st(
             Level::Err,
-            "Connected, but the kill switch is on and not blocking: if the tunnel drops, \
-             traffic leaves unprotected."
-                .to_string(),
+            crate::lang::trf_plain(
+                "Connected, but the kill switch is on and not blocking: if the tunnel drops, traffic leaves unprotected.",
+                &[],
+            ),
             &[Action::Why, Action::Retry, Action::TurnOff],
         );
     }
     if f.holding {
         return st(
             Level::Err,
-            "The tunnel is down and the kill switch is still blocking: nothing leaves this machine until you retry or disconnect."
-                .to_string(),
+            crate::lang::trf_plain(
+                "The tunnel is down and the kill switch is still blocking: nothing leaves this machine until you retry or disconnect.",
+                &[],
+            ),
             &[Action::Retry, Action::Disconnect],
         );
     }
     if let Some((secs, attempt, of)) = f.dropped {
         return st(
             Level::Warn,
-            format!("Dropped. Retrying in {secs} s ({attempt} of {of}). Network is back to normal."),
+            crate::lang::trf_plain(
+                "Dropped. Retrying in {} s ({} of {}). Network is back to normal.",
+                &[&secs, &attempt, &of],
+            ),
             &[Action::RetryNow, Action::Stop],
         );
     }
     if f.protected_servers > 0 {
         let n = f.protected_servers;
-        let servers = if n == 1 { "server" } else { "servers" };
-        return st(
-            Level::Warn,
-            format!("{n} {servers} in the file cannot be built by this build. Nothing will be written over them."),
-            &[Action::ShowThem, Action::Remove],
-        );
+        // one sentence per plural, because a table entry is a whole sentence:
+        // Arabic does not take the English plural rule
+        let sentence = if n == 1 {
+            crate::lang::trf_plain(
+                "{} server in the file cannot be built by this build. Nothing will be written over them.",
+                &[&n],
+            )
+        } else {
+            crate::lang::trf_plain(
+                "{} servers in the file cannot be built by this build. Nothing will be written over them.",
+                &[&n],
+            )
+        };
+        return st(Level::Warn, sentence, &[Action::ShowThem, Action::Remove]);
     }
     if f.proxy_mode && f.vpn_only_settings {
         return st(
             Level::Warn,
-            "Split rules, ads and DNS apply to VPN mode only.".to_string(),
+            crate::lang::trf_plain("Split rules, ads and DNS apply to VPN mode only.", &[]),
             &[Action::SwitchToVpn],
         );
     }
@@ -185,24 +199,31 @@ pub fn status(f: &Flags) -> Status {
             let exit = match (&f.exit_ip, &f.exit_cc) {
                 (Some(ip), Some(cc)) if !cc.is_empty() => format!("{ip} ({cc})"),
                 (Some(ip), _) => ip.clone(),
-                _ => "IP unknown".to_string(),
+                _ => crate::lang::trf_plain("IP unknown", &[]),
             };
             let ms = match f.latency_ms {
-                Some(ms) => format!(" · {ms} ms"),
+                Some(ms) => format!(" · {}", crate::lang::trf_plain("{} ms", &[&ms])),
                 None => String::new(),
             };
             st(
                 Level::Ok,
-                format!("Connected{ms} · exit {exit}"),
+                crate::lang::trf_plain("Connected{} · exit {}", &[&ms, &exit]),
                 &[Action::Disconnect, Action::Test],
             )
         }
         Some(Phase::Connecting) => st(
             Level::Action,
-            format!("Connecting to {}… ({}s)", f.server_name, f.connecting_secs),
+            crate::lang::trf_plain(
+                "Connecting to {}… ({}s)",
+                &[&f.server_name, &f.connecting_secs],
+            ),
             &[Action::Cancel],
         ),
-        Some(Phase::Idle) | None => st(Level::Neutral, "Not connected".to_string(), &[Action::Connect]),
+        Some(Phase::Idle) | None => st(
+            Level::Neutral,
+            crate::lang::trf_plain("Not connected", &[]),
+            &[Action::Connect],
+        ),
     }
 }
 

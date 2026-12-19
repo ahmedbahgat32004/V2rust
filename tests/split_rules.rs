@@ -464,8 +464,9 @@ fn every_literal_in_a_ui_file_is_a_decision() {
     let allow = allowlist(&root.join("tests").join("allowlist").join("untranslated.txt"));
     let mut red: Vec<String> = Vec::new();
     let mut counts: Vec<String> = Vec::new();
-    for f in ui_files(root) {
-        let text = std::fs::read_to_string(&f).expect("a ui source file");
+    for f in ui_files(root).into_iter().chain(design_files(root)) {
+        let raw = std::fs::read_to_string(&f).expect("a ui source file");
+        let text = without_tests(&raw);
         let name = f.file_name().and_then(|x| x.to_str()).unwrap_or("?");
         let mut n = 0;
         for lit in string_literals(&text) {
@@ -572,6 +573,140 @@ pub const PAGES: &[(&str, &str)] = &[
     ("log", "log.rs"),
     ("dialogs", "dialogs.rs"),
 ];
+
+/// The files whose literals reach the screen without passing a page: the
+/// status sentences live here, one directory over from `src/ui`, and they were
+/// the reason the literal scan missed ten English sentences the window draws
+/// on its main card.
+fn design_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(root.join("src").join("design")).expect("src/design").flatten() {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) == Some("rs") {
+            out.push(p);
+        }
+    }
+    out.sort();
+    out
+}
+
+/// A file's text with its test modules cut out, and only those.
+///
+/// A test asserts the English a sentence is written with, so its literals are
+/// not words the window draws; the scan is about what can reach the screen.
+/// Cutting at the first `#[cfg(test)]` was wrong: four design files carry a
+/// test module in the middle and production code after it, and a scan that
+/// stops there is a scan that cannot see the half it skipped. So the module is
+/// matched by its braces, counting them outside string literals.
+fn without_tests(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("#[cfg(test)]") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i..];
+        let Some(b) = after.find('{') else { return out };
+        let bytes = after.as_bytes();
+        let mut k = b;
+        let mut depth = 0i32;
+        let mut end = None;
+        while k < bytes.len() {
+            match bytes[k] {
+                b'"' => {
+                    // a plain string: escapes count, the closing quote ends it
+                    k += 1;
+                    while k < bytes.len() {
+                        if bytes[k] == b'\\' {
+                            k += 2;
+                            continue;
+                        }
+                        if bytes[k] == b'"' {
+                            break;
+                        }
+                        k += 1;
+                    }
+                }
+                b'r' if k + 1 < bytes.len() && (bytes[k + 1] == b'"' || bytes[k + 1] == b'#') => {
+                    // a raw string, r"..." or r#"..."#: a backslash is a backslash
+                    let mut j = k + 1;
+                    let mut hashes = 0;
+                    while j < bytes.len() && bytes[j] == b'#' {
+                        hashes += 1;
+                        j += 1;
+                    }
+                    if j < bytes.len() && bytes[j] == b'"' {
+                        j += 1;
+                        let mut closed = false;
+                        while j < bytes.len() {
+                            if bytes[j] == b'"' {
+                                let mut m = j + 1;
+                                let mut seen = 0;
+                                while m < bytes.len() && bytes[m] == b'#' && seen < hashes {
+                                    seen += 1;
+                                    m += 1;
+                                }
+                                if seen == hashes {
+                                    k = m;
+                                    closed = true;
+                                    break;
+                                }
+                            }
+                            j += 1;
+                        }
+                        if !closed {
+                            return out;
+                        }
+                        continue;
+                    }
+                }
+                b'{' => {
+                    depth += 1;
+                    k += 1;
+                    continue;
+                }
+                b'}' => {
+                    depth -= 1;
+                    k += 1;
+                    if depth == 0 {
+                        end = Some(k);
+                        break;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        match end {
+            Some(e) => rest = &after[e..],
+            None => return out,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The stripping above must actually strip, or the scan silently reads the
+/// tests as if they were the window.
+#[test]
+fn the_test_modules_are_cut_out_and_the_code_after_them_is_not() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut cut = 0;
+    for f in design_files(root) {
+        let raw = std::fs::read_to_string(&f).expect("a design source file");
+        let kept = without_tests(&raw);
+        assert!(kept.len() <= raw.len(), "stripping grew {}", f.display());
+        if kept.len() < raw.len() {
+            cut += 1;
+            // the last production item is still there: the marker is `pub`
+            assert!(
+                kept.contains("pub "),
+                "{} lost its production code to the strip",
+                f.display()
+            );
+        }
+    }
+    assert!(cut >= 8, "only {cut} design files had a test module to cut");
+}
 
 fn ui_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();

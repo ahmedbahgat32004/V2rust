@@ -106,12 +106,19 @@ impl App {
                 ui.set_width(w - 28.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
-                    let shown = v2rayrust::arabic::shape(&s.text);
-                    ui.label(RichText::new(shown.as_ref()).size(px(12.0)).color(ink));
+                    // the sentence is a paragraph: a long one wraps, and
+                    // wrapping a string that was shaped whole puts its first
+                    // words on the last line. `paragraph` wraps in reading
+                    // order and shapes each line on its own.
+                    Self::paragraph(ui, &s.text, 12.0, ink);
                     for a in &s.actions {
                         if ui
                             .add(
-                                egui::Button::new(RichText::new(a.label()).size(px(10.5)).color(p.text))
+                                egui::Button::new(
+                                    RichText::new(v2rayrust::lang::tr_any_shaped(a.label()))
+                                        .size(px(10.5))
+                                        .color(p.text),
+                                )
                                     .fill(p.card_hi)
                                     .rounding(Rounding::same(6.0))
                                     .min_size(egui::vec2(0.0, 20.0)),

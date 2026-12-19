@@ -354,3 +354,21 @@ the Log page  |  a name in the slow-body line, written to the log and never draw
 the Traffic page  |  a name in the slow-body line, written to the log and never drawn as a sentence
 the Apps page  |  a name in the slow-body line, written to the log and never drawn as a sentence
 the Settings page  |  a name in the slow-body line, written to the log and never drawn as a sentence
+name:{}  |  a stored key and a value, no words: the per-app row's own id
+{ip} ({cc})  |  an address and a country code, no words of its own
+{head_s}…{t}  |  a clipped row of a name and its provider line, no words of its own
+{head_s}…  |  a clipped name, no words of its own
+name  |  a stored sort key, not a word on the screen
+latency  |  a stored sort key, not a word on the screen
+last_used  |  a stored sort key, not a word on the screen
+MANUAL  |  a stored sort key, not a word on the screen
+Kill switch: off  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence (src/ui/risk.rs says so)
+Kill switch: armed · {armed_filters} filters  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence
+Kill switch: on, not in force  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence
+Split: off  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence
+Split: {rules} · VPN mode only  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence
+Split: {rules} rules  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence
+DNS: fake-IP  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence
+DNS: {}  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence
+Ads: on  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence
+Ads: off  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence
