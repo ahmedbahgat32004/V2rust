@@ -1287,13 +1287,19 @@ pub fn mux_line(srv: &Server) -> &'static str {
     }
 }
 
-/// How long the core waits for a server that does not answer, when the user has
-/// turned the longer one on for a test. Zero means the core's own 5 seconds,
-/// and nothing is written: a config that is the same bytes as before.
+/// How long the core waits for a server that does not answer.
+///
+/// Two seconds, chosen against measurement rather than taste: on the endpoint
+/// that drops a fifth of its SYNs the connects that did open had a median of
+/// 1166 ms, so a 2 s cap leaves every healthy-but-slow dial alone and cuts the
+/// stall a lost SYN costs from the core's 5 s to 2 s. Nothing here retries: a
+/// retry loop of our own would multiply the connections offered to a server
+/// that is already dropping them, which is the opposite of the fix.
+pub const DIAL_TIMEOUT_DEFAULT_S: u8 = 2;
+
+/// The user's longer wait for a test, or the default when they have not asked.
 pub fn apply_dial_timeout(cfg: &mut Value, secs: u8) {
-    if secs == 0 {
-        return;
-    }
+    let secs = if secs == 0 { DIAL_TIMEOUT_DEFAULT_S } else { secs };
     if let Some(list) = cfg.get_mut("outbounds").and_then(|v| v.as_array_mut()) {
         if let Some(first) = list.first_mut() {
             // a dial field on the outbound: sing-box 1.14.9 carries
@@ -1854,6 +1860,17 @@ mod stats_tests {
         // a link that named its own list keeps it, h2 included: it asked
         let named = Server { address: "a.example".into(), port: 443, network: "tcp".into(), security: "tls".into(), alpn: "h2,http/1.1".into(), ..Default::default() };
         assert_eq!(tls_block(&named).unwrap()["alpn"], json!(["h2", "http/1.1"]));
+    }
+
+    /// A lost SYN should cost two seconds, not the core's five, and the longer
+    /// wait the settings offer for a test still wins when it is on.
+    #[test]
+    fn a_lost_syn_fails_in_two_seconds_and_the_longer_wait_still_wins() {
+        let mut cfg = json!({"outbounds":[{"type":"vless","server":"1.2.3.4"}]});
+        apply_dial_timeout(&mut cfg, 0);
+        assert_eq!(cfg["outbounds"][0]["connect_timeout"], json!("2s"), "the default is two seconds");
+        apply_dial_timeout(&mut cfg, 10);
+        assert_eq!(cfg["outbounds"][0]["connect_timeout"], json!("10s"), "the test setting still wins");
     }
 
     #[test]

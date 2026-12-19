@@ -31,6 +31,11 @@ pub struct DialStats {
     pub timeouts: u64,
     /// dials the other end refused outright
     pub refused: u64,
+    /// dials that opened and were then answered in plain text where a TLS
+    /// handshake was expected. The dial succeeded; the server refused to switch
+    /// to TLS. Counted apart because "timed out" is not a fact anyone can act
+    /// on and "the server answered in plain text" is.
+    pub plaintext: u64,
     /// dials this machine's own stack aborted (`WSAECONNABORTED`). A local
     /// abort is not a remote silence: one says something on this machine cut
     /// the connection, the other says the server never answered. Lumping them
@@ -62,6 +67,12 @@ impl DialStats {
     /// log level: a counter called `open now` read 115 on a session with one
     /// timeout, which is the number that made this rewrite necessary.
     pub fn feed(&mut self, line: &str) {
+        if line.contains("first record does not look like a TLS handshake") {
+            // the connection opened and the server answered in plain text: not
+            // a dial failure, and not counted in `asked_for`, which counts dials
+            self.plaintext += 1;
+            return;
+        }
         // first, because an aborted line carries the dial it aborted and would
         // otherwise be read as one that opened
         if line.contains("aborted by the software in your host machine") {
@@ -127,5 +138,12 @@ mod tests {
         d.feed("+0200 2026-12-19 16:45:34 INFO [1513983509 0ms] outbound/vless[proxy]: outbound connection to 162.159.200.1:123");
         assert_eq!((d.aborted, d.timeouts, d.opened), (1, 1, 1));
         assert_eq!(d.asked_for(), 3, "the three parts add up to the dials asked for");
+
+        // a dial that opened and was answered in plain text is neither a timeout
+        // nor a dial of its own: it is a fact about a dial that already counted
+        d.feed("+0200 2026-12-19 17:02:11 ERROR [1 0ms] connection: open connection to 8.8.8.8:443 using outbound/vless[proxy]: tls: first record does not look like a TLS handshake");
+        assert_eq!(d.plaintext, 1, "the plaintext answer is its own count");
+        assert_eq!((d.aborted, d.timeouts, d.opened), (1, 1, 1), "and it changes none of the others");
+        assert_eq!(d.asked_for(), 3, "it is not a dial of its own");
     }
 }

@@ -1079,6 +1079,7 @@ impl App {
             probed: false,
             rx_dial: None,
             dial_sampled: None,
+            plaintext_reported: 0,
             lat: std::collections::HashMap::new(),
             ping_keys: Vec::new(),
             rx_cleanup,
@@ -2748,6 +2749,14 @@ impl App {
             self.pub_ip = None;
             self.ip_note = None;
             self.rx_ip = None;
+        }
+        // The server answering in plain text is a fact he can act on; "timed
+        // out" is not. Said once per session, the first time it happens, and
+        // counted apart from the dial failures it is not one of.
+        let plaintext = v2rayrust::dials::stats().plaintext;
+        if plaintext > self.plaintext_reported {
+            self.plaintext_reported = plaintext;
+            self.log("warning: the server answered the TLS handshake in plain text instead of switching to TLS. The connection reached it, so this is not a timeout and not this app: the front on that port does not speak TLS for this ClientHello.");
         }
         if self.last_poll.elapsed() >= Duration::from_millis(1000) {
             self.last_poll = Instant::now();

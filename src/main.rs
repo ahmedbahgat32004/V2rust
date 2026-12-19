@@ -222,6 +222,8 @@ struct App {
     rx_dial: Option<Receiver<String>>,
     /// when the last one was taken, so the next is a cadence and not a loop
     dial_sampled: Option<std::time::Instant>,
+    /// how many plain-text-instead-of-TLS answers have been reported already
+    plaintext_reported: u64,
     /// the last reading per server, kept under the server's own key so a delete
     /// or a reorder elsewhere in the list cannot blank it
     lat: std::collections::HashMap<String, Result<v2rayrust::delay::Delay, String>>,

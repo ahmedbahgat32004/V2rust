@@ -152,15 +152,16 @@ fn a_server_with_mux_on_writes_the_multiplex_block() {
 /// The longer dial timeout is written only when the switch is on, and then it is
 /// the one dial field sing-box 1.14.9 reads on an outbound.
 #[test]
-fn the_longer_dial_timeout_is_written_only_when_it_is_on() {
+fn the_dial_timeout_is_two_seconds_by_default_and_the_longer_wait_wins() {
     let srv = server();
     let off = vpn::RouteOpts::current();
-    assert_eq!(off.dial_timeout_secs, 0, "the default writes nothing");
+    assert_eq!(off.dial_timeout_secs, 0, "the switch itself is off by default");
     let plain = vpn::build_config_opts(&srv, &Resolver::Automatic, false, false, &off, &Default::default())
         .expect("builds");
-    assert!(
-        plain["outbounds"][0].get("connect_timeout").is_none(),
-        "with the switch off there is no connect_timeout key: {:#}",
+    assert_eq!(
+        plain["outbounds"][0]["connect_timeout"],
+        serde_json::json!("2s"),
+        "a lost SYN costs two seconds, not the core's five: {:#}",
         plain["outbounds"][0]
     );
     let mut on = vpn::RouteOpts::current();
