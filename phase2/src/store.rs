@@ -83,6 +83,13 @@ pub struct Settings {
     pub refresh_hours: u8,
     /// Unix seconds when the always-on banner was dismissed; it returns after seven days.
     pub guard_dismissed_at: i64,
+    /// Which apps the tunnel carries: 0 every app, 1 every app except the listed ones,
+    /// 2 only the listed ones. A store written before this field existed reads as 0, which
+    /// is the behaviour every build up to 0.1.4 had, so an upgrade never starts filtering
+    /// traffic behind the user's back.
+    pub per_app_mode: u8,
+    /// Package names the mode applies to. Empty with mode 0 is every app.
+    pub per_app: Vec<String>,
 }
 
 impl Default for Settings {
@@ -97,6 +104,8 @@ impl Default for Settings {
             groups: Vec::new(),
             refresh_hours: 12,
             guard_dismissed_at: 0,
+            per_app_mode: 0,
+            per_app: Vec::new(),
         }
     }
 }
@@ -157,6 +166,25 @@ mod tests {
                    "refreshed_at":1766000000,"upload":10,"download":20,"total":100,
                    "expire":1769000000,"unsupported":0,"error":null}],
         "refresh_hours":6,"guard_dismissed_at":1766100000}"#;
+
+    /// 0.1.4's file, exactly as that build wrote it: no per-app field exists yet.
+    const V014: &str = r#"{"version":2,"theme":0,"ipv6":false,"scale":1,"colors":{},
+        "selected":0,
+        "servers":[{"name":"CI relay","address":"10.0.2.2:8443","protocol":"VLESS",
+                    "raw":"vless://11111111-2222-3333-4444-555555555555@10.0.2.2:8443?type=tcp#CI",
+                    "group":null,"pinned":false}],
+        "groups":[],"refresh_hours":12,"guard_dismissed_at":0}"#;
+
+    /// The upgrade rule, as a test rather than as a default in a struct: a store written by
+    /// 0.1.4 must read as "every app", or a build that arrives with per-app routing would
+    /// start filtering traffic the person never asked it to filter.
+    #[test]
+    fn a_store_from_0_1_4_routes_every_app() {
+        let settings = decode(V014).expect("0.1.4's file must load");
+        assert_eq!(settings.per_app_mode, 0, "an upgrade must not start filtering apps");
+        assert!(settings.per_app.is_empty(), "no app can be pre-selected by a build that never had the field");
+        assert_eq!(settings.servers.len(), 1, "and the rest of the store is untouched");
+    }
 
     #[test]
     fn a_store_from_0_1_0_keeps_its_servers() {

@@ -98,6 +98,7 @@ jobs:
             bash phase2/smoke-integration.sh build/v2rust-x86_64.apk evidence-integration
             bash phase2/smoke-subscription.sh build/v2rust-x86_64.apk evidence-subscription
             bash phase2/smoke-tile.sh build/v2rust-x86_64.apk evidence-tile
+            bash phase2/smoke-perapp.sh build/v2rust-x86_64.apk evidence-perapp
             bash phase2/smoke-order.sh build/v2rust-x86_64.apk evidence-order
       - name: Upload the network gate evidence
         if: ${{ always() }}
@@ -110,5 +111,6 @@ jobs:
             evidence-tile/
             evidence-integration/
             evidence-order/
+            evidence-perapp/
           if-no-files-found: warn
           retention-days: 7

@@ -49,6 +49,9 @@ public class Platform implements PlatformInterface {
 
     private final Context ctx;
     private final VpnService vpn;
+    /** 0 every app, 1 every app except these, 2 only these. Empty means every app. */
+    private final int routingMode;
+    private final java.util.List<String> routingPackages = new ArrayList<>();
     public volatile ParcelFileDescriptor tun;
     /** The core's listener, kept so the interface can be reported again after the tunnel
      *  comes up: the default network becomes the tunnel itself at that moment, the
@@ -58,8 +61,19 @@ public class Platform implements PlatformInterface {
     private static volatile Platform instance;
 
     public Platform(Context ctx, VpnService vpn) {
+        this(ctx, vpn, 0, "");
+    }
+
+    public Platform(Context ctx, VpnService vpn, int mode, String packages) {
         this.ctx = ctx;
         this.vpn = vpn;
+        this.routingMode = (mode == 1 || mode == 2) ? mode : 0;
+        if (packages != null) {
+            for (String name : packages.split("\n")) {
+                String trimmed = name.trim();
+                if (!trimmed.isEmpty()) routingPackages.add(trimmed);
+            }
+        }
         instance = this;
     }
 
@@ -124,6 +138,7 @@ public class Platform implements PlatformInterface {
         b.addRoute("0.0.0.0", 0);
         b.addRoute("::", 0);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(false);
+        applyPerApp(b);
         ParcelFileDescriptor p = b.establish();
         if (p == null) throw new Exception("the system refused to create the tunnel");
         // The tunnel test asserts this line: establish() returned a real fd, not just a
@@ -135,6 +150,32 @@ public class Platform implements PlatformInterface {
         // has no interface to dial on and carries no traffic.
         reportUnderlying();
         return p.getFd();
+    }
+
+    /**
+     * Which apps the tunnel carries, decided before establish() because that is the only
+     * moment the system takes the list. The app's own package is never left outside its own
+     * tunnel: it is the one carrying the subscription fetch and the update check, and a build
+     * that filtered them out would look broken in a way nobody would connect to this setting.
+     */
+    private void applyPerApp(VpnService.Builder b) {
+        String self = ctx.getPackageName();
+        int applied = 0;
+        if (routingMode == 2 && !routingPackages.isEmpty()) {
+            for (String name : routingPackages) {
+                try { b.addAllowedApplication(name); applied++; } catch (RuntimeException | android.content.pm.PackageManager.NameNotFoundException ignored) { }
+            }
+            try { b.addAllowedApplication(self); applied++; } catch (RuntimeException | android.content.pm.PackageManager.NameNotFoundException ignored) { }
+            android.util.Log.i("v2rust-phase4", "per-app only: " + applied + " package(s), the app included");
+        } else if (routingMode == 1) {
+            for (String name : routingPackages) {
+                if (name.equals(self)) continue;
+                try { b.addDisallowedApplication(name); applied++; } catch (RuntimeException | android.content.pm.PackageManager.NameNotFoundException ignored) { }
+            }
+            android.util.Log.i("v2rust-phase4", "per-app exclude: " + applied + " package(s)");
+        } else {
+            android.util.Log.i("v2rust-phase4", "per-app all: every app through the tunnel");
+        }
     }
 
     /** The default network callback, so the core learns about a change of network. */

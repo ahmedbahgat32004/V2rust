@@ -15,6 +15,9 @@ public class ConnectedActivity extends MobileActivity {
     private volatile int requestState;
     private volatile int latency = 0;
     private String pendingLink;
+    /** The per-app routing the UI asked for, carried to the service with the start. */
+    private int pendingMode;
+    private String pendingPackages = "";
     private boolean pendingIpv6;
 
     /** What the running service last read of the two system switches; 0 when nothing did. */
@@ -31,11 +34,13 @@ public class ConnectedActivity extends MobileActivity {
         });
     }
 
-    public void requestVpn(String link, boolean allowIpv6) {
+    public void requestVpn(String link, boolean allowIpv6, int perAppMode, String packages) {
         runOnUiThread(() -> {
             if (pendingLink != null || MobileVpn.state == 1 || MobileVpn.state == 2 || MobileVpn.state == 4) return;
             pendingLink = link;
             pendingIpv6 = allowIpv6;
+            pendingMode = perAppMode;
+            pendingPackages = packages == null ? "" : packages;
             requestState = 1;
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 // Asked once, and a denial is respected: connecting goes ahead, and the
@@ -70,7 +75,7 @@ public class ConnectedActivity extends MobileActivity {
         try {
             // The same entry point the Quick Settings tile uses, so the consent check and the
             // start itself live in one place and cannot drift apart.
-            if (Tunnel.startWith(this, link, ipv6) == Tunnel.NEEDS_APP) {
+            if (Tunnel.startWith(this, link, ipv6, pendingMode, pendingPackages) == Tunnel.NEEDS_APP) {
                 requestState = 3;
                 Log.w("v2rust-phase4", "vpn start needs the app: " + Tunnel.reason);
                 return;

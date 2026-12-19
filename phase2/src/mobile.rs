@@ -314,14 +314,22 @@ fn session_up(bridge: Bridge) -> i64 {
     .unwrap_or(-1)
 }
 
-fn request_vpn(bridge: Bridge, link: &str, allow_ipv6: bool) {
+fn request_vpn(bridge: Bridge, link: &str, allow_ipv6: bool, per_app_mode: u8, packages: &str) {
     let sent = with_activity(bridge, |env, activity| {
         let link = env.new_string(link)?;
+        // The per-app list travels as one newline-joined string: it is a set of package
+        // names, and a string keeps the JNI signature to one shape the activity can hold.
+        let packages = env.new_string(packages)?;
         env.call_method(
             activity,
             "requestVpn",
-            "(Ljava/lang/String;Z)V",
-            &[(&link).into(), allow_ipv6.into()],
+            "(Ljava/lang/String;ZILjava/lang/String;)V",
+            &[
+                (&link).into(),
+                allow_ipv6.into(),
+                (per_app_mode as i32).into(),
+                (&packages).into(),
+            ],
         )
         .map(|_| ())
     });
@@ -1663,6 +1671,8 @@ impl Mobile {
                         }
                     } else if let Some(state) = other.strip_prefix("ipv6:") {
                         self.set_ipv6(state == "on");
+                    } else if let Some(spec) = other.strip_prefix("apps:") {
+                        self.set_per_app(spec);
                     } else if let Some(name) = other.strip_prefix("screen:") {
                         self.tab = if name == "home" { 0 } else { 1 };
                         let screen = match name {
@@ -1790,7 +1800,7 @@ impl Mobile {
                     );
                     return;
                 }
-                request_vpn(self.bridge, &link, self.state.ipv6);
+                request_vpn(self.bridge, &link, self.state.ipv6, self.state.per_app_mode, &self.state.per_app.join("\n"));
                 self.connect_note = None;
                 #[cfg(feature = "ui-ci")]
                 crate::android_log_tag(4, "v2rust-phase4", "mobile UI connect requested");
@@ -3491,6 +3501,35 @@ impl Mobile {
     /// come through here, so the marker, the store and the tunnel's next request never
     /// drift apart, and a gate no longer has to hunt for a switch by tapping blind
     /// coordinates.
+    /// The gate's way into per-app routing without a screen: apps:all, apps:only:pkg,pkg,
+    /// apps:exclude:pkg,pkg. What it sets is what the next connect uses, which is the same
+    /// rule the screen follows.
+    fn set_per_app(&mut self, spec: &str) {
+        let (mode, list) = match spec.split_once(':') {
+            Some(("only", rest)) => (2u8, rest),
+            Some(("exclude", rest)) => (1u8, rest),
+            _ => (0u8, ""),
+        };
+        self.state.per_app_mode = mode;
+        self.state.per_app = list
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect();
+        self.save();
+        #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
+        crate::android_log_tag(
+            4,
+            "v2rust-phase4",
+            &format!(
+                "mobile UI per-app mode={} count={}",
+                self.state.per_app_mode,
+                self.state.per_app.len()
+            ),
+        );
+    }
+
     fn set_ipv6(&mut self, on: bool) {
         if self.state.ipv6 == on {
             return;
