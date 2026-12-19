@@ -54,6 +54,11 @@ adb_run install --no-streaming -t "$apk" | tee "$artifact/install.txt"
 grep -Fxq 'Success' "$artifact/install.txt"
 adb_run shell pm clear "$app" > "$artifact/clear.txt" 2>&1 || true
 adb_run shell pm grant "$app" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1 || true
+{
+  sha256sum "$apk"
+  echo "API: $(adb_run shell getprop ro.build.version.sdk | tr -d '\r')"
+  echo "ABI exercised: $(adb_run shell getprop ro.product.cpu.abi | tr -d '\r')"
+} | tee -a "$artifact/smoke.txt"
 adb_run shell am start -S -n "$entry" > /dev/null
 for _ in $(seq 1 30); do
   markers
@@ -63,16 +68,49 @@ done
 grep -Fq 'mobile UI ready' "$artifact/markers.txt" || { echo 'The UI never rendered.' >&2; exit 1; }
 
 # The tunnel up, from the gate's own hook rather than by tapping a disc whose position
-# depends on what the home screen is showing.
+# depends on what the home screen is showing. Android asks for the VPN consent the first time
+# after a clear, and the app cannot dismiss that itself: the dialog is the system's, so the
+# gate finds its button by name and taps its centre, and the numbers run would otherwise sit
+# on a dialog until the wait expired (which is exactly what the first run did).
+consent_tap() {
+  adb_run shell uiautomator dump /sdcard/numbers-consent.xml > /dev/null 2>&1 || return 1
+  adb_run pull /sdcard/numbers-consent.xml "$artifact/consent.xml" > /dev/null 2>&1 || return 1
+  local point
+  point=$(python3 - "$artifact/consent.xml" <<'PY2'
+import re, sys
+import xml.etree.ElementTree as ET
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    raise SystemExit(1)
+for node in root.iter('node'):
+    if (node.get('text') or '').strip().upper() in {'OK', 'ALLOW', 'CONNECT', 'ACCEPT'}:
+        m = re.match(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds') or '')
+        if m:
+            x1, y1, x2, y2 = (int(v) for v in m.groups())
+            print((x1 + x2) // 2, (y1 + y2) // 2)
+            raise SystemExit(0)
+raise SystemExit(1)
+PY2
+  ) || return 1
+  [[ -n $point ]] || return 1
+  adb_run shell input tap $point >> "$artifact/consent.txt" 2>&1 || true
+  echo "tapped $point" >> "$artifact/consent.txt"
+  return 0
+}
 hook tunnel:connect
 connected=0
+consent_done=0
 for _ in $(seq 1 60); do
   sleep 2
   markers
   if grep -Fq 'mobile UI state connected' "$artifact/markers.txt"; then connected=1; break; fi
+  if (( consent_done == 0 )) && grep -Fq 'mobile UI connect requested' "$artifact/markers.txt"; then
+    consent_tap && consent_done=1 || true
+  fi
 done
 (( connected == 1 )) || { echo 'The tunnel never reached the connected state.' >&2; exit 1; }
-echo "tunnel up" | tee -a "$artifact/smoke.txt"
+echo "tunnel up (consent tapped: $consent_done)" | tee -a "$artifact/smoke.txt"
 
 # Memory, tunnel up and the app open on the home screen.
 pss_open=$(adb_run shell dumpsys meminfo "$app" 2>/dev/null | tr -d '\r' | awk '/TOTAL PSS:/ {print $3; exit}')
@@ -91,18 +129,66 @@ done
 cold=$(grep -oE 'run [0-9]+: [0-9]+' "$artifact/cold-start.txt" | awk '{print $3}' | median)
 echo "cold start median: ${cold:-<empty>} ms" | tee -a "$artifact/smoke.txt"
 
+# The five force-stops above took the service with them, so the tunnel is brought back before
+# anything is sampled: an idle number taken with no tunnel measures an idle app, not an idle
+# tunnel, and that is the number the brief asks for.
+markers
+was_requested=$(marker_count 'mobile UI connect requested')
+hook tunnel:connect
+reconnected=0
+for _ in $(seq 1 45); do
+  sleep 2
+  markers
+  if (( $(marker_count 'mobile UI state connected') > 0 )) && \
+     [[ $(grep -E 'mobile UI state (connected|disconnected)' "$artifact/markers.txt" | tail -1) == *connected* ]]; then
+    reconnected=1
+    break
+  fi
+  if (( consent_done == 0 )) && (( $(marker_count 'mobile UI connect requested') > was_requested )); then
+    consent_tap && consent_done=1 || true
+  fi
+done
+(( reconnected == 1 )) || { echo 'The tunnel did not come back after the cold-start runs, so the idle sample has nothing to measure.' >&2; exit 1; }
+echo "tunnel back up after the cold-start runs" | tee -a "$artifact/smoke.txt"
+
 # Idle CPU with the tunnel up and the screen off. The screen is put to sleep and the
 # wakefulness read back, because a sampling window on a lit screen measures the screen.
 markers
-was_connected=$(marker_count 'mobile UI state connected')
+was_disconnected=$(marker_count 'mobile UI state disconnected')
 adb_run shell input keyevent KEYCODE_SLEEP > /dev/null 2>&1 || true
 sleep 3
 wakefulness=$(adb_run shell dumpsys power 2>/dev/null | tr -d '\r' | grep -m1 'mWakefulness=' || true)
 echo "power: ${wakefulness:-<empty>}" | tee -a "$artifact/smoke.txt"
 echo "$wakefulness" | grep -q 'Asleep' || { echo 'The screen did not go to sleep, so an idle CPU sample would measure the screen.' >&2; exit 1; }
-# One sample a second for a minute; the app's own lines carry the uid and the percentage.
-adb_run shell top -b -d 1 -n 60 -o PID,USER,%CPU,ARGS > "$artifact/top-screen-off.txt" 2>&1 || true
-grep -E "$app|v2rust" "$artifact/top-screen-off.txt" | awk '{print $3}' | grep -E '^[0-9.]+$' > "$artifact/cpu-screen-off.txt" || true
+# One sample a second for a minute. The column is found from top's own header rather than
+# assumed: Android's top puts %CPU in brackets in one place and bare in another depending on
+# the version, and a positional guess reads a memory column and reports it as CPU.
+adb_run shell top -b -d 1 -n 60 > "$artifact/top-screen-off.txt" 2>&1 || true
+python3 - "$artifact/top-screen-off.txt" "$app" > "$artifact/cpu-screen-off.txt" <<'PY2' || true
+import re, sys
+path, package = sys.argv[1], sys.argv[2]
+lines = open(path, encoding='utf-8', errors='replace').read().split('\n')
+cpu = None
+for line in lines:
+    tokens = line.split()
+    if tokens and tokens[0] == 'PID':
+        for index, token in enumerate(tokens):
+            if '%CPU' in token:
+                cpu = index
+                break
+        break
+if cpu is None:
+    raise SystemExit(0)
+for line in lines:
+    if package not in line:
+        continue
+    tokens = line.split()
+    if len(tokens) <= cpu:
+        continue
+    value = tokens[cpu].strip('[]')
+    if re.fullmatch(r'[0-9]+(\.[0-9]+)?', value):
+        print(value)
+PY2
 cpu_off=$(median < "$artifact/cpu-screen-off.txt")
 samples_off=$(wc -l < "$artifact/cpu-screen-off.txt")
 echo "idle CPU, screen off: median ${cpu_off:-<empty>}% of one core over $samples_off sample(s)" | tee -a "$artifact/smoke.txt"
@@ -111,7 +197,7 @@ echo "idle CPU, screen off: median ${cpu_off:-<empty>}% of one core over $sample
 pss_off=$(adb_run shell dumpsys meminfo "$app" 2>/dev/null | tr -d '\r' | awk '/TOTAL PSS:/ {print $3; exit}')
 echo "PSS with the screen off: ${pss_off:-<empty>} kB" | tee -a "$artifact/smoke.txt"
 markers
-(( $(marker_count 'mobile UI state connected') == was_connected )) \
+(( $(marker_count 'mobile UI state disconnected') == was_disconnected )) \
   || { echo 'The tunnel dropped during the screen-off window, so the idle CPU number is not the tunnel idle.' >&2; exit 1; }
 
 # The brief's own rule: anything above about 2% of one core while the screen is off is a bug,
