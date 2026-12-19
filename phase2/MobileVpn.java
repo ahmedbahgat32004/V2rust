@@ -111,6 +111,8 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         if (!START.equals(intent.getAction()) || state == 1 || state == 2 || state == 4) return START_NOT_STICKY;
         final String link = intent.getStringExtra("link");
         allowIpv6 = intent.getBooleanExtra("ipv6", false);
+        final int mode = intent.getIntExtra("mode", 0);
+        final String packages = intent.getStringExtra("packages");
         error = "";
         bytes = -1;
         down = -1;
@@ -143,7 +145,7 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
             stopSelf(id);
             return START_NOT_STICKY;
         }
-        worker.execute(() -> startSession(link, next, id));
+        worker.execute(() -> startSession(link, next, id, mode, packages));
         return START_NOT_STICKY;
     }
 
@@ -181,7 +183,7 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
         initialized = true;
     }
 
-    private void startSession(String link, int token, int id) {
+    private void startSession(String link, int token, int id, int mode, String packages) {
         if (token != generation) return;
         watch(token);
         try {
@@ -206,7 +208,7 @@ public final class MobileVpn extends VpnService implements CommandServerHandler 
             Libbox.checkConfig(config);
             stage = "command server";
             Log.i("v2rust-phase4", "vpn stage command server");
-            platform = new Platform(this, this);
+            platform = new Platform(this, this, mode, packages);
             server = Libbox.newCommandServer(this, platform);
             server.start();
             stage = "vpn service";

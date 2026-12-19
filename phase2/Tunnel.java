@@ -41,6 +41,14 @@ public final class Tunnel {
 
     /** Start with a link the caller holds, which is what the app does. */
     public static int startWith(Context ctx, String link, boolean ipv6) {
+        return startWith(ctx, link, ipv6, 0, "");
+    }
+
+    /**
+     * The same start, carrying the per-app routing: mode 0 every app, 1 every app except the
+     * listed ones, 2 only the listed ones, and the packages as one newline-joined string.
+     */
+    public static int startWith(Context ctx, String link, boolean ipv6, int mode, String packages) {
         if (link == null || link.trim().isEmpty()) return needsApp("\u0644\u0627 \u064a\u0648\u062c\u062f \u062e\u0627\u062f\u0645 \u0645\u062e\u062a\u0627\u0631.");
         if (MobileVpn.state == 1 || MobileVpn.state == 2 || MobileVpn.state == 4) return RUNNING;
         try {
@@ -55,7 +63,8 @@ public final class Tunnel {
             return needsApp("\u062a\u0639\u0630\u0651\u0631 \u0627\u0644\u062a\u062d\u0642\u0642 \u0645\u0646 \u0625\u0630\u0646 VPN.");
         }
         Intent start = new Intent(ctx, MobileVpn.class).setAction(MobileVpn.START)
-            .putExtra("link", link).putExtra("ipv6", ipv6);
+            .putExtra("link", link).putExtra("ipv6", ipv6)
+            .putExtra("mode", mode).putExtra("packages", packages == null ? "" : packages);
         try {
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(start);
             else ctx.startService(start);
@@ -70,7 +79,7 @@ public final class Tunnel {
     public static int startSelected(Context ctx) {
         Selection picked = selection(ctx);
         if (picked == null) return needsApp(reason.isEmpty() ? "\u0644\u0627 \u064a\u0648\u062c\u062f \u062e\u0627\u062f\u0645 \u0645\u062e\u062a\u0627\u0631." : reason);
-        return startWith(ctx, picked.link, picked.ipv6);
+        return startWith(ctx, picked.link, picked.ipv6, picked.mode, picked.packages);
     }
 
     /** Stop through the same service action the notification's stop control uses. */
@@ -91,7 +100,11 @@ public final class Tunnel {
     private static final class Selection {
         final String link;
         final boolean ipv6;
-        Selection(String link, boolean ipv6) { this.link = link; this.ipv6 = ipv6; }
+        final int mode;
+        final String packages;
+        Selection(String link, boolean ipv6, int mode, String packages) {
+            this.link = link; this.ipv6 = ipv6; this.mode = mode; this.packages = packages;
+        }
     }
 
     private static Selection selection(Context ctx) {
@@ -122,7 +135,20 @@ public final class Tunnel {
                 reason = "\u0644\u0627 \u064a\u0648\u062c\u062f \u062e\u0627\u062f\u0645 \u0645\u062e\u062a\u0627\u0631.";
                 return null;
             }
-            return new Selection(link, state.optBoolean("ipv6", false));
+            // The per-app routing travels with the selection: a tile tap starts the tunnel the
+            // same way the app does, so it must carry the same filter.
+            int mode = state.optInt("per_app_mode", 0);
+            StringBuilder packages = new StringBuilder();
+            org.json.JSONArray list = state.optJSONArray("per_app");
+            if (list != null) {
+                for (int i = 0; i < list.length(); i++) {
+                    String name = list.optString(i, "");
+                    if (name.isEmpty()) continue;
+                    if (packages.length() > 0) packages.append('\n');
+                    packages.append(name);
+                }
+            }
+            return new Selection(link, state.optBoolean("ipv6", false), mode, packages.toString());
         } catch (Exception ex) {
             Log.w("v2rust-phase4", "store unreadable for the tile: " + ex.getClass().getSimpleName());
             reason = "\u062a\u0639\u0630\u0651\u0631 \u0641\u062a\u062d \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0627\u0644\u0645\u062d\u0641\u0648\u0638\u0629.";
