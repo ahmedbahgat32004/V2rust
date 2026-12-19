@@ -179,6 +179,11 @@ for line in lines:
         break
 if cpu is None:
     raise SystemExit(0)
+# The header merges the state letter and the CPU column into one token ("S[%CPU]") while every
+# data row splits them, so the index taken from the header is one short of the row it describes.
+# This run produced no sample at all because of exactly that: the parser read the state letter.
+if lines and any(t.strip('[]') != '%CPU' for t in lines[0].split() if '%CPU' in t):
+    cpu += 1
 for line in lines:
     if package not in line:
         continue
@@ -191,7 +196,12 @@ for line in lines:
 PY2
 cpu_off=$(median < "$artifact/cpu-screen-off.txt")
 samples_off=$(wc -l < "$artifact/cpu-screen-off.txt")
-echo "idle CPU, screen off: median ${cpu_off:-<empty>}% of one core over $samples_off sample(s)" | tee -a "$artifact/smoke.txt"
+# The median is the brief's figure; the mean and the peak go beside it because the first
+# samples after a reconnect carry the app's own settling, and a reader deserves to see that
+# rather than a suspiciously round median.
+cpu_mean=$(python3 -c 'import statistics,sys; xs=[float(x) for x in sys.stdin.read().split()]; print(round(statistics.mean(xs),2) if xs else "")' < "$artifact/cpu-screen-off.txt")
+cpu_peak=$(python3 -c 'import sys; xs=[float(x) for x in sys.stdin.read().split()]; print(round(max(xs),2) if xs else "")' < "$artifact/cpu-screen-off.txt")
+echo "idle CPU, screen off: median ${cpu_off:-<empty>}% of one core over $samples_off sample(s), mean ${cpu_mean:-}%, peak ${cpu_peak:-}%" | tee -a "$artifact/smoke.txt"
 (( samples_off > 0 )) || { echo 'The CPU sample produced no line for the app; the number cannot be reported.' >&2; exit 1; }
 # Memory with the screen off, for the same state.
 pss_off=$(adb_run shell dumpsys meminfo "$app" 2>/dev/null | tr -d '\r' | awk '/TOTAL PSS:/ {print $3; exit}')
@@ -218,7 +228,7 @@ cat > "$artifact/numbers.md" <<EOF
 
 | number | state | value |
 | --- | --- | --- |
-| idle CPU | tunnel up, screen off | ${cpu_off}% of one core (median of $samples_off one-second samples) |
+| idle CPU | tunnel up, screen off | ${cpu_off}% of one core (median of $samples_off one-second samples; mean ${cpu_mean}%, peak ${cpu_peak}%) |
 | cold start | tunnel up | ${cold} ms (median of five \`am start -W\` totals) |
 | memory (PSS) | tunnel up, app open | ${pss_open} kB |
 | memory (PSS) | tunnel up, screen off | ${pss_off} kB |
