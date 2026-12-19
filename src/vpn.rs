@@ -488,22 +488,30 @@ fn tls_block(srv: &Server) -> Option<Value> {
             if !srv.fingerprint.is_empty() {
                 tls["utls"] = json!({ "enabled": true, "fingerprint": srv.fingerprint });
             }
-            // ALPN: a WebSocket request is an HTTP/1.1 upgrade, and there is no
-            // such thing over HTTP/2. A server that offers both picks h2 from
-            // our list and then answers the upgrade with 400, which reaches the
-            // window as every proxied connection closing with an empty reply -
-            // his 1.212 bundle, 37 of them, with the dial counters healthy. So a
-            // ws transport offers http/1.1 and nothing else, whether the link
-            // named a list or not. Every other transport passes its list through
-            // exactly as the link gives it.
-            let ws = srv.network == "ws";
+            // ALPN: a WebSocket or httpupgrade request is an HTTP/1.1 upgrade,
+            // and there is no such thing over HTTP/2. A server that offers both
+            // picks h2 from our list and then answers the upgrade with 400,
+            // which reaches the window as every proxied connection closing with
+            // an empty reply - his 1.212 bundle, 37 of them, with the dial
+            // counters healthy. So an upgrading transport offers http/1.1 and
+            // nothing else, whether the link named a list or not. Every other
+            // transport passes its list through exactly as the link gives it.
+            // A transport that cannot speak HTTP/2 must not offer it either. The
+            // uTLS fingerprints carry their own list, so a link that names no
+            // alpn still reached the wire as ["h2","http/1.1"] - measured on a
+            // trojan+tls outbound, whose config carries no alpn key at all. A
+            // grpc or h2 transport genuinely speaks h2 and keeps what it has.
+            // The upgrade predicate is the one `is_upgrade_transport` uses, so
+            // the list and the rest of the code cannot drift apart.
+            let speaks_h2 = matches!(srv.network.as_str(), "grpc" | "http" | "h2");
+            let upgrade = is_upgrade_transport(&srv.network);
             let named: Vec<String> = srv
                 .alpn
                 .split(',')
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
-            let alpn: Vec<String> = if ws {
+            let alpn: Vec<String> = if upgrade {
                 // an h2 offer can only break the upgrade, so it is not offered
                 let only_http1: Vec<String> = named
                     .iter()
@@ -515,7 +523,12 @@ fn tls_block(srv: &Server) -> Option<Value> {
                 } else {
                     only_http1
                 }
+            } else if !speaks_h2 && named.is_empty() {
+                // no list and no transport that speaks h2: name http/1.1, so the
+                // fingerprint cannot put h2 on the wire in our name
+                vec!["http/1.1".to_string()]
             } else {
+                // a link that named a list keeps it, h2 included: it asked
                 named
             };
             if !alpn.is_empty() {
@@ -588,11 +601,19 @@ const BROWSER_HEADERS: &[(&str, &str)] = &[
     ("Sec-Fetch-Site", "same-origin"),
 ];
 
+/// A transport whose request is an HTTP/1.1 upgrade: ws and httpupgrade.
+///
+/// One authority for it, because the ALPN list, the browser headers and the
+/// connect line all depend on the same fact: there is no HTTP/2 upgrade.
+fn is_upgrade_transport(network: &str) -> bool {
+    matches!(network, "ws" | "httpupgrade")
+}
+
 /// Whether this server imitates a browser at all. Without a fingerprint there
 /// is no browser being imitated, so a browser's headers would be a lie of their
 /// own and the core's plain request is the honest one.
 fn imitates_browser(srv: &Server) -> bool {
-    matches!(srv.network.as_str(), "ws" | "httpupgrade")
+    is_upgrade_transport(&srv.network)
         && srv.security != "none"
         && !srv.fingerprint.trim().is_empty()
 }
@@ -683,10 +704,11 @@ fn transport_block(srv: &Server) -> Result<Option<Value>, String> {
 
 /// The exact request a WebSocket server will see, for the log: when a CDN
 /// answers 400, this line is what says why. The ALPN part says what the core
-/// will really advertise, which is not always what the config asks for: on ws
-/// the core adds `http/1.1` itself when no list is given, and a uTLS
-/// fingerprint brings its own list when ALPN is empty. Measured against our own
-/// core, not assumed.
+/// will really advertise, which is not always what the config asks for: an
+/// upgrading transport is given `http/1.1` and nothing else, a transport that
+/// cannot speak h2 is given `http/1.1` when the link names nothing, and only a
+/// grpc or h2 transport falls back to a uTLS fingerprint's own list. Measured
+/// against our own core, not assumed.
 pub fn describe(srv: &Server) -> String {
     // the path is a secret in the setups this app is used with: the panel's own
     // address, often with a token in it. The log keeps the shape of the request
@@ -699,14 +721,18 @@ pub fn describe(srv: &Server) -> String {
     };
     let host = if srv.host.is_empty() { srv.address.clone() } else { srv.host.clone() };
     let sni = if srv.sni.is_empty() { srv.address.clone() } else { srv.sni.clone() };
-    let alpn = if srv.network == "ws" {
-        "http/1.1 (a WebSocket upgrade is HTTP/1.1; h2 is never offered)".into()
+    let alpn = if is_upgrade_transport(&srv.network) {
+        "http/1.1 (an upgrade request is HTTP/1.1; h2 is never offered)".into()
     } else if !srv.alpn.trim().is_empty() {
         srv.alpn.clone()
-    } else if !srv.fingerprint.trim().is_empty() {
-        format!("the {} fingerprint's own list", srv.fingerprint)
+    } else if matches!(srv.network.as_str(), "grpc" | "http" | "h2") {
+        if srv.fingerprint.trim().is_empty() {
+            "none".into()
+        } else {
+            format!("the {} fingerprint's own list", srv.fingerprint)
+        }
     } else {
-        "none".into()
+        "http/1.1 (named here, so no fingerprint list is used)".into()
     };
     format!(
         "WebSocket request: GET {path} HTTP/1.1, Host: {host}, to {}:{}, TLS {}{}{}",
@@ -1760,28 +1786,42 @@ mod stats_tests {
     }
 
     #[test]
-    fn an_empty_alpn_sends_no_list_and_a_fingerprint_sends_its_own() {
+    fn an_empty_alpn_names_http1_and_a_fingerprint_still_sends_its_own() {
         let mut s = Server { address: "a.example".into(), port: 443, network: "tcp".into(), security: "tls".into(), ..Default::default() };
         let tls = tls_block(&s).expect("a tls block");
-        assert!(tls.get("alpn").is_none(), "no list is written when none is given");
+        // a tcp transport cannot speak h2, so the list names http/1.1 even when
+        // the link named nothing: the fingerprint would otherwise offer h2
+        assert_eq!(tls["alpn"], json!(["http/1.1"]));
         assert!(tls.get("utls").is_none());
-        assert!(describe(&s).contains("ALPN none"), "{}", describe(&s));
+        // a tcp transport names http/1.1 itself, so the fingerprint's list is
+        // not what reaches the wire and the line must not claim it is
         s.fingerprint = "chrome".into();
+        assert!(
+            describe(&s).contains("ALPN http/1.1 (named here, so no fingerprint list is used)"),
+            "{}",
+            describe(&s)
+        );
+        // a transport that speaks h2 does fall back to the fingerprint's list
+        s.network = "grpc".into();
         assert!(describe(&s).contains("the chrome fingerprint's own list"), "{}", describe(&s));
-        s.network = "ws".into();
-        assert!(
-            describe(&s).contains("a WebSocket upgrade is HTTP/1.1"),
-            "{}",
-            describe(&s)
-        );
-        // the line prints what is really sent, not what the link asked for
-        s.alpn = "h2,http/1.1".into();
-        assert!(
-            describe(&s).contains("a WebSocket upgrade is HTTP/1.1"),
-            "{}",
-            describe(&s)
-        );
-        // a transport that is not ws prints the link's list as before
+        // an upgrade transport says http/1.1 whatever the link asked for
+        for network in ["ws", "httpupgrade"] {
+            s.network = network.into();
+            s.alpn.clear();
+            assert!(
+                describe(&s).contains("an upgrade request is HTTP/1.1"),
+                "{network}: {}",
+                describe(&s)
+            );
+            // the line prints what is really sent, not what the link asked for
+            s.alpn = "h2,http/1.1".into();
+            assert!(
+                describe(&s).contains("an upgrade request is HTTP/1.1"),
+                "{network}: {}",
+                describe(&s)
+            );
+        }
+        // a tcp link that names a list prints the link's list as before
         s.network = "tcp".into();
         assert!(describe(&s).contains("ALPN h2,http/1.1"), "{}", describe(&s));
     }
@@ -1790,9 +1830,36 @@ mod stats_tests {
     /// over HTTP/2. A server that offers both picks h2 from our list, answers
     /// the upgrade with 400, and every proxied connection closes with an empty
     /// reply while the dial counters look healthy - his 1.212 bundle.
+    /// A transport that cannot speak HTTP/2 must not offer it, even when the
+    /// link names no list at all: the uTLS fingerprints carry their own.
     #[test]
-    fn a_websocket_never_offers_h2() {
-        let mut s = Server { address: "a.example".into(), port: 443, network: "ws".into(), security: "tls".into(), fingerprint: "chrome".into(), alpn: "h2,http/1.1".into(), ..Default::default() };
+    fn a_transport_that_cannot_speak_h2_does_not_offer_it() {
+        // tcp over tls, no alpn in the link: the fingerprint would have offered h2
+        let s = Server { address: "a.example".into(), port: 443, network: "tcp".into(), security: "tls".into(), fingerprint: "chrome".into(), ..Default::default() };
+        assert_eq!(tls_block(&s).unwrap()["alpn"], json!(["http/1.1"]));
+        // and the same with no fingerprint at all, so the answer does not depend on it
+        let plain = Server { address: "a.example".into(), port: 443, network: "tcp".into(), security: "tls".into(), ..Default::default() };
+        assert_eq!(tls_block(&plain).unwrap()["alpn"], json!(["http/1.1"]));
+        // httpupgrade is the same upgrade: it cannot speak h2 either
+        let up = Server { address: "a.example".into(), port: 443, network: "httpupgrade".into(), security: "tls".into(), fingerprint: "chrome".into(), ..Default::default() };
+        assert_eq!(tls_block(&up).unwrap()["alpn"], json!(["http/1.1"]));
+        let up_named = Server { address: "a.example".into(), port: 443, network: "httpupgrade".into(), security: "tls".into(), alpn: "h2,http/1.1".into(), ..Default::default() };
+        assert_eq!(tls_block(&up_named).unwrap()["alpn"], json!(["http/1.1"]));
+        // a transport that genuinely speaks h2 keeps its own list, and keeps
+        // having none when the link gave none
+        let grpc = Server { address: "a.example".into(), port: 443, network: "grpc".into(), security: "tls".into(), fingerprint: "chrome".into(), ..Default::default() };
+        assert!(tls_block(&grpc).unwrap().get("alpn").is_none());
+        let grpc_named = Server { address: "a.example".into(), port: 443, network: "grpc".into(), security: "tls".into(), alpn: "h2".into(), ..Default::default() };
+        assert_eq!(tls_block(&grpc_named).unwrap()["alpn"], json!(["h2"]));
+        // a link that named its own list keeps it, h2 included: it asked
+        let named = Server { address: "a.example".into(), port: 443, network: "tcp".into(), security: "tls".into(), alpn: "h2,http/1.1".into(), ..Default::default() };
+        assert_eq!(tls_block(&named).unwrap()["alpn"], json!(["h2", "http/1.1"]));
+    }
+
+    #[test]
+    fn an_upgrade_transport_never_offers_h2() {
+      for network in ["ws", "httpupgrade"] {
+        let mut s = Server { address: "a.example".into(), port: 443, network: network.into(), security: "tls".into(), fingerprint: "chrome".into(), alpn: "h2,http/1.1".into(), ..Default::default() };
         let tls = tls_block(&s).expect("a tls block");
         assert_eq!(tls["utls"]["fingerprint"], json!("chrome"));
         assert_eq!(tls["alpn"], json!(["http/1.1"]), "h2 must never be offered to a ws endpoint");
@@ -1805,9 +1872,12 @@ mod stats_tests {
         // no list at all is the same list
         s.alpn.clear();
         assert_eq!(tls_block(&s).unwrap()["alpn"], json!(["http/1.1"]));
+      }
         // every other transport still passes its list through untouched
-        s.network = "tcp".into();
-        s.alpn = "h2,http/1.1".into();
+        let mut s = Server { address: "a.example".into(), port: 443, network: "tcp".into(), security: "tls".into(), fingerprint: "chrome".into(), alpn: "h2,http/1.1".into(), ..Default::default() };
+        assert_eq!(tls_block(&s).unwrap()["alpn"], json!(["h2", "http/1.1"]));
+        // and so does one that speaks h2 as its transport
+        s.network = "h2".into();
         assert_eq!(tls_block(&s).unwrap()["alpn"], json!(["h2", "http/1.1"]));
     }
 }
