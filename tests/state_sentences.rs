@@ -71,6 +71,15 @@ fn states() -> Vec<(&'static str, Flags)> {
     ]
 }
 
+/// The window's language is one process-wide flag, and the two tests here both
+/// set it: run in parallel, one reads English because the other just put it
+/// back. This is the lock they both take.
+static LANG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lang_lock() -> std::sync::MutexGuard<'static, ()> {
+    LANG_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn has_arabic(s: &str) -> bool {
     s.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c) || ('\u{FE70}'..='\u{FEFF}').contains(&c))
 }
@@ -79,6 +88,7 @@ fn has_arabic(s: &str) -> bool {
 /// English it said before, so translating it did not quietly change the words.
 #[test]
 fn the_card_speaks_the_windows_language() {
+    let _lock = lang_lock();
     lang::set(Lang::Arabic);
     let arabic: Vec<(&str, String)> = states()
         .into_iter()
@@ -128,6 +138,7 @@ fn the_card_speaks_the_windows_language() {
 /// words landed.
 #[test]
 fn every_card_sentence_reads_top_to_bottom_at_a_cards_width() {
+    let _lock = lang_lock();
     lang::set(Lang::Arabic);
     let ctx = egui::Context::default();
     ctx.set_fonts(fonts::definitions(fonts::BUNDLED.id));
