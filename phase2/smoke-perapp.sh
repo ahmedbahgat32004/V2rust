@@ -117,9 +117,21 @@ for _ in $(seq 1 15); do
     if [[ -n $count ]] && (( count > 0 )); then listed=1; break; fi
   fi
 done
-echo "the per-app screen listed $count app(s) it can open" | tee -a "$artifact/smoke.txt"
+# The narrower query's own number, so the report can say what it sees rather than that it
+# works: launchable apps against every installed package, both counted on this device.
+installed=$(adb_run shell pm list packages 2>/dev/null | tr -d '\r' | grep -c '^package:' || true)
+echo "the per-app screen listed $count app(s) it can open; the phone has $installed installed package(s)" \
+  | tee -a "$artifact/smoke.txt"
 (( listed == 1 )) || { echo 'The per-app screen opened without reading a single app.' >&2; exit 1; }
-echo "PASS: the per-app screen opens and reads the apps this phone can open ($count)" | tee -a "$artifact/smoke.txt"
+# The screen is a picture, not a number: keep one so the icons and the Arabic rows can be
+# looked at instead of inferred from a count.
+adb_run exec-out screencap -p > "$artifact/apps-screen.png" 2>/dev/null || true
+if [[ -s $artifact/apps-screen.png ]]; then
+  echo "screenshot: $artifact/apps-screen.png ($(stat -c%s "$artifact/apps-screen.png") bytes)" \
+    | tee -a "$artifact/smoke.txt"
+fi
+echo "PASS: the per-app screen opens and reads the apps this phone can open ($count of $installed packages)" \
+  | tee -a "$artifact/smoke.txt"
 
 # One request from the device, through whatever the tunnel currently carries.
 probe() {

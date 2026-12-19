@@ -1947,10 +1947,12 @@ struct AppUse {
     label: String,
 }
 
-/// One row of the per-app screen: the package and the label the system gives it.
+/// One row of the per-app screen: the package, the label the system gives it, and the
+/// icon it drew, already on the GPU.
 struct AppRow {
     package: String,
     label: String,
+    icon: Option<egui::TextureHandle>,
 }
 
 fn app_usage(bridge: Bridge) -> Option<Vec<AppUse>> {
@@ -3611,7 +3613,7 @@ impl Mobile {
     /// it names and the store never accumulates packages that are no longer on the phone.
     fn apps_view(&mut self, ui: &mut egui::Ui, p: &Palette) {
         if !self.app_list_loaded {
-            self.load_apps();
+            self.load_apps(ui.ctx());
         }
         let connected = self.state_code == 2;
         if self.sub_header(ui, "التطبيقات", Some(self.state.per_app.len()), p) {
@@ -3653,7 +3655,7 @@ impl Mobile {
                         .hint_text(crate::arabic::shape("ابحث باسم التطبيق")),
                 );
                 let query = self.app_query.trim().to_lowercase();
-                let rows: Vec<(String, String, bool)> = self
+                let rows: Vec<(String, String, bool, Option<egui::TextureHandle>)> = self
                     .app_list
                     .iter()
                     .filter(|row| {
@@ -3666,24 +3668,46 @@ impl Mobile {
                             row.package.clone(),
                             row.label.clone(),
                             self.state.per_app.iter().any(|name| name == &row.package),
+                            row.icon.clone(),
                         )
                     })
                     .collect();
                 if rows.is_empty() {
                     ui.label(label("لا تطبيق بهذا الاسم.", 12.0, p.quiet));
                 }
-                for (package, name, chosen) in rows {
+                for (package, name, chosen, icon) in rows {
                     let mark = if chosen { "✓" } else { "○" };
-                    let row = ui.add_sized(
-                        [ui.available_width(), 40.0],
-                        egui::Button::new(label(
-                            format!("{mark}  {name}"),
-                            14.0,
+                    // Painted rather than buttoned so the icon and the label share one row:
+                    // the icon sits at the right edge, where a right-to-left reader starts,
+                    // and the label is shaped and laid against it.
+                    let (rect, row) =
+                        ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0), egui::Sense::click());
+                    if ui.is_rect_visible(rect) {
+                        let painter = ui.painter();
+                        painter.rect_filled(rect, 10.0, p.tint);
+                        let mut text_right = rect.right() - 10.0;
+                        if let Some(icon) = &icon {
+                            let box_size = 22.0;
+                            let at = egui::Rect::from_center_size(
+                                egui::pos2(rect.right() - 10.0 - box_size / 2.0, rect.center().y),
+                                Vec2::splat(box_size),
+                            );
+                            painter.image(
+                                icon.id(),
+                                at,
+                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                Color::WHITE,
+                            );
+                            text_right = at.left() - 8.0;
+                        }
+                        painter.text(
+                            egui::pos2(text_right, rect.center().y),
+                            egui::Align2::RIGHT_CENTER,
+                            crate::arabic::shape(&format!("{mark}  {name}")),
+                            egui::FontId::proportional(14.0),
                             if chosen { p.accent } else { p.ink },
-                        ))
-                        .fill(p.tint)
-                        .rounding(10.0),
-                    );
+                        );
+                    }
                     press_tint(ui, &row, 10.0, p);
                     if row.clicked() {
                         if chosen {
@@ -3731,7 +3755,7 @@ impl Mobile {
     /// Reads the launchable apps and prunes the stored selection against them. A package
     /// that is gone is dropped here, not skipped quietly at establish: the screen must not
     /// list an app the phone no longer has.
-    fn load_apps(&mut self) {
+    fn load_apps(&mut self, ctx: &egui::Context) {
         self.app_list_loaded = true;
         let mut rows: Vec<AppRow> = Vec::new();
         if let Some(text) = apps_json(self.bridge) {
@@ -3743,7 +3767,23 @@ impl Mobile {
                             continue;
                         }
                         let name = row.get("label").and_then(|v| v.as_str()).unwrap_or(package);
-                        rows.push(AppRow { package: package.to_string(), label: name.to_string() });
+                        let icon = row.get("icon").and_then(|v| v.as_str()).and_then(|raw| {
+                            let bytes = STANDARD.decode(raw).ok()?;
+                            if bytes.len() != 32 * 32 * 4 {
+                                return None;
+                            }
+                            let image = egui::ColorImage::from_rgba_unmultiplied([32, 32], &bytes);
+                            Some(ctx.load_texture(
+                                format!("app-icon-{package}"),
+                                image,
+                                egui::TextureOptions::LINEAR,
+                            ))
+                        });
+                        rows.push(AppRow {
+                            package: package.to_string(),
+                            label: name.to_string(),
+                            icon,
+                        });
                     }
                 }
             }
