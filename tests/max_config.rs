@@ -53,6 +53,7 @@ fn opts() -> RouteOpts {
         ads: Some("https://example.com/rules.srs".to_string()),
         stack: TunStack::Gvisor,
         dial_timeout_secs: 0,
+        bind_interface: String::new(),
     }
 }
 

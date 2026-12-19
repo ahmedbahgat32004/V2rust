@@ -34,6 +34,7 @@ fn server() -> v2rayrust::link::Server {
 
 fn everything_on() -> (RouteOpts, DnsOpts) {
     let opts = RouteOpts {
+        bind_interface: String::new(),
         split: vec![
             SplitRule {
                 exe: "chrome.exe".into(),

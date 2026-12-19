@@ -142,6 +142,22 @@ pub(crate) fn prepare_config(
         // the same check, rate limited, from the core's own refusal line.
         // the routing and DNS choices the user made. A rule set address that
         // did not pass the check is treated as absent rather than sent.
+        // Which adapter the core's dial leaves by, named here rather than left
+        // to the core's own detection. The server's address is already an
+        // address at this point - it was resolved before the core started - so
+        // the question "which interface would a packet to it leave by" has an
+        // answer, and the answer goes into the config and into the log.
+        let (bind_interface, bind_line) = match srv.address.parse::<std::net::Ipv4Addr>() {
+            Ok(ip) => v2rayrust::bind::detect(ip, vpn::TUN_NAME),
+            Err(_) => (
+                String::new(),
+                format!(
+                    "could not name the interface for the dial: {} is not an IPv4 address, so the core's own detection is used.",
+                    srv.address
+                ),
+            ),
+        };
+        log_to(logs, bind_line);
         let route_opts = vpn::RouteOpts {
             split: st.split.clone(),
             bypass_lan: st.bypass_lan,
@@ -152,6 +168,7 @@ pub(crate) fn prepare_config(
                 None
             },
             dial_timeout_secs: if st.dial_timeout_10s { 10 } else { 0 },
+            bind_interface,
         };
         // The DoH host is resolved here, before the core runs, for the same
         // reason the server's own name is: a resolver that has to be resolved
@@ -2099,6 +2116,9 @@ impl App {
             // check is about what this build understands, so it is left out
             ads: None,
             dial_timeout_secs: if self.st.dial_timeout_10s { 10 } else { 0 },
+            // the check runs on a config with no adapter named: it is about
+            // what this build writes, not about which adapter this machine has
+            bind_interface: String::new(),
         };
         let dns_opts = v2rayrust::dns::DnsOpts {
             udp: self.st.dns_proto == "udp",

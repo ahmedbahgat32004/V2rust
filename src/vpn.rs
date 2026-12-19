@@ -152,6 +152,10 @@ pub struct RouteOpts {
     /// seconds the core waits for a server that does not answer. 0 is the
     /// core's own 5, and writes nothing into the config.
     pub dial_timeout_secs: u8,
+    /// the adapter the outbound dial is bound to, by the name Windows gives it.
+    /// Empty writes no key, which is the safe answer: a name the core cannot
+    /// resolve fails every dial, and no name fails the way today does.
+    pub bind_interface: String,
 }
 
 /// How sing-box moves packets between the tunnel adapter and its own network
@@ -202,6 +206,7 @@ impl RouteOpts {
             ads: None,
             stack: TunStack::Gvisor,
             dial_timeout_secs: 0,
+            bind_interface: String::new(),
         }
     }
 }
@@ -1218,6 +1223,7 @@ pub fn build_config_opts(
         cfg["route"]["rule_set"] = json!([set]);
     }
     apply_dial_timeout(&mut cfg, opts.dial_timeout_secs);
+    apply_bind_interface(&mut cfg, &opts.bind_interface);
     Ok(cfg)
 }
 
@@ -1311,6 +1317,28 @@ pub fn apply_dial_timeout(cfg: &mut Value, secs: u8) {
             // `connect_timeout` in `option.AbstractDialerOptions`, so the core
             // accepts it and the dialer uses it
             first["connect_timeout"] = json!(format!("{secs}s"));
+        }
+    }
+}
+
+/// Name the adapter the outbound dial leaves by, when we could name one.
+///
+/// The proxy outbound only: the direct and the DNS outbounds are the core's
+/// business, and binding them to a physical adapter would decide where a DNS
+/// server is reached from as a side effect. `route.auto_detect_interface` stays
+/// on, so the rest keeps the behaviour it has today.
+///
+/// An empty name writes nothing at all, which is the difference between a
+/// config that behaves like today and one whose every dial fails with "no such
+/// network interface".
+pub fn apply_bind_interface(cfg: &mut Value, name: &str) {
+    let name = name.trim();
+    if name.is_empty() {
+        return;
+    }
+    if let Some(list) = cfg.get_mut("outbounds").and_then(|v| v.as_array_mut()) {
+        if let Some(first) = list.first_mut() {
+            first["bind_interface"] = json!(name);
         }
     }
 }
@@ -1694,6 +1722,7 @@ mod stats_tests {
             bypass_lan: true,
             ads: Some("https://example.com/ads.srs".to_string()),
             dial_timeout_secs: 0,
+            bind_interface: String::new(),
         };
         let with = build_config_opts(
             &srv,
@@ -1728,6 +1757,7 @@ mod stats_tests {
             bypass_lan: true,
             ads: None,
             dial_timeout_secs: 0,
+            bind_interface: String::new(),
         };
         let cfg = build_config_opts(
             &srv,
@@ -1865,6 +1895,24 @@ mod stats_tests {
         // a link that named its own list keeps it, h2 included: it asked
         let named = Server { address: "a.example".into(), port: 443, network: "tcp".into(), security: "tls".into(), alpn: "h2,http/1.1".into(), ..Default::default() };
         assert_eq!(tls_block(&named).unwrap()["alpn"], json!(["h2", "http/1.1"]));
+    }
+
+    /// The interface is named on the proxy outbound and nowhere else, and an
+    /// empty name writes nothing: a key the core cannot resolve fails every
+    /// dial, while no key fails the way today does.
+    #[test]
+    fn the_interface_is_named_on_the_proxy_outbound_only() {
+        let mut cfg = json!({"outbounds":[{"type":"vless","tag":"proxy"},{"type":"direct","tag":"direct"}]});
+        apply_bind_interface(&mut cfg, "");
+        assert!(cfg["outbounds"][0].get("bind_interface").is_none(), "no name, no key");
+        apply_bind_interface(&mut cfg, "   ");
+        assert!(cfg["outbounds"][0].get("bind_interface").is_none(), "spaces are no name");
+        apply_bind_interface(&mut cfg, " Wi-Fi ");
+        assert_eq!(cfg["outbounds"][0]["bind_interface"], json!("Wi-Fi"), "trimmed and written");
+        assert!(
+            cfg["outbounds"][1].get("bind_interface").is_none(),
+            "the direct outbound keeps the core's own behaviour"
+        );
     }
 
     /// A lost SYN should cost two seconds, not the core's five, and the longer
