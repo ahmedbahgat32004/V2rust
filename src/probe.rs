@@ -57,6 +57,39 @@ pub fn dial_source(addr: &str, port: u16, cap: std::time::Duration, switch_armed
     }
 }
 
+/// The last few dial-source samples.
+///
+/// The single probe at connect said the route was right at one moment. A dial
+/// that fails twenty seconds later needs the moment it failed, so the probe
+/// runs on a cadence while the tunnel is up and every answer is kept here for
+/// the diagnostics.
+pub const SAMPLE_KEEP: usize = 24;
+
+static SAMPLES: std::sync::Mutex<std::collections::VecDeque<String>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+pub fn note_sample(line: &str) {
+    if let Ok(mut q) = SAMPLES.lock() {
+        q.push_back(line.to_string());
+        while q.len() > SAMPLE_KEEP {
+            q.pop_front();
+        }
+    }
+}
+
+pub fn samples() -> Vec<String> {
+    SAMPLES
+        .lock()
+        .map(|q| q.iter().cloned().collect())
+        .unwrap_or_default()
+}
+
+pub fn reset_samples() {
+    if let Ok(mut q) = SAMPLES.lock() {
+        q.clear();
+    }
+}
+
 pub const PROBE_HOST: &str = "example.com";
 
 /// VPN mode: the tunnel hijacks DNS, so the system resolver is the tunnel.
@@ -789,5 +822,27 @@ mod dial_source_tests {
             line.contains("could not look up"),
             "the line names the lookup as the failure: {line}"
         );
+    }
+}
+
+#[cfg(test)]
+mod sample_tests {
+    use super::*;
+
+    /// The diagnostics carry a series, so the ring has to keep the newest ones
+    /// and drop the oldest rather than growing without a bound.
+    #[test]
+    fn the_samples_ring_keeps_the_newest_and_resets() {
+        reset_samples();
+        assert!(samples().is_empty(), "a fresh session has no samples");
+        for i in 0..(SAMPLE_KEEP + 5) {
+            note_sample(&format!("sample {i}"));
+        }
+        let got = samples();
+        assert_eq!(got.len(), SAMPLE_KEEP, "the ring is bounded");
+        assert_eq!(got.last().unwrap(), &format!("sample {}", SAMPLE_KEEP + 4), "the newest is kept");
+        assert_eq!(got.first().unwrap(), &"sample 5".to_string(), "the oldest five are gone");
+        reset_samples();
+        assert!(samples().is_empty(), "a new session starts clean");
     }
 }

@@ -87,15 +87,29 @@ pub fn build_redacted(
     out.push_str("\n---- outbound dials (this session) ----\n");
     out.push_str(&format!(
         "dials asked for: {}\ndials opened: {}\ntimed out: {}\nrefused: {}\n\
+         aborted by this machine: {} (a local abort: something here cut the \
+         connection, which is not the same failure as a server that never answered)\n\
          opens since the last timeout: {} (most between two timeouts: {})\n\
          a dial that never opened is still counted as asked for: the core does not \
          log a close at this level, so no number here claims to be in flight\n",
-        d.asked_for(), d.opened, d.timeouts, d.refused, d.opens_since_timeout, d.max_opens_since_timeout
+        d.asked_for(), d.opened, d.timeouts, d.refused, d.aborted, d.opens_since_timeout, d.max_opens_since_timeout
     ));
     out.push_str(&format!(
         "frames drawn while minimised: {}\n",
         crate::frames::hidden_frames()
     ));
+    // A series, not a point: one sample at connect said the route was right at
+    // that moment and could say nothing about the moment a dial failed.
+    out.push_str("\n---- where a dial to the server leaves from ----\n");
+    let samples = crate::probe::samples();
+    if samples.is_empty() {
+        out.push_str("no samples this session\n");
+    } else {
+        for l in &samples {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
     out.push_str("\n---- log (this session) ----\n");
     if log.is_empty() {
         out.push_str("(empty)\n");

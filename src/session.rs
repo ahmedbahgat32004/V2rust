@@ -755,6 +755,13 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
     }))
 }
 
+/// How often the dial-source probe samples while the tunnel is up.
+///
+/// One socket every thirty seconds: often enough that a failing minute has
+/// samples in it, rare enough that it cannot add to the load the server is
+/// already struggling with.
+const DIAL_SAMPLE_EVERY_S: u64 = 30;
+
 impl App {
 
     pub(crate) fn new(
@@ -1070,6 +1077,8 @@ impl App {
             dns_error: None,
             rx_probe: None,
             probed: false,
+            rx_dial: None,
+            dial_sampled: None,
             lat: std::collections::HashMap::new(),
             ping_keys: Vec::new(),
             rx_cleanup,
@@ -2568,6 +2577,28 @@ impl App {
         crash::note_clean_exit();
     }
 
+    /// One dial-source sample on a worker thread.
+    ///
+    /// The window thread never waits for a socket: the answer arrives through
+    /// `rx_dial` and is logged and kept then. One sample at a time, so a server
+    /// that hangs cannot queue a second one behind it.
+    fn spawn_dial_sample(&mut self) {
+        if self.rx_dial.is_some() {
+            return;
+        }
+        let Some(s) = self.st.current().cloned() else {
+            return;
+        };
+        let armed = v2rayrust::killswitch::is_armed();
+        let (tx, rx) = channel();
+        self.rx_dial = Some(rx);
+        self.dial_sampled = Some(Instant::now());
+        std::thread::spawn(move || {
+            let line = v2rayrust::probe::dial_source(&s.address, s.port, Duration::from_secs(3), armed);
+            let _ = tx.send(line);
+        });
+    }
+
     pub(crate) fn tick(&mut self) {
         if let Some(rx) = &self.rx_probe {
             if let Ok(res) = rx.try_recv() {
@@ -2703,15 +2734,12 @@ impl App {
             // Where a dial to the server leaves from now that the tun is up. The
             // absence of an inbound line was an argument from silence; this is a
             // socket saying which address it got.
-            if let Some(s) = self.st.current().cloned() {
-                let armed = v2rayrust::killswitch::is_armed();
-                self.log(v2rayrust::probe::dial_source(
-                    &s.address,
-                    s.port,
-                    Duration::from_secs(3),
-                    armed,
-                ));
-            }
+            //
+            // On a worker, not here: this is a TCP connect with a three second
+            // cap, and running it in the frame body is a frozen window whenever
+            // the server is slow. His 1.216 bundle has a 2967.2 ms body whose
+            // connect line took 2783 ms - the same call, on the same thread.
+            self.spawn_dial_sample();
             self.start_ip_lookup();
         }
         if self.phase != Phase::Connected {
@@ -2819,6 +2847,26 @@ impl App {
                     self.ping_offer = false;
                     self.save_due = Some(Instant::now());
                 }
+            }
+        }
+        // A dial that fails twenty seconds in needs the route at twenty
+        // seconds, not the one sample taken at connect. Every sample is a socket
+        // and a line, so it runs on its own thread and its answer is kept for
+        // the diagnostics.
+        if self.phase == Phase::Connected
+            && self.rx_dial.is_none()
+            && self
+                .dial_sampled
+                .map(|t| t.elapsed() >= Duration::from_secs(DIAL_SAMPLE_EVERY_S))
+                .unwrap_or(true)
+        {
+            self.spawn_dial_sample();
+        }
+        if let Some(rx) = &self.rx_dial {
+            if let Ok(line) = rx.try_recv() {
+                self.rx_dial = None;
+                v2rayrust::probe::note_sample(&line);
+                self.log(line);
             }
         }
         if self.phase == Phase::Connected && !self.probed && self.rx_probe.is_none() {

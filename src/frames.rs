@@ -14,6 +14,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static HIDDEN_FRAMES: AtomicU64 = AtomicU64::new(0);
 
+/// Whether a frame is one nobody can see.
+///
+/// Two ways to be unseen and only one of them was ever handled: closed to the
+/// tray, and minimised. Windows keeps a minimised window `WS_VISIBLE`, so every
+/// test that asked "is it visible" answered yes and the body ran at the app's
+/// own cadence in the taskbar. The rule lives here, where a Linux test can
+/// reach it, rather than inside the window module that only Windows compiles.
+pub fn unseen(closed_to_tray: bool, minimised: bool) -> bool {
+    closed_to_tray || minimised
+}
+
 /// One frame drawn while the window was minimised.
 pub fn hidden_frame() {
     HIDDEN_FRAMES.fetch_add(1, Ordering::Relaxed);
@@ -29,6 +40,14 @@ pub fn reset() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn minimised_is_unseen_and_so_is_closed_to_the_tray() {
+        assert!(super::unseen(false, true), "a minimised window is a window nobody can see");
+        assert!(super::unseen(true, false), "closed to the tray is the case that already worked");
+        assert!(super::unseen(true, true));
+        assert!(!super::unseen(false, false), "a window on screen is drawn");
+    }
+
     #[test]
     fn the_counter_starts_at_zero_and_counts_what_it_is_given() {
         super::reset();

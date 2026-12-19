@@ -31,6 +31,11 @@ pub struct DialStats {
     pub timeouts: u64,
     /// dials the other end refused outright
     pub refused: u64,
+    /// dials this machine's own stack aborted (`WSAECONNABORTED`). A local
+    /// abort is not a remote silence: one says something on this machine cut
+    /// the connection, the other says the server never answered. Lumping them
+    /// into one number hid the only one of the two that is certainly ours.
+    pub aborted: u64,
     /// outbound opens since the previous timeout, and the most that ever were.
     /// A rate, not a count in flight: the core does not log a close at this
     /// level, so anything called "in flight" would be a guess wearing a label.
@@ -42,7 +47,7 @@ impl DialStats {
     /// Every dial the core started: the ones that opened, plus the ones that
     /// timed out or were refused. Derived, so it cannot drift from the parts.
     pub fn asked_for(&self) -> u64 {
-        self.opened + self.timeouts + self.refused
+        self.opened + self.timeouts + self.refused + self.aborted
     }
 
     /// One core log line. The shapes are the ones his own sessions carry:
@@ -57,6 +62,12 @@ impl DialStats {
     /// log level: a counter called `open now` read 115 on a session with one
     /// timeout, which is the number that made this rewrite necessary.
     pub fn feed(&mut self, line: &str) {
+        // first, because an aborted line carries the dial it aborted and would
+        // otherwise be read as one that opened
+        if line.contains("aborted by the software in your host machine") {
+            self.aborted += 1;
+            return;
+        }
         if line.contains("i/o timeout") {
             self.timeouts += 1;
             self.max_opens_since_timeout = self.max_opens_since_timeout.max(self.opens_since_timeout);
@@ -92,5 +103,29 @@ pub fn stats() -> DialStats {
 pub fn reset() {
     if let Ok(mut g) = DIALS.lock() {
         *g = Some(DialStats::default());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The three ways a dial ends are counted apart, because they are three
+    /// different defects: the server answered, the server never answered, or
+    /// this machine cut it.
+    #[test]
+    fn a_local_abort_is_not_a_timeout_and_not_an_open() {
+        let mut d = DialStats::default();
+        // the line his 1.216 bundle carries twelve times, verbatim in shape
+        d.feed("+0200 2026-12-19 16:45:13 ERROR [502487117 2.61s] connection: open connection to 20.33.3.2:443 using outbound/vless[proxy]: dial tcp 31.76.98.170:10002: connectex: An established connection was aborted by the software in your host machine.");
+        assert_eq!(d.aborted, 1, "an abort is its own count");
+        assert_eq!(d.timeouts, 0, "an abort is not a timeout");
+        assert_eq!(d.opened, 0, "an abort is not an open, though the line says open connection");
+        assert_eq!(d.asked_for(), 1, "and it is still a dial that was asked for");
+
+        d.feed("+0200 2026-12-19 16:45:21 ERROR [2905696255 5.0s] connection: open connection to 34.98.110.65:443 using outbound/vless[proxy]: dial tcp 31.76.98.170:10002: i/o timeout");
+        d.feed("+0200 2026-12-19 16:45:34 INFO [1513983509 0ms] outbound/vless[proxy]: outbound connection to 162.159.200.1:123");
+        assert_eq!((d.aborted, d.timeouts, d.opened), (1, 1, 1));
+        assert_eq!(d.asked_for(), 3, "the three parts add up to the dials asked for");
     }
 }

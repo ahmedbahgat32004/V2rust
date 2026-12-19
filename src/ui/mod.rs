@@ -1041,9 +1041,18 @@ impl eframe::App for App {
         // A frame on a minimised window is a frame nobody sees. Counted, so the
         // diagnostics can answer "does it spin in the taskbar" with a number
         // instead of an intention.
-        if ctx.input(|i| i.viewport().minimized.unwrap_or(false)) {
+        let minimised = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        if minimised {
             v2rayrust::frames::hidden_frame();
         }
+        // A minimised window is a window nobody can see, so it is the same state
+        // as one closed to the tray: the body below is skipped and no frame is
+        // armed. Without this the whole page body ran at the app's own cadence
+        // while the window sat in the taskbar - 8411 frames in his 1.216
+        // session, every one of them drawn and thrown away. The counter above
+        // still reports the frames that arrive between the window minimising and
+        // the next frame noticing, so the number stays honest and near zero.
+        let hidden = v2rayrust::frames::unseen(self.hidden, minimised);
         // Who caused this frame. A pointer, a key, focus or a scroll belongs to
         // the person using the window, and the report names it that way; the
         // scheduler credits everything else to the site whose cadence came due or
@@ -1237,7 +1246,7 @@ impl eframe::App for App {
                 self.log(format!(
                     "updates: {}, {}",
                     self.updates,
-                    v2rayrust::wakes::report_line(drawn, armed, self.hidden)
+                    v2rayrust::wakes::report_line(drawn, armed, hidden)
                 ));
                 // every frame has a cause: the site whose cadence won, input, or
                 // egui. The counts add up to the frames drawn, so a line that
@@ -1273,7 +1282,7 @@ impl eframe::App for App {
         self.ctx = Some(ctx.clone());
         self.row_hit = false;
         self.traffic_visible
-            .store(self.page == Page::Traffic && !self.hidden, Ordering::Relaxed);
+            .store(self.page == Page::Traffic && !hidden, Ordering::Relaxed);
         self.tick();
         if self.autoconnect && self.launch_wait.is_none() {
             // The launch path waits for a network that is up before it dials,
@@ -1457,7 +1466,7 @@ impl eframe::App for App {
         // What the other threads read: whether a frame is worth asking for. It is
         // written here, once per frame, because this is the only place that knows
         // - and the tick thread stops waking the loop while it is false.
-        v2rayrust::wakes::set_shown(!self.hidden);
+        v2rayrust::wakes::set_shown(!hidden);
 
         // Nothing below this line can be seen. The state machine above has run,
         // the tray's queued clicks and a close request have been handled, and
@@ -1465,7 +1474,7 @@ impl eframe::App for App {
         // window nobody can look at. A hidden window that pays for all of that a
         // thousand times a second is how a tray app ends up costing a whole core,
         // so the frame ends here.
-        if self.hidden {
+        if hidden {
             // the idle period, not the busy one: nothing is animating, and this
             // is the cadence the tick thread wakes the state machine at
             self.tick_ms.store(1000, Ordering::Relaxed);
@@ -1473,7 +1482,7 @@ impl eframe::App for App {
             v2rayrust::gaps::note_body(build_t0.elapsed().as_secs_f64() * 1000.0);
             self.last_frame_end = Some(std::time::Instant::now());
             // taken and dropped: nothing of ours is worth a frame nobody can see
-            let _ = v2rayrust::wakes::arm(self.hidden);
+            let _ = v2rayrust::wakes::arm(hidden);
             return;
         }
 
@@ -1720,7 +1729,7 @@ impl eframe::App for App {
         v2rayrust::gaps::note_body(build_t0.elapsed().as_secs_f64() * 1000.0);
         // one repaint per frame, at the shortest cadence any site asked for, and
         // none at all when nothing asked
-        if let Some(ms) = v2rayrust::wakes::arm(self.hidden) {
+        if let Some(ms) = v2rayrust::wakes::arm(hidden) {
             ctx.request_repaint_after(Duration::from_millis(ms));
         }
     }
