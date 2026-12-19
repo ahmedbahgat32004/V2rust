@@ -339,10 +339,20 @@ mod tests {
 mod section_tests {
     use super::*;
 
+    /// The slowest-section slot is one global, and tests run in parallel: a
+    /// test that notes a section and reads it back races every other test that
+    /// notes one. This is the lock they all take.
+    pub(super) static SECTION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock() -> std::sync::MutexGuard<'static, ()> {
+        SECTION_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// The body line has to name the part that took the time, and it has to name
     /// the worst one rather than whichever was recorded last.
     #[test]
     fn the_worst_section_over_the_floor_is_the_one_reported() {
+        let _lock = lock();
         let _ = take_section();
         // below the floor: not worth a line
         note_section("rail", SECTION_FLOOR_MS - 1.0);
@@ -360,6 +370,7 @@ mod section_tests {
 
     #[test]
     fn the_line_carries_the_section_only_when_one_was_slow() {
+        let _lock = lock();
         let _ = take_section();
         let body = vec![(200.0_f64, Vec::new())];
         let line = report_bodies(&body, "up").expect("a line for a slow body");
@@ -376,12 +387,14 @@ mod section_tests {
 #[cfg(test)]
 mod section_name_tests {
     use super::*;
+    use super::section_tests::SECTION_LOCK;
 
     /// The line has to carry the name it was given, including a piece of a page:
     /// "the Home page at 417.8 ms" is what sent the finer timing, and the finer
     /// timing is useless if the report renames it.
     #[test]
     fn a_piece_of_a_page_reaches_the_line_by_its_own_name() {
+        let _lock = SECTION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _ = take_section();
         note_section("the Home page's rows", 400.0);
         note_section("the Home page's header", 120.0);
