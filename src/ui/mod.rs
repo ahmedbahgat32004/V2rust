@@ -1643,16 +1643,21 @@ impl eframe::App for App {
                 }
             });
 
-        v2rayrust::gaps::note_section(
-            match self.page {
-                Page::Home => "the Home page",
-                Page::Log => "the Log page",
-                Page::Traffic => "the Traffic page",
-                Page::Apps => "the Apps page",
-                Page::Settings => "the Settings page",
-            },
-            page_t0.elapsed().as_secs_f64() * 1000.0,
-        );
+        // Home times its own four pieces, so the page-level number would always
+        // win the "slowest part" line and say nothing the pieces do not: the
+        // 417.8 ms it reported named the page, which is what sent this change.
+        if self.page != Page::Home {
+            v2rayrust::gaps::note_section(
+                match self.page {
+                    Page::Home => "the Home page",
+                    Page::Log => "the Log page",
+                    Page::Traffic => "the Traffic page",
+                    Page::Apps => "the Apps page",
+                    Page::Settings => "the Settings page",
+                },
+                page_t0.elapsed().as_secs_f64() * 1000.0,
+            );
+        }
 
         self.dialogs(ctx);
 

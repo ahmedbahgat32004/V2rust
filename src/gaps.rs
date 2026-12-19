@@ -372,3 +372,24 @@ mod section_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod section_name_tests {
+    use super::*;
+
+    /// The line has to carry the name it was given, including a piece of a page:
+    /// "the Home page at 417.8 ms" is what sent the finer timing, and the finer
+    /// timing is useless if the report renames it.
+    #[test]
+    fn a_piece_of_a_page_reaches_the_line_by_its_own_name() {
+        let _ = take_section();
+        note_section("the Home page's rows", 400.0);
+        note_section("the Home page's header", 120.0);
+        let line = report_bodies(&[(420.0, Vec::new())], "up")
+            .expect("a body over the floor gets a line");
+        assert!(
+            line.contains("the slowest part was the Home page's rows at 400.0 ms"),
+            "the slower piece is the one named, and it keeps its own name: {line}"
+        );
+    }
+}

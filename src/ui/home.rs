@@ -15,6 +15,11 @@ use v2rayrust::theme::tint;
 use v2rayrust::vpn;
 
 
+/// Note how long one piece of the Home page took, for the slow-body line.
+fn note_piece(what: &'static str, t0: Instant) {
+    v2rayrust::gaps::note_section(what, t0.elapsed().as_secs_f64() * 1000.0);
+}
+
 impl App {
 
     /// Is this row drawn as picked? With nothing multi-picked this is the plain
@@ -43,6 +48,10 @@ impl App {
 
     /// Where the toggle knob is drawn, 0 = dark end, 1 = light end.
     pub(crate) fn draw_home(&mut self, ui: &mut egui::Ui) {
+        // One timer per piece, because "the Home page" at 417.8 ms named the
+        // page and not the work: the next bundle should say which part of the
+        // page it was. The floor in `note_section` keeps the cheap ones quiet.
+        let piece_t = Instant::now();
         let p = self.pal;
         let area = ui.max_rect();
         // The design package leads with the risk strip: the one place a user can
@@ -453,6 +462,8 @@ impl App {
             });
             ui.add_space(4.0);
         }
+        note_piece("the Home page's header", piece_t);
+        let piece_t = Instant::now();
         // The search box and the sort control, above the list. The list can be
         // long, and a search is the only way to find one server in it without
         // reading every row.
@@ -462,6 +473,8 @@ impl App {
             self.draw_ping_offer(ui);
             before - ui.available_height()
         };
+        note_piece("the Home page's list bar", piece_t);
+        let piece_t = Instant::now();
         let footer_h = 0.0;
         
         let list_h = (area.height() - 40.0 - bar_h - strip_h - bar_extra - footer_h).max(80.0);
@@ -566,11 +579,14 @@ impl App {
                 *self.row_h.borrow_mut() = heights;
                 ui.add_space(60.0);
             });
+        note_piece("the Home page's rows", piece_t);
+        let piece_t = Instant::now();
         self.finish_server_drag(ui);
         // The switch build keeps its anchored disc; the design package puts a
         // full-width footer at the bottom of the page instead, so Connect is a
         // named button that cannot scroll away and the two tests sit beside it.
                 self.draw_home_controls(ui, area);
+        note_piece("the Home page's footer", piece_t);
     }
 
 

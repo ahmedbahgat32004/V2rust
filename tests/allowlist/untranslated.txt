@@ -372,3 +372,7 @@ DNS: fake-IP  |  nothing draws this strip any more: the chips it built were repl
 DNS: {}  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence
 Ads: on  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence
 Ads: off  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence
+the Home page's header  |  a name for a timing line in the log, not a word on the screen
+the Home page's list bar  |  a name for a timing line in the log, not a word on the screen
+the Home page's rows  |  a name for a timing line in the log, not a word on the screen
+the Home page's footer  |  a name for a timing line in the log, not a word on the screen
