@@ -56,6 +56,7 @@ jobs:
           bash ci/test-palette.sh
           bash ci/test-colours.sh
           bash ci/test-motion.sh
+          bash ci/test-top-cpu.sh
       - name: Build the emulator APK with the network fixture
         run: |
           ./ci/build-libbox.sh build/libbox-x86_64.aar android/amd64

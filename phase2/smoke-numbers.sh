@@ -160,40 +160,11 @@ sleep 3
 wakefulness=$(adb_run shell dumpsys power 2>/dev/null | tr -d '\r' | grep -m1 'mWakefulness=' || true)
 echo "power: ${wakefulness:-<empty>}" | tee -a "$artifact/smoke.txt"
 echo "$wakefulness" | grep -q 'Asleep' || { echo 'The screen did not go to sleep, so an idle CPU sample would measure the screen.' >&2; exit 1; }
-# One sample a second for a minute. The column is found from top's own header rather than
-# assumed: Android's top puts %CPU in brackets in one place and bare in another depending on
-# the version, and a positional guess reads a memory column and reports it as CPU.
+# One sample a second for a minute, and the percentage comes from ci/top-cpu.py, which is
+# tested on the host against both shapes of top's header rather than in a comment.
 adb_run shell top -b -d 1 -n 60 > "$artifact/top-screen-off.txt" 2>&1 || true
-python3 - "$artifact/top-screen-off.txt" "$app" > "$artifact/cpu-screen-off.txt" <<'PY2' || true
-import re, sys
-path, package = sys.argv[1], sys.argv[2]
-lines = open(path, encoding='utf-8', errors='replace').read().split('\n')
-cpu = None
-for line in lines:
-    tokens = line.split()
-    if tokens and tokens[0] == 'PID':
-        for index, token in enumerate(tokens):
-            if '%CPU' in token:
-                cpu = index
-                break
-        break
-if cpu is None:
-    raise SystemExit(0)
-# The header merges the state letter and the CPU column into one token ("S[%CPU]") while every
-# data row splits them, so the index taken from the header is one short of the row it describes.
-# This run produced no sample at all because of exactly that: the parser read the state letter.
-if lines and any(t.strip('[]') != '%CPU' for t in lines[0].split() if '%CPU' in t):
-    cpu += 1
-for line in lines:
-    if package not in line:
-        continue
-    tokens = line.split()
-    if len(tokens) <= cpu:
-        continue
-    value = tokens[cpu].strip('[]')
-    if re.fullmatch(r'[0-9]+(\.[0-9]+)?', value):
-        print(value)
-PY2
+python3 ci/top-cpu.py "$artifact/top-screen-off.txt" "$app" > "$artifact/cpu-screen-off.txt" \
+  || { echo "The CPU sample could not be read out of top's output: $(python3 ci/top-cpu.py "$artifact/top-screen-off.txt" "$app" 2>&1 >/dev/null)" >&2; exit 1; }
 cpu_off=$(median < "$artifact/cpu-screen-off.txt")
 samples_off=$(wc -l < "$artifact/cpu-screen-off.txt")
 # The median is the brief's figure; the mean and the peak go beside it because the first
