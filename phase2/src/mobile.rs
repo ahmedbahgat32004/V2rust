@@ -1001,6 +1001,9 @@ pub struct Mobile {
     /// The mode or the list changed while the tunnel is up, so the screen says the change
     /// applies on reconnect and offers it.
     per_app_dirty: bool,
+    /// Where the mode row's first and last option were last drawn, so the marker is written
+    /// once per layout instead of once per frame.
+    mode_row_log: Option<(i32, i32)>,
     apps_ok: bool,
     form: Option<Form>,
     dark_system: bool,
@@ -1183,6 +1186,7 @@ impl Mobile {
             app_list_loaded: false,
             app_query: String::new(),
             per_app_dirty: false,
+            mode_row_log: None,
             apps_ok: true,
             form: None,
             dark_system,
@@ -2197,11 +2201,29 @@ fn toggle_row(ui: &mut egui::Ui, caption: &str, on: &mut bool, p: &Palette) -> b
 }
 
 fn segment(ui: &mut egui::Ui, caption: &str, names: &[&str], value: &mut u8, p: &Palette) -> bool {
+    segment_measured(ui, caption, names, value, p).0
+}
+
+/// The same control, and where its first and last option were drawn. The row is laid out
+/// right to left, so the first option belongs at the right: a person reading Arabic meets
+/// كل التطبيقات before محددة, and a row that offers the narrowest choice first is the array's
+/// order rather than the language's. That is a picture-only defect, so the positions are
+/// handed back for the gate to assert.
+fn segment_measured(
+    ui: &mut egui::Ui,
+    caption: &str,
+    names: &[&str],
+    value: &mut u8,
+    p: &Palette,
+) -> (bool, Option<(f32, f32)>) {
     let mut changed = false;
+    let mut edges = None;
     ui.horizontal(|ui| {
         ui.label(label(caption, 14.0, p.ink));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            for index in (0..names.len()).rev() {
+            let mut first = 0.0;
+            let mut last = 0.0;
+            for index in 0..names.len() {
                 let chosen = *value as usize == index;
                 let button =
                     egui::Button::new(label(names[index], 12.0, if chosen { p.on } else { p.ink }))
@@ -2209,14 +2231,21 @@ fn segment(ui: &mut egui::Ui, caption: &str, names: &[&str], value: &mut u8, p: 
                         .rounding(10.0);
                 let response = ui.add(button);
                 press_tint(ui, &response, 10.0, p);
+                if index == 0 {
+                    first = response.rect.center().x;
+                }
+                if index + 1 == names.len() {
+                    last = response.rect.center().x;
+                }
                 if response.clicked() && !chosen {
                     *value = index as u8;
                     changed = true;
                 }
             }
+            edges = Some((first, last));
         });
     });
-    changed
+    (changed, edges)
 }
 
 /// A paragraph of Arabic that may wrap. The text is wrapped in logical order and each line
@@ -3632,7 +3661,26 @@ impl Mobile {
             ui.set_min_width(ui.available_width());
             ui.label(label("ماذا يمرّ عبر النفق", 12.0, p.quiet).strong());
             let mut mode = self.state.per_app_mode;
-            if segment(ui, "الوضع", &["كل التطبيقات", "استثناء", "محددة"], &mut mode, p) {
+            let (mode_changed, edges) = segment_measured(
+                ui,
+                "الوضع",
+                &["كل التطبيقات", "استثناء", "محددة"],
+                &mut mode,
+                p,
+            );
+            if let Some((first, last)) = edges {
+                let key = (first.round() as i32, last.round() as i32);
+                if self.mode_row_log != Some(key) {
+                    self.mode_row_log = Some(key);
+                    #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
+                    crate::android_log_tag(
+                        4,
+                        "v2rust-phase4",
+                        &format!("mobile UI mode row first={} last={}", key.0, key.1),
+                    );
+                }
+            }
+            if mode_changed {
                 self.state.per_app_mode = mode;
                 self.per_app_dirty = connected;
                 self.save();

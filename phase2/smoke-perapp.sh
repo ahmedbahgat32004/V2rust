@@ -137,6 +137,27 @@ installed=$(adb_run shell pm list packages 2>/dev/null | tr -d '\r' | grep -c '^
 echo "the per-app screen listed $count app(s) it can open; the phone has $installed installed package(s)" \
   | tee -a "$artifact/smoke.txt"
 (( listed == 1 )) || { echo 'The per-app screen opened without reading a single app.' >&2; exit 1; }
+# The mode row's order is a picture-only property - the tests cannot see it and the first
+# screenshot did not catch it - so the screen reports where it drew its first and last option
+# and the gate asserts the first sits to the right of the last. In a right-to-left layout the
+# first choice a person meets is the rightmost one; the reverse offers the narrowest mode
+# first (net-ci110's picture read محددة, استثناء, كل التطبيقات from the right).
+row=
+for _ in $(seq 1 10); do
+  markers
+  row=$(grep -E 'mobile UI mode row first=-?[0-9]+ last=-?[0-9]+' "$artifact/markers.txt" | tail -1 || true)
+  [[ -n $row ]] && break
+  sleep 1
+done
+[[ -n $row ]] || { echo 'The per-app screen never reported where its mode row drew.' >&2; exit 1; }
+first=$(printf '%s' "$row" | sed -n 's/.*first=\(-\{0,1\}[0-9][0-9]*\).*/\1/p')
+last=$(printf '%s' "$row" | sed -n 's/.*last=\(-\{0,1\}[0-9][0-9]*\).*/\1/p')
+echo "mode row: the first option drew at x=$first, the last at x=$last" | tee -a "$artifact/smoke.txt"
+if [[ -z $first || -z $last ]] || (( first <= last )); then
+  echo "The mode row is drawn left to right: the first option sits at x=$first and the last at x=$last, so a right-to-left reader meets the narrowest choice first." >&2
+  exit 1
+fi
+
 # The screen is a picture, not a number: keep one so the icons and the Arabic rows can be
 # looked at instead of inferred from a count. It is taken in "only" mode, because that is the
 # mode that draws the list: the all-apps screen is a mode selector and an empty page, and a
