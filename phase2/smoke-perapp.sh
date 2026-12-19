@@ -94,6 +94,33 @@ hook() {
   (( rc == 0 )) || { echo "The gate could not deliver its hook action: $1" >&2; exit 1; }
 }
 
+# --- the screen reads the apps the phone can open -----------------------------------
+# Before any traffic case: the screen is opened through the hook, and it has to come up with
+# a list read from the package manager. A screen that opens empty would still let every
+# traffic case pass, because those set the mode through the hook, so this is its own check.
+before_apps=$(marker_count 'mobile UI apps loaded')
+hook screen:apps
+opened=0
+for _ in $(seq 1 15); do
+  sleep 1
+  markers
+  grep -Eq 'mobile UI transition .*->Apps' "$artifact/markers.txt" && { opened=1; break; }
+done
+(( opened == 1 )) || { echo 'The per-app screen never opened.' >&2; exit 1; }
+listed=0
+for _ in $(seq 1 15); do
+  sleep 1
+  markers
+  line=$(grep -E 'mobile UI apps loaded [0-9]+' "$artifact/markers.txt" | tail -1 || true)
+  if [[ -n $line ]]; then
+    count=$(printf '%s' "$line" | sed -n 's/.*apps loaded \([0-9][0-9]*\).*/\1/p')
+    if [[ -n $count ]] && (( count > 0 )); then listed=1; break; fi
+  fi
+done
+echo "the per-app screen listed $count app(s) it can open" | tee -a "$artifact/smoke.txt"
+(( listed == 1 )) || { echo 'The per-app screen opened without reading a single app.' >&2; exit 1; }
+echo "PASS: the per-app screen opens and reads the apps this phone can open ($count)" | tee -a "$artifact/smoke.txt"
+
 # One request from the device, through whatever the tunnel currently carries.
 probe() {
   adb_run shell "(printf 'GET /sub HTTP/1.0\r\n\r\n'; sleep 6) | nc 1.2.3.4 80 2>&1" | tr -d '\r' || true

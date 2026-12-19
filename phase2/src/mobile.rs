@@ -314,6 +314,21 @@ fn session_up(bridge: Bridge) -> i64 {
     .unwrap_or(-1)
 }
 
+/// The apps a person can open, as the per-app screen needs them: one JSON array of
+/// package, label and a 32x32 RGBA icon, base64. Read once when the screen opens.
+#[cfg(any(feature = "mobile-ui", feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
+fn apps_json(bridge: Bridge) -> Option<String> {
+    with_activity(bridge, |env, activity| {
+        let value = env.call_method(activity, "appsJson", "()Ljava/lang/String;", &[])?.l()?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        let text: String = env.get_string(&value.into())?.into();
+        Ok(Some(text))
+    })
+    .flatten()
+}
+
 fn request_vpn(bridge: Bridge, link: &str, allow_ipv6: bool, per_app_mode: u8, packages: &str) {
     let sent = with_activity(bridge, |env, activity| {
         let link = env.new_string(link)?;
@@ -632,6 +647,7 @@ enum Screen {
     Servers,
     Settings,
     Colors,
+    Apps,
 }
 
 impl Screen {
@@ -698,6 +714,8 @@ fn direction(from: Screen, to: Screen) -> f32 {
         (Screen::Settings, Screen::Servers) => 1.0,
         (Screen::Servers, Screen::Colors) => -1.0,
         (Screen::Colors, Screen::Servers) => 1.0,
+        (Screen::Settings, Screen::Apps) => -1.0,
+        (Screen::Apps, Screen::Settings) => 1.0,
         (_, _) => -1.0,
     }
 }
@@ -975,6 +993,14 @@ pub struct Mobile {
     /// Home shows the per-app list instead of the power button.
     show_apps: bool,
     apps: Vec<AppUse>,
+    /// The per-app screen: the launchable apps, read once when the screen opens, and the
+    /// search text. The stored selection is pruned against this list, never the other way.
+    app_list: Vec<AppRow>,
+    app_list_loaded: bool,
+    app_query: String,
+    /// The mode or the list changed while the tunnel is up, so the screen says the change
+    /// applies on reconnect and offers it.
+    per_app_dirty: bool,
     apps_ok: bool,
     form: Option<Form>,
     dark_system: bool,
@@ -1153,6 +1179,10 @@ impl Mobile {
             tab: 0,
             show_apps: false,
             apps: Vec::new(),
+            app_list: Vec::new(),
+            app_list_loaded: false,
+            app_query: String::new(),
+            per_app_dirty: false,
             apps_ok: true,
             form: None,
             dark_system,
@@ -1679,6 +1709,7 @@ impl Mobile {
                             "servers" => Screen::Servers,
                             "colors" => Screen::Colors,
                             "settings" => Screen::Settings,
+                            "apps" => Screen::Apps,
                             _ => Screen::Home,
                         };
                         self.go_to(screen);
@@ -1913,6 +1944,12 @@ impl Mobile {
 #[serde(default)]
 struct AppUse {
     bytes: i64,
+    label: String,
+}
+
+/// One row of the per-app screen: the package and the label the system gives it.
+struct AppRow {
+    package: String,
     label: String,
 }
 
@@ -2316,7 +2353,7 @@ impl Mobile {
         self.transition = Some(Transition::new(from, to, now));
         self.screen = to;
         // Lists arrive in order every time their screen comes in.
-        if matches!(to, Screen::Servers | Screen::Colors) {
+        if matches!(to, Screen::Servers | Screen::Colors | Screen::Apps) {
             self.rows = crate::motion::Tween::settled_at(0.0);
             self.rows.retarget(1.0, now, crate::motion::ROWS + 0.14);
         }
@@ -2332,6 +2369,7 @@ impl Mobile {
                 Screen::Servers => self.proxy_view(ui, p),
                 Screen::Settings => self.settings_view(ui, ctx, p),
                 Screen::Colors => self.colors_view(ui, p),
+                Screen::Apps => self.apps_view(ui, p),
             });
     }
 
@@ -3480,6 +3518,26 @@ impl Mobile {
         ui.add_space(3.0);
         p.card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
+            ui.label(label("التطبيقات", 12.0, p.quiet).strong());
+            let summary = match self.state.per_app_mode {
+                1 => "كل التطبيقات إلا المختارة",
+                2 => "المختارة فقط",
+                _ => "كل التطبيقات",
+            };
+            let row = ui.add_sized(
+                [ui.available_width(), 44.0],
+                egui::Button::new(label(format!("ما يمرّ عبر النفق: {summary}"), 14.0, p.ink))
+                    .fill(p.tint)
+                    .rounding(10.0),
+            );
+            press_tint(ui, &row, 10.0, p);
+            if row.clicked() {
+                self.go_to(Screen::Apps);
+            }
+        });
+        ui.add_space(3.0);
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(label("حول", 12.0, p.quiet).strong());
             ui.label(label(format!("v2rust {VERSION_NAME}"), 15.0, p.ink));
             ui.label(label("النواة sing-box", 12.0, p.quiet));
@@ -3548,6 +3606,177 @@ impl Mobile {
     /// a preview of the screen the colour will be painted on. The preview's space is
     /// reserved first and painted last, so a tap on a swatch shows in it in the same
     /// frame as the tap.
+    /// The per-app screen: which apps the tunnel carries. The list is read when the screen
+    /// opens, and the stored selection is pruned against it, so a row cannot outlive the app
+    /// it names and the store never accumulates packages that are no longer on the phone.
+    fn apps_view(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        if !self.app_list_loaded {
+            self.load_apps();
+        }
+        let connected = self.state_code == 2;
+        if self.sub_header(ui, "التطبيقات", Some(self.state.per_app.len()), p) {
+            self.go_to(Screen::Settings);
+        }
+        ui.add_space(3.0);
+        p.card().show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(label("ماذا يمرّ عبر النفق", 12.0, p.quiet).strong());
+            let mut mode = self.state.per_app_mode;
+            if segment(ui, "الوضع", &["كل التطبيقات", "استثناء", "محددة"], &mut mode, p) {
+                self.state.per_app_mode = mode;
+                self.per_app_dirty = connected;
+                self.save();
+            }
+            let explain = match self.state.per_app_mode {
+                1 => "كل التطبيقات تمرّ عبر النفق إلا ما تختاره.",
+                2 => "لا يمرّ عبر النفق إلا ما تختاره.",
+                _ => "كل التطبيقات تمرّ عبر النفق.",
+            };
+            ui.label(label(explain, 12.0, p.quiet));
+            if self.state.per_app_mode != 0 {
+                // One clause, because a person who excludes an app and still sees their
+                // subscription refresh should understand it rather than file it as a bug.
+                ui.label(label(
+                    "يبقى تطبيق v2rust داخل النفق دائمًا، لأنه هو من يجلب الاشتراكات ويتحقق من التحديثات.",
+                    11.0,
+                    p.quiet,
+                ));
+            }
+        });
+        if self.state.per_app_mode != 0 {
+            ui.add_space(3.0);
+            p.card().show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.add_sized(
+                    [ui.available_width(), 39.0],
+                    egui::TextEdit::singleline(&mut self.app_query)
+                        .hint_text(crate::arabic::shape("ابحث باسم التطبيق")),
+                );
+                let query = self.app_query.trim().to_lowercase();
+                let rows: Vec<(String, String, bool)> = self
+                    .app_list
+                    .iter()
+                    .filter(|row| {
+                        query.is_empty()
+                            || row.label.to_lowercase().contains(&query)
+                            || row.package.to_lowercase().contains(&query)
+                    })
+                    .map(|row| {
+                        (
+                            row.package.clone(),
+                            row.label.clone(),
+                            self.state.per_app.iter().any(|name| name == &row.package),
+                        )
+                    })
+                    .collect();
+                if rows.is_empty() {
+                    ui.label(label("لا تطبيق بهذا الاسم.", 12.0, p.quiet));
+                }
+                for (package, name, chosen) in rows {
+                    let mark = if chosen { "✓" } else { "○" };
+                    let row = ui.add_sized(
+                        [ui.available_width(), 40.0],
+                        egui::Button::new(label(
+                            format!("{mark}  {name}"),
+                            14.0,
+                            if chosen { p.accent } else { p.ink },
+                        ))
+                        .fill(p.tint)
+                        .rounding(10.0),
+                    );
+                    press_tint(ui, &row, 10.0, p);
+                    if row.clicked() {
+                        if chosen {
+                            self.state.per_app.retain(|name| name != &package);
+                        } else {
+                            self.state.per_app.push(package.clone());
+                        }
+                        self.per_app_dirty = connected;
+                        self.save();
+                        #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
+                        crate::android_log_tag(
+                            4,
+                            "v2rust-phase4",
+                            &format!("mobile UI per-app picked {}", self.state.per_app.len()),
+                        );
+                    }
+                }
+            });
+        }
+        if connected && self.per_app_dirty {
+            ui.add_space(3.0);
+            p.card().show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.label(label("التغييرات تُطبَّق عند إعادة الاتصال.", 12.0, p.quiet));
+                let again = ui.add_sized(
+                    [ui.available_width(), 43.0],
+                    egui::Button::new(label("إعادة الاتصال الآن", 14.0, p.on).strong())
+                        .fill(p.accent)
+                        .rounding(10.0),
+                );
+                press_tint(ui, &again, 10.0, p);
+                if again.clicked() {
+                    self.reconnect_now();
+                }
+            });
+        }
+        ui.add_space(6.0);
+        ui.label(label(
+            format!("{} تطبيقًا يمكن فتحه على هذا الجهاز", self.app_list.len()),
+            11.0,
+            p.quiet,
+        ));
+    }
+
+    /// Reads the launchable apps and prunes the stored selection against them. A package
+    /// that is gone is dropped here, not skipped quietly at establish: the screen must not
+    /// list an app the phone no longer has.
+    fn load_apps(&mut self) {
+        self.app_list_loaded = true;
+        let mut rows: Vec<AppRow> = Vec::new();
+        if let Some(text) = apps_json(self.bridge) {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                if let Some(list) = value.as_array() {
+                    for row in list {
+                        let package = row.get("package").and_then(|v| v.as_str()).unwrap_or("");
+                        if package.is_empty() {
+                            continue;
+                        }
+                        let name = row.get("label").and_then(|v| v.as_str()).unwrap_or(package);
+                        rows.push(AppRow { package: package.to_string(), label: name.to_string() });
+                    }
+                }
+            }
+        }
+        let before = self.state.per_app.len();
+        let installed: Vec<String> = rows.iter().map(|row| row.package.clone()).collect();
+        self.state.per_app.retain(|name| installed.iter().any(|package| package == name));
+        if self.state.per_app.len() != before {
+            self.save();
+        }
+        #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
+        crate::android_log_tag(
+            4,
+            "v2rust-phase4",
+            &format!(
+                "mobile UI apps loaded {} stored {}",
+                rows.len(),
+                self.state.per_app.len()
+            ),
+        );
+        self.app_list = rows;
+    }
+
+    /// The service reads the list when it establishes the tunnel, so applying a change means
+    /// reconnecting. The disc already knows how to connect as soon as a stop lands.
+    fn reconnect_now(&mut self) {
+        self.per_app_dirty = false;
+        request_disconnect(self.bridge);
+        self.connect_after_stop = true;
+        #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
+        crate::android_log_tag(4, "v2rust-phase4", "mobile UI per-app reconnect");
+    }
+
     fn colors_view(&mut self, ui: &mut egui::Ui, p: &Palette) {
         if self.sub_header(ui, "الألوان", None, p) {
             self.colors_open = false;

@@ -264,6 +264,9 @@ public class ConnectedActivity extends MobileActivity {
     /** Per-app use for the current session, as JSON. */
     public String appUsageJson() { return AppUsage.sessionJson(); }
 
+    /** The apps a person can open, for the per-app screen: package, label, icon. */
+    public String appsJson() { return AppList.json(this); }
+
     /** Bottom system inset in dp, so the tab bar sits above the gesture bar. */
     public float bottomInsetDp() {
         android.view.WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();

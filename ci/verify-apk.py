@@ -30,7 +30,6 @@ ALLOWED_PERMISSIONS = {
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
     'android.permission.POST_NOTIFICATIONS',
-    'android.permission.QUERY_ALL_PACKAGES',
 }
 
 NATIVE_LIBRARIES = {'libbox.so', 'libv2rust_ui.so'}
