@@ -46,13 +46,26 @@ jobs:
           rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-linux-android x86_64-linux-android
       - name: Check the version numbering
         run: bash ci/test-version.sh
+      # The version comes from the tag, and a build that has no tag to take it from stops here.
+      # This step used to fall back to 0.1.1, which meant a dispatch on main with a release_tag
+      # built an APK stamped versionCode 101 while publishing it to the 0.1.5 release: an
+      # install over 0.1.4 would have been refused as a downgrade, and every check in this
+      # workflow would still have passed, because none of them reads the version.
       - name: Read the version from the tag
+        env:
+          RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
+          version="${RELEASE_TAG_INPUT:-}"
           case "$GITHUB_REF" in
-            refs/tags/*) echo "V2RUST_VERSION=$GITHUB_REF_NAME" >> "$GITHUB_ENV" ;;
-            *) echo "V2RUST_VERSION=0.1.1" >> "$GITHUB_ENV" ;;
+            refs/tags/*) version="$GITHUB_REF_NAME" ;;
           esac
+          if [[ -z "$version" ]]; then
+            echo "::error::this build has no tag to take its version from: dispatch it on the tag, or name the release in release_tag"
+            exit 1
+          fi
+          echo "building $version"
+          echo "V2RUST_VERSION=$version" >> "$GITHUB_ENV"
       - name: Check the generated config against the share-link cases
         run: bash ci/test-config.sh
       - name: Check the subscription payload rules
