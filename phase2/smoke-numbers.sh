@@ -2,9 +2,10 @@
 # The D2 numbers gate: three numbers on an emulator, each in the two states the brief names,
 # with the method written down beside them.
 #
-#   idle CPU, tunnel up and screen off     median of 60 one-second top samples
+#   idle CPU, tunnel up, screen off        median of 60 one-second top samples
+#   idle CPU, tunnel up, screen on         the same window, app open
 #   cold start, tunnel up                  median of five am start -W totals
-#   memory, in both states                 PSS total from dumpsys meminfo
+#   memory, in every state                 PSS total from dumpsys meminfo
 #
 # Not measured here, and the notes have to say so: battery drain per hour. An emulator's
 # battery counter measures a simulated cell, so an hour of batterystats would produce a
@@ -151,6 +152,11 @@ done
 (( reconnected == 1 )) || { echo 'The tunnel did not come back after the cold-start runs, so the idle sample has nothing to measure.' >&2; exit 1; }
 echo "tunnel back up after the cold-start runs" | tee -a "$artifact/smoke.txt"
 
+# A settle before anything is sampled. The reconnect above carries the app's own startup work -
+# the first numbers off this gate were a 0.0% median against a 5.86% mean, which is a window
+# that began while the app was still starting rather than an idle one.
+sleep 20
+
 # Idle CPU with the tunnel up and the screen off. The screen is put to sleep and the
 # wakefulness read back, because a sampling window on a lit screen measures the screen.
 markers
@@ -194,24 +200,50 @@ if value > 2.0:
 print(f"PASS: idle CPU with the screen off is {value}% of one core, inside the 2% the brief allows")
 PY
 
+# The other state the brief names: app open, tunnel up, screen on. Same method, same window.
+adb_run shell input keyevent KEYCODE_WAKEUP > /dev/null 2>&1 || true
+sleep 2
+adb_run shell am start -n "$entry" > /dev/null 2>&1 || true
+sleep 5
+markers
+disconnected_before_on=$(marker_count 'mobile UI state disconnected')
+adb_run shell top -b -d 1 -n 60 > "$artifact/top-screen-on.txt" 2>&1 || true
+python3 ci/top-cpu.py "$artifact/top-screen-on.txt" "$app" > "$artifact/cpu-screen-on.txt" \
+  || { echo "The CPU sample with the screen on could not be read out of top's output." >&2; exit 1; }
+cpu_on=$(median < "$artifact/cpu-screen-on.txt")
+samples_on=$(wc -l < "$artifact/cpu-screen-on.txt")
+cpu_on_mean=$(python3 -c 'import statistics,sys; xs=[float(x) for x in sys.stdin.read().split()]; print(round(statistics.mean(xs),2) if xs else "")' < "$artifact/cpu-screen-on.txt")
+cpu_on_peak=$(python3 -c 'import sys; xs=[float(x) for x in sys.stdin.read().split()]; print(round(max(xs),2) if xs else "")' < "$artifact/cpu-screen-on.txt")
+echo "idle CPU, screen on: median ${cpu_on:-<empty>}% of one core over $samples_on sample(s), mean ${cpu_on_mean:-}%, peak ${cpu_on_peak:-}%" | tee -a "$artifact/smoke.txt"
+pss_on=$(adb_run shell dumpsys meminfo "$app" 2>/dev/null | tr -d '\r' | awk '/TOTAL PSS:/ {print $3; exit}')
+echo "PSS with the screen on: ${pss_on:-<empty>} kB" | tee -a "$artifact/smoke.txt"
+markers
+(( $(marker_count 'mobile UI state disconnected') == disconnected_before_on )) \
+  || { echo 'The tunnel dropped during the screen-on window, so that CPU number is not the tunnel idle.' >&2; exit 1; }
+
 cat > "$artifact/numbers.md" <<EOF
 # D2 numbers, measured on an API-34 emulator
 
 | number | state | value |
 | --- | --- | --- |
 | idle CPU | tunnel up, screen off | ${cpu_off}% of one core (median of $samples_off one-second samples; mean ${cpu_mean}%, peak ${cpu_peak}%) |
+| idle CPU | tunnel up, screen on, app open | ${cpu_on}% of one core (median of $samples_on one-second samples; mean ${cpu_on_mean}%, peak ${cpu_on_peak}%) |
 | cold start | tunnel up | ${cold} ms (median of five \`am start -W\` totals) |
 | memory (PSS) | tunnel up, app open | ${pss_open} kB |
 | memory (PSS) | tunnel up, screen off | ${pss_off} kB |
+| memory (PSS) | tunnel up, screen on | ${pss_on} kB |
 
 Method: \`phase2/smoke-numbers.sh\`, run on an x86_64 API-34 emulator by the numbers workflow.
-The tunnel is brought up through the gate hook, the screen is put to sleep with KEYCODE_SLEEP
-and its wakefulness read back before any CPU sample, and the CPU figure is the median of the
-app's own lines from \`top -n 60 -d 1\`.
+The tunnel is brought up through the gate hook and given 20 seconds to settle before any
+sample. The screen is put to sleep with KEYCODE_SLEEP and its wakefulness read back before the
+screen-off window, and the CPU figure is the median of the app's own lines from
+\`top -n 60 -d 1\`, with the mean and the peak beside it. Each window is checked for a
+disconnected marker, so a sample taken while the tunnel had dropped fails instead of being
+reported.
 
 Not measured here: battery drain per hour with the screen off. An emulator's battery counter
 measures a simulated cell, so the number would look measured and say nothing about a phone.
 That one needs a real device.
 EOF
 cat "$artifact/numbers.md" | tee -a "$artifact/smoke.txt"
-echo "PASS: the three emulator numbers are measured, and the fourth is named as one this device cannot give" | tee -a "$artifact/smoke.txt"
+echo "PASS: the numbers are measured in both states the brief names, and battery is named as the one this device cannot give" | tee -a "$artifact/smoke.txt"
