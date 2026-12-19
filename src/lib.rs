@@ -64,6 +64,7 @@ pub mod svcpipe;
 pub mod svcserve;
 pub mod svcwire;
 pub mod subprofile;
+pub mod muxfb;
 #[cfg(windows)]
 pub mod net;
 

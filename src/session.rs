@@ -1097,6 +1097,7 @@ impl App {
             rx_dial: None,
             dial_sampled: None,
             plaintext_reported: 0,
+            mux_off_for: None,
             lat: std::collections::HashMap::new(),
             ping_keys: Vec::new(),
             rx_cleanup,
@@ -1593,6 +1594,11 @@ impl App {
         // the user starts is a new session, and it starts clean.
         let auto_retry = self.reconnect_at.is_some();
         if !auto_retry {
+            // a connection the user starts is a new session, so mux is tried
+            // again; an automatic retry keeps the fallback it already made
+            self.mux_off_for = None;
+        }
+        if !auto_retry {
             // The log on screen is this session. The first connection of a run
             // keeps the startup lines, because the warning about how the last
             // run ended is one of them; every connection after that starts
@@ -1615,10 +1621,16 @@ impl App {
         self.config_error = false;
         self.attempt_from = self.logs.lock().map(|g| g.len()).unwrap_or(0);
 
-        let srv = match self.st.current().cloned() {
+        let mut srv = match self.st.current().cloned() {
             Some(s) => s,
             None => return self.fail_connect("Pick a server first, or add one.".into()),
         };
+        // mux dropped for this session: the fallback fired on an earlier attempt
+        // at this server, and an automatic retry keeps it off. A connection the
+        // user starts is a new session and tries mux again.
+        if self.mux_off_for.as_deref() == Some(srv.key().as_str()) {
+            srv.mux = false;
+        }
         // One authority for "can this mode carry this server". The editor and
         // the import path ask the same question, so a server that got into the
         // list is never refused here with a different sentence.
@@ -2631,10 +2643,42 @@ impl App {
                         v2rayrust::probe::PROBE_HOST,
                         ms
                     )),
-                    Err(e) => self.log(format!(
-                        "warning: the DNS probe could not resolve {} - {e}. The tunnel is up but names may not resolve; try another resolver in Settings.",
-                        v2rayrust::probe::PROBE_HOST
-                    )),
+                    Err(e) => {
+                        self.log(format!(
+                            "warning: the DNS probe could not resolve {} - {e}. The tunnel is up but names may not resolve; try another resolver in Settings.",
+                            v2rayrust::probe::PROBE_HOST
+                        ));
+                        // With mux on, one connection carries every flow, so a
+                        // mux session that never came up is no internet at all.
+                        // Drop it for this session, once, and say so - rather
+                        // than leaving him with a dead tunnel and no reason.
+                        let mux_on = self.st.current().map(|s| s.mux).unwrap_or(false);
+                        let d = v2rayrust::dials::stats();
+                        if v2rayrust::muxfb::should_fall_back(
+                            mux_on,
+                            self.mux_off_for.is_some(),
+                            false,
+                            d.opened,
+                            d.timeouts,
+                        ) {
+                            if let Some(key) = self.st.current().map(|s| s.key()) {
+                                self.mux_off_for = Some(key);
+                            }
+                            let line = format!(
+                                "mux did not connect on this server: {} dial(s) opened, {} timed out, so mux is off for this session and the connection is being made again without it.",
+                                d.opened, d.timeouts
+                            );
+                            v2rayrust::muxfb::note(&line);
+                            self.log(line);
+                            self.notice = Some(v2rayrust::lang::trf(
+                                v2rayrust::muxfb::SENTENCE,
+                                &[],
+                            ));
+                            self.attempts = 0;
+                            self.disconnect(true);
+                            self.reconnect_at = Some(Instant::now());
+                        }
+                    }
                 }
             }
         }

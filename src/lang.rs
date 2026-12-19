@@ -625,6 +625,7 @@ static TABLE: &[(&str, &str)] = &[
     ("imported the server from that config; its routing and other settings are not carried over.", "اتسحب السيرفر من الإعدادات دي، وقواعد التوجيه وباقي الإعدادات مش بتتعدّي."),
     ("insecure allowed", "مسموح بالغير آمن"),
     ("kill switch off", "الكيل سويتش مقفول"),
+    ("mux did not connect on this server, so it is off for this session. Reconnect to try it again.", "الـ mux ما اتصلش على السيرفر ده، فهو مقفول في الجلسة دي. اتصل تاني عشان تجربه من جديد."),
     ("never updated, every {} h", "عمره ما اتحدّث، كل {} ساعة"),
     ("no answer", "مفيش رد"),
     ("no program file", "مفيش ملف برنامج"),

@@ -100,6 +100,10 @@ pub fn build_redacted(
         "frames drawn while minimised: {}\n",
         crate::frames::hidden_frames()
     ));
+    match crate::muxfb::line() {
+        Some(l) => out.push_str(&format!("mux fallback: {l}\n")),
+        None => out.push_str("mux fallback: not needed this session\n"),
+    }
     // A series, not a point: one sample at connect said the route was right at
     // that moment and could say nothing about the moment a dial failed.
     out.push_str("\n---- where a dial to the server leaves from ----\n");
