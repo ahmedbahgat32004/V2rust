@@ -3616,7 +3616,15 @@ impl Mobile {
             self.load_apps(ui.ctx());
         }
         let connected = self.state_code == 2;
-        if self.sub_header(ui, "التطبيقات", Some(self.state.per_app.len()), p) {
+        // The count beside the title is the selection, and in all-apps mode there is nothing
+        // selected to count: a "0" there reads as "no apps" next to a line saying how many
+        // this phone can open.
+        let chosen = if self.state.per_app_mode == 0 {
+            None
+        } else {
+            Some(self.state.per_app.len())
+        };
+        if self.sub_header(ui, "التطبيقات", chosen, p) {
             self.go_to(Screen::Settings);
         }
         ui.add_space(3.0);

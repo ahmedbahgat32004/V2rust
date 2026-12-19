@@ -69,26 +69,40 @@ for _ in $(seq 1 30); do
 done
 grep -Fq 'mobile UI ready' "$artifact/markers.txt" || { echo 'The UI never rendered.' >&2; exit 1; }
 
-adb_run root > /dev/null 2>&1 || true
-for _ in $(seq 1 20); do
-  [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]] && break
-  sleep 2
-done
+{
+  echo "adbd uid at the start of the gate: $(adb_run shell /system/bin/id -u 2>/dev/null | tr -d '\r')"
+  echo "su: $(adb_run shell ls /system/bin/su /system/xbin/su 2>&1 | tr -d '\r')"
+} >> "$artifact/adbd.txt"
+# The probe has to leave as com.android.shell's own uid: that is the identity the allow list
+# can name. `adb root` leaves adbd at uid 0, and root's traffic is not the shell's, so with
+# only com.android.shell allowed a root probe sits outside the tunnel and reads as a routing
+# defect that is not one (net-ci106). su and setpriv are not on this image (net-ci110), so the
+# gate switches adbd itself instead of hoping for a tool: root to deliver a hook into the
+# app's private directory, the shell user to make the request. Every switch is verified by
+# reading the uid back, and a switch that will not happen stops the run by name.
+as_root() {
+  adb_run root >> "$artifact/adbd.txt" 2>&1 || true
+  for _ in $(seq 1 25); do
+    [[ $(adb_run shell /system/bin/id -u 2>/dev/null | tr -d '\r') == 0 ]] && return 0
+    sleep 1
+  done
+  return 1
+}
+as_shell() {
+  adb_run unroot >> "$artifact/adbd.txt" 2>&1 || true
+  for _ in $(seq 1 25); do
+    [[ $(adb_run shell /system/bin/id -u 2>/dev/null | tr -d '\r') == 2000 ]] && return 0
+    sleep 1
+  done
+  return 1
+}
 # The hook is a file in the app's own files directory, made first because pm clear takes that
 # directory with it; a write that fails stops the run by name instead of being swallowed.
 hook() {
   local rc=0
+  as_root || { echo "The gate could not take adbd root to deliver its hook: $1" >&2; exit 1; }
   adb_run shell "mkdir -p /data/data/$app/files && printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook.tmp && mv /data/data/$app/files/v2rust-hook.tmp /data/data/$app/files/v2rust-hook" \
     >> "$artifact/hook-log.txt" 2>&1 || rc=$?
-  if (( rc != 0 )); then
-    adb_run root >> "$artifact/hook-log.txt" 2>&1 || true
-    for _ in $(seq 1 15); do
-      [[ $(adb_run shell id -u 2>/dev/null | tr -d '\r') == 0 ]] && break
-      sleep 2
-    done
-    adb_run shell "mkdir -p /data/data/$app/files && printf '%s\n' '$1' > /data/data/$app/files/v2rust-hook.tmp && mv /data/data/$app/files/v2rust-hook.tmp /data/data/$app/files/v2rust-hook" \
-      >> "$artifact/hook-log.txt" 2>&1 || rc=$?
-  fi
   adb_run shell "chmod 644 /data/data/$app/files/v2rust-hook" >> "$artifact/hook-log.txt" 2>&1 || true
   echo "hook $1 rc=$rc" >> "$artifact/hook-log.txt"
   (( rc == 0 )) || { echo "The gate could not deliver its hook action: $1" >&2; exit 1; }
@@ -124,43 +138,36 @@ echo "the per-app screen listed $count app(s) it can open; the phone has $instal
   | tee -a "$artifact/smoke.txt"
 (( listed == 1 )) || { echo 'The per-app screen opened without reading a single app.' >&2; exit 1; }
 # The screen is a picture, not a number: keep one so the icons and the Arabic rows can be
-# looked at instead of inferred from a count.
+# looked at instead of inferred from a count. It is taken in "only" mode, because that is the
+# mode that draws the list: the all-apps screen is a mode selector and an empty page, and a
+# picture of that would prove nothing about the rows (net-ci110 kept exactly that picture).
+before_mode=$(marker_count 'mobile UI per-app mode=2')
+hook apps:only:com.android.shell
+listed_mode=0
+for _ in $(seq 1 15); do
+  sleep 1
+  markers
+  (( $(marker_count 'mobile UI per-app mode=2') > before_mode )) && { listed_mode=1; break; }
+done
+(( listed_mode == 1 )) || { echo 'The per-app screen never switched into a mode that draws the list.' >&2; exit 1; }
+sleep 2
 adb_run exec-out screencap -p > "$artifact/apps-screen.png" 2>/dev/null || true
-if [[ -s $artifact/apps-screen.png ]]; then
-  echo "screenshot: $artifact/apps-screen.png ($(stat -c%s "$artifact/apps-screen.png") bytes)" \
-    | tee -a "$artifact/smoke.txt"
-fi
+[[ -s $artifact/apps-screen.png ]] || { echo 'The per-app screen could not be photographed.' >&2; exit 1; }
+echo "screenshot: $artifact/apps-screen.png ($(stat -c%s "$artifact/apps-screen.png") bytes), taken in only mode with $count row(s) available" \
+  | tee -a "$artifact/smoke.txt"
+hook apps:all
+sleep 1
 echo "PASS: the per-app screen opens and reads the apps this phone can open ($count of $installed packages)" \
   | tee -a "$artifact/smoke.txt"
 
-# One request from the device, through whatever the tunnel currently carries.
-#
-# It has to leave as an app the allow list can name. `adb root` leaves adbd running as uid 0,
-# and root's traffic is not com.android.shell's traffic: with only com.android.shell allowed,
-# a root probe sits outside the tunnel and reads as a routing failure that is not one
-# (net-ci106, where case 3 blocked while case 2 blocked for the same reason). So the probe
-# drops to the shell's own uid 2000 first, and the gate records which way it managed that
-# instead of assuming it. Absolute paths because su hands the child a fresh environment.
+# One request through whatever the tunnel currently carries, as the shell user.
 PROBE_CMD="(printf 'GET /sub HTTP/1.0\r\n\r\n'; /system/bin/sleep 6) | /system/bin/nc 1.2.3.4 80 2>&1"
-probe_as=
-if [[ $(adb_run shell /system/bin/id -u 2>/dev/null | tr -d '\r') == 2000 ]]; then
-  probe_as=direct
-elif [[ $(adb_run shell "su 2000 -c '/system/bin/id -u'" 2>/dev/null | tr -d '\r') == 2000 ]]; then
-  probe_as=su
-elif [[ $(adb_run shell "setpriv --reuid 2000 --regid 2000 --clear-groups /system/bin/id -u" 2>/dev/null | tr -d '\r') == 2000 ]]; then
-  probe_as=setpriv
-fi
-if [[ -z $probe_as ]]; then
-  echo "The gate cannot run its probe as com.android.shell (uid 2000): adbd is uid $(adb_run shell /system/bin/id -u 2>/dev/null | tr -d '\r'), and neither su nor setpriv would drop it. Root traffic is not the shell's, so every allowed-side case would read as a false block." >&2
-  exit 1
-fi
-echo "the probe runs as uid 2000 (com.android.shell) via $probe_as" | tee -a "$artifact/smoke.txt"
 probe() {
-  case $probe_as in
-    direct) adb_run shell "$PROBE_CMD" | tr -d '\r' || true;;
-    su) adb_run shell "su 2000 -c \"$PROBE_CMD\"" | tr -d '\r' || true;;
-    setpriv) adb_run shell "setpriv --reuid 2000 --regid 2000 --clear-groups sh -c \"$PROBE_CMD\"" | tr -d '\r' || true;;
-  esac
+  if ! as_shell; then
+    echo "The gate cannot make its probe as com.android.shell: adbd is uid $(adb_run shell /system/bin/id -u 2>/dev/null | tr -d '\r') after unroot. Root traffic is not the shell's, so an allowed-side case would read as a false block." >&2
+    exit 1
+  fi
+  adb_run shell "$PROBE_CMD" | tr -d '\r' || true
 }
 
 connect_and_probe() {
