@@ -52,7 +52,7 @@
   },
   "outbounds": [
     {
-      "connect_timeout": "2s",
+      "connect_timeout": "6s",
       "domain_resolver": "local",
       "server": "example.com",
       "server_port": 443,

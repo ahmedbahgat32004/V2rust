@@ -1549,7 +1549,7 @@ impl App {
                         &p,
                         "Wait 10 seconds for a server that does not answer",
                         Some("For testing: turns some timeouts into slow successes."),
-                        "The core gives up on a connection after 2 seconds. This waits 10 instead. It is a measurement, not a fix: a run with it on and a run with it off is how a queue at the server is told apart from a hard limit there.",
+                        "The core gives up on a connection after 6 seconds. This waits 10 instead. It is a measurement, not a fix: a run with it on and a run with it off is how a queue at the server is told apart from a hard limit there.",
                         &mut self.st.dial_timeout_10s,
                     );
                     Self::hairline(ui, &p);

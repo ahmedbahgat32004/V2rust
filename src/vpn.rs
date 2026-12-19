@@ -1289,13 +1289,18 @@ pub fn mux_line(srv: &Server) -> &'static str {
 
 /// How long the core waits for a server that does not answer.
 ///
-/// Two seconds, chosen against measurement rather than taste: on the endpoint
-/// that drops a fifth of its SYNs the connects that did open had a median of
-/// 1166 ms, so a 2 s cap leaves every healthy-but-slow dial alone and cuts the
-/// stall a lost SYN costs from the core's 5 s to 2 s. Nothing here retries: a
-/// retry loop of our own would multiply the connections offered to a server
-/// that is already dropping them, which is the opposite of the fix.
-pub const DIAL_TIMEOUT_DEFAULT_S: u8 = 2;
+/// Six seconds, and the number is about retransmission rather than about the
+/// connects that worked. Windows retransmits a lost SYN at about 3 s and again
+/// at about 6 s, so on a server dropping a fifth to a third of them the stack
+/// recovers by itself if the dialer waits. The core's 5 s covered the first
+/// retransmit with nothing to spare; 6 s covers it plus a slow round trip, and
+/// a dead endpoint still fails inside a human timeframe. The median of the
+/// connects that did open says nothing about the ones that needed a retransmit,
+/// which is the mistake this number exists to not repeat.
+///
+/// Nothing here retries: a retry loop of our own would multiply the connections
+/// offered to a server that is already dropping them.
+pub const DIAL_TIMEOUT_DEFAULT_S: u8 = 6;
 
 /// The user's longer wait for a test, or the default when they have not asked.
 pub fn apply_dial_timeout(cfg: &mut Value, secs: u8) {
@@ -1865,10 +1870,10 @@ mod stats_tests {
     /// A lost SYN should cost two seconds, not the core's five, and the longer
     /// wait the settings offer for a test still wins when it is on.
     #[test]
-    fn a_lost_syn_fails_in_two_seconds_and_the_longer_wait_still_wins() {
+    fn a_lost_syn_gets_the_retransmit_and_the_longer_wait_still_wins() {
         let mut cfg = json!({"outbounds":[{"type":"vless","server":"1.2.3.4"}]});
         apply_dial_timeout(&mut cfg, 0);
-        assert_eq!(cfg["outbounds"][0]["connect_timeout"], json!("2s"), "the default is two seconds");
+        assert_eq!(cfg["outbounds"][0]["connect_timeout"], json!("6s"), "the default covers the 3 s retransmit");
         apply_dial_timeout(&mut cfg, 10);
         assert_eq!(cfg["outbounds"][0]["connect_timeout"], json!("10s"), "the test setting still wins");
     }
