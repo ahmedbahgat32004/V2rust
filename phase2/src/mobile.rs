@@ -2256,6 +2256,15 @@ fn segment_measured(
 /// is shaped on its own, because handing a long string to `label` lets the layout break a
 /// string that was already reordered into visual order, which draws the lines bottom to top.
 fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, color: Color) -> Wrapped {
+    paragraph_styled(ui, text, size, color, false)
+}
+
+/// A paragraph whose lines carry the same weight as `label(..).strong()`.
+fn paragraph_strong(ui: &mut egui::Ui, text: &str, size: f32, color: Color) -> Wrapped {
+    paragraph_styled(ui, text, size, color, true)
+}
+
+fn paragraph_styled(ui: &mut egui::Ui, text: &str, size: f32, color: Color, strong: bool) -> Wrapped {
     let width = ui.available_width();
     let font = egui::FontId::proportional(size);
     let measure =
@@ -2276,7 +2285,11 @@ fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, color: Color) -> Wrapped 
         })
         .unwrap_or(false);
     for line in &lines {
-        ui.label(RichText::new(line.clone()).size(size).color(color));
+        let mut text = RichText::new(line.clone()).size(size).color(color);
+        if strong {
+            text = text.strong();
+        }
+        ui.label(text);
     }
     Wrapped { lines: lines.len(), widest, width, head_ok }
 }
@@ -3095,13 +3108,14 @@ impl Mobile {
                     } else {
                         format!("آخر تحديث {}", crate::subscription::ago(group.refreshed_at, now))
                     };
-                    ui.label(label(when, 12.0, p.quiet));
+                    paragraph(ui, &when, 12.0, p.quiet);
                     if group.unsupported > 0 {
-                        ui.label(label(
-                            format!("{} عقدة غير مدعومة في آخر تحديث", group.unsupported),
+                        paragraph(
+                            ui,
+                            &format!("{} عقدة غير مدعومة في آخر تحديث", group.unsupported),
                             12.0,
                             p.quiet,
-                        ));
+                        );
                     }
                     if let Some(error) = group.error.as_ref() {
                         paragraph(ui, &format!("تعذّر التحديث: {error}"), 12.0, p.error);
@@ -3399,7 +3413,7 @@ impl Mobile {
         }
         p.card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(label("الاتصال الدائم وقفل الشبكة", 13.0, p.ink).strong());
+            paragraph_strong(ui, "الاتصال الدائم وقفل الشبكة", 13.0, p.ink);
             ui.add_space(2.0);
             ui.label(label(
                 &format!("الاتصال الدائم: {}", switch_word(known, always_on)),
@@ -3541,11 +3555,11 @@ impl Mobile {
         p.card().show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(label("الحماية عند الانقطاع", 12.0, p.quiet).strong());
-            ui.label(label("لا يوقف التطبيق الإنترنت إذا سقط النفق.", 13.0, p.ink));
-            ui.label(label("أندرويد يوفّرها أفضل من التطبيق.", 12.0, p.quiet));
-            ui.label(label("الإعدادات ثم الشبكة ثم VPN ثم إعدادات v2rust", 12.0, p.quiet));
+            paragraph(ui, "لا يوقف التطبيق الإنترنت إذا سقط النفق.", 13.0, p.ink);
+            paragraph(ui, "أندرويد يوفّرها أفضل من التطبيق.", 12.0, p.quiet);
+            paragraph(ui, "الإعدادات ثم الشبكة ثم VPN ثم إعدادات v2rust", 12.0, p.quiet);
             ui.label(label("شغّل «VPN دائم التشغيل».", 12.0, p.quiet));
-            ui.label(label("شغّل «حظر الاتصالات بدون VPN».", 12.0, p.quiet));
+            paragraph(ui, "شغّل «حظر الاتصالات بدون VPN».", 12.0, p.quiet);
             paragraph(
                 ui,
                 "النظام يمنع الحركة قبل أن يعمل التطبيق، وهذا ما لا يستطيعه التطبيق.",
@@ -3598,7 +3612,7 @@ impl Mobile {
             ui.label(label(format!("v2rust {VERSION_NAME}"), 15.0, p.ink));
             ui.label(label("النواة sing-box", 12.0, p.quiet));
             ui.label(label("الرخصة GPLv3", 12.0, p.quiet));
-            ui.label(label("المصدر github.com/ahmedbahgat32004/V2rust", 12.0, p.quiet));
+            paragraph(ui, "المصدر github.com/ahmedbahgat32004/V2rust", 12.0, p.quiet);
         });
         if theme != self.state.theme {
             self.state.theme = theme;
@@ -3831,7 +3845,7 @@ impl Mobile {
             ui.add_space(3.0);
             p.card().show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.label(label("التغييرات تُطبَّق عند إعادة الاتصال.", 12.0, p.quiet));
+                paragraph(ui, "التغييرات تُطبَّق عند إعادة الاتصال.", 12.0, p.quiet);
                 let again = ui.add_sized(
                     [ui.available_width(), 43.0],
                     egui::Button::new(label("إعادة الاتصال الآن", 14.0, p.on).strong())
@@ -3845,11 +3859,12 @@ impl Mobile {
             });
         }
         ui.add_space(6.0);
-        ui.label(label(
-            format!("{} تطبيقًا يمكن فتحه على هذا الجهاز", self.app_list.len()),
+        paragraph(
+            ui,
+            &format!("{} تطبيقًا يمكن فتحه على هذا الجهاز", self.app_list.len()),
             11.0,
             p.quiet,
-        ));
+        );
     }
 
     /// Reads the launchable apps and prunes the stored selection against them. A package

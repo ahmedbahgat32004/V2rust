@@ -7,7 +7,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/src"
-cp "$root/phase2/src/arabic.rs" "$root/phase2/src/arabic_table.rs" "$work/src/"
+# mobile.rs comes along as text only: a test reads the app's own sentences out of it with
+# include_str!, so the wrap-order test covers every sentence in the UI without a copy of them.
+cp "$root/phase2/src/arabic.rs" "$root/phase2/src/arabic_table.rs" "$root/phase2/src/mobile.rs" "$work/src/"
 printf 'pub mod arabic;\npub mod arabic_table;\n' > "$work/src/lib.rs"
 cat > "$work/Cargo.toml" <<'EOF'
 [package]

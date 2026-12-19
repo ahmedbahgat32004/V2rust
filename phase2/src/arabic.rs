@@ -238,6 +238,59 @@ mod tests {
         );
     }
 
+    /// Every long Arabic sentence in the UI, taken from the source rather than copied, so a
+    /// sentence added later is covered the day it lands. A wrapped line keeps the paragraph's
+    /// first word on its first line and its last word on its last: that is the property the
+    /// per-app card lost when it drew a wrapped sentence through `label()`.
+    #[test]
+    fn every_long_sentence_in_the_app_wraps_in_reading_order() {
+        let source = include_str!("mobile.rs");
+        let mut sentences: Vec<String> = Vec::new();
+        let mut chars = source.chars().peekable();
+        let mut current = String::new();
+        let mut inside = false;
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' if inside => {
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                }
+                '"' => {
+                    if inside {
+                        if current.chars().filter(|c| is_arabic(*c)).count() >= 20
+                            && current.split_whitespace().count() >= 4
+                        {
+                            sentences.push(current.clone());
+                        }
+                        current.clear();
+                    }
+                    inside = !inside;
+                }
+                _ if inside => current.push(c),
+                _ => {}
+            }
+        }
+        assert!(sentences.len() >= 5, "expected to find the app's sentences, found {}", sentences.len());
+        // About the width a card gives at the sizes this app uses: 360 px, with a character
+        // costing roughly 7 px.
+        let measure = |line: &str| line.chars().count() as f32 * 7.0;
+        for sentence in &sentences {
+            let lines = shape_wrapped(sentence, 360.0, &measure);
+            let words: Vec<&str> = sentence.split_whitespace().collect();
+            let first = words.first().copied().unwrap_or("");
+            let last = words.last().copied().unwrap_or("");
+            assert!(
+                lines[0].ends_with(&shape(first)),
+                "the first line of {sentence:?} does not carry its first word {first:?}"
+            );
+            assert!(
+                lines[lines.len() - 1].starts_with(&shape(last)),
+                "the last line of {sentence:?} does not carry its last word {last:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_paragraph_that_fits_is_one_shaped_line() {
         let measure = |s: &str| s.chars().count() as f32 * 10.0;

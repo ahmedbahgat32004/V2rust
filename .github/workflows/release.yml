@@ -61,6 +61,8 @@ jobs:
         run: bash ci/test-store.sh
       - name: Check the Arabic shaping
         run: bash ci/test-arabic.sh
+      - name: Check that no wrapped Arabic string is drawn through label()
+        run: bash ci/test-arabic-wrap.sh
       - name: Check the palette keys, themes and saved overrides
         run: bash ci/test-palette.sh
       - name: Check that nothing writes a colour of its own
