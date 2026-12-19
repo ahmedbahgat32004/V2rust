@@ -157,11 +157,16 @@ public class Platform implements PlatformInterface {
      * moment the system takes the list. The app's own package is never left outside its own
      * tunnel: it is the one carrying the subscription fetch and the update check, and a build
      * that filtered them out would look broken in a way nobody would connect to this setting.
+     *
+     * <p>"Only the chosen apps" with nothing chosen allows the app itself and nothing else.
+     * The empty list used to fall through to the branch that routes everything, so the one
+     * state the screen describes in those words was the one state that did the opposite; the
+     * screen says what the tunnel does, so the tunnel has to do what the screen says.
      */
     private void applyPerApp(VpnService.Builder b) {
         String self = ctx.getPackageName();
         int applied = 0;
-        if (routingMode == 2 && !routingPackages.isEmpty()) {
+        if (routingMode == 2) {
             for (String name : routingPackages) {
                 try { b.addAllowedApplication(name); applied++; } catch (RuntimeException | android.content.pm.PackageManager.NameNotFoundException ignored) { }
             }

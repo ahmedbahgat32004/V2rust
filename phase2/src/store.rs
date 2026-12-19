@@ -110,6 +110,21 @@ impl Default for Settings {
     }
 }
 
+/// Drops the stored selection down to the apps the phone still has, and puts the mode back to
+/// all apps when "only" mode is left with nothing chosen. The second half matters as much as
+/// the first: a screen that lists nothing while saying "only the chosen apps pass" is the one
+/// state where the sentence and the tunnel can disagree, so the housekeeping that empties the
+/// list also ends the mode that needs contents.
+pub fn prune_per_app(settings: &mut Settings, installed: &[String]) -> bool {
+    let mode_before = settings.per_app_mode;
+    let len_before = settings.per_app.len();
+    settings.per_app.retain(|name| installed.iter().any(|package| package == name));
+    if settings.per_app_mode == 2 && settings.per_app.is_empty() {
+        settings.per_app_mode = 0;
+    }
+    settings.per_app_mode != mode_before || settings.per_app.len() != len_before
+}
+
 /// The plaintext the caller seals. `version` is stamped here rather than kept on
 /// `Settings`: it describes the file, not the running state.
 pub fn encode(settings: &Settings) -> Option<String> {
@@ -184,6 +199,38 @@ mod tests {
         assert_eq!(settings.per_app_mode, 0, "an upgrade must not start filtering apps");
         assert!(settings.per_app.is_empty(), "no app can be pre-selected by a build that never had the field");
         assert_eq!(settings.servers.len(), 1, "and the rest of the store is untouched");
+    }
+
+    #[test]
+    fn the_prune_that_empties_an_only_list_puts_the_mode_back_to_all_apps() {
+        let mut settings = Settings::default();
+        settings.per_app_mode = 2;
+        settings.per_app = vec!["com.gone.app".to_string()];
+        let installed = vec!["com.android.settings".to_string()];
+        assert!(prune_per_app(&mut settings, &installed), "the prune changed the state");
+        assert!(settings.per_app.is_empty(), "the uninstalled package is dropped");
+        assert_eq!(settings.per_app_mode, 0, "an only list with nothing in it is no longer a mode");
+    }
+
+    #[test]
+    fn the_prune_keeps_an_only_list_that_still_has_an_app() {
+        let mut settings = Settings::default();
+        settings.per_app_mode = 2;
+        settings.per_app = vec!["com.android.settings".to_string(), "com.gone.app".to_string()];
+        let installed = vec!["com.android.settings".to_string()];
+        assert!(prune_per_app(&mut settings, &installed));
+        assert_eq!(settings.per_app, vec!["com.android.settings".to_string()]);
+        assert_eq!(settings.per_app_mode, 2, "a list that still has an app keeps its mode");
+    }
+
+    #[test]
+    fn the_prune_leaves_an_empty_exclude_list_alone() {
+        // Excluding nothing means everything passes, which is what the screen says, so the
+        // mode is honest and the prune has nothing to fix.
+        let mut settings = Settings::default();
+        settings.per_app_mode = 1;
+        assert!(!prune_per_app(&mut settings, &["com.android.settings".to_string()]));
+        assert_eq!(settings.per_app_mode, 1);
     }
 
     #[test]

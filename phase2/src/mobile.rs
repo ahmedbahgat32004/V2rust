@@ -3757,6 +3757,15 @@ impl Mobile {
                         ),
                     );
                 }
+                // The other half of the promise, because these two settings sit in different
+                // screens and a person would otherwise read them as one: lockdown holds back
+                // the apps that are inside the VPN, and an app left outside it is not held.
+                paragraph(
+                    ui,
+                    "قفل «الاتصال الدائم» يحجب التطبيقات الداخلة في النفق فقط؛ فما يبقى خارجه لا يمسّه القفل ويصل بالشبكة مباشرة.",
+                    11.0,
+                    p.quiet,
+                );
             }
         });
         if self.state.per_app_mode != 0 {
@@ -3903,10 +3912,12 @@ impl Mobile {
                 }
             }
         }
-        let before = self.state.per_app.len();
         let installed: Vec<String> = rows.iter().map(|row| row.package.clone()).collect();
-        self.state.per_app.retain(|name| installed.iter().any(|package| package == name));
-        if self.state.per_app.len() != before {
+        // The prune lives in the store so the host tests can hold it: it drops the packages
+        // that are gone, and ends "only" mode when nothing is left to route, because a list
+        // that is empty and a sentence that says "only the chosen apps pass" cannot both be
+        // true.
+        if crate::store::prune_per_app(&mut self.state, &installed) {
             self.save();
         }
         #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
@@ -3914,9 +3925,10 @@ impl Mobile {
             4,
             "v2rust-phase4",
             &format!(
-                "mobile UI apps loaded {} stored {}",
+                "mobile UI apps loaded {} stored {} mode {}",
                 rows.len(),
-                self.state.per_app.len()
+                self.state.per_app.len(),
+                self.state.per_app_mode
             ),
         );
         self.app_list = rows;

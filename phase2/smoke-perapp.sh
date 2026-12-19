@@ -293,6 +293,16 @@ echo "PASS: with the shell excluded, its request did not cross the tunnel" | tee
 connect_and_probe exclude:com.android.settings "another app is excluded" cross
 echo "PASS: with another app excluded, the shell's request crossed the tunnel" | tee -a "$artifact/smoke.txt"
 
+# "Only the chosen apps" with nothing chosen. 0.1.5 shipped with this state routing everything
+# while the screen said the opposite, because the empty list fell through to the branch that
+# routes every app. It has its own case now: the shell must not cross, and the service must say
+# it allowed the app alone.
+connect_and_probe only: "only mode with nothing chosen" block
+echo "PASS: with only mode and nothing chosen, only the app itself is inside the tunnel" | tee -a "$artifact/smoke.txt"
+grep -Fq 'per-app only: 1 package(s), the app included' "$artifact/markers.txt" \
+  || { echo "The service did not reduce an empty only list to the app itself: $(grep -E 'per-app (only|all):' "$artifact/markers.txt" | tail -1)" >&2; exit 1; }
+echo "PASS: the service says an empty only list is the app itself, one package" | tee -a "$artifact/smoke.txt"
+
 # The app's own package is what fetches subscriptions and checks for updates, so the service
 # adds it to an "only" list. This is the service's own line from that code path, not a probe.
 markers
