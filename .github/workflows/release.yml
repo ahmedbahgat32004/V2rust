@@ -174,12 +174,18 @@ jobs:
           # under a running app (net-ci83), which reads as an app failure and is not one.
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -camera-back none -accel on -memory 3072
           script: bash phase2/smoke-tabs.sh build/v2rust-x86_64.apk evidence-release
+      # Publishing is for a build that passed, not for a build that exists. With `always()` a
+      # cancelled or failed run still uploaded: on 0.1.5 a cancelled build put an APK on the
+      # release whose verification, packaging check and tab smoke had all been skipped, and the
+      # byte-for-byte check then passed, because the asset did match that unverified build.
+      # `success()` is the job's state so far, so the verify, guard and smoke steps all have to
+      # have gone green first.
       # The asset and the artifact are the same file, enforced here rather than remembered.
       # The upload is skipped when the tag has no release yet - the release is where the notes
       # are written, and a build must not publish an empty one - and the run says so with the
       # digest to publish, so the first hand upload has a number to check against.
       - name: Publish this build to the release for the tag
-        if: ${{ always() && (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '') }}
+        if: ${{ success() && (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '') }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_INPUT: ${{ inputs.release_tag }}
@@ -240,7 +246,7 @@ jobs:
       # The check the release needed: what a person downloads from the release is byte for byte
       # what this run built. Without it the two were kept in step by hand.
       - name: The published asset is this build
-        if: ${{ always() && (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '') }}
+        if: ${{ success() && (startsWith(github.ref, 'refs/tags/') || inputs.release_tag != '') }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG_INPUT: ${{ inputs.release_tag }}
