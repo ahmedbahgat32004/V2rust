@@ -134,8 +134,33 @@ echo "PASS: the per-app screen opens and reads the apps this phone can open ($co
   | tee -a "$artifact/smoke.txt"
 
 # One request from the device, through whatever the tunnel currently carries.
+#
+# It has to leave as an app the allow list can name. `adb root` leaves adbd running as uid 0,
+# and root's traffic is not com.android.shell's traffic: with only com.android.shell allowed,
+# a root probe sits outside the tunnel and reads as a routing failure that is not one
+# (net-ci106, where case 3 blocked while case 2 blocked for the same reason). So the probe
+# drops to the shell's own uid 2000 first, and the gate records which way it managed that
+# instead of assuming it. Absolute paths because su hands the child a fresh environment.
+PROBE_CMD="(printf 'GET /sub HTTP/1.0\r\n\r\n'; /system/bin/sleep 6) | /system/bin/nc 1.2.3.4 80 2>&1"
+probe_as=
+if [[ $(adb_run shell /system/bin/id -u 2>/dev/null | tr -d '\r') == 2000 ]]; then
+  probe_as=direct
+elif [[ $(adb_run shell "su 2000 -c '/system/bin/id -u'" 2>/dev/null | tr -d '\r') == 2000 ]]; then
+  probe_as=su
+elif [[ $(adb_run shell "setpriv --reuid 2000 --regid 2000 --clear-groups /system/bin/id -u" 2>/dev/null | tr -d '\r') == 2000 ]]; then
+  probe_as=setpriv
+fi
+if [[ -z $probe_as ]]; then
+  echo "The gate cannot run its probe as com.android.shell (uid 2000): adbd is uid $(adb_run shell /system/bin/id -u 2>/dev/null | tr -d '\r'), and neither su nor setpriv would drop it. Root traffic is not the shell's, so every allowed-side case would read as a false block." >&2
+  exit 1
+fi
+echo "the probe runs as uid 2000 (com.android.shell) via $probe_as" | tee -a "$artifact/smoke.txt"
 probe() {
-  adb_run shell "(printf 'GET /sub HTTP/1.0\r\n\r\n'; sleep 6) | nc 1.2.3.4 80 2>&1" | tr -d '\r' || true
+  case $probe_as in
+    direct) adb_run shell "$PROBE_CMD" | tr -d '\r' || true;;
+    su) adb_run shell "su 2000 -c \"$PROBE_CMD\"" | tr -d '\r' || true;;
+    setpriv) adb_run shell "setpriv --reuid 2000 --regid 2000 --clear-groups sh -c \"$PROBE_CMD\"" | tr -d '\r' || true;;
+  esac
 }
 
 connect_and_probe() {
