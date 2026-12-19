@@ -171,6 +171,28 @@ for _ in $(seq 1 15); do
   (( $(marker_count 'mobile UI per-app mode=2') > before_mode )) && { listed_mode=1; break; }
 done
 (( listed_mode == 1 )) || { echo 'The per-app screen never switched into a mode that draws the list.' >&2; exit 1; }
+# The clause under the list is a wrapped Arabic sentence. Drawn through one label it breaks
+# inside the reversed text and its opening words land on the last line, which is what
+# net-ci112's picture showed (it ended at "يبقى تطبيق"). The screen reports what it drew - the
+# line count, the widest line against the width it had, and whether the first line carries the
+# sentence's first word - and the gate requires all three.
+clause=
+for _ in $(seq 1 10); do
+  markers
+  clause=$(grep -E 'mobile UI clause lines=[0-9]+ widest=[0-9]+ width=[0-9]+ head_ok=[01]' "$artifact/markers.txt" | tail -1 || true)
+  [[ -n $clause ]] && break
+  sleep 1
+done
+[[ -n $clause ]] || { echo 'The per-app screen never reported the clause it drew under the list.' >&2; exit 1; }
+cl_lines=$(printf '%s' "$clause" | sed -n 's/.*lines=\([0-9][0-9]*\).*/\1/p')
+cl_widest=$(printf '%s' "$clause" | sed -n 's/.*widest=\([0-9][0-9]*\).*/\1/p')
+cl_width=$(printf '%s' "$clause" | sed -n 's/.*width=\([0-9][0-9]*\).*/\1/p')
+cl_head=$(printf '%s' "$clause" | sed -n 's/.*head_ok=\([01]\).*/\1/p')
+echo "clause: $cl_lines line(s), widest $cl_widest of $cl_width, first line carries the sentence's first word: $cl_head" \
+  | tee -a "$artifact/smoke.txt"
+(( cl_lines >= 1 )) || { echo 'The clause under the list drew no line at all.' >&2; exit 1; }
+(( cl_widest <= cl_width )) || { echo "The clause's widest line ($cl_widest) is wider than the space it had ($cl_width), so the line is clipped." >&2; exit 1; }
+(( cl_head == 1 )) || { echo "The clause's first line does not carry the sentence's first word, so the paragraph wrapped inside the reversed text." >&2; exit 1; }
 sleep 2
 adb_run exec-out screencap -p > "$artifact/apps-screen.png" 2>/dev/null || true
 [[ -s $artifact/apps-screen.png ]] || { echo 'The per-app screen could not be photographed.' >&2; exit 1; }

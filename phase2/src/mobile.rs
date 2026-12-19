@@ -1004,6 +1004,9 @@ pub struct Mobile {
     /// Where the mode row's first and last option were last drawn, so the marker is written
     /// once per layout instead of once per frame.
     mode_row_log: Option<(i32, i32)>,
+    /// What the clause under the list last drew: lines, widest line and whether its first
+    /// line carries the sentence's first word.
+    clause_log: Option<(usize, i32, bool)>,
     apps_ok: bool,
     form: Option<Form>,
     dark_system: bool,
@@ -1187,6 +1190,7 @@ impl Mobile {
             app_query: String::new(),
             per_app_dirty: false,
             mode_row_log: None,
+            clause_log: None,
             apps_ok: true,
             form: None,
             dark_system,
@@ -2251,17 +2255,38 @@ fn segment_measured(
 /// A paragraph of Arabic that may wrap. The text is wrapped in logical order and each line
 /// is shaped on its own, because handing a long string to `label` lets the layout break a
 /// string that was already reordered into visual order, which draws the lines bottom to top.
-fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, color: Color) {
+fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, color: Color) -> Wrapped {
     let width = ui.available_width();
     let font = egui::FontId::proportional(size);
-    let lines = {
-        let measure =
-            |line: &str| ui.fonts(|f| f.layout_no_wrap(line.to_owned(), font.clone(), color).size().x);
-        crate::arabic::shape_wrapped(text, width, &measure)
-    };
-    for line in lines {
-        ui.label(RichText::new(line).size(size).color(color));
+    let measure =
+        |line: &str| ui.fonts(|f| f.layout_no_wrap(line.to_owned(), font.clone(), color).size().x);
+    let lines = crate::arabic::shape_wrapped(text, width, &measure);
+    let widest = lines.iter().map(|line| measure(line)).fold(0.0f32, f32::max);
+    // What was actually drawn, checked against the source: the first line of a paragraph has
+    // to carry its first word. Shaping is per line and reads right to left, so that word's
+    // letters are the last characters of the first line. A long Arabic string drawn through
+    // `label` instead wraps inside the reversed text and puts the paragraph's opening words on
+    // its last line - a defect only a picture or a number like this one can show.
+    let head_ok = text
+        .split_whitespace()
+        .next()
+        .map(|word| {
+            let shaped = crate::arabic::shape(word);
+            lines.first().map(|line| line.ends_with(&shaped)).unwrap_or(false)
+        })
+        .unwrap_or(false);
+    for line in &lines {
+        ui.label(RichText::new(line.clone()).size(size).color(color));
     }
+    Wrapped { lines: lines.len(), widest, width, head_ok }
+}
+
+/// What a paragraph drew, for the screens that report it to the gate.
+struct Wrapped {
+    lines: usize,
+    widest: f32,
+    width: f32,
+    head_ok: bool,
 }
 
 fn label(text: impl Into<String>, size: f32, color: Color) -> RichText {
@@ -3690,15 +3715,34 @@ impl Mobile {
                 2 => "لا يمرّ عبر النفق إلا ما تختاره.",
                 _ => "كل التطبيقات تمرّ عبر النفق.",
             };
-            ui.label(label(explain, 12.0, p.quiet));
+            // A sentence, not a label: these wrap on a phone, and a wrapped Arabic string has
+            // to be broken before it is shaped or its first words land on the last line.
+            paragraph(ui, explain, 12.0, p.quiet);
             if self.state.per_app_mode != 0 {
                 // One clause, because a person who excludes an app and still sees their
                 // subscription refresh should understand it rather than file it as a bug.
-                ui.label(label(
+                let drawn = paragraph(
+                    ui,
                     "يبقى تطبيق v2rust داخل النفق دائمًا، لأنه هو من يجلب الاشتراكات ويتحقق من التحديثات.",
                     11.0,
                     p.quiet,
-                ));
+                );
+                let key = (drawn.lines, drawn.widest.round() as i32, drawn.head_ok);
+                if self.clause_log != Some(key) {
+                    self.clause_log = Some(key);
+                    #[cfg(any(feature = "ui-ci", feature = "net-ci", feature = "smoke-hook"))]
+                    crate::android_log_tag(
+                        4,
+                        "v2rust-phase4",
+                        &format!(
+                            "mobile UI clause lines={} widest={} width={} head_ok={}",
+                            drawn.lines,
+                            drawn.widest.round() as i32,
+                            drawn.width.round() as i32,
+                            if drawn.head_ok { 1 } else { 0 }
+                        ),
+                    );
+                }
             }
         });
         if self.state.per_app_mode != 0 {
