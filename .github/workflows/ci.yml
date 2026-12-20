@@ -71,7 +71,8 @@ jobs:
       # that does that is further down. Skipped here rather than left to print
       # "ok" beside "nothing measured": a green line for a run that did not
       # happen is worse than no line at all.
-      - run: cargo test --bins --features gui -- --nocapture --skip stability::
+      - run: |
+          cargo test --bins --features gui -- --nocapture --skip 'stability::'
       # A ratchet. The count is only meaningful from a clean checkout: clippy
       # caches, so a local run prints the lints of the crates it re-linted and
       # not the total. 54 was the first clean measurement with --all-features;
