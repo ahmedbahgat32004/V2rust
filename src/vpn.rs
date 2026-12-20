@@ -922,10 +922,25 @@ pub struct Pinned {
     pub srv: Server,
     /// the line for the log, success or warning
     pub note: String,
-    /// why it failed, for the caller that refuses the connect instead of
-    /// letting the core try: a name the core then resolves through a tunnel
-    /// that is not up yet is the twenty dead seconds in his 18 December logs
-    pub failed: Option<String>,
+    /// why it failed, and which kind of failure: the two are not the same thing
+    /// and the caller treats them differently
+    pub why: Option<Why>,
+}
+
+/// The two ways a pre-connect lookup fails, which used to be one string and one
+/// behaviour.
+///
+/// A resolver that did not answer in time is not a name that does not exist. The
+/// first is the machine's resolver being slow, unreachable or blocked, and the
+/// core can still get an answer from the resolver in the settings; the second is
+/// a fact about the name, and no resolver will change it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// no answer inside the cap: the core gets the name, with a resolver that is
+    /// not the system one
+    Timeout { ms: u128 },
+    /// the resolver answered that the name does not exist
+    NoSuchHost(String),
 }
 
 pub fn pin_dial_within(srv: &Server, cap: std::time::Duration) -> Pinned {
@@ -935,22 +950,23 @@ pub fn pin_dial_within(srv: &Server, cap: std::time::Duration) -> Pinned {
         let _ = tx.send(pin_dial(&s));
     });
     match rx.recv_timeout(cap) {
-        // the third value is why it failed, for the caller that refuses the
-        // connect instead of letting the core try: a name the core then has to
-        // resolve through a tunnel that is not up yet is the twenty dead seconds
-        // in his 18 December logs
-        Ok(Ok((srv, note))) => Pinned { srv, note, failed: None },
+        Ok(Ok((srv, note))) => Pinned { srv, note, why: None },
         Ok(Err(e)) => Pinned {
             srv: srv.clone(),
-            note: format!("warning: {e} The core will try to resolve it itself."),
-            failed: Some(e),
+            note: format!("warning: {e}"),
+            why: Some(Why::NoSuchHost(e)),
         },
         Err(_) => {
-            let reason = format!("looking it up took longer than {} s", cap.as_secs());
+            // the cap in the unit it was given in: 1500 ms printed as "1 s" told
+            // him the app gave up sooner than it did
+            let ms = cap.as_millis();
             Pinned {
                 srv: srv.clone(),
-                note: format!("warning: looking up {} {reason}, so the core will resolve it itself.", srv.address),
-                failed: Some(reason),
+                note: format!(
+                    "warning: looking up {} took longer than {ms} ms, so the core will resolve it itself.",
+                    srv.address
+                ),
+                why: Some(Why::Timeout { ms }),
             }
         }
     }
@@ -1050,12 +1066,34 @@ pub fn build_config(
 /// `sing-box check`, started the core, and failed every lookup, because nothing
 /// in the pipeline ever asked the core to resolve a name.
 pub fn dns_block(dns: &crate::dns::Resolver, dns_opts: &crate::dns::DnsOpts, ipv6: bool) -> Value {
+    dns_block_with(dns, dns_opts, ipv6, false)
+}
+
+/// The same block, plus the one entry that answers a question nothing else can:
+/// the name of the server itself, when this machine could not resolve it.
+///
+/// `direct_for_server_name` is set only when the app's own lookup failed and the
+/// name is still a name in the config. The entry is the settings' resolver,
+/// reached directly rather than through the tunnel, with the address that was
+/// already resolved for it - so the core asks the resolver the user chose, not
+/// the system resolver that just failed.
+pub fn dns_block_with(
+    dns: &crate::dns::Resolver,
+    dns_opts: &crate::dns::DnsOpts,
+    ipv6: bool,
+    direct_for_server_name: bool,
+) -> Value {
     // `local` is the system resolver. It stays as it is: `detour: direct` on it
     // was tried and the core refused to resolve through it on the runner, and
     // the circular lookup it was meant to break is broken where it actually
     // happens - the DoH host is resolved before the core starts and handed over
     // as an address, so nothing asks `local` for the resolver's own name.
     let mut dns_servers = vec![dns.server_json_opts(dns_opts), json!({ "type": "local", "tag": "local" })];
+    if direct_for_server_name {
+        if let (Some(url), Some(ip)) = (crate::dns::doh_url_of(dns), dns_opts.doh_ip.as_deref()) {
+            dns_servers.push(crate::dns::direct_doh_for_server_name(url, ip));
+        }
+    }
     if dns_opts.fakeip {
         dns_servers.insert(0, crate::dns::fakeip_server());
     }
@@ -1099,7 +1137,18 @@ pub fn build_config_opts(
     // here, the same way proxy mode pins it. With `pin_dial` the address is
     // already an IP, and this line is what keeps that true for a link that
     // still carries a name.
-    proxy["domain_resolver"] = json!("local");
+    //
+    // When the address is still a name, this machine could not resolve it, and
+    // the system resolver is the one that failed. Then the name goes to the
+    // resolver from the settings, reached directly - see `dns_block_with`.
+    let server_name_needs_a_resolver = srv.address.parse::<std::net::IpAddr>().is_err()
+        && dns_opts.doh_ip.is_some()
+        && crate::dns::doh_url_of(dns).is_some();
+    proxy["domain_resolver"] = json!(if server_name_needs_a_resolver {
+        "server_name"
+    } else {
+        "local"
+    });
     // private destinations stay on the machine's own network, so a LAN printer
     // or a router page keeps working; then, with IPv6 off, everything else on
     // IPv6 is refused here rather than being allowed out around the tunnel
@@ -1182,7 +1231,7 @@ pub fn build_config_opts(
     for r in split_route_rules(&opts.split) {
         rules.push(r);
     }
-    let dns_block = dns_block(dns, dns_opts, ipv6);
+    let dns_block = dns_block_with(dns, dns_opts, ipv6, server_name_needs_a_resolver);
     let mut tun = json!({
         "type": "tun",
         "tag": "tun-in",
@@ -2001,6 +2050,89 @@ mod test_outbound_tests {
         let included = with_test_outbounds(&mut cfg, &servers, 0);
         assert_eq!(included, Vec::<usize>::new());
         assert_eq!(cfg["outbounds"].as_array().unwrap().len(), 2, "nothing was added");
+    }
+
+    /// A server whose name this machine could not resolve goes to the core with
+    /// the resolver from the settings, reached directly - not with the system
+    /// resolver that just failed.
+    ///
+    /// The DoH entry the app already writes detours through the tunnel, so it
+    /// cannot answer before the tunnel is up. This one is written with the
+    /// address that resolver was already reached on and goes out directly.
+    /// Without it, handing the name to the core would hand it to the same
+    /// resolver that could not answer, which is his 21 December bundle: two
+    /// attempts, zero dials, and a name that answers from everywhere but his
+    /// machine.
+    #[test]
+    fn a_name_the_app_could_not_resolve_is_handed_over_with_the_settings_resolver() {
+        let server = srv("gr6.example.com", "vless");
+        let opts = crate::dns::DnsOpts {
+            udp: false,
+            doh_ip: Some("1.1.1.1".to_string()),
+            h3: false,
+            fakeip: false,
+        };
+        let cfg = build_config_opts(
+            &server,
+            &crate::dns::Resolver::Cloudflare,
+            true,
+            false,
+            &RouteOpts::current(),
+            &opts,
+        )
+        .expect("the config builds");
+        assert_eq!(
+            cfg["outbounds"][0]["domain_resolver"],
+            json!("server_name"),
+            "the outbound does not ask the entry written for it: {}",
+            cfg["outbounds"][0]
+        );
+        let servers = cfg["dns"]["servers"].as_array().expect("servers");
+        let entry = servers
+            .iter()
+            .find(|s| s["tag"] == json!("server_name"))
+            .expect("the entry for the server's own name is missing");
+        assert_eq!(
+            entry["server"],
+            json!("1.1.1.1"),
+            "it has to be the address that was already resolved"
+        );
+        assert!(
+            entry.get("detour").is_none(),
+            "a detour was written: the core refuses one that names a direct outbound, and one              through the proxy cannot answer before the tunnel is up"
+        );
+        assert_eq!(entry["tls"]["server_name"], json!("cloudflare-dns.com"));
+    }
+
+    /// An address needs no resolver at all, and nothing is written for it: the
+    /// ordinary path stays exactly as it was.
+    #[test]
+    fn an_address_keeps_the_system_resolver_and_adds_no_entry() {
+        let server = srv("31.76.98.170", "vless");
+        let opts = crate::dns::DnsOpts {
+            udp: false,
+            doh_ip: Some("1.1.1.1".to_string()),
+            h3: false,
+            fakeip: false,
+        };
+        let cfg = build_config_opts(
+            &server,
+            &crate::dns::Resolver::Cloudflare,
+            true,
+            false,
+            &RouteOpts::current(),
+            &opts,
+        )
+        .expect("the config builds");
+        assert_eq!(cfg["outbounds"][0]["domain_resolver"], json!("local"));
+        assert!(
+            cfg["dns"]["servers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s["tag"] != json!("server_name")),
+            "an entry was written for a name that is already an address"
+        );
     }
 
     #[test]

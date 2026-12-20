@@ -554,6 +554,9 @@ pub(crate) struct BringUp {
     pub checked_cfg: Option<String>,
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub session: std::sync::Arc<v2rayrust::startup::Gate>,
+    /// The lookup cap, when a test has to make the lookup fail on purpose.
+    /// `None` is the real one: 1500 ms, then 4000.
+    pub lookup_cap_ms: Option<u64>,
 }
 
 /// What the bring-up decided. The window applies it; the worker never draws and
@@ -617,27 +620,33 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
         // about neither
         let _ = dns_tx.send((pin, t0.elapsed().as_secs_f64() * 1000.0));
     });
-    let mut pinned = vpn::pin_dial_within(&w.srv, Duration::from_millis(1500));
-    if pinned.failed.is_some() {
+    let cap_first = Duration::from_millis(w.lookup_cap_ms.unwrap_or(1500));
+    let cap_second = Duration::from_millis(w.lookup_cap_ms.unwrap_or(4000));
+    let mut pinned = vpn::pin_dial_within(&w.srv, cap_first);
+    if pinned.why.is_some() {
         // A slow resolver is not a broken one. One more try with a longer cap,
         // because an address is what keeps the server out of the tunnel's own
         // routes: a name in the config means `server_cidr` is None, no
         // `route_exclude_address` is written, the tunnel's routes cover the
         // server, and the core's dial to it goes into the tunnel it is opening.
-        let retry = vpn::pin_dial_within(&w.srv, Duration::from_millis(4000));
-        if retry.failed.is_none() {
+        let retry = vpn::pin_dial_within(&w.srv, cap_second);
+        if retry.why.is_none() {
             log_to(
                 &w.logs,
                 format!("warning: the first lookup gave up; a second one answered. {}", retry.note),
             );
-            pinned = retry;
         } else {
-            log_to(&w.logs, pinned.note.clone());
+            // the last attempt's line, not the first one's: the first said it
+            // gave up after 1500 ms while the attempt that actually decided had
+            // 4000, and a line that under-reports the wait it gave up on is a
+            // line that sends him looking at the wrong thing
+            log_to(&w.logs, retry.note.clone());
         }
+        pinned = retry;
     } else {
         log_to(&w.logs, pinned.note.clone());
     }
-    let (srv, lookup_failed) = (pinned.srv, pinned.failed);
+    let (srv, lookup_why) = (pinned.srv, pinned.why);
     let lookup_ms = lookup_t0.elapsed().as_secs_f64() * 1000.0;
     // The DNS host's answer, which has been running since the line above: it is
     // already done, or it has its own cap and this wait is the shorter of the
@@ -654,20 +663,41 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
     // the packet layer where a path cannot be a condition
     let doh_addr = doh_pin.0.clone();
     phases.push(("dns", dns_ms));
-    // The name of the server he picked could not be resolved before the tunnel
-    // came up. Letting the core try means the core resolves it through the
-    // tunnel that is not carrying anything yet, and the session then dies at a
-    // 10-second deadline over and over - 236 times in his 18 December bundle.
-    // One sentence, naming the server, is worth more than that.
-    if let Some(reason) = lookup_failed {
-        return Brought::Failed {
-            message: format!(
-                "Could not look up {} before connecting: {reason}. Check the server's address, or \
-                 change the resolver in Settings, then connect again.",
-                w.srv.address
-            ),
-            from_core: false,
-        };
+    // The name of the server he picked could not be resolved here, and the two
+    // ways that happens are not the same thing.
+    //
+    // The resolver answered that the name does not exist: no resolver will change
+    // that, so the sentence says the name is dead instead of sending him to a
+    // setting that cannot help.
+    //
+    // The resolver did not answer in time: that is a fact about this machine's
+    // resolver, not about the name. The core can still connect - it asks the
+    // resolver from the settings, directly and with the address that resolver
+    // was already reached on, which is written into the config for exactly this
+    // case. Refusing here is how a slow resolver became "cannot connect at all":
+    // his 21 December bundle is two attempts, zero dials, and a name that answers
+    // from everywhere except his machine.
+    match lookup_why {
+        Some(vpn::Why::NoSuchHost(reason)) => {
+            return Brought::Failed {
+                message: format!(
+                    "{reason} A resolver that answers \"no such host\" is saying the name does not \
+                     exist, so changing the resolver in Settings will not make it exist."
+                ),
+                from_core: false,
+            }
+        }
+        Some(vpn::Why::Timeout { ms }) => {
+            log_to(
+                &w.logs,
+                format!(
+                    "warning: {} did not resolve here in {ms} ms, so the name goes to the core, \
+                     which asks the resolver from Settings directly.",
+                    w.srv.address
+                ),
+            );
+        }
+        None => {}
     }
     phases.push(("lookup", lookup_ms));
     if w.cancel.load(Ordering::Relaxed) {
@@ -1695,6 +1725,7 @@ impl App {
             checked_cfg: self.checked_cfg.clone(),
             cancel: self.bringup_cancel.clone(),
             session: self.session_started.clone(),
+            lookup_cap_ms: None,
         };
         let (tx, rx) = channel();
         self.rx_bringup = Some(rx);

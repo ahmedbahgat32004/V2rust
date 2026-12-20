@@ -186,6 +186,45 @@ fn doh_parts(url: &str) -> (String, Option<u16>, String) {
     (host.to_string(), port, path.to_string())
 }
 
+/// The DoH URL a resolver stands for, when it has one.
+pub fn doh_url_of(r: &Resolver) -> Option<&str> {
+    match r {
+        Resolver::Automatic | Resolver::Cloudflare => Some(CLOUDFLARE_DOH),
+        Resolver::Google => Some(GOOGLE_DOH),
+        Resolver::Custom(v) if v.starts_with("https://") => Some(v.as_str()),
+        _ => None,
+    }
+}
+
+/// The same DoH server, reached directly instead of through the tunnel, for the
+/// one lookup that has to happen before the tunnel exists: the name of the
+/// server itself.
+///
+/// The ordinary entry detours through `proxy`, which is right for everything a
+/// browser asks and wrong for the name the proxy is dialling: a resolver behind
+/// the tunnel cannot answer before the tunnel is up. This one is used for that
+/// name only, and it is written with the address the app already resolved, so it
+/// needs no lookup of its own.
+pub fn direct_doh_for_server_name(url: &str, pinned: &str) -> Value {
+    let (host, port, path) = doh_parts(url);
+    let mut v = json!({
+        "type": "https",
+        "tag": "server_name",
+        "server": pinned,
+        "path": path,
+        // no detour: the core refuses one that points at a direct outbound
+        // ("detour to an empty direct outbound makes no sense"), and a detour
+        // through the proxy is the circle this entry exists to break. Without
+        // the key the query leaves by the machine's own route, outside the
+        // tunnel, which is what has to happen before the tunnel is up.
+        "tls": { "enabled": true, "server_name": host }
+    });
+    if let Some(p) = port {
+        v["server_port"] = json!(p);
+    }
+    v
+}
+
 /// The host name inside a DoH URL, for a sentence that has to name it.
 pub fn doh_host_of(r: &Resolver) -> String {
     let url = match r {

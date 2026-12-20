@@ -1667,22 +1667,33 @@ fn the_sites_that_ask_for_a_repaint_are_the_listed_ones() {
 fn a_name_that_cannot_be_resolved_is_refused_with_the_sentence_about_it() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(root.join("src").join("session.rs")).expect("session.rs");
-    let server = "Could not look up {} before connecting: {reason}. Check the server's address";
+    let server = "Some(vpn::Why::NoSuchHost(reason))";
     let dns = "The DNS server {host} could not be looked up before connecting: {reason}";
     assert!(
         text.contains(server),
-        "the sentence for the server's own name is gone: it is the one that tells him to check the address"
+        "the arm for a name the resolver says does not exist is gone from bring_up"
     );
     assert!(
         text.contains(dns),
         "the sentence for the DNS server is gone: it is the one that sends him to Settings"
     );
-    assert_ne!(server, dns, "two causes must not share one sentence");
-    // and each is reached from its own failure, not from a shared flag
+    // the name-dead sentence says the name is dead, and does not send him to a
+    // setting that cannot make a name exist
     assert!(
-        text.contains("if let Some(reason) = lookup_failed"),
-        "the server's name refusal is gone from bring_up"
+        text.contains("will not make it exist"),
+        "the sentence for a name that does not exist stopped saying so"
     );
+    // and a lookup that merely timed out is not refused at all: the core gets the
+    // name, with the resolver from the settings
+    assert!(
+        text.contains("so the name goes to the core"),
+        "a timed-out lookup is refused again instead of being handed to the core"
+    );
+    assert!(
+        !text.contains("if let Some(reason) = lookup_failed"),
+        "the old single-refusal path is back: a timeout and a dead name are one behaviour again"
+    );
+    // and each is reached from its own failure, not from a shared flag
     assert!(
         text.contains("if let Some(reason) = doh_failed"),
         "the DNS server refusal is gone from prepare_config"
@@ -1700,19 +1711,14 @@ fn a_name_that_cannot_be_resolved_is_refused_with_the_sentence_about_it() {
 fn a_slow_lookup_gets_a_second_try_before_the_refusal() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(root.join("src").join("session.rs")).expect("session.rs");
-    let retry = "vpn::pin_dial_within(&w.srv, Duration::from_millis(4000))";
+    let retry = "vpn::pin_dial_within(&w.srv, cap_second)";
     let retry_at = text.find(retry).expect("the second, longer lookup is gone from bring_up");
-    let refuse_at = text
-        .find("if let Some(reason) = lookup_failed")
-        .expect("the refusal is gone from bring_up");
+    let decision_at = text
+        .find("match lookup_why {")
+        .expect("the decision on the lookup is gone from bring_up");
     assert!(
-        retry_at < refuse_at,
-        "the second lookup has to happen before the refusal, or a slow resolver is refused as a broken one"
-    );
-    // and a name nobody could resolve is still refused before anything is armed
-    assert!(
-        text.contains("before connecting: {reason}"),
-        "the refusal sentence from the last cut is gone"
+        retry_at < decision_at,
+        "the second lookup has to happen before the decision, or a slow resolver is decided on one attempt"
     );
     assert!(
         retry_at < text.find("phases.push((\"lookup\"")
@@ -1793,7 +1799,7 @@ fn the_server_and_the_resolver_are_looked_up_at_once() {
         .find("let dns_thread = std::thread::spawn(")
         .expect("the DNS host lookup is not started before the server's");
     let server = text
-        .find("let mut pinned = vpn::pin_dial_within(&w.srv, Duration::from_millis(1500));")
+        .find("let mut pinned = vpn::pin_dial_within(&w.srv, cap_first);")
         .expect("the server's lookup is gone");
     assert!(
         dns_start < server,

@@ -282,6 +282,6 @@ fn a_name_that_does_not_resolve_reports_why() {
         "the reason names the name he typed: {err}"
     );
     let pinned = vpn::pin_dial_within(&named, std::time::Duration::from_secs(5));
-    assert!(pinned.failed.is_some(), "and the capped version reports the failure");
+    assert!(pinned.why.is_some(), "and the capped version reports the failure");
     assert!(pinned.note.contains("warning:"), "with a line for the log: {}", pinned.note);
 }

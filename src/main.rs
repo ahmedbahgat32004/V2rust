@@ -811,6 +811,7 @@ mod stability {
             checked_cfg: None,
             cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             session: v2rayrust::startup::Gate::new(),
+            lookup_cap_ms: None,
         };
         let t0 = std::time::Instant::now();
         let brought = crate::session::bring_up(w);
@@ -942,6 +943,76 @@ mod stability {
         assert!(
             err.contains("refused") || err.contains("no dial"),
             "the gate failed for an unrelated reason: {err}"
+        );
+    }
+
+    /// The connect that a slow resolver used to kill.
+    ///
+    /// His 21 December bundle: the app could not resolve the server's name in
+    /// time, so it refused to connect - twice, zero dials, and the name answered
+    /// from every machine but his. The name now goes to the core instead, and
+    /// this is the gate: a lookup that cannot finish inside the cap must still
+    /// bring the core up, with the name in the config. With the cap at 1 ms the
+    /// lookup cannot finish, which is the state his machine was in, without
+    /// needing his network.
+    #[test]
+    fn a_lookup_that_times_out_still_brings_the_core_up_with_the_name() {
+        let Some(core) = env("V2R_STABILITY_CORE") else {
+            panic!(
+                "nothing measured: V2R_STABILITY_CORE is not set, so the timeout gate did not run"
+            );
+        };
+        let mut st = v2rayrust::store::AppState::default();
+        st.kill_switch = false;
+        // a plain resolver: nothing here depends on the runner's DoH
+        st.dns = "1.1.1.1".to_string();
+        let socks = free_port();
+        st.socks_port = socks;
+        st.http_port = socks + 1;
+        let srv = Server {
+            protocol: "vless".into(),
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            name: "timeout".into(),
+            address: "gr6.example.com".into(),
+            port: 443,
+            network: "ws".into(),
+            security: "tls".into(),
+            path: "/stability".into(),
+            host: "gr6.example.com".into(),
+            sni: "gr6.example.com".into(),
+            fingerprint: "chrome".into(),
+            alpn: "h2,http/1.1".into(),
+            ..Default::default()
+        };
+        let logs = v2rayrust::core_proc::new_logs();
+        let w = crate::session::BringUp {
+            st,
+            mode: v2rayrust::vpn::Mode::Proxy,
+            core: std::path::PathBuf::from(core),
+            srv,
+            logs: logs.clone(),
+            proxy_backup: None,
+            checked_cfg: None,
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            session: v2rayrust::startup::Gate::new(),
+            lookup_cap_ms: Some(1),
+        };
+        match crate::session::bring_up(w) {
+            crate::session::Brought::Up(u) => {
+                let mut child = u.child;
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            crate::session::Brought::Failed { message, .. } => panic!(
+                "a lookup that timed out refused the connect instead of handing the name to the \
+                 core: {message}"
+            ),
+            crate::session::Brought::Cancelled => panic!("the bring-up was cancelled"),
+        }
+        let lines = snapshot(&logs);
+        assert!(
+            lines.iter().any(|l| l.contains("so the name goes to the core")),
+            "the log does not say where the name went: {lines:?}"
         );
     }
 
