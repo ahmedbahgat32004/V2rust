@@ -646,12 +646,14 @@ mod stability {
     #[test]
     fn a_websocket_outbound_negotiates_http1_and_never_h2() {
         let Some(core) = env("V2R_STABILITY_CORE") else {
-            eprintln!("V2R_STABILITY_CORE is not set: no core to run, nothing measured");
-            return;
+            panic!(
+                "nothing measured: V2R_STABILITY_CORE is not set, so the ALPN gate did not run"
+            );
         };
         let Some(seen_path) = env("V2R_STABILITY_ALPN") else {
-            eprintln!("V2R_STABILITY_ALPN is not set: the loopback endpoint is not running");
-            return;
+            panic!(
+                "nothing measured: V2R_STABILITY_ALPN is not set, so the loopback endpoint was not running and the ALPN gate did not run"
+            );
         };
         let port: u16 = env("V2R_STABILITY_PORT")
             .and_then(|p| p.parse().ok())
@@ -726,88 +728,168 @@ mod stability {
         );
     }
 
-    /// Five real connect and disconnect cycles through the app's own bring-up,
-    /// against the loopback server the job starts, with no tun and no window.
+    /// One free port, asked of the system rather than picked: a number written
+    /// down in a test is a number two runs can want at the same time.
+    fn free_port() -> u16 {
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
+        let p = l.local_addr().expect("an address").port();
+        drop(l);
+        p
+    }
+
+    /// One request through the core's own socks port, retried until that port
+    /// answers.
+    ///
+    /// bring_up returns as soon as the core process is spawned, so the socks port
+    /// is not there on the first attempt. Without this request the core never
+    /// dials the server at all - which is how the five-cycle gate passed for
+    /// releases while asking nothing.
+    fn socks_request(socks_port: u16, host: &str, port: u16) -> bool {
+        for _ in 0..60 {
+            if let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", socks_port)) {
+                let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                let _ = std::io::Write::write_all(&mut s, &[5, 1, 0]);
+                let mut b = [0u8; 2];
+                if std::io::Read::read_exact(&mut s, &mut b).is_ok() && b[0] == 5 {
+                    let mut req = vec![5, 1, 0, 3, host.len() as u8];
+                    req.extend_from_slice(host.as_bytes());
+                    req.extend_from_slice(&port.to_be_bytes());
+                    let _ = std::io::Write::write_all(&mut s, &req);
+                    let mut reply = [0u8; 10];
+                    let _ = std::io::Read::read(&mut s, &mut reply);
+                    return true;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        false
+    }
+
+    fn snapshot(logs: &v2rayrust::core_proc::Logs) -> Vec<String> {
+        logs.lock()
+            .map(|g| g.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// One connect, one dial through the tunnel, and the gate's verdict on the
+    /// core's own log for it.
+    fn one_cycle(
+        core: &std::path::Path,
+        server_port: u16,
+        socks_port: u16,
+    ) -> Result<(f64, v2rayrust::dials::Verdict), String> {
+        let mut st = v2rayrust::store::AppState::default();
+        st.kill_switch = false;
+        st.socks_port = socks_port;
+        st.http_port = socks_port + 1;
+        let srv = Server {
+            protocol: "vless".into(),
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            name: "stability".into(),
+            address: "127.0.0.1".into(),
+            port: server_port,
+            network: "ws".into(),
+            security: "tls".into(),
+            path: "/stability".into(),
+            host: "127.0.0.1".into(),
+            sni: "127.0.0.1".into(),
+            fingerprint: "chrome".into(),
+            alpn: "h2,http/1.1".into(),
+            ..Default::default()
+        };
+        let logs = v2rayrust::core_proc::new_logs();
+        let w = crate::session::BringUp {
+            st,
+            mode: v2rayrust::vpn::Mode::Proxy,
+            core: core.to_path_buf(),
+            srv,
+            logs: logs.clone(),
+            proxy_backup: None,
+            checked_cfg: None,
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            session: v2rayrust::startup::Gate::new(),
+        };
+        let t0 = std::time::Instant::now();
+        let brought = crate::session::bring_up(w);
+        let took = t0.elapsed().as_secs_f64() * 1000.0;
+        let mut child = match brought {
+            crate::session::Brought::Up(u) => u.child,
+            crate::session::Brought::Failed { message, .. } => {
+                return Err(format!("did not connect: {message}"))
+            }
+            crate::session::Brought::Cancelled => return Err("was cancelled".to_string()),
+        };
+        // the request that makes the core dial, and the wait for its line
+        let asked = socks_request(socks_port, "example.com", 80);
+        let mut lines = snapshot(&logs);
+        for _ in 0..60 {
+            if lines.iter().any(|l| l.contains("open connection to ")) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            lines = snapshot(&logs);
+        }
+        // the outcome of that dial lands a line or two later
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        lines = snapshot(&logs);
+        let _ = child.kill();
+        let _ = child.wait();
+        if !asked {
+            return Err("the core's socks port never answered, so nothing was dialled".to_string());
+        }
+        v2rayrust::dials::judge(&lines).map(|v| (took, v))
+    }
+
+    /// Five real connect, dial and disconnect cycles through the app's own
+    /// bring-up, against a listener this test starts, with no tun and no window.
     ///
     /// This is the stability half of the gate: a build that cannot connect five
-    /// times in a row to a server on its own machine without a timed-out dial
-    /// is not a build to hand to someone who has just said the last twenty-five
-    /// felt unstable. It runs in proxy mode on purpose - no adapter, no routes,
-    /// no administrator - so what it exercises is the config, the ws upgrade,
-    /// the start and the stop, which is everything the last day went wrong in.
+    /// times in a row to a server on its own machine, and dial through it without
+    /// a timed-out dial, is not a build to hand to someone who has just said the
+    /// last twenty-five felt unstable. It runs in proxy mode on purpose - no
+    /// adapter, no routes, no administrator - so what it exercises is the config,
+    /// the ws upgrade, the start, the dial and the stop.
+    ///
+    /// The dial is the part that used to be missing. bring_up on its own returns
+    /// as soon as the core is spawned, so this test once passed five times over an
+    /// empty log: "no timed-out dial" cannot be false when there is no dial.
+    /// `dials::judge` now fails a cycle that logged no dial, a refused dial or a
+    /// timed-out one, and `the_gate_fails_when_the_dial_goes_nowhere` below proves
+    /// the gate can fail that way.
     #[test]
     fn five_connect_and_disconnect_cycles_leave_no_timed_out_dial() {
         let Some(core) = env("V2R_STABILITY_CORE") else {
-            eprintln!("V2R_STABILITY_CORE is not set: no core to run, nothing measured");
-            return;
+            panic!(
+                "nothing measured: V2R_STABILITY_CORE is not set, so the five-cycle gate did not run"
+            );
         };
-        let port: u16 = env("V2R_STABILITY_PORT")
-            .and_then(|p| p.parse().ok())
-            .unwrap_or(20041);
-        let core_path = std::path::PathBuf::from(&core);
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-            eprintln!("no loopback server on {port}: nothing measured");
-            return;
-        }
+        // A listener of this test's own: it accepts and never answers, which is
+        // all a dial needs to open. Depending on another test's endpoint would
+        // make this gate's result depend on test order.
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a listener");
+        let port = listener.local_addr().expect("an address").port();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for s in listener.incoming() {
+                match s {
+                    Ok(s) => held.push(s),
+                    Err(_) => break,
+                }
+            }
+        });
+        let core = std::path::PathBuf::from(core);
         let mut worst = 0.0_f64;
         for cycle in 1..=5 {
-            let mut st = v2rayrust::store::AppState::default();
-            st.kill_switch = false;
-            st.socks_port = port + 200;
-            st.http_port = port + 201;
-            let srv = Server {
-                protocol: "vless".into(),
-                uuid: "11111111-2222-3333-4444-555555555555".into(),
-                name: "stability".into(),
-                address: "127.0.0.1".into(),
-                port,
-                network: "ws".into(),
-                security: "tls".into(),
-                path: "/stability".into(),
-                host: "127.0.0.1".into(),
-                sni: "127.0.0.1".into(),
-                fingerprint: "chrome".into(),
-                alpn: "h2,http/1.1".into(),
-                ..Default::default()
-            };
-            let logs = v2rayrust::core_proc::new_logs();
-            let w = crate::session::BringUp {
-                st,
-                mode: v2rayrust::vpn::Mode::Proxy,
-                core: core_path.clone(),
-                srv,
-                logs: logs.clone(),
-                proxy_backup: None,
-                checked_cfg: None,
-                cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                session: v2rayrust::startup::Gate::new(),
-            };
-            let t0 = std::time::Instant::now();
-            let brought = crate::session::bring_up(w);
-            let took = t0.elapsed().as_secs_f64() * 1000.0;
-            worst = worst.max(took);
-            let lines: Vec<String> = logs
-                .lock()
-                .map(|g| g.iter().cloned().collect())
-                .unwrap_or_default();
-            let timed_out: Vec<&String> = lines.iter().filter(|l| l.contains("i/o timeout")).collect();
-            assert!(
-                timed_out.is_empty(),
-                "cycle {cycle} logged a timed-out dial: {:?}",
-                timed_out
-            );
-            match brought {
-                crate::session::Brought::Up(u) => {
-                    let mut child = u.child;
-                    let _ = child.kill();
-                    let _ = child.wait();
+            match one_cycle(&core, port, free_port()) {
+                Ok((took, v)) => {
+                    worst = worst.max(took);
+                    eprintln!(
+                        "cycle {cycle}: dialled and stopped in {took:.0} ms, {} dial attempt(s), {} opened, {} timed out",
+                        v.attempts, v.stats.opened, v.stats.timeouts
+                    );
                 }
-                crate::session::Brought::Failed { message, .. } => {
-                    panic!("cycle {cycle} failed to connect: {message}")
-                }
-                crate::session::Brought::Cancelled => panic!("cycle {cycle} was cancelled"),
+                Err(e) => panic!("cycle {cycle}: {e}"),
             }
-            eprintln!("cycle {cycle}: connected and stopped in {took:.0} ms");
         }
         eprintln!("five cycles, worst {worst:.0} ms");
         assert!(
@@ -816,6 +898,31 @@ mod stability {
         );
     }
 
+    /// The gate has to be able to fail for the reason it names, or it is a green
+    /// light wired to nothing.
+    ///
+    /// This points the same cycle at a port that was open a moment ago and is not
+    /// any more: the core's dial is refused, and the gate must say so rather than
+    /// pass on a log it did not read.
+    #[test]
+    fn the_gate_fails_when_the_dial_goes_nowhere() {
+        let Some(core) = env("V2R_STABILITY_CORE") else {
+            panic!(
+                "nothing measured: V2R_STABILITY_CORE is not set, so the discrimination run did not happen"
+            );
+        };
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        drop(listener);
+        let err = one_cycle(&std::path::PathBuf::from(core), port, free_port()).expect_err(
+            "the gate passed a cycle whose dial was refused: it cannot fail for the reason it names",
+        );
+        eprintln!("the gate failed the closed-port cycle with: {err}");
+        assert!(
+            err.contains("refused") || err.contains("no dial"),
+            "the gate failed for an unrelated reason: {err}"
+        );
+    }
 
     /// A server that accepts the connection and then says nothing must cost a
     /// deadline, not a wait.

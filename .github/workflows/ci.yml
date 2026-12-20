@@ -67,7 +67,11 @@ jobs:
       # `mod ui` is declared in main.rs, so nothing but the binary target ever
       # compiles the window code and its tests have never run on this platform.
       # --nocapture so the heading-row measurement prints its slack in the log
-      - run: cargo test --bins --features gui -- --nocapture
+      # The stability tests measure a real core against a listener, and the step
+      # that does that is further down. Skipped here rather than left to print
+      # "ok" beside "nothing measured": a green line for a run that did not
+      # happen is worse than no line at all.
+      - run: cargo test --bins --features gui -- --nocapture --skip stability::
       # A ratchet. The count is only meaningful from a clean checkout: clippy
       # caches, so a local run prints the lints of the crates it re-linted and
       # not the total. 54 was the first clean measurement with --all-features;
