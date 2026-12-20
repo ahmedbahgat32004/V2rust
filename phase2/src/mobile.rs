@@ -1007,6 +1007,8 @@ pub struct Mobile {
     /// What the clause under the list last drew: lines, widest line and whether its first
     /// line carries the sentence's first word.
     clause_log: Option<(usize, i32, bool)>,
+    /// When the rate figures last started a roll, so they roll at most once a second.
+    rates_rolled_at: f64,
     apps_ok: bool,
     form: Option<Form>,
     dark_system: bool,
@@ -1191,6 +1193,7 @@ impl Mobile {
             per_app_dirty: false,
             mode_row_log: None,
             clause_log: None,
+            rates_rolled_at: 0.0,
             apps_ok: true,
             form: None,
             dark_system,
@@ -1322,13 +1325,23 @@ impl Mobile {
     /// The four figures roll towards the values the sampler just read.
     fn retarget_figures(&mut self) {
         let now = self.now();
+        // The rates roll at most once a second; the totals are not throttled, because a byte
+        // that arrives is a byte on screen. The sampler keeps its own quarter-second cadence,
+        // so the numbers are as accurate as they were and simply move less often.
+        let rates_due = crate::motion::due(self.rates_rolled_at, now, crate::motion::RATE);
         let targets = [
             self.rate_down.max(0.0),
             self.rate_up.max(0.0),
             self.down.max(0) as f64,
             self.up.max(0) as f64,
         ];
+        if rates_due {
+            self.rates_rolled_at = now;
+        }
         for (index, (figure, target)) in self.figures.iter_mut().zip(targets).enumerate() {
+            if index < 2 && !rates_due {
+                continue;
+            }
             // A figure that is retargeted every frame never settles, and a screen with a
             // figure moving asks for a frame every 16 ms: the numbers gate measured an idle
             // screen at 16% of one core and 341 frames marked moving=figures. This names the

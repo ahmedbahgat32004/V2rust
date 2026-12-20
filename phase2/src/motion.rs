@@ -134,6 +134,17 @@ impl Roller {
     }
 }
 
+/// How often the traffic rates may start a new roll. The sampler keeps its quarter-second
+/// accuracy; this only decides how often the numbers on screen are allowed to move, because a
+/// phone screen does not need a rate roller four times a second and every roll asks for frames
+/// until it lands. The totals are not throttled: a byte that arrives is a byte on screen.
+pub const RATE: f32 = 1.0;
+
+/// Whether something last done at `last` is due again at `now`, over `interval` seconds.
+pub fn due(last: f64, now: f64, interval: f32) -> bool {
+    now - last >= interval as f64
+}
+
 /// A staggered arrival: row `index` of `count` starts a little after the one before
 /// it, and the whole list is done in `ROWS` plus the stagger.
 pub fn stagger(index: usize, progress: f32) -> f32 {
@@ -145,6 +156,14 @@ pub fn stagger(index: usize, progress: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rate_roll_is_due_once_a_second_and_not_before() {
+        assert!(!due(10.0, 10.25, RATE), "a quarter second after the last roll is too soon");
+        assert!(!due(10.0, 10.75, RATE));
+        assert!(due(10.0, 11.0, RATE), "a second later it is due");
+        assert!(due(10.0, 14.5, RATE), "and it does not need to be exact");
+    }
 
     #[test]
     fn a_tween_arrives_and_reports_settled() {
