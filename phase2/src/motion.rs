@@ -126,6 +126,12 @@ impl Roller {
     pub fn settled(&self, now: f64) -> bool {
         self.duration <= 0.0 || (now - self.started) as f32 >= self.duration
     }
+
+    /// What the roller is heading for, so a caller can tell a retarget that moves from one
+    /// that repeats the same target every frame.
+    pub fn target(&self) -> f64 {
+        self.to
+    }
 }
 
 /// A staggered arrival: row `index` of `count` starts a little after the one before

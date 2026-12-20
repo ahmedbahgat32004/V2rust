@@ -1328,7 +1328,20 @@ impl Mobile {
             self.down.max(0) as f64,
             self.up.max(0) as f64,
         ];
-        for (figure, target) in self.figures.iter_mut().zip(targets) {
+        for (index, (figure, target)) in self.figures.iter_mut().zip(targets).enumerate() {
+            // A figure that is retargeted every frame never settles, and a screen with a
+            // figure moving asks for a frame every 16 ms: the numbers gate measured an idle
+            // screen at 16% of one core and 341 frames marked moving=figures. This names the
+            // figure and the value it is moving to, so the next run says why instead of
+            // leaving the reader to infer it from the rate code.
+            #[cfg(any(feature = "net-ci", feature = "smoke-hook"))]
+            if figure.target() != target {
+                crate::android_log_tag(
+                    4,
+                    "v2rust-phase4",
+                    &format!("mobile UI figure {index} retargeted to {target}"),
+                );
+            }
             figure.retarget(target, now, crate::motion::FIGURE);
         }
     }
