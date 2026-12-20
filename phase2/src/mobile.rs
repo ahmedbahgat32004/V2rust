@@ -928,12 +928,26 @@ fn spawn_sampler(
                 sample.apps_ok = previous.apps_ok;
             }
             if sample != previous {
+                // A byte arriving is not a reason to draw. The counters are delivered on every
+                // tick, but the screen asks for a frame once a second to show them: a total that
+                // redraws on every byte is a screen doing work nobody can see. Everything the
+                // screen says in words or colour - the state, the latency, the guard, the
+                // notification, the session, whether the tunnel is idle - still wakes it at once.
+                let spoken = sample.state_code != previous.state_code
+                    || sample.latency != previous.latency
+                    || sample.dark != previous.dark
+                    || sample.notification_missing != previous.notification_missing
+                    || sample.guard != previous.guard
+                    || sample.session != previous.session
+                    || sample.idle != previous.idle;
                 {
                     let mut shared = shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                     shared.version += 1;
                     shared.sample = sample.clone();
                 }
-                context.request_repaint();
+                if spoken {
+                    context.request_repaint();
+                }
                 previous = sample;
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -1009,6 +1023,8 @@ pub struct Mobile {
     clause_log: Option<(usize, i32, bool)>,
     /// When the rate figures last started a roll, so they roll at most once a second.
     rates_rolled_at: f64,
+    /// When the counters were last drawn, so the screen shows them at most once a second.
+    figures_drawn_at: f64,
     apps_ok: bool,
     form: Option<Form>,
     dark_system: bool,
@@ -1194,6 +1210,7 @@ impl Mobile {
             mode_row_log: None,
             clause_log: None,
             rates_rolled_at: 0.0,
+            figures_drawn_at: 0.0,
             apps_ok: true,
             form: None,
             dark_system,
@@ -1339,7 +1356,7 @@ impl Mobile {
             self.rates_rolled_at = now;
         }
         for (index, (figure, target)) in self.figures.iter_mut().zip(targets).enumerate() {
-            if index < 2 && !rates_due {
+            if !rates_due {
                 continue;
             }
             // A figure that is retargeted every frame never settles, and a screen with a
@@ -2479,7 +2496,15 @@ impl Mobile {
         // The first frames of a run are the app setting itself up: the visuals, the
         // fonts and the zoom are all applied there and each asks for one more frame.
         let first = self.frames <= 2;
-        if animating || spinning || input || data || first {
+        // The counters are drawn once a second: the sampler delivers them on every tick, and
+        // this is the frame that shows them. Without it the numbers would never change, because
+        // nothing else asks for a frame while the tunnel sits there carrying bytes.
+        let figures_due = self.state_code == 2
+            && crate::motion::due(self.figures_drawn_at, self.now(), crate::motion::RATE);
+        if figures_due {
+            self.figures_drawn_at = self.now();
+        }
+        if animating || spinning || input || data || first || figures_due {
             self.last_activity = self.now();
         }
         // Who asked for this frame? The causes belong to the pass that requested it, so
@@ -2550,6 +2575,9 @@ impl Mobile {
         // The connecting arc is the one motion that belongs to a state rather than to a
         // tap: it turns while the handshake is in flight and stops the moment it lands.
         if spinning {
+            ctx.request_repaint();
+        }
+        if figures_due {
             ctx.request_repaint();
         }
         #[cfg(feature = "ui-ci")]
