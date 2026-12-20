@@ -744,15 +744,18 @@ mod stability {
     /// is not there on the first attempt. Without this request the core never
     /// dials the server at all - which is how the five-cycle gate passed for
     /// releases while asking nothing.
-    fn socks_request(socks_port: u16, host: &str, port: u16) -> bool {
+    fn socks_request(socks_port: u16, port: u16) -> bool {
         for _ in 0..60 {
             if let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", socks_port)) {
                 let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
                 let _ = std::io::Write::write_all(&mut s, &[5, 1, 0]);
                 let mut b = [0u8; 2];
                 if std::io::Read::read_exact(&mut s, &mut b).is_ok() && b[0] == 5 {
-                    let mut req = vec![5, 1, 0, 3, host.len() as u8];
-                    req.extend_from_slice(host.as_bytes());
+                    // an address, not a name: a name would make this gate depend
+                    // on the core resolving it, and a resolution that goes
+                    // through the tunnel it is opening never comes back - which
+                    // is a way for the gate to measure DNS instead of the dial
+                    let mut req = vec![5, 1, 0, 1, 127, 0, 0, 1];
                     req.extend_from_slice(&port.to_be_bytes());
                     let _ = std::io::Write::write_all(&mut s, &req);
                     let mut reply = [0u8; 10];
@@ -820,9 +823,9 @@ mod stability {
             crate::session::Brought::Cancelled => return Err("was cancelled".to_string()),
         };
         // the request that makes the core dial, and the wait for its line
-        let asked = socks_request(socks_port, "example.com", 80);
+        let asked = socks_request(socks_port, server_port);
         let mut lines = snapshot(&logs);
-        for _ in 0..60 {
+        for _ in 0..160 {
             if lines.iter().any(|l| l.contains("open connection to ")) {
                 break;
             }
@@ -837,7 +840,20 @@ mod stability {
         if !asked {
             return Err("the core's socks port never answered, so nothing was dialled".to_string());
         }
-        v2rayrust::dials::judge(&lines).map(|v| (took, v))
+        v2rayrust::dials::judge(&lines).map(|v| (took, v)).map_err(|e| {
+            // the log, because a gate that says "nothing was measured" without
+            // saying what it saw is a gate nobody can fix from a red runner
+            format!(
+                "{e}; the core's last lines: {}",
+                lines
+                    .iter()
+                    .rev()
+                    .take(8)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            )
+        })
     }
 
     /// Five real connect, dial and disconnect cycles through the app's own
@@ -863,16 +879,21 @@ mod stability {
                 "nothing measured: V2R_STABILITY_CORE is not set, so the five-cycle gate did not run"
             );
         };
-        // A listener of this test's own: it accepts and never answers, which is
-        // all a dial needs to open. Depending on another test's endpoint would
-        // make this gate's result depend on test order.
+        // A listener of this test's own. It answers with a TLS alert and closes:
+        // the dial has to reach a logged outcome, because a listener that says
+        // nothing leaves the core's handshake waiting and the log empty - which
+        // is what "no dial at all" looked like on the first run of this gate.
+        // Depending on another test's endpoint would make the result depend on
+        // test order.
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a listener");
         let port = listener.local_addr().expect("an address").port();
         std::thread::spawn(move || {
-            let mut held = Vec::new();
             for s in listener.incoming() {
                 match s {
-                    Ok(s) => held.push(s),
+                    Ok(mut s) => {
+                        // handshake_failure, the same answer ci/stability-alpn.py gives
+                        let _ = std::io::Write::write_all(&mut s, b"\x15\x03\x03\x00\x02\x02\x28");
+                    }
                     Err(_) => break,
                 }
             }
