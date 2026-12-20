@@ -250,11 +250,21 @@ pub fn report(gaps: &[Gap], actions: &[Action], phase: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// The ring, the gaps and the bodies are three globals, and tests run in
+    /// parallel: one test's action is another test's "last action". This is the
+    /// lock every test in this module takes before touching them.
+    static GAPS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock() -> std::sync::MutexGuard<'static, ()> {
+        GAPS_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// The gaps below the threshold are dropped, and the slow ones keep the body
     /// time of the frame that ended them: a 900 ms gap after a 2 ms body is not
     /// our frame's fault, and the line has to be able to say so.
     #[test]
     fn a_slow_gap_keeps_the_body_time_of_the_frame_before_it() {
+        let _lock = lock();
         let _ = take_slow();
         note_body(2.5);
         note_gap(99, Some(250));
@@ -275,6 +285,7 @@ mod tests {
     /// long session cannot grow it.
     #[test]
     fn the_action_ring_keeps_the_newest_actions() {
+        let _lock = lock();
         let _ = take_slow();
         for w in ["one", "two", "three", "four", "five", "six", "seven"] {
             note(w);
@@ -307,11 +318,18 @@ mod tests {
     /// worker is not, and a line that does not distinguish them is not an answer.
     #[test]
     fn an_action_says_which_thread_it_ran_on() {
+        let _lock = lock();
         let _ = take_slow();
         crate::cpuprof::register_here("ui");
         note("on the window");
         let (_, actions) = take_slow();
-        let (_, _, on_window) = *actions.last().expect("the action was kept");
+        // by name, not by position: another test noting an action while this one
+        // runs would otherwise decide what "the last action" is, which is a test
+        // that fails for the order of a global rather than for the code
+        let (_, _, on_window) = *actions
+            .iter()
+            .find(|(what, _, _)| *what == "on the window")
+            .expect("the action this test noted is in the ring");
         assert!(on_window, "the window's own thread is recognised as such: {actions:?}");
         let line = report(&[(120, 1.0)], &actions, "idle").expect("a line");
         assert!(line.contains("on the window thread"), "{line}");
@@ -322,6 +340,7 @@ mod tests {
     /// on time, and that frame is the real cost.
     #[test]
     fn a_slow_body_is_its_own_line() {
+        let _lock = lock();
         let _ = take_bodies();
         note("stats answer");
         note_body(410.8);
