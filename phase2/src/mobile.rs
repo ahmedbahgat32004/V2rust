@@ -2462,6 +2462,7 @@ impl Mobile {
         let widget = ctx.repaint_causes().iter().any(|cause| !cause.file.ends_with("mobile.rs"));
         let carried = std::mem::take(&mut self.pending_anim);
         let tail = self.now() - self.last_activity < 0.4;
+        let moving = self.moving();
         let cause = if animating {
             "anim"
         } else if input {
@@ -2529,7 +2530,10 @@ impl Mobile {
         crate::android_log_tag(
             4,
             "v2rust-phase4",
-            &format!("mobile UI frame cause={cause} dt={dt_ms:.1} work={work_ms:.1}"),
+            &format!(
+                "mobile UI frame cause={cause} dt={dt_ms:.1} work={work_ms:.1} moving={}",
+                if animating { moving } else { String::new() }
+            ),
         );
     }
 
@@ -2542,11 +2546,29 @@ impl Mobile {
     /// True while anything the app owns is still moving. egui's own widget animations
     /// ask for their own repaints, so they are not counted here.
     fn animating(&self) -> bool {
+        !self.moving().is_empty()
+    }
+
+    /// Which of the four tweens is still moving, by name. A frame that says only "anim" says
+    /// the app asked for another frame and not which motion asked for it, and the numbers gate
+    /// found a screen that never stopped drawing: 573 frames marked cause=anim in an idle
+    /// minute, 16% of one core. Naming them is the difference between a lead and a guess.
+    fn moving(&self) -> String {
         let now = self.now();
-        self.transition.is_some()
-            || !self.disc.settled(now)
-            || !self.rows.settled(now)
-            || self.figures.iter().any(|figure| !figure.settled(now))
+        let mut parts: Vec<&str> = Vec::new();
+        if self.transition.is_some() {
+            parts.push("transition");
+        }
+        if !self.disc.settled(now) {
+            parts.push("disc");
+        }
+        if !self.rows.settled(now) {
+            parts.push("rows");
+        }
+        if self.figures.iter().any(|figure| !figure.settled(now)) {
+            parts.push("figures");
+        }
+        parts.join(",")
     }
 
     fn tab_bar(&mut self, ui: &mut egui::Ui, p: &Palette) {
