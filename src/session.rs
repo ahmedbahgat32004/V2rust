@@ -557,6 +557,10 @@ pub(crate) struct BringUp {
     /// The lookup cap, when a test has to make the lookup fail on purpose.
     /// `None` is the real one: 1500 ms, then 4000.
     pub lookup_cap_ms: Option<u64>,
+    /// The lookup's outcome, when a test has to decide it rather than wait for a
+    /// resolver: a runner's resolver is either fast or definitive, so the timeout
+    /// path cannot be produced there on demand. `None` in every real connect.
+    pub lookup_force: Option<vpn::Why>,
 }
 
 /// What the bring-up decided. The window applies it; the worker never draws and
@@ -646,7 +650,10 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
     } else {
         log_to(&w.logs, pinned.note.clone());
     }
-    let (srv, lookup_why) = (pinned.srv, pinned.why);
+    let (srv, mut lookup_why) = (pinned.srv, pinned.why);
+    if w.lookup_force.is_some() {
+        lookup_why = w.lookup_force.clone();
+    }
     let lookup_ms = lookup_t0.elapsed().as_secs_f64() * 1000.0;
     // The DNS host's answer, which has been running since the line above: it is
     // already done, or it has its own cap and this wait is the shorter of the
@@ -1726,6 +1733,7 @@ impl App {
             cancel: self.bringup_cancel.clone(),
             session: self.session_started.clone(),
             lookup_cap_ms: None,
+            lookup_force: None,
         };
         let (tx, rx) = channel();
         self.rx_bringup = Some(rx);

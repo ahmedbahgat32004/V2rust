@@ -812,6 +812,7 @@ mod stability {
             cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             session: v2rayrust::startup::Gate::new(),
             lookup_cap_ms: None,
+            lookup_force: None,
         };
         let t0 = std::time::Instant::now();
         let brought = crate::session::bring_up(w);
@@ -946,25 +947,19 @@ mod stability {
         );
     }
 
-    /// The connect that a slow resolver used to kill.
+    /// One bring-up with the lookup's outcome decided rather than waited for.
     ///
-    /// His 21 December bundle: the app could not resolve the server's name in
-    /// time, so it refused to connect - twice, zero dials, and the name answered
-    /// from every machine but his. The name now goes to the core instead, and
-    /// this is the gate: a lookup that cannot finish inside the cap must still
-    /// bring the core up, with the name in the config. With the cap at 1 ms the
-    /// lookup cannot finish, which is the state his machine was in, without
-    /// needing his network.
-    #[test]
-    fn a_lookup_that_times_out_still_brings_the_core_up_with_the_name() {
-        let Some(core) = env("V2R_STABILITY_CORE") else {
-            panic!(
-                "nothing measured: V2R_STABILITY_CORE is not set, so the timeout gate did not run"
-            );
-        };
+    /// A runner's resolver is either fast or definitive, so the timeout path
+    /// cannot be produced there on demand; `lookup_force` is the seam that lets
+    /// the two outcomes be tested as two outcomes. Everything else - the config,
+    /// the core, the sentence, the log - is the real path.
+    fn bringup_with(
+        core: &str,
+        address: &str,
+        force: Option<v2rayrust::vpn::Why>,
+    ) -> (Result<(), String>, Vec<String>) {
         let mut st = v2rayrust::store::AppState::default();
         st.kill_switch = false;
-        // a plain resolver: nothing here depends on the runner's DoH
         st.dns = "1.1.1.1".to_string();
         let socks = free_port();
         st.socks_port = socks;
@@ -972,14 +967,14 @@ mod stability {
         let srv = Server {
             protocol: "vless".into(),
             uuid: "11111111-2222-3333-4444-555555555555".into(),
-            name: "timeout".into(),
-            address: "gr6.example.com".into(),
+            name: "lookup".into(),
+            address: address.to_string(),
             port: 443,
             network: "ws".into(),
             security: "tls".into(),
             path: "/stability".into(),
-            host: "gr6.example.com".into(),
-            sni: "gr6.example.com".into(),
+            host: address.to_string(),
+            sni: address.to_string(),
             fingerprint: "chrome".into(),
             alpn: "h2,http/1.1".into(),
             ..Default::default()
@@ -995,24 +990,76 @@ mod stability {
             checked_cfg: None,
             cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             session: v2rayrust::startup::Gate::new(),
-            lookup_cap_ms: Some(1),
+            lookup_cap_ms: None,
+            lookup_force: force,
         };
-        match crate::session::bring_up(w) {
+        let outcome = match crate::session::bring_up(w) {
             crate::session::Brought::Up(u) => {
                 let mut child = u.child;
                 let _ = child.kill();
                 let _ = child.wait();
+                Ok(())
             }
-            crate::session::Brought::Failed { message, .. } => panic!(
+            crate::session::Brought::Failed { message, .. } => Err(message),
+            crate::session::Brought::Cancelled => Err("the bring-up was cancelled".to_string()),
+        };
+        (outcome, snapshot(&logs))
+    }
+
+    /// The connect that a slow resolver used to kill.
+    ///
+    /// His 21 December bundle: the app could not resolve the server's name in
+    /// time, so it refused to connect - twice, zero dials, and the name answered
+    /// from every machine but his. A lookup that times out now hands the name to
+    /// the core, which asks the resolver from Settings. This is the gate: on
+    /// today's code this connect is refused, and the test says so.
+    #[test]
+    fn a_lookup_that_times_out_still_brings_the_core_up_with_the_name() {
+        let Some(core) = env("V2R_STABILITY_CORE") else {
+            panic!(
+                "nothing measured: V2R_STABILITY_CORE is not set, so the timeout gate did not run"
+            );
+        };
+        let (outcome, lines) = bringup_with(
+            &core,
+            "gr6.example.com",
+            Some(v2rayrust::vpn::Why::Timeout { ms: 1500 }),
+        );
+        if let Err(message) = &outcome {
+            panic!(
                 "a lookup that timed out refused the connect instead of handing the name to the \
                  core: {message}"
-            ),
-            crate::session::Brought::Cancelled => panic!("the bring-up was cancelled"),
+            );
         }
-        let lines = snapshot(&logs);
         assert!(
             lines.iter().any(|l| l.contains("so the name goes to the core")),
             "the log does not say where the name went: {lines:?}"
+        );
+    }
+
+    /// A name the resolver says does not exist is refused - and the sentence says
+    /// the name is dead, rather than sending him to a setting that cannot make a
+    /// name exist.
+    #[test]
+    fn a_name_that_does_not_exist_is_refused_with_the_sentence_about_the_name() {
+        let Some(core) = env("V2R_STABILITY_CORE") else {
+            panic!(
+                "nothing measured: V2R_STABILITY_CORE is not set, so the dead-name gate did not run"
+            );
+        };
+        let (outcome, _) = bringup_with(
+            &core,
+            "gr4.example.com",
+            Some(v2rayrust::vpn::Why::NoSuchHost(
+                "Could not look up gr4.example.com: No such host is known. (os error 11001)."
+                    .to_string(),
+            )),
+        );
+        let message = outcome.expect_err("a name that does not exist was not refused");
+        assert!(message.contains("does not exist"), "{message}");
+        assert!(
+            message.contains("will not make it exist"),
+            "the sentence still sends him to the resolver setting: {message}"
         );
     }
 
