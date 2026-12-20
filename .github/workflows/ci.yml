@@ -203,7 +203,10 @@ jobs:
           $env:V2R_STABILITY_CORE = (Resolve-Path "built-core/sing-box.exe").Path
           $env:V2R_STABILITY_ALPN = $seen
           $env:V2R_STABILITY_PORT = "20041"
-          cargo test --bins --features gui stability:: -- --nocapture
+          # one at a time: the two tests share one data folder and one config
+          # path, and the config's own digest check refuses a file another test
+          # wrote between the write and the read
+          cargo test --bins --features gui stability:: -- --nocapture --test-threads=1
           if ($LASTEXITCODE -ne 0) {
             Write-Output "::error::a ws outbound offered h2, or the loopback endpoint was never reached"
             exit 1
