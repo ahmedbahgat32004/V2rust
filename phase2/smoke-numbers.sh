@@ -67,6 +67,25 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 grep -Fq 'mobile UI ready' "$artifact/markers.txt" || { echo 'The UI never rendered.' >&2; exit 1; }
+# A configuration change in the first seconds of an emulator run recreates the activity, and a
+# hook delivered to the instance that died goes with it: one run sat on "the tunnel never
+# reached the connected state" with the destroy marker sitting right after the ready line, and
+# measured nothing. So the screen is given a moment to settle, and if it was recreated the
+# activity is started again before anything is delivered.
+sleep 8
+markers
+ready_line=$(grep -nE 'mobile UI ready' "$artifact/markers.txt" | tail -1 | cut -d: -f1 || true)
+destroy_line=$(grep -nE 'activity destroy entered' "$artifact/markers.txt" | tail -1 | cut -d: -f1 || true)
+if [[ -n $ready_line && -n $destroy_line && $destroy_line -gt $ready_line ]]; then
+  echo "the activity was recreated after it first drew; starting it again" | tee -a "$artifact/smoke.txt"
+  adb_run shell am start -S -n "$entry" > /dev/null
+  for _ in $(seq 1 30); do
+    markers
+    grep -Fq 'mobile UI ready' "$artifact/markers.txt" && break
+    sleep 2
+  done
+  sleep 5
+fi
 
 # The tunnel up, from the gate's own hook rather than by tapping a disc whose position
 # depends on what the home screen is showing. Android asks for the VPN consent the first time
@@ -102,12 +121,21 @@ PY2
 hook tunnel:connect
 connected=0
 consent_done=0
-for _ in $(seq 1 60); do
+redelivered=0
+for tick in $(seq 1 60); do
   sleep 2
   markers
   if grep -Fq 'mobile UI state connected' "$artifact/markers.txt"; then connected=1; break; fi
   if (( consent_done == 0 )) && grep -Fq 'mobile UI connect requested' "$artifact/markers.txt"; then
     consent_tap && consent_done=1 || true
+  fi
+  # A hook is read once by whichever instance of the app sees it. If the request never landed -
+  # a recreated activity took the file with it - ask again rather than waiting out the window
+  # and reporting a tunnel that never came up.
+  if (( tick % 15 == 0 )) && (( redelivered < 3 )) && ! grep -Fq 'mobile UI connect requested' "$artifact/markers.txt"; then
+    redelivered=$((redelivered + 1))
+    echo "no connect request after $((tick * 2))s; asking again ($redelivered)" | tee -a "$artifact/smoke.txt"
+    hook tunnel:connect
   fi
 done
 (( connected == 1 )) || { echo 'The tunnel never reached the connected state.' >&2; exit 1; }
@@ -284,6 +312,9 @@ screen-off window, and the CPU figure is the median of the app's own lines from
 \`top -n 60 -d 1\`, with the mean and the peak beside it. Each window is checked for a
 disconnected marker, so a sample taken while the tunnel had dropped fails instead of being
 reported.
+
+The CPU figures are the emulator's, inflated by SwiftShader software rendering, and they are
+not a phone's numbers: they show the shape of the work, not its cost to a battery.
 
 The screen-on figure is the app redrawing while the tunnel carries traffic. On the emulator
 that traffic is the device's own background traffic, because the tunnel carries every app; the
