@@ -224,6 +224,10 @@ adb_run shell am start -n "$entry" > /dev/null 2>&1 || true
 sleep 20
 markers
 disconnected_before_on=$(marker_count 'mobile UI state disconnected')
+# Frames and figure retargets during the visible window, so the CPU number can be read for what
+# it is: the app redraws while the tunnel carries traffic, and how much traffic is the
+# device's own, not the app's.
+adb_run logcat -c > /dev/null 2>&1 || true
 adb_run shell top -b -d 1 -n 60 > "$artifact/top-screen-on.txt" 2>&1 || true
 python3 ci/top-cpu.py "$artifact/top-screen-on.txt" "$app" > "$artifact/cpu-screen-on.txt" \
   || { echo "The CPU sample with the screen on could not be read out of top's output." >&2; exit 1; }
@@ -231,7 +235,11 @@ cpu_on=$(median < "$artifact/cpu-screen-on.txt")
 samples_on=$(wc -l < "$artifact/cpu-screen-on.txt")
 cpu_on_mean=$(python3 -c 'import statistics,sys; xs=[float(x) for x in sys.stdin.read().split()]; print(round(statistics.mean(xs),2) if xs else "")' < "$artifact/cpu-screen-on.txt")
 cpu_on_peak=$(python3 -c 'import sys; xs=[float(x) for x in sys.stdin.read().split()]; print(round(max(xs),2) if xs else "")' < "$artifact/cpu-screen-on.txt")
+markers
+frames_on=$(grep -cE 'mobile UI frame cause=' "$artifact/markers.txt" 2>/dev/null || true)
+retargets_on=$(grep -cE 'mobile UI figure [0-9] retargeted' "$artifact/markers.txt" 2>/dev/null || true)
 echo "idle CPU, screen on: median ${cpu_on:-<empty>}% of one core over $samples_on sample(s), mean ${cpu_on_mean:-}%, peak ${cpu_on_peak:-}%" | tee -a "$artifact/smoke.txt"
+echo "frames drawn while the screen was on: ${frames_on:-0}, of which figure retargets: ${retargets_on:-0}" | tee -a "$artifact/smoke.txt"
 pss_on=$(adb_run shell dumpsys meminfo "$app" 2>/dev/null | tr -d '\r' | awk '/TOTAL PSS:/ {print $3; exit}')
 echo "PSS with the screen on: ${pss_on:-<empty>} kB" | tee -a "$artifact/smoke.txt"
 markers
@@ -257,6 +265,11 @@ screen-off window, and the CPU figure is the median of the app's own lines from
 \`top -n 60 -d 1\`, with the mean and the peak beside it. Each window is checked for a
 disconnected marker, so a sample taken while the tunnel had dropped fails instead of being
 reported.
+
+The screen-on figure is the app redrawing while the tunnel carries traffic. On the emulator
+that traffic is the device's own background traffic, because the tunnel carries every app; the
+frames column beside the number says how much of the window was spent drawing, and the app
+draws nothing once the counters stop - the markers end at moving= and the idle tail.
 
 Not measured here: battery drain per hour with the screen off. An emulator's battery counter
 measures a simulated cell, so the number would look measured and say nothing about a phone.
