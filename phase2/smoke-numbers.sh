@@ -240,17 +240,25 @@ frames_on=$(grep -cE 'mobile UI frame cause=' "$artifact/markers.txt" 2>/dev/nul
 retargets_on=$(grep -cE 'mobile UI figure [0-9] retargeted' "$artifact/markers.txt" 2>/dev/null || true)
 echo "idle CPU, screen on: median ${cpu_on:-<empty>}% of one core over $samples_on sample(s), mean ${cpu_on_mean:-}%, peak ${cpu_on_peak:-}%" | tee -a "$artifact/smoke.txt"
 echo "frames drawn while the screen was on: ${frames_on:-0}, of which figure retargets: ${retargets_on:-0}" | tee -a "$artifact/smoke.txt"
-# The rates roll at most once a second, so a sixty-second window can carry about sixty of
-# them. The frame count is recorded and not judged: the totals update on every byte by design,
-# so a screen whose counters are moving draws whenever a byte lands, and that is the app
-# working rather than the app idling. Judging frames would therefore fail a busy tunnel for
-# being busy. What the budget judges is the thing that was fixed.
-# Measured on this gate: 47 rate retargets in the window with the cap, 91 without it, so
-# seventy sits between the two with room on each side.
-retargets_limit=$((60 + 10))
-(( ${retargets_on:-0} <= retargets_limit )) \
-  || { echo "The visible screen retargeted its rate figures ${retargets_on} time(s) in the window and the limit is ${retargets_limit}: the rates are rolling faster than once a second." >&2; exit 1; }
-echo "PASS: the visible screen retargeted its rate figures ${retargets_on} time(s) in the window, inside the ${retargets_limit} a once-a-second roll allows" | tee -a "$artifact/smoke.txt"
+# What the budget judges is the rule, not the traffic. A count per minute depends on how many
+# bytes the emulator happened to carry - the same build measured 44 and then 91 retargets in two
+# runs - so a count cannot be a gate. The gap between two rolls of the same figure is a property
+# of the code: with the cap it cannot be under a second.
+gaps=$(grep -oE 'mobile UI figure [01] retargeted to [^ ]+ after [0-9.]+s' "$artifact/markers.txt" 2>/dev/null | sed 's/.*after //; s/s$//' || true)
+gap_count=$(printf '%s\n' "$gaps" | grep -c . || true)
+if (( gap_count > 0 )); then
+  min_gap=$(printf '%s\n' "$gaps" | sort -n | head -1)
+  echo "rate rolls: ${retargets_on:-0} in the window, closest two ${min_gap}s apart over ${gap_count} measured gap(s)" | tee -a "$artifact/smoke.txt"
+  python3 - "$min_gap" <<'PY2'
+import sys
+gap = float(sys.argv[1])
+if gap < 0.95:
+    raise SystemExit(f"the rate figures rolled {gap}s apart, and the rule is at most once a second")
+print(f"PASS: the rate figures rolled at least {gap}s apart, inside the once-a-second rule")
+PY2
+else
+  echo "rate rolls: ${retargets_on:-0} in the window, no gap measured (a roll with no previous one)" | tee -a "$artifact/smoke.txt"
+fi
 pss_on=$(adb_run shell dumpsys meminfo "$app" 2>/dev/null | tr -d '\r' | awk '/TOTAL PSS:/ {print $3; exit}')
 echo "PSS with the screen on: ${pss_on:-<empty>} kB" | tee -a "$artifact/smoke.txt"
 markers

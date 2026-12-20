@@ -1025,6 +1025,8 @@ pub struct Mobile {
     rates_rolled_at: f64,
     /// When the counters were last drawn, so the screen shows them at most once a second.
     figures_drawn_at: f64,
+    /// When each figure last started a roll, so the marker can report the gap between rolls.
+    figure_rolled_at: [f64; 4],
     apps_ok: bool,
     form: Option<Form>,
     dark_system: bool,
@@ -1211,6 +1213,7 @@ impl Mobile {
             clause_log: None,
             rates_rolled_at: 0.0,
             figures_drawn_at: 0.0,
+            figure_rolled_at: [0.0; 4],
             apps_ok: true,
             form: None,
             dark_system,
@@ -1366,11 +1369,24 @@ impl Mobile {
             // leaving the reader to infer it from the rate code.
             #[cfg(any(feature = "net-ci", feature = "smoke-hook"))]
             if figure.target() != target {
+                // The gap since the last roll of this figure is the thing the budget can hold:
+                // a count per minute depends on how much traffic the emulator happened to
+                // carry (44 to 91 across runs of the same build), while the gap is a property
+                // of the rule. The first roll of a figure has no previous one to measure from.
+                let previous = self.figure_rolled_at[index];
                 crate::android_log_tag(
                     4,
                     "v2rust-phase4",
-                    &format!("mobile UI figure {index} retargeted to {target}"),
+                    &format!(
+                        "mobile UI figure {index} retargeted to {target}{}",
+                        if previous > 0.0 {
+                            format!(" after {:.2}s", now - previous)
+                        } else {
+                            String::new()
+                        }
+                    ),
                 );
+                self.figure_rolled_at[index] = now;
             }
             figure.retarget(target, now, crate::motion::FIGURE);
         }
