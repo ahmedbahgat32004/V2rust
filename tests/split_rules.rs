@@ -1909,3 +1909,33 @@ fn the_core_digest_is_hashed_once_and_released_before_an_update() {
         "the handle has to be released before the file is replaced"
     );
 }
+
+/// The kill switch says, on the page itself, that a crash leaves the machine
+/// unprotected - and nothing failed if that sentence went missing.
+///
+/// The filters live in a session Windows tears down with the process, so a crash
+/// is fail-open. That one line under the Kill switch row is the only thing on the
+/// machine that tells someone so, and it was added because a review asked for it
+/// in 1.177. A page that quietly stops saying it lets someone believe they are
+/// protected when they are not, so it is pinned here: the sentence in the window,
+/// and its Arabic in the table the window reads.
+#[test]
+fn the_kill_switch_still_says_a_crash_leaves_the_machine_unprotected() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sentence = "A crash of this app drops the block with it, so a crash leaves the machine unprotected.";
+    let settings = std::fs::read_to_string(root.join("src").join("ui").join("settings.rs"))
+        .expect("settings.rs");
+    assert!(
+        settings.contains(sentence),
+        "the Kill switch row no longer says what a crash does"
+    );
+    let lang = std::fs::read_to_string(root.join("src").join("lang.rs")).expect("lang.rs");
+    assert!(
+        lang.contains(sentence),
+        "the sentence is on the page but not in the table the Arabic comes from"
+    );
+    assert!(
+        lang.contains("يعني الوقعة دي بتسيب الجهاز مكشوف"),
+        "the Arabic for the crash sentence is gone from the table"
+    );
+}
