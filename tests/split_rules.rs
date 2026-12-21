@@ -1945,3 +1945,54 @@ fn the_kill_switch_still_says_a_crash_leaves_the_machine_unprotected() {
         "the Arabic for the crash sentence is gone from the table"
     );
 }
+
+/// The Colours window's page keeps its scroll offset.
+///
+/// He scrolled the page and it jumped back to the top. The area had no name of
+/// its own, so its offset was keyed to egui's default salt on the parent's id -
+/// one name shared by anything unnamed in that window - and a page that cannot
+/// hold its offset is a page he cannot read below the fold.
+#[test]
+fn the_colours_window_keeps_its_scroll_offset() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("src").join("ui").join("mod.rs")).expect("mod.rs");
+    let at = text
+        .find("self.colour_editor(ui, &p);")
+        .expect("the Colours page is gone");
+    let area = text[..at]
+        .rfind("egui::ScrollArea::vertical()")
+        .expect("the Colours page no longer scrolls");
+    let block = &text[area..at];
+    assert!(
+        block.contains(".id_salt(\"colours-page\")"),
+        "the Colours page's scroll area has no name of its own: {block}"
+    );
+}
+
+/// One owner for which colour row is being edited.
+///
+/// He changed a colour, picked another, changed that one - and the change landed
+/// on the first. The panel kept its own remembered role and preferred it to the
+/// row he had just pressed. The row is the target now, and there is no second
+/// field left to disagree with it.
+#[test]
+fn the_colour_editor_has_one_owner_for_the_row_it_edits() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let settings = std::fs::read_to_string(root.join("src").join("ui").join("settings.rs"))
+        .expect("settings.rs");
+    assert!(
+        !settings.contains("colour_picker"),
+        "a second remembered role is back in the Colours page"
+    );
+    let main = std::fs::read_to_string(root.join("src").join("main.rs")).expect("main.rs");
+    assert!(
+        !main.contains("colour_picker:"),
+        "the second owner is back on the window's state"
+    );
+    let editor = std::fs::read_to_string(root.join("src").join("editor.rs")).expect("editor.rs");
+    assert!(
+        editor.contains("pub fn panel_role(pick: Option<&str>, group_first: &str) -> String"),
+        "the target is no longer decided by the selected row alone"
+    );
+}
+

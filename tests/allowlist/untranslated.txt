@@ -376,3 +376,4 @@ the Home page's header  |  a name for a timing line in the log, not a word on th
 the Home page's list bar  |  a name for a timing line in the log, not a word on the screen
 the Home page's rows  |  a name for a timing line in the log, not a word on the screen
 the Home page's footer  |  a name for a timing line in the log, not a word on the screen
+colours-page  |  an egui id for the Colours page's scroll area: a name for the offset, never drawn

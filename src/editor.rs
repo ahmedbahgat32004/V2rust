@@ -230,16 +230,15 @@ pub fn clear_unused(s: &mut Server) {
     }
 }
 
-/// Which role the colour picker panel shows.
+/// Which role the colour editor is editing, and the only thing that decides it.
 ///
-/// The panel sits between the preview and the list and is never empty: the row
-/// he pressed wins, then the role he picked in the preview, then the first role
-/// of the group he is looking at. An empty panel on open is what makes a window
-/// look broken before he has touched anything.
-pub fn panel_role(picker: Option<&str>, pick: Option<&str>, group_first: &str) -> String {
-    picker
-        .or(pick)
-        .filter(|r| !r.trim().is_empty())
+/// One owner, because two made the bug he hit: the panel remembered the role it
+/// last edited and preferred it to the row he had just pressed, so pressing B
+/// while A was open sent the edit to A. The selected row is the target, full
+/// stop; the group's first role is what shows before he has picked anything, so
+/// the panel is never empty.
+pub fn panel_role(pick: Option<&str>, group_first: &str) -> String {
+    pick.filter(|r| !r.trim().is_empty())
         .unwrap_or(group_first)
         .to_string()
 }
@@ -416,15 +415,20 @@ mod tests {
         assert!(!s.mux && !s.fragment);
     }
 
-    /// The picker panel always has a role to show, and the row he pressed wins
-    /// over the one he picked in the preview, which wins over the group's first.
+    /// The selected row is the target, and it is the only thing that decides it.
+    ///
+    /// The bug this replaces: the panel preferred the role it had last edited
+    /// over the row just pressed, so pressing B while A was open edited A - the
+    /// change landed on a colour he had already changed. The old function took
+    /// the remembered role as an argument; there is nowhere left to pass one.
     #[test]
-    fn the_picker_panel_is_never_empty() {
-        assert_eq!(super::panel_role(Some("state_up"), Some("text"), "bg"), "state_up");
-        assert_eq!(super::panel_role(None, Some("text"), "bg"), "text");
-        assert_eq!(super::panel_role(None, None, "bg"), "bg");
+    fn the_selected_row_is_the_only_thing_that_decides_the_target() {
+        assert_eq!(super::panel_role(Some("state_down"), "bg"), "state_down");
+        assert_eq!(super::panel_role(Some("state_up"), "bg"), "state_up");
+        // nothing picked yet: the group's first role, so the panel is never empty
+        assert_eq!(super::panel_role(None, "bg"), "bg");
         // a stale empty string is not a role
-        assert_eq!(super::panel_role(Some(""), None, "card"), "card");
+        assert_eq!(super::panel_role(Some(""), "card"), "card");
     }
 
     /// The bug he hit: a trojan server saved with no password. The form has to

@@ -371,6 +371,58 @@ impl App {
     /// scrolling part of the window, so it stays put while he scrolls a long
     /// list of colours: the one control that says what he is looking at cannot
     /// be the thing that scrolls away.
+    /// The picker for one row, drawn under that row.
+    ///
+    /// It edits the role it is drawn under and nothing else: the target is the
+    /// row, so there is no second place for the editor to disagree with the
+    /// selection, and the list does not move under his pointer while he drags.
+    fn picker_under_row(&mut self, ui: &mut egui::Ui, p: &Pal, role: &str) {
+        let mut col = p.get(role).unwrap_or(p.text);
+        let hex = v2rayrust::theme::hex_of(col);
+        let ratio = p.reads(role).unwrap_or(0.0);
+        let full = ui.available_width();
+        let left = ui.cursor().left() + 12.0;
+        let top = ui.cursor().top();
+        let mut moved = false;
+        ui.allocate_new_ui(
+            egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
+                egui::pos2(left, top),
+                egui::vec2((full - 24.0).max(120.0), 0.0),
+            )),
+            |ui| {
+                egui::Frame::none()
+                    .fill(p.card)
+                    .stroke(Stroke::new(1.0_f32, p.border))
+                    .rounding(Rounding::same(8.0))
+                    .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                    .show(ui, |ui| {
+                        ui.set_width((full - 48.0).max(96.0));
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(role).size(px(11.5)).strong().color(p.text));
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new(format!("{hex}  ·  {ratio:.1}"))
+                                    .size(px(10.0))
+                                    .color(p.muted),
+                            );
+                        });
+                        ui.add_space(4.0);
+                        if egui::color_picker::color_picker_color32(
+                            ui,
+                            &mut col,
+                            egui::color_picker::Alpha::Opaque,
+                        ) {
+                            moved = true;
+                        }
+                    });
+            },
+        );
+        if moved {
+            self.set_colour(role, &v2rayrust::theme::hex_of(col));
+        }
+        ui.add_space(6.0);
+    }
+
     pub(crate) fn colour_view_tabs(&mut self, ui: &mut egui::Ui, p: &Pal) {
         let views = &v2rayrust::preview::PreviewLayout::VIEWS;
         let mut view = self.colour_view.min(views.len() - 1);
@@ -424,63 +476,12 @@ impl App {
                 self.reset_colours();
             }
         }
-        // The picker, in its own panel between the preview and the list: he
-        // said it three times - the list must not move under his pointer, and a
-        // popup in this layout is a thing that can fail to appear. It shows the
-        // row he pressed, and on open it shows the role he picked in the
-        // preview, so the window never looks empty.
+        // The picker is not a panel above the list any more. It is drawn under
+        // the row it edits, inside the same block, so the thing being changed
+        // and the thing changing it are one object on the page rather than two
+        // that only agree by name. `colour_pick` is the one owner of which row
+        // that is.
         let group_now = self.colour_group.min(Pal::GROUPS.len() - 1);
-        let group_first = Pal::GROUPS[group_now]
-            .1
-            .first()
-            .copied()
-            .unwrap_or(Pal::ROLE_NAMES[0]);
-        let shown_role = v2rayrust::editor::panel_role(
-            self.colour_picker.as_deref(),
-            self.colour_pick.as_deref(),
-            group_first,
-        );
-        Self::hairline(ui, p);
-        ui.add_space(6.0);
-        let mut panel_pick = p.get(&shown_role).unwrap_or(p.text);
-        let mut panel_moved = false;
-        let panel_w = ui.available_width();
-        egui::Frame::none()
-            .fill(p.card)
-            .stroke(Stroke::new(1.0_f32, p.accent))
-            .rounding(Rounding::same(9.0))
-            .inner_margin(egui::Margin::symmetric(14.0, 10.0))
-            .show(ui, |ui| {
-                ui.set_width(panel_w - 28.0);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(&shown_role)
-                            .size(px(12.5))
-                            .strong()
-                            .color(p.text),
-                    );
-                    ui.add_space(10.0);
-                    let ratio = p.reads(&shown_role).unwrap_or(0.0);
-                    let hex = v2rayrust::theme::hex_of(panel_pick);
-                    ui.label(
-                        RichText::new(format!("{hex}  ·  {ratio:.1}"))
-                            .size(px(10.5))
-                            .color(p.muted),
-                    );
-                });
-                ui.add_space(6.0);
-                if egui::color_picker::color_picker_color32(
-                    ui,
-                    &mut panel_pick,
-                    egui::color_picker::Alpha::Opaque,
-                ) {
-                    panel_moved = true;
-                }
-            });
-        if panel_moved {
-            self.colour_picker = Some(shown_role.clone());
-            self.set_colour(&shown_role, &v2rayrust::theme::hex_of(panel_pick));
-        }
         ui.add_space(6.0);
         // the groups as tabs, one at a time
         let mut group = group_now;
@@ -530,12 +531,6 @@ impl App {
                 let cur = p.get(role).unwrap_or(p.text);
                 let mine = self.overridden(role);
                 let ratio = p.reads(role).unwrap_or(0.0);
-                // The row says the value it holds and how readable it is; when
-                // it is below the line the sentence is on the row, not hidden in
-                // a hover, because a colour that cannot be read is the one thing
-                // he needs to see without asking. A surface is measured by the
-                // text drawn on it, not against itself: bg against bg is 1.0 and
-                // that sentence was about nothing.
                 let hex = v2rayrust::theme::hex_of(cur);
                 let surface = Pal::is_surface(role);
                 let hint = if surface && ratio < 4.5 {
@@ -552,101 +547,72 @@ impl App {
                 } else {
                     format!("{hex}  ·  {ratio:.1}")
                 };
-                let mut reset = false;
-                let mut toggle: Option<&str> = None;
-                let row_top = ui.cursor().top();
-                Self::row(ui, p, role, Some(&hint), "", 168.0, |ui, cr| {
-                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
-                    child.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        // The colour is a button, and it has to look like one:
-                        // a border, a pointer cursor, a press that moves it, and
-                        // the picker opening under it and staying open while he
-                        // drags. egui's own colour button is a flat square that
-                        // reads as a swatch, which is why he could not find it.
-                        let (sw, sw_resp) = ui.allocate_exact_size(
-                            egui::vec2(58.0, 22.0),
-                            egui::Sense::click(),
-                        );
-                        let resp = sw_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                        let hovered = resp.hovered();
-                        let pressed = resp.is_pointer_button_down_on();
-                        let dy = if pressed { 1.0 } else { 0.0 };
-                        let sw = sw.translate(egui::vec2(0.0, dy));
-                        ui.painter().rect_filled(sw, Rounding::same(5.0), cur);
-                        ui.painter().rect_stroke(
-                            sw,
-                            Rounding::same(5.0),
-                            Stroke::new(
-                                if hovered || pressed { 1.5_f32 } else { 1.0_f32 },
-                                if hovered || pressed { p.accent } else { p.border },
-                            ),
-                        );
-                        // the swatch says what pressing it does, on the swatch:
-                        // a triangle drawn with the painter, because the arrow
-                        // character is not in the window's fonts and came out as
-                        // an empty box
-                        let tri = egui::pos2(sw.right() - 11.0, sw.center().y - 2.0);
-                        ui.painter().add(egui::Shape::convex_polygon(
-                            vec![
-                                tri,
-                                egui::pos2(tri.x + 8.0, tri.y),
-                                egui::pos2(tri.x + 4.0, tri.y + 5.0),
-                            ],
-                            p.text,
-                            Stroke::NONE,
-                        ));
-                        // and it opens the picker in the flow under this row,
-                        // not in a popup: a popup has to survive the scroll
-                        // area's clip rect and the window's bounds, and he
-                        // pressed the swatch and saw nothing at all
-                        if resp.clicked() {
-                            toggle = Some(*role);
-                        }
-                        if mine
-                            && ui
-                                .small_button(v2rayrust::lang::tr("Reset"))
-                                .clicked()
-                        {
-                            reset = true;
-                        }
-                    });
-                    reset
-                });
-                // the row's own rectangle, so the preview and the list can
-                // point at each other: a click on the row says which colour he
-                // is looking at, and the row he picked is the one outlined
-                let row_rect = egui::Rect::from_min_max(
-                    egui::pos2(ui.max_rect().left(), row_top),
-                    egui::pos2(ui.max_rect().right(), ui.min_rect().bottom()),
-                );
-                let hit = ui.interact(
-                    row_rect,
-                    egui::Id::new(*role),
+                let selected = self.colour_pick.as_deref() == Some(*role);
+                // One short row: the colour, its name, what it is worth, and the
+                // way back to the theme's value. The old row left a label column
+                // and pushed the swatch to the far edge, which read as three
+                // columns of nothing.
+                let full = ui.available_width();
+                let (rect, resp) = ui.allocate_exact_size(
+                    egui::vec2(full, 30.0),
                     egui::Sense::click(),
                 );
-                if hit.clicked() {
-                    if let Some(pos) = hit.interact_pointer_pos() {
-                        // the swatch and the Reset button sit on the right; a
-                        // click there is theirs, not the row's
-                        if pos.x < row_rect.right() - 176.0 {
-                            self.pick_role(role);
-                        }
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if selected {
+                    ui.painter().rect_filled(rect, Rounding::same(6.0), p.card);
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(rect.min, egui::vec2(2.5, rect.height())),
+                        Rounding::same(2.0),
+                        p.accent,
+                    );
+                } else if resp.hovered() {
+                    ui.painter().rect_filled(rect, Rounding::same(6.0), p.card_hi);
+                }
+                let sw = egui::Rect::from_min_size(
+                    egui::pos2(rect.left() + 12.0, rect.center().y - 9.0),
+                    egui::vec2(34.0, 18.0),
+                );
+                ui.painter().rect_filled(sw, Rounding::same(4.0), cur);
+                ui.painter().rect_stroke(sw, Rounding::same(4.0), Stroke::new(1.0_f32, p.border));
+                ui.painter().text(
+                    egui::pos2(sw.right() + 10.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    role,
+                    FontId::proportional(px(11.5)),
+                    p.text,
+                );
+                ui.painter().text(
+                    egui::pos2(sw.right() + 130.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    &hint,
+                    FontId::proportional(px(10.0)),
+                    p.muted,
+                );
+                if mine {
+                    let back = egui::Rect::from_min_size(
+                        egui::pos2(rect.right() - 58.0, rect.center().y - 9.0),
+                        egui::vec2(50.0, 18.0),
+                    );
+                    let b = ui.put(
+                        back,
+                        egui::Button::new(
+                            RichText::new(v2rayrust::lang::tr("Reset")).size(px(10.0)),
+                        )
+                        .rounding(Rounding::same(4.0)),
+                    );
+                    if b.clicked() {
+                        self.reset_colour(role);
                     }
                 }
-                if self.colour_pick.as_deref() == Some(*role) {
-                    ui.painter().rect_stroke(
-                        row_rect.shrink(1.0),
-                        Rounding::same(6.0),
-                        Stroke::new(1.5_f32, p.accent),
-                    );
+                if resp.clicked() {
+                    self.pick_role(role);
                 }
-                if let Some(r) = toggle {
-                    // the panel above the list shows this row now
-                    self.colour_picker = Some(r.to_string());
-                }
-                if reset {
-                    self.reset_colour(role);
+                // The picker, in the flow, directly under the row it edits and
+                // marked with the same accent edge: the list does not move under
+                // his pointer and the eye does not have to match a name in a
+                // panel above to a row below.
+                if selected {
+                    self.picker_under_row(ui, p, role);
                 }
             }
         }

@@ -1716,7 +1716,13 @@ impl eframe::App for App {
                     // he scrolled the preview out of sight and with it the only
                     // control that says what he is looking at.
                     self.colour_view_tabs(ui, &p);
+                    // A name of its own, so the offset belongs to this window and
+                    // to this page: a ScrollArea with no salt takes egui's default
+                    // one on the parent's id, which is one name shared by every
+                    // unnamed area under it, and a page that cannot hold its
+                    // offset is a page that jumps back to the top under his hand.
                     egui::ScrollArea::vertical()
+                        .id_salt("colours-page")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             self.colour_editor(ui, &p);
