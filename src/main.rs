@@ -894,6 +894,101 @@ mod stability {
         );
     }
 
+    /// vless+reality, by the hello the client actually sent.
+    ///
+    /// Measured against the pinned core before the assertions were written, and
+    /// one of them is not what the name of the protocol suggests: the server's
+    /// public key is not on the wire at all. REALITY uses it to derive the
+    /// shared secret, and the session id the client sends is 32 random bytes.
+    /// So what this gate asserts is what can be asserted - the name the client
+    /// asked for, the protocols it offered, the suite order that is the
+    /// fingerprint, and the shape of the session id - and the comment says what
+    /// it does not prove, which is that a real server accepts the key. That part
+    /// is the config check's job: a malformed public key is refused by the core
+    /// before anything is dialled ("decode public_key: illegal base64 data").
+    #[test]
+    fn a_reality_outbound_sends_the_name_and_the_chrome_fingerprint_it_was_given() {
+        let Some(hello_path) = env("V2R_STABILITY_REALITY") else {
+            panic!(
+                "nothing measured: V2R_STABILITY_REALITY is not set, so the recording endpoint was not running and the reality gate did not run"
+            );
+        };
+        let port: u16 = env("V2R_STABILITY_REALITY_PORT")
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(20061);
+        let socks_port = port + 100;
+        let srv = Server {
+            protocol: "vless".into(),
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            address: "127.0.0.1".into(),
+            port,
+            network: "tcp".into(),
+            security: "reality".into(),
+            sni: "rl.example.com".into(),
+            fingerprint: "chrome".into(),
+            // 32 bytes, base64url without padding: what the core accepts
+            pbk: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8".into(),
+            sid: "0123abcd".into(),
+            ..Default::default()
+        };
+        let cfg = vpn::build_proxy_config(
+            &srv,
+            socks_port,
+            socks_port + 1,
+            &v2rayrust::dns::Resolver::System,
+        )
+        .expect("the config builds");
+        let dir = std::env::temp_dir().join("v2r-stability-reality");
+        std::fs::create_dir_all(&dir).expect("a temp folder");
+        let path = dir.join("reality.json");
+        std::fs::write(&path, serde_json::to_string_pretty(&cfg).unwrap()).expect("the config writes");
+        let logs: v2rayrust::core_proc::Logs = v2rayrust::core_proc::new_logs();
+        let mut child = v2rayrust::core_proc::start(
+            std::path::Path::new(&env("V2R_STABILITY_CORE").expect("the core")),
+            &path,
+            logs.clone(),
+            false,
+        )
+        .expect("the core starts");
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        socks_connect(socks_port, "127.0.0.1", port);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let _ = child.kill();
+        let _ = child.wait();
+
+        let text = std::fs::read_to_string(&hello_path).expect("the endpoint wrote what it saw");
+        let seen: Vec<serde_json::Value> =
+            serde_json::from_str(&text).expect("the endpoint writes a list");
+        let first = seen.first().expect("the core never reached the loopback endpoint, so nothing was measured");
+        assert_eq!(
+            first["sni"], "rl.example.com",
+            "the name the link gave never reached the hello: {first}"
+        );
+        assert_eq!(
+            first["alpn"],
+            serde_json::json!(["h2", "http/1.1"]),
+            "the protocols offered are not the chrome list the fingerprint means: {first}"
+        );
+        let ciphers: Vec<String> = first["ciphers"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+            .unwrap_or_default();
+        // a leading GREASE value is part of the fingerprint, so the comparison
+        // starts after it rather than at it
+        let after_grease: Vec<&String> = ciphers
+            .iter()
+            .skip_while(|c| c.len() == 4 && (c[0..2] == c[2..4]))
+            .collect();
+        let head: Vec<&str> = after_grease.iter().take(5).map(|c| c.as_str()).collect();
+        assert_eq!(
+            head,
+            vec!["1301", "1302", "1303", "c02b", "c02f"],
+            "the suite order is the fingerprint, and this is not chrome's: {ciphers:?}"
+        );
+        let sid = first["session_id"].as_str().unwrap_or_default();
+        assert_eq!(sid.len(), 64, "the session id the reality client sends is 32 bytes: {sid:?}");
+    }
+
     /// One free port, asked of the system rather than picked: a number written
     /// down in a test is a number two runs can want at the same time.
     fn free_port() -> u16 {
