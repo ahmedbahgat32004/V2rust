@@ -866,18 +866,6 @@ impl App {
 
             Dialog::Insecure => {
                 let mut open = true;
-                let srv = self.st.current().cloned();
-                let name = srv
-                    .as_ref()
-                    .map(|s| {
-                        if s.name.trim().is_empty() {
-                            s.shown_address().to_string()
-                        } else {
-                            s.name.clone()
-                        }
-                    })
-                    .unwrap_or_else(|| tr("the server").to_string());
-                let state = self.cert_state_now();
                 egui::Window::new(tr("Certificate check"))
                     .collapsible(false)
                     .resizable(false)
@@ -887,7 +875,7 @@ impl App {
                         ui.set_opacity(0.4 + 0.6 * t);
                         Self::paragraph(
                             ui,
-                            &v2rayrust::cert::confirmation(&name, state),
+                            &v2rayrust::cert::confirmation_all(),
                             12.0,
                             self.pal.text,
                         );
@@ -896,7 +884,7 @@ impl App {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new(tr("Turn the check off for this server"))
+                                        RichText::new(tr("Turn the check off for every server"))
                                             .size(px(11.5))
                                             .color(self.pal.on_accent),
                                     )
@@ -906,13 +894,8 @@ impl App {
                                 .clicked()
                             {
                                 self.st.allow_insecure = true;
-                                if let Some(s) = &srv {
-                                    let key = s.key();
-                                    if !self.st.insecure_ok.contains(&key) {
-                                        self.st.insecure_ok.push(key);
-                                    }
-                                }
-                                self.log(v2rayrust::cert::turned_off_line(&name));
+                                self.st.insecure_confirmed = true;
+                                self.log(v2rayrust::cert::turned_off_line());
                                 self.save_due = Some(std::time::Instant::now());
                                 self.dialog = Dialog::None;
                             }

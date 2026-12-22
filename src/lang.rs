@@ -585,7 +585,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Transport", "النقل"),
     ("Tunnel stack", "مكدّس النفق"),
     ("Turn it off", "اقفله"),
-    ("Turn the check off for this server", "اقفل الفحص للسيرفر ده"),
+    ("Turn the check off for every server", "اقفل الفحص لكل السيرفرات"),
     ("Type a hostname first, for example www.example.com.", "اكتب اسم الأول، زي www.example.com."),
     ("Type a name and press Resolve. Every address it answers with is listed, IPv4 and IPv6 apart.", "اكتب اسم ودوس Resolve. كل عنوان بيرد بيه بيتعرض، الـ IPv4 والـ IPv6 كل واحد لوحده."),
     ("UP", "طالع"),

@@ -14,6 +14,16 @@ fn def_http() -> u16 {
 fn def_true() -> bool {
     true
 }
+/// A file from a build that recorded the certificate permission per server is
+/// read as the one confirmation: a person who answered that dialog answered the
+/// same question, and showing it again would be asking him to agree to something
+/// he already agreed to.
+pub fn confirm_from_legacy(st: &mut AppState) {
+    if !st.insecure_ok.is_empty() {
+        st.insecure_confirmed = true;
+    }
+}
+
 fn def_dns() -> String {
     // the machine's own resolver: the default is not a DoH endpoint on a network
     // that blocks one
@@ -222,10 +232,14 @@ pub struct AppState {
     /// the machine's resolver exactly as it was.
     #[serde(default)]
     pub dns_primary: String,
-    /// The servers he turned the certificate check off for, by key. Insecure is
-    /// a per-server decision now: the switch in Settings opens a confirmation
-    /// that names the server, and only the servers he confirmed go without the
-    /// check.
+    /// He has answered the one confirmation the switch asks. The switch covers
+    /// every server, so this is one flag and not a list: turning the check back
+    /// on clears it, and turning it off again asks once more.
+    #[serde(default)]
+    pub insecure_confirmed: bool,
+    /// The per-server record a build before this one wrote. Read only, and read
+    /// as "he already confirmed": a person who answered a dialog once must not
+    /// be shown it again for having answered a different one.
     #[serde(default)]
     pub insecure_ok: Vec<String>,
     /// What was learned about each server's certificate, as (server key, state).
@@ -513,6 +527,7 @@ impl Default for AppState {
             set_system_proxy: true,
             mode: def_mode(),
             dns: def_dns(),
+            insecure_confirmed: false,
             insecure_ok: Vec::new(),
             cert_states: Vec::new(),
             dns_primary: String::new(),
@@ -1915,5 +1930,22 @@ mod save_tests {
             serde_json::to_string_pretty(&sealed).unwrap().len()
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The per-server record an older build wrote reads as the one confirmation,
+    /// and a fresh file reads as unconfirmed.
+    #[test]
+    fn an_old_per_server_record_reads_as_confirmed() {
+        let mut st = super::AppState::default();
+        assert!(!st.insecure_confirmed, "a fresh file has not answered anything");
+        st.insecure_ok = vec!["key-of-one-server".to_string()];
+        super::confirm_from_legacy(&mut st);
+        assert!(
+            st.insecure_confirmed,
+            "a person who answered the per-server dialog answered the same question"
+        );
+        let mut fresh = super::AppState::default();
+        super::confirm_from_legacy(&mut fresh);
+        assert!(!fresh.insecure_confirmed, "nothing recorded, nothing confirmed");
     }
 }

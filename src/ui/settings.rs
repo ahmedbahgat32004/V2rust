@@ -1304,17 +1304,17 @@ impl App {
                         "Connect even when the server's certificate cannot be verified. Only a server you set up yourself should ever need this.",
                         &mut self.st.allow_insecure,
                     );
-                    if self.st.allow_insecure && !was_insecure {
-                        // Turning the check off is a decision about one server,
-                        // and it is made in a sentence that names it and says
-                        // what is given up - not in a switch that quietly
-                        // applies to everything.
+                    if self.st.allow_insecure && !was_insecure && !self.st.insecure_confirmed {
+                        // The switch covers every server, so it is answered once
+                        // for all of them: the sentence says what is given up,
+                        // and he does not see it again until he turns the check
+                        // back on and off again.
                         self.st.allow_insecure = false;
                         self.dialog = Dialog::Insecure;
                     } else if !self.st.allow_insecure && was_insecure {
-                        // the check is back on, so no server keeps an old
-                        // permission to skip it
-                        self.st.insecure_ok.clear();
+                        // the check is back on, so the answer is forgotten and
+                        // the next time he turns it off he is told again
+                        self.st.insecure_confirmed = false;
                         dirty = true;
                     }
                     Self::hairline(ui, &p);

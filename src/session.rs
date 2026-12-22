@@ -40,15 +40,13 @@ pub(crate) fn log_to(logs: &core_proc::Logs, line: impl Into<String>) {
     core_proc::push(logs, format!("{} {}", clock(), line.into()));
 }
 
-/// Whether this server goes without the certificate check.
+/// Whether this connection goes without the certificate check.
 ///
-/// The switch in Settings is the master, and the confirmation he gave is per
-/// server. A file written before the confirmation existed has the switch on and
-/// no server named, and that is the old global behaviour: it keeps working
-/// exactly as it did, and the first server he confirms is the first one that
-/// starts being tracked.
-pub(crate) fn insecure_for(st: &store::AppState, key: &str) -> bool {
-    st.allow_insecure && (st.insecure_ok.is_empty() || st.insecure_ok.iter().any(|k| k == key))
+/// The switch covers every server and he answers one confirmation for all of
+/// them, so there is nothing per server left to consult here. The function stays
+/// because both config builders ask the same question in the same words.
+pub(crate) fn insecure_for(st: &store::AppState, _key: &str) -> bool {
+    st.allow_insecure
 }
 
 /// Arm the kill switch for a connection that is about to dial.
@@ -1103,6 +1101,10 @@ impl App {
         }
         // read before the state moves into the app
         let autoconnect = st.connect_on_launch;
+        // A build before this one recorded the permission per server. Anyone who
+        // answered that dialog has confirmed the same thing, so it is read as the
+        // one confirmation rather than shown to him again.
+        store::confirm_from_legacy(&mut st);
         let dns_primary_init = st.dns_primary.clone();
         let dns_secondary_init = st.dns_secondary.clone();
         let sort_by = v2rayrust::design::servers::sort_from(&st.list_sort);

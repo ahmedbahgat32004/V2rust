@@ -110,32 +110,26 @@ impl CertState {
     }
 }
 
-/// The sentence the confirmation says when insecure is turned on for a server.
+/// The sentence the confirmation says the first time insecure is turned on.
 ///
-/// It names the server and what is given up: with the check off, the app cannot
-/// tell who answers. It does not promise that the server is unsafe - it says what
-/// is no longer verified, which is the fact.
-pub fn confirmation(server: &str, state: CertState) -> String {
-    let what = match state {
-        CertState::Expired => "its certificate has expired",
-        CertState::WrongName => "its certificate is for a different name",
-        CertState::Untrusted => "no authority this machine trusts signed its certificate",
-        CertState::Ok => "its certificate is accepted",
-        CertState::Unknown => "its certificate has not been checked",
-    };
-    format!(
-        "Turn off the certificate check for {server}? {what}. With it off, this app no longer \
-         verifies who answers on that address: anything that holds the connection open can read \
-         what you send. The setting applies to this server only."
-    )
+/// One confirmation for every server, because that is what the switch is: a
+/// decision about the app, not about one row. It says what is given up once -
+/// with the check off, this app cannot tell who answers - and it does not claim
+/// any server is unsafe, because that is not what the app knows.
+pub fn confirmation_all() -> String {
+    "Turn off the certificate check for every server? With it off, this app no longer verifies \
+     who answers on the addresses you connect to: anything that holds a connection open can read \
+     what you send, and a certificate that has expired or is for another name stops being a \
+     reason to refuse. The badges on the card and the marks in the list stay, so you can still \
+     see which servers have a certificate this machine would not accept."
+        .to_string()
 }
 
-/// The line the log gets when he turns the check off for a server.
-pub fn turned_off_line(server: &str) -> String {
-    format!(
-        "warning: the certificate check is off for {server}. This app no longer verifies who \
-         answers on that address."
-    )
+/// The line the log gets when he turns the check off.
+pub fn turned_off_line() -> String {
+    "warning: the certificate check is off for every server. This app no longer verifies who \
+     answers on the addresses it connects to."
+        .to_string()
 }
 
 /// The line the log gets when a certificate turns out not to be accepted.
@@ -240,20 +234,21 @@ mod tests {
         }
     }
 
-    /// The confirmation names the server and says what is given up. It does not
-    /// say the server is unsafe, because that is not what the app knows.
+    /// One confirmation for every server, saying what is given up once, and it
+    /// promises the badges stay - the visibility is not the consent.
     #[test]
-    fn the_confirmation_names_the_server_and_what_is_given_up() {
-        let c = confirmation("Berlin-02", CertState::Expired);
-        assert!(c.contains("Berlin-02"), "the server is named: {c}");
-        assert!(c.contains("certificate has expired"), "{c}");
+    fn the_confirmation_is_one_sentence_for_all_of_them() {
+        let c = confirmation_all();
+        assert!(c.contains("every server"), "it covers all of them: {c}");
         assert!(
             c.contains("no longer verifies who answers"),
             "the sentence says what is given up: {c}"
         );
-        assert!(!c.contains("unsafe"), "the app does not claim the server is unsafe: {c}");
-        // and the unchecked case says so rather than borrowing the expired one
-        assert!(confirmation("x", CertState::Unknown).contains("has not been checked"));
+        assert!(!c.contains("unsafe"), "the app does not claim a server is unsafe: {c}");
+        assert!(
+            c.contains("badges on the card and the marks in the list stay"),
+            "the sentence says the visibility stays: {c}"
+        );
         assert!(log_line("Berlin-02", CertState::Expired).contains("Berlin-02"));
     }
 }
