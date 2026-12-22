@@ -1223,7 +1223,15 @@ pub fn dns_block_with(
     // the circular lookup it was meant to break is broken where it actually
     // happens - the DoH host is resolved before the core starts and handed over
     // as an address, so nothing asks `local` for the resolver's own name.
-    let mut dns_servers = vec![dns.server_json_opts(dns_opts), json!({ "type": "local", "tag": "local" })];
+    let mut dns_servers = if dns_opts.doh_failed {
+        // The DoH endpoint did not answer on this machine. This attempt asks the
+        // machine's own resolver instead of giving up: a less private tunnel is
+        // still a tunnel, and the one line saying so is written where the
+        // failure was found.
+        vec![json!({ "type": "local", "tag": "remote" }), json!({ "type": "local", "tag": "local" })]
+    } else {
+        vec![dns.server_json_opts(dns_opts), json!({ "type": "local", "tag": "local" })]
+    };
     // The server's own name, when the core has to resolve it: the addresses he
     // typed in Settings take the entry, and the DoH one is not written at all.
     // Two plain resolvers, reached directly: a query that has to happen before
@@ -2220,6 +2228,7 @@ mod test_outbound_tests {
             h3: false,
             fakeip: false,
             server_dns: Default::default(),
+            doh_failed: false,
         };
         let cfg = build_config_opts(
             &server,
@@ -2264,6 +2273,7 @@ mod test_outbound_tests {
             h3: false,
             fakeip: false,
             server_dns: Default::default(),
+            doh_failed: false,
         };
         let cfg = build_config_opts(
             &server,
@@ -2459,6 +2469,7 @@ mod dial_tests {
             h3: false,
             fakeip: false,
             server_dns: crate::dns::ServerDns::new("8.8.8.8", "1.1.1.1"),
+            doh_failed: false,
         };
         let cfg = build_config_opts(
             &server,
@@ -2504,6 +2515,7 @@ mod dial_tests {
             h3: false,
             fakeip: false,
             server_dns: Default::default(),
+            doh_failed: false,
         };
         let cfg = build_config_opts(
             &server,
@@ -2558,5 +2570,45 @@ mod dial_tests {
             Some(Why::BadAddress(p)) => assert!(p.contains("gr6..example.com"), "{p}"),
             other => panic!("a malformed address was reported as {other:?}"),
         }
+    }
+
+    /// A DoH server this machine cannot reach does not refuse the connect: the
+    /// attempt asks the machine's own resolver instead, and says so in one line.
+    ///
+    /// The old shape refused here with "Change the resolver in Settings", which
+    /// on his network is the refusal that made a working browser and a dead
+    /// tunnel at the same time.
+    #[test]
+    fn a_doh_that_failed_falls_back_to_the_machines_own_resolver() {
+        let mut server = srv();
+        server.address = "gr6.example.com".to_string();
+        let opts = crate::dns::DnsOpts {
+            udp: false,
+            doh_ip: None,
+            h3: false,
+            fakeip: false,
+            server_dns: Default::default(),
+            doh_failed: true,
+        };
+        let cfg = build_config_opts(
+            &server,
+            &crate::dns::Resolver::Cloudflare,
+            false,
+            false,
+            &RouteOpts::current(),
+            &opts,
+        )
+        .expect("a DoH failure does not refuse the config");
+        let servers = cfg["dns"]["servers"].as_array().unwrap();
+        let remote = servers
+            .iter()
+            .find(|s| s["tag"] == json!("remote"))
+            .expect("there is still a resolver for names");
+        assert_eq!(remote["type"], json!("local"), "this attempt asks the machine: {remote}");
+        assert!(
+            !servers.iter().any(|s| s["type"] == json!("https")),
+            "the DoH entry is not written when it could not be reached: {servers:?}"
+        );
+        assert_eq!(cfg["dns"]["final"], json!("remote"));
     }
 }

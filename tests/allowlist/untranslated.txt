@@ -379,3 +379,5 @@ the Home page's footer  |  a name for a timing line in the log, not a word on th
 colours-page  |  an egui id for the Colours page's scroll area: a name for the offset, never drawn
 dns for the server's name  |  a key in the diagnostics bundle: a name for a line in the file he sends, never drawn
 not run  |  a value in the pre-flight block of the diagnostics bundle: it says the pre-flight was never run, never drawn
+the state machine and the timers  |  a name for one part of a frame in the frame-budget line, never drawn
+drawing the window  |  a name for one part of a frame in the frame-budget line, never drawn

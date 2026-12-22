@@ -1658,24 +1658,25 @@ fn the_sites_that_ask_for_a_repaint_are_the_listed_ones() {
 
 /// Two causes, two sentences: the server's name, and the DNS server's name.
 ///
-/// They fail for different reasons and the reader has to be told which one he
-/// is looking at. The server's name failing means his server address or his
-/// network; the DNS server failing means the resolver in Settings. One shared
-/// sentence would send him to the wrong place, which is why this asserts the two
-/// are distinct and that each names its own subject.
+/// They fail for different reasons and the reader has to be told which one he is
+/// looking at. The server's name failing means his server address or his network.
+/// The DNS server failing no longer refuses anything - it falls back to this
+/// machine's resolver for the attempt, and `a_doh_failure_never_refuses_the_connect`
+/// holds that - but the fallback still has to say which server it was, so this
+/// keeps the two subjects apart.
 #[test]
 fn a_name_that_cannot_be_resolved_is_refused_with_the_sentence_about_it() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(root.join("src").join("session.rs")).expect("session.rs");
     let server = "Some(vpn::Why::NoSuchHost(reason))";
-    let dns = "The DNS server {host} could not be looked up before connecting: {reason}";
+    let dns = "the DNS server {host} could not be looked up before connecting";
     assert!(
         text.contains(server),
         "the arm for a name the resolver says does not exist is gone from bring_up"
     );
     assert!(
         text.contains(dns),
-        "the sentence for the DNS server is gone: it is the one that sends him to Settings"
+        "the line for the DNS server is gone: it is what names the subject of the fallback"
     );
     // the name-dead sentence says the name is dead, and does not send him to a
     // setting that cannot make a name exist
@@ -1693,10 +1694,12 @@ fn a_name_that_cannot_be_resolved_is_refused_with_the_sentence_about_it() {
         !text.contains("if let Some(reason) = lookup_failed"),
         "the old single-refusal path is back: a timeout and a dead name are one behaviour again"
     );
-    // and each is reached from its own failure, not from a shared flag
+    // and each is reached from its own failure, not from a shared flag. The DNS
+    // server's failure is a fallback now, not a refusal, and it still has its own
+    // arm: the two causes stay apart.
     assert!(
-        text.contains("if let Some(reason) = doh_failed"),
-        "the DNS server refusal is gone from prepare_config"
+        text.contains("if let Some(reason) = &doh_failed"),
+        "the DNS server's own failure is no longer handled where it happens"
     );
 }
 
@@ -1782,6 +1785,29 @@ fn the_core_is_started_from_the_file_that_was_checked() {
     assert!(
         !start_body[..body_end].contains("hashfile::measure("),
         "start measures the file through a second open again, which is the gap"
+    );
+}
+
+/// A DoH server that cannot be reached falls back; it never refuses the connect.
+///
+/// The refusal sentence lived in the connect path and sent him to Settings, which
+/// is a sentence that cannot fix a network that blocks the endpoint. §2.2 asks for
+/// one log line and a fallback, so the sentence is gone and a guard keeps it gone.
+#[test]
+fn a_doh_failure_never_refuses_the_connect() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(root.join("src").join("session.rs")).expect("session.rs");
+    assert!(
+        !text.contains("Change the resolver in Settings to one this machine can reach"),
+        "the connect path refuses on a DoH failure again: that sentence is the refusal §2.2 removes"
+    );
+    assert!(
+        text.contains("so this attempt resolves names with this machine's own resolver"),
+        "the fallback has no line saying it happened, which makes it a silent dead end"
+    );
+    assert!(
+        text.contains("doh_failed: doh_fell_back"),
+        "the config is no longer told the DoH endpoint failed, so it would write the dead entry"
     );
 }
 

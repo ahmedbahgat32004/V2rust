@@ -195,16 +195,22 @@ pub(crate) fn prepare_config(
         // server itself: the machine cannot look it up, so the tunnel would have
         // to resolve the resolver through the tunnel. The server's own name is
         // the other one, and it is refused in bring_up before this is reached.
-        if let Some(reason) = doh_failed {
+        // A DoH server this machine cannot look up is not a reason to refuse the
+        // connect. It is a reason for one attempt that resolves names with the
+        // machine's own resolver instead, said in one line: the DoH endpoint is
+        // what a filtering network blocks first, and refusing there is how a
+        // working tunnel became no tunnel while the browser still worked.
+        let doh_fell_back = doh_failed.is_some();
+        if let Some(reason) = &doh_failed {
             let host = v2rayrust::dns::doh_host_of(&resolver);
-            return Err((
+            log_to(
+                logs,
                 format!(
-                    "The DNS server {host} could not be looked up before connecting: {reason}. \
-                     Change the resolver in Settings to one this machine can reach, then connect \
-                     again."
+                    "warning: the DNS server {host} could not be looked up before connecting \
+                     ({reason}), so this attempt resolves names with this machine's own resolver. \
+                     The tunnel is otherwise unchanged."
                 ),
-                false,
-            ));
+            );
         }
         let dns_opts = v2rayrust::dns::DnsOpts {
             udp: st.dns_proto == "udp",
@@ -212,6 +218,7 @@ pub(crate) fn prepare_config(
             fakeip: st.dns_fakeip,
             doh_ip,
             server_dns: v2rayrust::dns::ServerDns::new(&st.dns_primary, &st.dns_secondary),
+            doh_failed: doh_fell_back,
         };
         let built = match mode {
             Mode::Vpn => vpn::build_config_opts(
@@ -2209,6 +2216,7 @@ impl App {
             fakeip: self.st.dns_fakeip,
             doh_ip: None,
             server_dns: v2rayrust::dns::ServerDns::new(&self.st.dns_primary, &self.st.dns_secondary),
+            doh_failed: false,
         };
         let mut cfg = match self.mode {
             Mode::Vpn => vpn::build_config_opts(

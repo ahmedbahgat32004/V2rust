@@ -1126,6 +1126,11 @@ impl eframe::App for App {
         // paces instead: it arms one repaint per frame, on a display period, and
         // the loop does the waiting.
         let build_t0 = std::time::Instant::now();
+        // The frame budget: every frame is a span, and a frame over 50 ms names
+        // the part that spent it. The name-based guard catches a regression we
+        // already had; this catches the one we are about to write, whatever
+        // function it is hidden in.
+        let mut frame_span = v2rayrust::frames::Span::start();
         // The wall clock from our last frame ending to this one starting: with
         // eframe, that is the previous frame's tessellation, its GL submit and
         // its present. Counted only for frames that came close together, because
@@ -1283,7 +1288,9 @@ impl eframe::App for App {
         self.row_hit = false;
         self.traffic_visible
             .store(self.page == Page::Traffic && !hidden, Ordering::Relaxed);
+        frame_span.part("the state machine and the timers");
         self.tick();
+        frame_span.part("drawing the window");
         if self.autoconnect && self.launch_wait.is_none() {
             // The launch path waits for a network that is up before it dials,
             // because a window that starts with Windows can be running before
@@ -1738,6 +1745,9 @@ impl eframe::App for App {
         }
         // what this frame cost us, for the next gap to be read against
         v2rayrust::gaps::note_body(build_t0.elapsed().as_secs_f64() * 1000.0);
+        if let Some(line) = frame_span.finish() {
+            self.log(line);
+        }
         // one repaint per frame, at the shortest cadence any site asked for, and
         // none at all when nothing asked
         if let Some(ms) = v2rayrust::wakes::arm(hidden) {

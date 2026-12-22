@@ -11,6 +11,68 @@
 //! means something is asking for a frame the window cannot use.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+/// What a frame is allowed to spend, in milliseconds.
+///
+/// The 1.217 regression was a 2967 ms frame, and it went through because the
+/// guard looked for function names: new blocking code in a new function passed a
+/// list. A list catches a regression you already had; a budget catches the one
+/// you are about to write.
+pub const BUDGET_MS: u128 = 50;
+
+/// One frame, split into the parts that spent it.
+///
+/// Each part is closed when the next one opens, so the line names the part that
+/// took the time rather than the frame that took it: "the frame took 3000 ms" is
+/// a number nobody can act on.
+pub struct Span {
+    started: Instant,
+    last: Instant,
+    current: &'static str,
+    parts: Vec<(&'static str, Duration)>,
+}
+
+impl Span {
+    pub fn start() -> Span {
+        let now = Instant::now();
+        Span { started: now, last: now, current: "start", parts: Vec::new() }
+    }
+
+    /// Close the part that is running and open the next one.
+    pub fn part(&mut self, name: &'static str) {
+        let now = Instant::now();
+        self.parts.push((self.current, now.duration_since(self.last)));
+        self.last = now;
+        self.current = name;
+    }
+
+    /// Close the frame. `Some(line)` when it went over the budget.
+    pub fn finish(mut self) -> Option<String> {
+        self.part("end");
+        budget_line(self.started.elapsed(), &self.parts)
+    }
+}
+
+/// The line for a frame that went over the budget, or `None` for one that did
+/// not. Its own function so the rule can be tested without a window.
+pub fn budget_line(total: Duration, parts: &[(&'static str, Duration)]) -> Option<String> {
+    if total.as_millis() <= BUDGET_MS {
+        return None;
+    }
+    let (slowest, took) = parts
+        .iter()
+        .max_by_key(|(_, d)| d.as_micros())
+        .copied()
+        .unwrap_or(("nothing recorded", Duration::ZERO));
+    Some(format!(
+        "warning: one frame took {} ms, over the {} ms budget, and the part that spent it was \
+         \"{slowest}\" at {} ms.",
+        total.as_millis(),
+        BUDGET_MS,
+        took.as_millis()
+    ))
+}
 
 static HIDDEN_FRAMES: AtomicU64 = AtomicU64::new(0);
 
@@ -58,5 +120,49 @@ mod tests {
         }
         super::reset();
         assert_eq!(super::hidden_frames(), 0);
+    }
+
+    /// The budget catches a slow part and names it, and stays quiet on a frame
+    /// that fits.
+    #[test]
+    fn a_frame_over_the_budget_names_the_part_that_spent_it() {
+        use std::time::Duration;
+        let slow = super::budget_line(
+            Duration::from_millis(120),
+            &[("draw", Duration::from_millis(14)), ("connect", Duration::from_millis(101))],
+        )
+        .expect("120 ms is over the budget");
+        assert!(slow.contains("120 ms"), "{slow}");
+        assert!(slow.contains("connect"), "the slow part is named: {slow}");
+        assert!(slow.contains("101 ms"), "{slow}");
+        assert!(
+            !slow.contains("\"draw\""),
+            "the part that fits is not the answer: {slow}"
+        );
+        assert!(
+            super::budget_line(
+                Duration::from_millis(40),
+                &[("draw", Duration::from_millis(39))]
+            )
+            .is_none(),
+            "a frame inside the budget says nothing"
+        );
+    }
+
+    /// The span measures a real frame body, and the synthetic path a test can run
+    /// is the same code the window runs.
+    #[test]
+    fn a_synthetic_frame_over_the_budget_is_caught_by_the_same_code() {
+        use std::time::Duration;
+        let mut span = super::Span::start();
+        std::thread::sleep(Duration::from_millis(70));
+        span.part("after the slow part");
+        std::thread::sleep(Duration::from_millis(2));
+        let line = span.finish().expect("70 ms is over the budget");
+        assert!(line.contains("start"), "the part that slept is the one named: {line}");
+
+        let mut fast = super::Span::start();
+        fast.part("draw");
+        assert!(fast.finish().is_none(), "a frame that fits reports nothing");
     }
 }

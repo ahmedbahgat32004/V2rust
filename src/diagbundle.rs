@@ -103,7 +103,10 @@ pub fn build_redacted(
          connection, which is not the same failure as a server that never answered)\n\
          opens since the last timeout: {} (most between two timeouts: {})\n\
          a dial that never opened is still counted as asked for: the core does not \
-         log a close at this level, so no number here claims to be in flight\n",
+         log a close at this level, so no number here claims to be in flight\n\
+         read this with the log level in mind: a dial that opens is logged at info, \
+         so with the detailed log off, \"dials asked for: 0\" means only that no \
+         failing dial was printed - it is not evidence that nothing was dialled\n",
         d.asked_for(), d.opened, d.timeouts, d.refused, d.plaintext, d.aborted, d.opens_since_timeout, d.max_opens_since_timeout
     ));
     out.push_str(&format!(

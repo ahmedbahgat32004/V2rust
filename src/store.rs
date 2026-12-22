@@ -15,7 +15,9 @@ fn def_true() -> bool {
     true
 }
 fn def_dns() -> String {
-    "auto".to_string()
+    // the machine's own resolver: the default is not a DoH endpoint on a network
+    // that blocks one
+    "system".to_string()
 }
 
 fn def_theme() -> String {

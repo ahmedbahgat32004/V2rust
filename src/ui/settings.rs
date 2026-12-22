@@ -1317,7 +1317,12 @@ impl App {
             if Self::section_on(&q, "DNS") {
                 let r = v2rayrust::dns::Resolver::from_stored(&self.st.dns);
                 let (active, name) = match r {
-                    v2rayrust::dns::Resolver::Automatic => (0, "Automatic"),
+                    // Automatic is Cloudflare's DoH, and a file written before the
+                    // default moved still says "auto": it reads as the machine's
+                    // resolver now, so both land on the same chip.
+                    v2rayrust::dns::Resolver::System | v2rayrust::dns::Resolver::Automatic => {
+                        (0, "System")
+                    }
                     v2rayrust::dns::Resolver::Google => (1, "Google"),
                     v2rayrust::dns::Resolver::Cloudflare => (2, "Cloudflare"),
                     v2rayrust::dns::Resolver::Custom(_) => (3, "Custom"),
@@ -1332,14 +1337,14 @@ impl App {
                             ui,
                             &p,
                             "Resolver",
-                            "Every lookup the tunnel makes goes to this resolver, in both modes.",
+                            "System asks this machine's resolver. Google and Cloudflare send the same lookups over HTTPS inside the tunnel.",
                             "seg:dns",
-                            &["Automatic", "Google", "Cloudflare", "Custom"],
+                            &["System", "Google", "Cloudflare", "Custom"],
                             active,
                             380.0,
                         ) {
                             self.st.dns = match i {
-                                0 => "auto".into(),
+                                0 => "system".into(),
                                 1 => "google".into(),
                                 2 => "cloudflare".into(),
                                 _ => {

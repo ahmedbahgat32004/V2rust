@@ -18,6 +18,12 @@ pub const CLOUDFLARE_DOH: &str = "https://cloudflare-dns.com/dns-query";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Resolver {
+    /// This machine's own resolver, which is what the browser uses. It is the
+    /// default: a tunnel whose names resolve a little less privately is a tunnel,
+    /// and a DoH endpoint that the network blocks is no tunnel at all - on his
+    /// network cloudflare-dns.com is a first-candidate block, and when it failed
+    /// every connect failed while the browser worked.
+    System,
     Automatic,
     Google,
     Cloudflare,
@@ -31,7 +37,10 @@ impl Resolver {
     pub fn from_stored(s: &str) -> Resolver {
         let s = s.trim();
         match s {
-            "" | "auto" => Resolver::Automatic,
+            // "auto" was the value this app wrote for its own default, which was
+            // Cloudflare's DoH. It is read as the machine's resolver now: it was
+            // never a choice he made, and the default is the thing §2.2 moves.
+            "" | "auto" | "system" => Resolver::System,
             "google" => Resolver::Google,
             "cloudflare" => Resolver::Cloudflare,
             _ => match s.strip_prefix("custom:") {
@@ -40,17 +49,18 @@ impl Resolver {
                     if validate_input(v).is_ok() {
                         Resolver::Custom(v.to_string())
                     } else {
-                        Resolver::Automatic
+                        Resolver::System
                     }
                 }
-                None => Resolver::Automatic,
+                None => Resolver::System,
             },
         }
     }
 
     pub fn to_stored(&self) -> String {
         match self {
-            Resolver::Automatic => "auto".to_string(),
+            Resolver::System => "system".to_string(),
+            Resolver::Automatic => "cloudflare".to_string(),
             Resolver::Google => "google".to_string(),
             Resolver::Cloudflare => "cloudflare".to_string(),
             Resolver::Custom(v) => format!("custom:{v}"),
@@ -60,6 +70,7 @@ impl Resolver {
     /// The address the user would recognise, for the summary card.
     pub fn summary(&self) -> String {
         match self {
+            Resolver::System => "System · this machine's own resolver, what the browser uses".to_string(),
             Resolver::Automatic => format!("Automatic · {AUTO_ADDR} inside the tunnel"),
             Resolver::Google => "Google · 8.8.8.8".to_string(),
             Resolver::Cloudflare => "Cloudflare · 1.1.1.1".to_string(),
@@ -72,6 +83,7 @@ impl Resolver {
     /// carried separately, and it is the one the switch permits on 443.
     pub fn plain_addr(&self) -> Option<std::net::IpAddr> {
         let s = match self {
+            Resolver::System => return None,
             Resolver::Automatic => AUTO_ADDR,
             Resolver::Google => "8.8.8.8",
             Resolver::Cloudflare => "1.1.1.1",
@@ -111,6 +123,11 @@ pub struct DnsOpts {
     /// The two DNS addresses from Settings, for the server's own name. Empty
     /// means not set: every path below is then exactly what it was.
     pub server_dns: ServerDns,
+    /// The DoH server could not be looked up before the core started. The
+    /// attempt falls back to this machine's own resolver rather than refusing the
+    /// connect: a dead DoH endpoint is a reason for one less private attempt, not
+    /// a reason for no tunnel.
+    pub doh_failed: bool,
 }
 
 
@@ -132,6 +149,8 @@ impl Resolver {
                 // The built-in resolvers are DoH now, and the plain path is
                 // kept for a custom address the user typed as an IP.
                 match other {
+                    // the machine's own resolver, named as the core names it
+                    Resolver::System => json!({ "type": "local", "tag": "remote" }),
                     Resolver::Automatic => doh(AUTO_DOH, o.doh_ip.as_deref()),
                     Resolver::Google => doh(GOOGLE_DOH, o.doh_ip.as_deref()),
                     Resolver::Cloudflare => doh(CLOUDFLARE_DOH, o.doh_ip.as_deref()),
@@ -192,6 +211,7 @@ fn doh_parts(url: &str) -> (String, Option<u16>, String) {
 /// The DoH URL a resolver stands for, when it has one.
 pub fn doh_url_of(r: &Resolver) -> Option<&str> {
     match r {
+        Resolver::System => None,
         Resolver::Automatic | Resolver::Cloudflare => Some(CLOUDFLARE_DOH),
         Resolver::Google => Some(GOOGLE_DOH),
         Resolver::Custom(v) if v.starts_with("https://") => Some(v.as_str()),
@@ -231,6 +251,7 @@ pub fn direct_doh_for_server_name(url: &str, pinned: &str) -> Value {
 /// The host name inside a DoH URL, for a sentence that has to name it.
 pub fn doh_host_of(r: &Resolver) -> String {
     let url = match r {
+        Resolver::System => return String::new(),
         Resolver::Automatic | Resolver::Cloudflare => CLOUDFLARE_DOH,
         Resolver::Google => GOOGLE_DOH,
         Resolver::Custom(v) if v.starts_with("https://") => v.as_str(),
@@ -267,6 +288,7 @@ pub fn doh_host_of(r: &Resolver) -> String {
 /// else.
 pub fn known_doh_address(r: &Resolver) -> Option<&'static str> {
     match r {
+        Resolver::System => None,
         Resolver::Automatic | Resolver::Cloudflare => Some("1.1.1.1"),
         Resolver::Google => Some("8.8.8.8"),
         // a custom URL names a server we know nothing about: there is no
@@ -278,6 +300,7 @@ pub fn known_doh_address(r: &Resolver) -> Option<&'static str> {
 
 pub fn pin_doh_host(r: &Resolver, cap: std::time::Duration) -> (Option<String>, String, Option<String>) {
     let url = match r {
+        Resolver::System => return (None, String::new(), None),
         Resolver::Automatic | Resolver::Cloudflare => CLOUDFLARE_DOH,
         Resolver::Google => GOOGLE_DOH,
         Resolver::Custom(v) if v.starts_with("https://") => v.as_str(),
@@ -919,7 +942,7 @@ mod tests {
     #[test]
     fn stored_values_round_trip() {
         for r in [
-            Resolver::Automatic,
+            Resolver::System,
             Resolver::Google,
             Resolver::Cloudflare,
             Resolver::Custom("9.9.9.9".into()),
@@ -930,13 +953,37 @@ mod tests {
     }
 
     #[test]
-    fn a_corrupt_state_falls_back_to_automatic() {
-        assert_eq!(Resolver::from_stored(""), Resolver::Automatic);
-        assert_eq!(Resolver::from_stored("nonsense"), Resolver::Automatic);
+    fn a_corrupt_state_falls_back_to_the_systems_own_resolver() {
+        assert_eq!(Resolver::from_stored(""), Resolver::System);
+        assert_eq!(Resolver::from_stored("nonsense"), Resolver::System);
+        assert_eq!(Resolver::from_stored("custom:not a dns"), Resolver::System);
+    }
+
+    /// The default resolver is this machine's own, not a DoH endpoint.
+    ///
+    /// On his network cloudflare-dns.com is a first-candidate block, and while it
+    /// was the default every connect failed while the browser worked. The stored
+    /// value "auto" was this app's own default, never a choice he made, and it
+    /// reads as the machine's resolver now; "cloudflare" is what a DoH choice
+    /// stores, so a choice he makes stays a choice.
+    #[test]
+    fn the_default_resolver_is_the_machines_own_and_doh_is_a_choice() {
+        for stored in ["", "auto", "system"] {
+            assert_eq!(Resolver::from_stored(stored), Resolver::System, "{stored:?}");
+        }
+        let st = crate::store::AppState::default();
         assert_eq!(
-            Resolver::from_stored("custom:not a dns"),
-            Resolver::Automatic
+            Resolver::from_stored(&st.dns),
+            Resolver::System,
+            "a fresh state file does not default to a DoH endpoint"
         );
+        let entry = Resolver::from_stored(&st.dns).server_json_opts(&DnsOpts::default());
+        assert_eq!(entry["type"], json!("local"), "{entry}");
+        assert_eq!(entry["tag"], json!("remote"), "{entry}");
+        assert_eq!(Resolver::Cloudflare.to_stored(), "cloudflare");
+        assert_eq!(Resolver::from_stored("cloudflare"), Resolver::Cloudflare);
+        assert_eq!(Resolver::Google.to_stored(), "google");
+        assert_eq!(Resolver::System.to_stored(), "system");
     }
 
     /// A blocked DoH hostname does not stop the connect: a preset falls back to
