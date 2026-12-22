@@ -206,12 +206,16 @@ jobs:
           # itself rather than the ALPN list
           $wire = Join-Path $PWD "wire-seen.json"
           Start-Process -FilePath "python" -ArgumentList @("ci/wire-record.py","--port","20051","--out",$wire,"--want","1","--timeout","120") -NoNewWindow
+          $wire2 = Join-Path $PWD "wire2-seen.json"
+          Start-Process -FilePath "python" -ArgumentList @("ci/wire-record.py","--port","20052","--out",$wire2,"--want","1","--timeout","120") -NoNewWindow
           Start-Sleep -Seconds 2
           $env:V2R_STABILITY_CORE = (Resolve-Path "built-core/sing-box.exe").Path
           $env:V2R_STABILITY_ALPN = $seen
           $env:V2R_STABILITY_PORT = "20041"
           $env:V2R_STABILITY_WIRE = $wire
           $env:V2R_STABILITY_WIRE_PORT = "20051"
+          $env:V2R_STABILITY_WIRE2 = $wire2
+          $env:V2R_STABILITY_WIRE2_PORT = "20052"
           # one at a time: the two tests share one data folder and one config
           # path, and the config's own digest check refuses a file another test
           # wrote between the write and the read

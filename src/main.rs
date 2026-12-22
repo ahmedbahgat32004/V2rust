@@ -822,6 +822,78 @@ mod stability {
         );
     }
 
+    /// The h2 transport, by what it put on the wire.
+    ///
+    /// The same recorder and the same shape as the httpupgrade gate. Measured
+    /// against the pinned core before the assertion was written: without TLS the
+    /// core's h2 transport does not start with the HTTP/2 preface, it sends an
+    /// HTTP/1.1 PUT on the path and tunnels from there. So what this gate
+    /// asserts is the PUT, the path and the Host - what the client actually
+    /// emitted - and not what the transport is called.
+    #[test]
+    fn an_h2_outbound_puts_its_path_on_the_wire() {
+        let Some(seen_path) = env("V2R_STABILITY_WIRE2") else {
+            panic!(
+                "nothing measured: V2R_STABILITY_WIRE2 is not set, so the recording endpoint was not running and the h2 gate did not run"
+            );
+        };
+        let port: u16 = env("V2R_STABILITY_WIRE2_PORT")
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(20052);
+        let socks_port = port + 100;
+        let srv = Server {
+            protocol: "vless".into(),
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            address: "127.0.0.1".into(),
+            port,
+            network: "h2".into(),
+            security: "none".into(),
+            path: "/stability-h2".into(),
+            host: "h2.example.com".into(),
+            sni: String::new(),
+            ..Default::default()
+        };
+        let cfg = vpn::build_proxy_config(
+            &srv,
+            socks_port,
+            socks_port + 1,
+            &v2rayrust::dns::Resolver::System,
+        )
+        .expect("the config builds");
+        let dir = std::env::temp_dir().join("v2r-stability-wire2");
+        std::fs::create_dir_all(&dir).expect("a temp folder");
+        let path = dir.join("wire2.json");
+        std::fs::write(&path, serde_json::to_string_pretty(&cfg).unwrap()).expect("the config writes");
+        let logs: v2rayrust::core_proc::Logs = v2rayrust::core_proc::new_logs();
+        let mut child = v2rayrust::core_proc::start(
+            std::path::Path::new(&env("V2R_STABILITY_CORE").expect("the core")),
+            &path,
+            logs.clone(),
+            false,
+        )
+        .expect("the core starts");
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        socks_connect(socks_port, "127.0.0.1", port);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let _ = child.kill();
+        let _ = child.wait();
+
+        let text = std::fs::read_to_string(&seen_path).expect("the endpoint wrote what it saw");
+        let seen: Vec<serde_json::Value> = serde_json::from_str(&text).expect("the endpoint writes a list");
+        let first = seen.first().expect("the core never reached the loopback endpoint, so nothing was measured");
+        let got = first["text"].as_str().unwrap_or_default();
+        assert!(
+            got.starts_with("PUT /stability-h2 HTTP/1.1"),
+            "an h2 outbound sent {:?}: the path is the transport, and a client that drops it \
+             connects to nothing. Recorded: {got:?}",
+            got.lines().next().unwrap_or("")
+        );
+        assert!(
+            got.to_lowercase().contains("host: h2.example.com"),
+            "the Host header the link names never reached the wire: {got:?}"
+        );
+    }
+
     /// One free port, asked of the system rather than picked: a number written
     /// down in a test is a number two runs can want at the same time.
     fn free_port() -> u16 {
