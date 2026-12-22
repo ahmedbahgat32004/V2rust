@@ -208,6 +208,8 @@ jobs:
           Start-Process -FilePath "python" -ArgumentList @("ci/wire-record.py","--port","20051","--out",$wire,"--want","1","--timeout","120") -NoNewWindow
           $wire2 = Join-Path $PWD "wire2-seen.json"
           Start-Process -FilePath "python" -ArgumentList @("ci/wire-record.py","--port","20052","--out",$wire2,"--want","1","--timeout","120") -NoNewWindow
+          $wire3 = Join-Path $PWD "wire3-seen.json"
+          Start-Process -FilePath "python" -ArgumentList @("ci/wire-record.py","--port","20071","--out",$wire3,"--want","1","--timeout","120") -NoNewWindow
           # and the ClientHello recorder for reality: the same endpoint that
           # reads the ALPN list, with the whole hello written down beside it
           $reality_alpn = Join-Path $PWD "reality-alpn.json"
@@ -223,6 +225,8 @@ jobs:
           $env:V2R_STABILITY_WIRE2_PORT = "20052"
           $env:V2R_STABILITY_REALITY = $reality
           $env:V2R_STABILITY_REALITY_PORT = "20061"
+          $env:V2R_STABILITY_WIRE3 = $wire3
+          $env:V2R_STABILITY_WIRE3_PORT = "20071"
           # one at a time: the two tests share one data folder and one config
           # path, and the config's own digest check refuses a file another test
           # wrote between the write and the read

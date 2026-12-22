@@ -989,6 +989,101 @@ mod stability {
         assert_eq!(sid.len(), 64, "the session id the reality client sends is 32 bytes: {sid:?}");
     }
 
+    /// grpc, by what the client opened.
+    ///
+    /// Measured against the pinned core before this was written, and it settles
+    /// what the gate can honestly claim: without TLS the client sends the HTTP/2
+    /// preface, a SETTINGS frame and then a HEADERS frame on stream 1 - a gRPC
+    /// stream. The service name is inside that HEADERS frame as an HPACK field,
+    /// Huffman-coded, so it is not in the bytes as text and this gate does not
+    /// decode it. What is asserted is the stream being opened at all, with the
+    /// preface and a HEADERS frame, and the comment says the rest: the service
+    /// name itself is proven by the core's config check, not by this recorder.
+    #[test]
+    fn a_grpc_outbound_opens_an_h2_stream_with_a_headers_frame() {
+        let Some(seen_path) = env("V2R_STABILITY_WIRE3") else {
+            panic!(
+                "nothing measured: V2R_STABILITY_WIRE3 is not set, so the recording endpoint was not running and the grpc gate did not run"
+            );
+        };
+        let port: u16 = env("V2R_STABILITY_WIRE3_PORT")
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(20071);
+        let socks_port = port + 100;
+        let srv = Server {
+            protocol: "vless".into(),
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            address: "127.0.0.1".into(),
+            port,
+            network: "grpc".into(),
+            security: "none".into(),
+            path: "grpcsvc".into(),
+            ..Default::default()
+        };
+        let cfg = vpn::build_proxy_config(
+            &srv,
+            socks_port,
+            socks_port + 1,
+            &v2rayrust::dns::Resolver::System,
+        )
+        .expect("the config builds");
+        let dir = std::env::temp_dir().join("v2r-stability-wire3");
+        std::fs::create_dir_all(&dir).expect("a temp folder");
+        let path = dir.join("wire3.json");
+        std::fs::write(&path, serde_json::to_string_pretty(&cfg).unwrap()).expect("the config writes");
+        let logs: v2rayrust::core_proc::Logs = v2rayrust::core_proc::new_logs();
+        let mut child = v2rayrust::core_proc::start(
+            std::path::Path::new(&env("V2R_STABILITY_CORE").expect("the core")),
+            &path,
+            logs.clone(),
+            false,
+        )
+        .expect("the core starts");
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        socks_connect(socks_port, "127.0.0.1", port);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let _ = child.kill();
+        let _ = child.wait();
+
+        let text = std::fs::read_to_string(&seen_path).expect("the endpoint wrote what it saw");
+        let seen: Vec<serde_json::Value> = serde_json::from_str(&text).expect("the endpoint writes a list");
+        let first = seen.first().expect("the core never reached the loopback endpoint, so nothing was measured");
+        let hex = first["hex"].as_str().unwrap_or_default();
+        let bytes: Vec<u8> = (0..hex.len() / 2)
+            .filter_map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok())
+            .collect();
+        let preface = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+        assert!(
+            bytes.starts_with(preface),
+            "a grpc outbound did not start with the HTTP/2 preface: {:?}",
+            String::from_utf8_lossy(&bytes[..bytes.len().min(24)])
+        );
+        // a HEADERS frame is type 0x1 in the frame header's fourth byte, after
+        // the 24-byte preface: length(3) type(1) flags(1) stream(4)
+        let mut i = preface.len();
+        let mut headers = false;
+        let mut stream_one = false;
+        while i + 9 <= bytes.len() {
+            let len = ((bytes[i] as usize) << 16) | ((bytes[i + 1] as usize) << 8) | bytes[i + 2] as usize;
+            let kind = bytes[i + 3];
+            let stream = u32::from_be_bytes([bytes[i + 5], bytes[i + 6], bytes[i + 7], bytes[i + 8]]);
+            if kind == 0x1 {
+                headers = true;
+                if stream == 1 {
+                    stream_one = true;
+                }
+                break;
+            }
+            i += 9 + len;
+        }
+        assert!(
+            headers && stream_one,
+            "the client never opened a stream on this connection: a grpc tunnel is a HEADERS frame \
+             on stream 1, and without it nothing is carried. Frames seen: {:02x?}",
+            &bytes[preface.len()..bytes.len().min(preface.len() + 32)]
+        );
+    }
+
     /// One free port, asked of the system rather than picked: a number written
     /// down in a test is a number two runs can want at the same time.
     fn free_port() -> u16 {
