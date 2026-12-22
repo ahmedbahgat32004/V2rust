@@ -54,6 +54,19 @@ impl App {
                 }
                 if ui
                     .add(
+                        egui::Button::new(RichText::new(t("Run pre-flight")).size(px(11.0)).color(p.on_accent))
+                            .fill(p.accent)
+                            .rounding(Rounding::same(6.0)),
+                    )
+                    .on_hover_text(
+                        Self::tip(ui, "Check every layer between this machine and the server, in order, and say which one failed first: the DNS for names, this machine's resolver, the port, TLS, then the upgrade request. It runs off the window thread and each result appears as it lands."),
+                    )
+                    .clicked()
+                {
+                    self.start_preflight();
+                }
+                if ui
+                    .add(
                         egui::Button::new(RichText::new(t("Save diagnostics")).size(px(11.0)).color(p.muted))
                             .fill(p.card_hi)
                             .rounding(Rounding::same(6.0)),

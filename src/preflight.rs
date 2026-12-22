@@ -1,0 +1,382 @@
+//! The pre-flight: walk the layers a connection has to cross, in order, and say
+//! which one failed first.
+//!
+//! This exists because "it does not connect" is five different failures with one
+//! symptom, and the only person who can see the machine is him. Each layer is a
+//! real request to the real server - no invented numbers, no guessing - and the
+//! report names the first layer that failed in a sentence he can act on, rather
+//! than a list of five lines he has to sort out himself.
+//!
+//! Every step is a plain value, so the window can draw one per frame and the
+//! diagnostics bundle can print the same block at its top.
+
+use std::net::{SocketAddr, TcpStream};
+use std::time::{Duration, Instant};
+
+/// The layers, in the order a connection crosses them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    /// The resolver the app uses for names: the two addresses from Settings when
+    /// he set them, otherwise the DoH server the settings name.
+    Names,
+    /// This machine's own resolver, which is what the browser uses.
+    SystemResolver,
+    /// A TCP connection to the server's address and port.
+    Tcp,
+    /// The TLS handshake, for a link that asks for one.
+    Tls,
+    /// The upgrade request the core sends (WebSocket), and the status that comes
+    /// back - the layer where a 404 on the path shows up.
+    Upgrade,
+}
+
+impl Layer {
+    pub fn name(self) -> &'static str {
+        match self {
+            Layer::Names => "the DNS used for names",
+            Layer::SystemResolver => "this machine's own resolver",
+            Layer::Tcp => "the TCP connection to the server",
+            Layer::Tls => "the TLS handshake",
+            Layer::Upgrade => "the upgrade request to the server",
+        }
+    }
+}
+
+/// What one layer came back with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Ok,
+    Failed,
+    /// Not a layer this server has: no TLS in the link, or a transport with no
+    /// upgrade. It is not a failure and it is not silent.
+    Skipped,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub layer: Layer,
+    pub state: State,
+    /// One line, in his words: what answered, or what went wrong.
+    pub detail: String,
+}
+
+impl Step {
+    pub fn ok(layer: Layer, detail: impl Into<String>) -> Step {
+        Step { layer, state: State::Ok, detail: detail.into() }
+    }
+    pub fn failed(layer: Layer, detail: impl Into<String>) -> Step {
+        Step { layer, state: State::Failed, detail: detail.into() }
+    }
+    pub fn skipped(layer: Layer, detail: impl Into<String>) -> Step {
+        Step { layer, state: State::Skipped, detail: detail.into() }
+    }
+
+    /// One line for the log and the bundle.
+    pub fn line(&self) -> String {
+        let mark = match self.state {
+            State::Ok => "ok",
+            State::Failed => "FAILED",
+            State::Skipped => "skipped",
+        };
+        format!("pre-flight: {} - {mark}: {}", self.layer.name(), self.detail)
+    }
+}
+
+/// The sentence that names the first failure, and nothing else.
+///
+/// A skipped layer is not a failure, and a failure below another failure is not
+/// the answer: the first one is. When nothing failed the sentence says the
+/// layers it checked all answered, which is a fact about those layers and not a
+/// claim that the tunnel will work.
+pub fn verdict(steps: &[Step]) -> String {
+    match steps.iter().find(|s| s.state == State::Failed) {
+        Some(first) => {
+            let after = steps
+                .iter()
+                .skip_while(|s| s.layer != first.layer)
+                .skip(1)
+                .filter(|s| s.state == State::Failed)
+                .count();
+            let more = if after > 0 {
+                format!(" {} more layer(s) failed below it, and they are in the list, but this is the one to fix first.", after)
+            } else {
+                String::new()
+            };
+            format!(
+                "The first thing that failed is {}. {}{more}",
+                first.layer.name(),
+                first.detail
+            )
+        }
+        None => {
+            let checked = steps.iter().filter(|s| s.state == State::Ok).count();
+            let skipped = steps.iter().filter(|s| s.state == State::Skipped).count();
+            let tail = if skipped > 0 {
+                format!(" {skipped} layer(s) do not apply to this server and are marked skipped.")
+            } else {
+                String::new()
+            };
+            format!(
+                "Every layer that applies answered: {checked} checked, nothing failed. That is the \
+                 network path only - it does not say the server accepts this account or this \
+                 transport.{tail}"
+            )
+        }
+    }
+}
+
+/// The block that goes at the top of a diagnostics bundle.
+pub fn block(steps: &[Step], at: &str) -> String {
+    if steps.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("PRE-FLIGHT\n=========\n");
+    out.push_str(&format!("run at {at}\n"));
+    for s in steps {
+        out.push_str(&s.line());
+        out.push('\n');
+    }
+    out.push('\n');
+    out.push_str(&verdict(steps));
+    out.push_str("\n\n");
+    out
+}
+
+/// A TCP connection to one address, timed.
+///
+/// Its own function so the layer can be tested against a listener on this
+/// machine: what it proves is the layer, not the server.
+pub fn tcp_layer(addr: &str, port: u16, cap: Duration) -> Step {
+    let sa: SocketAddr = match format!("{addr}:{port}").parse() {
+        Ok(a) => a,
+        Err(_) => {
+            return Step::failed(
+                Layer::Tcp,
+                format!("{addr}:{port} is not an address this machine can dial."),
+            )
+        }
+    };
+    let t0 = Instant::now();
+    match TcpStream::connect_timeout(&sa, cap) {
+        Ok(_) => Step::ok(
+            Layer::Tcp,
+            format!("{addr}:{port} accepted a connection in {} ms.", t0.elapsed().as_millis()),
+        ),
+        Err(e) => Step::failed(
+            Layer::Tcp,
+            format!(
+                "connecting to {addr}:{port} failed after {} ms: {e}. Either nothing is listening \
+                 there, or something between this machine and the server drops that port.",
+                t0.elapsed().as_millis()
+            ),
+        ),
+    }
+}
+
+/// The names layer: the address it found (when it found one) and the line that
+/// says what answered, or the sentence saying why nothing did.
+pub type NamesFn<'a> = Box<dyn Fn() -> Result<(Option<std::net::IpAddr>, String), String> + 'a>;
+
+/// What the pre-flight needs from the rest of the app, so the layer order and
+/// the verdict can be tested without a server, a core or a network.
+pub struct Parts<'a> {
+    pub host: &'a str,
+    pub port: u16,
+    pub security: &'a str,
+    pub network: &'a str,
+    /// The names layer: the address it found (when it found one) and the line
+    /// that says what answered, or the sentence saying why nothing did.
+    pub names: NamesFn<'a>,
+    /// The machine's own resolver.
+    pub system: Box<dyn Fn() -> Result<String, String> + 'a>,
+    /// TLS, when the link asks for it.
+    pub tls: Box<dyn Fn() -> Result<String, String> + 'a>,
+    /// The upgrade, when the transport has one.
+    pub upgrade: Box<dyn Fn() -> Result<String, String> + 'a>,
+}
+
+/// Walk the layers in order, handing each result to `on_step` as it lands.
+///
+/// The callback is what keeps the window alive: each step is drawn as it
+/// arrives, and nothing here touches the frame.
+pub fn walk(parts: Parts<'_>, cap: Duration, mut on_step: impl FnMut(Step)) {
+    let (found, step) = match (parts.names)() {
+        Ok((ip, d)) => (ip, Step::ok(Layer::Names, d)),
+        Err(d) => (None, Step::failed(Layer::Names, d)),
+    };
+    let names_failed = step.state == State::Failed;
+    on_step(step);
+
+    let step = match (parts.system)() {
+        Ok(d) => Step::ok(Layer::SystemResolver, d),
+        Err(d) => Step::failed(Layer::SystemResolver, d),
+    };
+    on_step(step);
+
+    // The dial is attempted either way: a names failure is a fact about the
+    // resolver, and the server may still answer an address the app already has.
+    // The address the names layer found is the address the dial uses: that is
+    // the address the core will dial, so it is the one this checks.
+    let target = found.or_else(|| parts.host.parse::<std::net::IpAddr>().ok());
+    let dial = match target {
+        Some(ip) => tcp_layer(&ip.to_string(), parts.port, cap),
+        None => {
+            if names_failed {
+                Step::skipped(
+                    Layer::Tcp,
+                    "no address for the server: the layer above it did not answer.".to_string(),
+                )
+            } else {
+                Step::failed(Layer::Tcp, format!("{} has no address to dial.", parts.host))
+            }
+        }
+    };
+    let tcp_ok = dial.state == State::Ok;
+    on_step(dial);
+
+    let wants_tls = matches!(parts.security, "tls" | "reality");
+    let step = if !wants_tls {
+        Step::skipped(Layer::Tls, format!("this link asks for no TLS ({}).", parts.security))
+    } else if !tcp_ok {
+        Step::skipped(Layer::Tls, "the connection above it did not open.".to_string())
+    } else {
+        match (parts.tls)() {
+            Ok(d) => Step::ok(Layer::Tls, d),
+            Err(d) => Step::failed(Layer::Tls, d),
+        }
+    };
+    let tls_ok = step.state != State::Failed;
+    on_step(step);
+
+    let has_upgrade = matches!(parts.network, "ws" | "httpupgrade" | "");
+    let step = if !has_upgrade {
+        Step::skipped(
+            Layer::Upgrade,
+            format!("this link uses the {} transport, which has no upgrade request.", parts.network),
+        )
+    } else if !tcp_ok || !tls_ok {
+        Step::skipped(Layer::Upgrade, "the connection above it did not open.".to_string())
+    } else {
+        match (parts.upgrade)() {
+            Ok(d) => Step::ok(Layer::Upgrade, d),
+            Err(d) => Step::failed(Layer::Upgrade, d),
+        }
+    };
+    on_step(step);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ok_all() -> Vec<Step> {
+        vec![
+            Step::ok(Layer::Names, "answered"),
+            Step::ok(Layer::SystemResolver, "answered"),
+            Step::ok(Layer::Tcp, "opened"),
+            Step::ok(Layer::Tls, "handshake done"),
+            Step::ok(Layer::Upgrade, "101"),
+        ]
+    }
+
+    /// The verdict names the first failure, not the last one and not all of them.
+    #[test]
+    fn the_first_failure_is_the_one_named() {
+        let mut steps = ok_all();
+        steps[1] = Step::failed(Layer::SystemResolver, "no answer in 1500 ms.");
+        steps[2] = Step::failed(Layer::Tcp, "connection refused.");
+        let v = verdict(&steps);
+        assert!(v.starts_with("The first thing that failed is this machine's own resolver."), "{v}");
+        assert!(v.contains("no answer in 1500 ms."), "the sentence carries the detail: {v}");
+        assert!(v.contains("1 more layer(s) failed below it"), "and says the rest is below it: {v}");
+        assert!(!v.contains("connection refused"), "the lower failure is not the answer: {v}");
+    }
+
+    /// A skipped layer is not a failure: a link with no TLS whose TCP layer fails
+    /// still names the TCP layer, not the TLS one.
+    #[test]
+    fn a_skipped_layer_is_not_a_failure() {
+        let steps = vec![
+            Step::ok(Layer::Names, "answered"),
+            Step::ok(Layer::SystemResolver, "answered"),
+            Step::failed(Layer::Tcp, "connection refused."),
+            Step::skipped(Layer::Tls, "this link asks for no TLS (none)."),
+            Step::skipped(Layer::Upgrade, "the connection above it did not open."),
+        ];
+        let v = verdict(&steps);
+        assert!(v.contains("the TCP connection to the server"), "{v}");
+        assert!(!v.contains("TLS"), "a skipped layer is not the answer: {v}");
+    }
+
+    /// And when nothing failed the sentence does not promise a working tunnel: it
+    /// says what was checked.
+    #[test]
+    fn a_clean_walk_says_what_it_checked_and_no_more() {
+        let v = verdict(&ok_all());
+        assert!(v.contains("5 checked, nothing failed"), "{v}");
+        assert!(v.contains("does not say the server accepts this account"), "{v}");
+    }
+
+    /// The layers arrive in the order a connection crosses them, one at a time.
+    #[test]
+    fn the_layers_arrive_in_order_and_each_one_once() {
+        // a real listener, so the TCP layer genuinely answers: the point of this
+        // test is the order of the layers, not the layers themselves
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let mut seen: Vec<Layer> = Vec::new();
+        let mut n = 0;
+        walk(
+            Parts {
+                host: "127.0.0.1",
+                port,
+                security: "tls",
+                network: "ws",
+                names: Box::new(|| Ok((None, "answered".into()))),
+                system: Box::new(|| Ok("answered".into())),
+                tls: Box::new(|| Ok("handshake done".into())),
+                upgrade: Box::new(|| Ok("101".into())),
+            },
+            Duration::from_millis(50),
+            |s| {
+                n += 1;
+                assert_eq!(s.state, State::Ok, "each stub answered: {s:?}");
+                seen.push(s.layer);
+            },
+        );
+        assert_eq!(
+            seen,
+            vec![Layer::Names, Layer::SystemResolver, Layer::Tcp, Layer::Tls, Layer::Upgrade],
+            "the walk has to be the order a connection crosses the layers"
+        );
+        assert_eq!(n, 5);
+        drop(listener);
+    }
+
+    /// A real listener and a closed port: the TCP layer reports both, and a
+    /// closed port is a failure with the port in the sentence.
+    #[test]
+    fn the_tcp_layer_reports_an_open_port_and_a_closed_one() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let open = tcp_layer("127.0.0.1", port, Duration::from_millis(500));
+        assert_eq!(open.state, State::Ok, "{open:?}");
+        assert!(open.detail.contains(&port.to_string()), "the line names the port: {}", open.detail);
+        drop(listener);
+        let closed = tcp_layer("127.0.0.1", port, Duration::from_millis(500));
+        assert_eq!(closed.state, State::Failed, "{closed:?}");
+        assert!(closed.detail.contains(&port.to_string()), "{}", closed.detail);
+    }
+
+    /// The block is what a bundle starts with, and it carries the verdict.
+    #[test]
+    fn the_block_leads_with_the_lines_and_ends_with_the_verdict() {
+        let mut steps = ok_all();
+        steps[2] = Step::failed(Layer::Tcp, "connection refused.");
+        let b = block(&steps, "22 Dec 19:30");
+        assert!(b.starts_with("PRE-FLIGHT\n"), "{b}");
+        assert!(b.contains("pre-flight: the TCP connection to the server - FAILED: connection refused."), "{b}");
+        assert!(b.trim_end().ends_with(&verdict(&steps)), "{b}");
+        assert_eq!(block(&[], "x"), "", "no run, no block");
+    }
+}

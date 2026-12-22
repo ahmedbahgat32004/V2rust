@@ -1972,8 +1972,12 @@ impl App {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let block = v2rayrust::preflight::block(
+            &self.preflight_steps,
+            &self.preflight_at.clone().unwrap_or_else(|| "not run".to_string()),
+        );
         let text = v2rayrust::diagbundle::build_redacted(
-            &head, &log, &crash, &previous, &config, &days, &hidden,
+            &block, &head, &log, &crash, &previous, &config, &days, &hidden,
         );
         let path = dir.join("diagnostics.txt");
         if let Some(parent) = path.parent() {

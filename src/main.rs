@@ -221,6 +221,11 @@ struct App {
     dns_secondary: String,
     dns_pair_error: Option<String>,
     dns_error: Option<String>,
+    /// The pre-flight: one result per frame, so the window draws each layer as
+    /// it lands instead of freezing while five requests are made.
+    rx_preflight: Option<Receiver<v2rayrust::preflight::Step>>,
+    preflight_steps: Vec<v2rayrust::preflight::Step>,
+    preflight_at: Option<String>,
     rx_probe: Option<Receiver<Result<u32, String>>>,
     probed: bool,
     /// the dial-source sample on its way back from its worker
@@ -1066,6 +1071,122 @@ mod stability {
             message.contains("will not make it exist"),
             "the sentence still sends him to the resolver setting: {message}"
         );
+    }
+
+    /// The other half of §2.1: the connect attempt really leaves the app.
+    ///
+    /// A refused sentence is not proof that a dial was ever asked for, and his
+    /// 21 December bundle was exactly that: two attempts, zero dials. This opens
+    /// one request through the proxy the connect just started and reads the
+    /// core's own dial counter, which is fed from the core's log lines and from
+    /// nothing else. The core logs a dial at info, so the detailed log is on for
+    /// this run: with it off, "dials asked 0" in a bundle means only that no
+    /// failing dial was printed.
+    #[test]
+    fn a_lookup_that_times_out_still_asks_for_a_dial() {
+        use std::io::{Read, Write};
+        let Some(core) = env("V2R_STABILITY_CORE") else {
+            panic!("nothing measured: V2R_STABILITY_CORE is not set, so the dial gate did not run");
+        };
+        let mut st = v2rayrust::store::AppState::default();
+        st.kill_switch = false;
+        st.dns = "1.1.1.1".to_string();
+        st.detailed_log = true;
+        let socks = free_port();
+        st.socks_port = socks;
+        st.http_port = socks + 1;
+        let address = "gr6.example.com";
+        let srv = Server {
+            protocol: "vless".into(),
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            name: "lookup".into(),
+            address: address.to_string(),
+            port: 443,
+            network: "ws".into(),
+            security: "tls".into(),
+            path: "/stability".into(),
+            host: address.to_string(),
+            sni: address.to_string(),
+            fingerprint: "chrome".into(),
+            alpn: "http/1.1".into(),
+            ..Default::default()
+        };
+        let logs = v2rayrust::core_proc::new_logs();
+        let w = crate::session::BringUp {
+            st,
+            mode: v2rayrust::vpn::Mode::Proxy,
+            core: std::path::PathBuf::from(core),
+            srv,
+            logs,
+            proxy_backup: None,
+            checked_cfg: None,
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            session: v2rayrust::startup::Gate::new(),
+            lookup_cap_ms: None,
+            lookup_force: Some(v2rayrust::vpn::Why::Timeout { ms: 1500 }),
+        };
+        let up = match crate::session::bring_up(w) {
+            crate::session::Brought::Up(u) => u,
+            crate::session::Brought::Failed { message, .. } => {
+                panic!("a lookup that timed out refused the connect: {message}")
+            }
+            crate::session::Brought::Cancelled => panic!("the bring-up was cancelled"),
+        };
+        let before = v2rayrust::dials::stats().asked_for();
+        // one SOCKS5 request: the core cannot answer it without dialling the
+        // server, which is the attempt this test is about
+        let mut sock = std::net::TcpStream::connect(("127.0.0.1", socks))
+            .expect("the proxy port the connect opened");
+        sock.set_read_timeout(Some(std::time::Duration::from_secs(5))).ok();
+        let _ = sock.write_all(&[0x05, 0x01, 0x00]);
+        let mut hello = [0u8; 2];
+        let _ = sock.read(&mut hello);
+        let mut req = vec![0x05u8, 0x01, 0x00, 0x03, address.len() as u8];
+        req.extend_from_slice(address.as_bytes());
+        req.extend_from_slice(&443u16.to_be_bytes());
+        let _ = sock.write_all(&req);
+        let mut asked = before;
+        for _ in 0..100 {
+            asked = v2rayrust::dials::stats().asked_for();
+            if asked > before {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let mut child = up.child;
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            asked > before,
+            "the core never asked for a dial after the name was handed to it (before {before}, \
+             after {asked}): the connect attempt never left the app"
+        );
+    }
+
+    /// An address that is not a name gets the sentence about the link, not the
+    /// one about a dead name and not the one about the resolver.
+    #[test]
+    fn an_address_that_is_not_a_name_is_refused_with_the_sentence_about_the_link() {
+        let Some(core) = env("V2R_STABILITY_CORE") else {
+            panic!("nothing measured: V2R_STABILITY_CORE is not set, so the malformed-address gate did not run");
+        };
+        let bad = v2rayrust::vpn::name_problem("gr6..example.com").expect("a malformed address");
+        let (outcome, _) = bringup_with(
+            &core,
+            "gr6..example.com",
+            Some(v2rayrust::vpn::Why::BadAddress(bad)),
+        );
+        let message = outcome.expect_err("a malformed address was not refused");
+        assert!(message.contains("gr6..example.com"), "the sentence names the address: {message}");
+        assert!(
+            !message.contains("does not exist"),
+            "a malformed address is not a dead name: {message}"
+        );
+        assert!(
+            !message.contains("will not make it exist"),
+            "the sentence sends him to the resolver setting: {message}"
+        );
+        assert!(message.contains("Edit the server"), "the sentence says what to do: {message}");
     }
 
     /// A server that accepts the connection and then says nothing must cost a

@@ -36,6 +36,7 @@ pub mod design;
 pub mod fonts;
 pub mod hashfile;
 pub mod dns;
+pub mod preflight;
 pub mod icons;
 pub mod instance;
 pub mod killswitch;

@@ -652,6 +652,37 @@ pub fn ws_probe(srv: &crate::link::Server) -> Result<WsAnswer, String> {
     Ok(parse_ws_answer(&String::from_utf8_lossy(&buf), ms))
 }
 
+/// The TLS handshake on its own, for the pre-flight: one connection, one
+/// handshake, closed. The certificate is not enforced here - the tunnel's own
+/// connection still validates what it always validated - so this layer answers
+/// "does the server complete a handshake at this address", which is the question
+/// a failure has to be sorted into.
+#[cfg(windows)]
+pub fn tls_only(srv: &crate::link::Server) -> Result<String, String> {
+    let (pinned, _) = crate::vpn::pin_dial(srv)?;
+    let sa = format!("{}:{}", pinned.address, pinned.port);
+    let target = sa
+        .to_socket_addrs()
+        .map_err(|e| format!("{sa}: {e}"))?
+        .next()
+        .ok_or_else(|| format!("{sa} has no address"))?;
+    let t0 = Instant::now();
+    let tcp = TcpStream::connect_timeout(&target, Duration::from_secs(5))
+        .map_err(|e| format!("could not connect to {sa}: {e}"))?;
+    tcp.set_read_timeout(Some(Duration::from_secs(8))).ok();
+    let name = if pinned.sni.trim().is_empty() { pinned.address.clone() } else { pinned.sni.clone() };
+    tls_probe(tcp, &name)?;
+    Ok(format!(
+        "the handshake with {name} completed in {} ms (the certificate is checked by the tunnel itself, not by this check).",
+        t0.elapsed().as_millis()
+    ))
+}
+
+#[cfg(not(windows))]
+pub fn tls_only(_srv: &crate::link::Server) -> Result<String, String> {
+    Err("the TLS handshake can only be checked in the Windows build.".to_string())
+}
+
 /// TLS for the probe only. A certificate the probe does not like is something
 /// to see and report, not a reason to show nothing, so the chain and the name
 /// are not enforced here. This probe decides nothing about trust: the tunnel's

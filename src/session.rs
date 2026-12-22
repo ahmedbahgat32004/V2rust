@@ -703,6 +703,13 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
     // his 21 December bundle is two attempts, zero dials, and a name that answers
     // from everywhere except his machine.
     match lookup_why {
+        // The address in his link is not a name at all. Nothing was asked, no
+        // resolver was consulted, and the sentence is about the link: sending him
+        // to the resolver setting, or telling him the name does not exist, would
+        // both be sentences about something that is not the problem.
+        Some(vpn::Why::BadAddress(reason)) => {
+            return Brought::Failed { message: reason, from_core: false }
+        }
         Some(vpn::Why::NoSuchHost(reason)) => {
             return Brought::Failed {
                 message: format!(
@@ -1151,6 +1158,9 @@ impl App {
             dns_secondary: dns_secondary_init.clone(),
             dns_pair_error: None,
             dns_error: None,
+            rx_preflight: None,
+            preflight_steps: Vec::new(),
+            preflight_at: None,
             rx_probe: None,
             probed: false,
             rx_dial: None,
@@ -2672,6 +2682,144 @@ impl App {
         crash::note_clean_exit();
     }
 
+    /// The pre-flight: every layer a connection crosses, in order, on a worker
+    /// thread.
+    ///
+    /// It exists because "it does not connect" is five failures with one symptom
+    /// and the only person who can see the machine is him. Each layer is a real
+    /// request to the real server, and the window draws one result per frame as
+    /// they land: nothing here runs on the frame, and nothing waits on a socket
+    /// in a frame body.
+    pub(crate) fn start_preflight(&mut self) {
+        if self.rx_preflight.is_some() {
+            self.log("pre-flight: one is already running.");
+            return;
+        }
+        let Some(srv) = self.st.current().cloned() else {
+            self.log("warning: no server is selected, so there is nothing to check.");
+            return;
+        };
+        let pair = v2rayrust::dns::ServerDns::new(&self.st.dns_primary, &self.st.dns_secondary);
+        let resolver = v2rayrust::dns::Resolver::from_stored(&self.st.dns);
+        let (tx, rx) = channel();
+        self.rx_preflight = Some(rx);
+        self.preflight_steps.clear();
+        self.preflight_at = Some(crate::ui::clock());
+        self.log(format!(
+            "pre-flight: checking the layers to {} in order - {} first, then this machine's \
+             resolver, then the port, then TLS, then the upgrade.",
+            srv.address, if pair.is_set() { "the DNS from Settings" } else { "the resolver from Settings" }
+        ));
+        std::thread::spawn(move || {
+            let host = srv.address.trim().to_string();
+            let port = if srv.port == 0 { 443 } else { srv.port };
+            let security = srv.security.clone();
+            let network = srv.network.clone();
+            let cap = Duration::from_millis(1500);
+            let names = {
+                let host = host.clone();
+                let pair = pair.clone();
+                let resolver = resolver.clone();
+                move || -> Result<(Option<std::net::IpAddr>, String), String> {
+                    if pair.is_set() {
+                        return match v2rayrust::dns::resolve_name(&host, &pair, cap) {
+                            Ok((ip, line)) => Ok((Some(ip), line)),
+                            Err(v2rayrust::dns::ServerDnsError::NoSuchName(s)) => Err(s),
+                            Err(v2rayrust::dns::ServerDnsError::NoAnswer(s)) => Err(s),
+                        };
+                    }
+                    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+                        return Ok((
+                            Some(ip),
+                            format!("the server's address is {ip}, an address: nothing has to be looked up."),
+                        ));
+                    }
+                    if resolver.plain_addr().is_some() && v2rayrust::dns::doh_url_of(&resolver).is_none() {
+                        return Ok((
+                            None,
+                            format!(
+                                "the resolver in Settings is {}, an address: nothing has to be looked up for it.",
+                                resolver.summary()
+                            ),
+                        ));
+                    }
+                    let (ip, note, why) = v2rayrust::dns::pin_doh_host(&resolver, cap);
+                    match (ip, why) {
+                        (Some(a), _) => Ok((a.parse().ok(), note)),
+                        (None, Some(w)) => Err(format!("{note} ({w})")),
+                        (None, None) => Err(note),
+                    }
+                }
+            };
+            let system = {
+                let host = host.clone();
+                move || -> Result<String, String> {
+                    match v2rayrust::probe::via_system(&host) {
+                        Ok(ms) => Ok(format!("this machine's resolver answered {host} in {ms} ms.")),
+                        Err(e) => Err(format!(
+                            "this machine's resolver could not answer for {host}: {e}. That is the                              resolver the browser uses too, so a browser that works means the                              answer is being cached somewhere rather than resolved."
+                        )),
+                    }
+                }
+            };
+            let tls = {
+                let srv = srv.clone();
+                move || v2rayrust::probe::tls_only(&srv)
+            };
+            let upgrade = {
+                let srv = srv.clone();
+                move || match v2rayrust::probe::ws_probe(&srv) {
+                    Ok(a) => {
+                        if a.is_switching() {
+                            Ok(a.summary())
+                        } else {
+                            Err(format!(
+                                "the server answered the upgrade with {}. A working tunnel gets 101                                  Switching Protocols; anything else means the front on that port is                                  not the tunnel, or the path is wrong.",
+                                a.summary()
+                            ))
+                        }
+                    }
+                    Err(e) => Err(e),
+                }
+            };
+            v2rayrust::preflight::walk(
+                v2rayrust::preflight::Parts {
+                    host: &host,
+                    port,
+                    security: &security,
+                    network: &network,
+                    names: Box::new(names),
+                    system: Box::new(system),
+                    tls: Box::new(tls),
+                    upgrade: Box::new(upgrade),
+                },
+                Duration::from_secs(6),
+                |step| {
+                    let _ = tx.send(step);
+                },
+            );
+        });
+    }
+
+    /// One pre-flight result per frame, and the verdict when the walk ends.
+    fn tick_preflight(&mut self) {
+        let Some(rx) = &self.rx_preflight else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(step) => {
+                self.log(step.line());
+                self.preflight_steps.push(step);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.rx_preflight = None;
+                let verdict = v2rayrust::preflight::verdict(&self.preflight_steps);
+                self.log(format!("pre-flight: {verdict}"));
+            }
+        }
+    }
+
     /// One dial-source sample on a worker thread.
     ///
     /// The window thread never waits for a socket: the answer arrives through
@@ -2695,6 +2843,9 @@ impl App {
     }
 
     pub(crate) fn tick(&mut self) {
+        // one pre-flight result per frame: the walk runs on its own thread and
+        // this is where each layer lands on the screen
+        self.tick_preflight();
         if let Some(rx) = &self.rx_probe {
             if let Ok(res) = rx.try_recv() {
                 self.rx_probe = None;

@@ -57,7 +57,7 @@ pub fn is_secret_key(key: &str) -> bool {
 /// One text file, in the order a person reads it: what this run is, what it
 /// logged, how the last one ended, and the config it built.
 pub fn build(head: &[(&str, String)], log: &[String], crash: &str, previous: &str, config: &Value) -> String {
-    build_redacted(head, log, crash, previous, config, "", &[])
+    build_redacted("", head, log, crash, previous, config, "", &[])
 }
 
 /// The same bundle, with these strings taken out of it wherever they appear.
@@ -67,7 +67,12 @@ pub fn build(head: &[(&str, String)], log: &[String], crash: &str, previous: &st
 /// config it writes, the log lines the core prints, and whatever a screen had
 /// on it. So the redaction runs over the finished text, after everything else,
 /// rather than at each of those places where one new call site could forget it.
+/// The bundle takes the pre-flight block and the seven parts it always took.
+/// One more argument than clippy likes, and grouping them would put a struct
+/// between this function and the two places that call it for no gain.
+#[allow(clippy::too_many_arguments)]
 pub fn build_redacted(
+    preflight: &str,
     head: &[(&str, String)],
     log: &[String],
     crash: &str,
@@ -79,6 +84,11 @@ pub fn build_redacted(
     let mut out = String::new();
     out.push_str("V2RayRust diagnostics\n");
     out.push_str("=====================\n\n");
+    // The pre-flight block goes first: it is the answer to "which layer failed",
+    // and a report should start with the answer rather than bury it under a log.
+    if !preflight.trim().is_empty() {
+        out.push_str(preflight);
+    }
     for (k, v) in head {
         out.push_str(&format!("{k}: {v}\n"));
     }
@@ -180,6 +190,7 @@ mod tests {
         let prev = "dial 203.0.113.9: no route\n".to_string();
         let crash = "core died talking to 203.0.113.9\n".to_string();
         let out = build_redacted(
+            "",
             &[("app", "x".to_string())],
             &log,
             &crash,

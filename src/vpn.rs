@@ -943,9 +943,72 @@ pub enum Why {
     Timeout { ms: u128 },
     /// the resolver answered that the name does not exist
     NoSuchHost(String),
+    /// the address in the link is not a name any resolver could be asked about.
+    /// It is not a dead name and it is not a slow resolver: the server's address
+    /// is wrong, and only editing it can fix it.
+    BadAddress(String),
+}
+
+/// Why an address in the link cannot be looked up at all, or `None` when it is a
+/// name a resolver can be asked about.
+///
+/// This is about the shape of the address, not about whether it exists: an empty
+/// address, a label longer than 63 characters, an empty label (`gr6..com`), a
+/// leading or trailing hyphen, a character no host name may carry, or a whole
+/// name over 253 characters. An address that fails here would reach the resolver
+/// as a malformed query and come back as an error nobody can act on, and the
+/// sentence he reads has to be about his link, not about the network.
+pub fn name_problem(host: &str) -> Option<String> {
+    let h = host.trim();
+    if h.is_empty() {
+        return Some(
+            "This server has no address. Edit it and put the server's name or IP back.".to_string(),
+        );
+    }
+    let body = h.trim_end_matches('.');
+    if body.len() > 253 {
+        return Some(format!(
+            "The address in this link is {} characters long, and a host name can be at most 253. Edit the server and put its real name or IP back.",
+            body.len()
+        ));
+    }
+    for label in body.split('.') {
+        if label.is_empty() {
+            return Some(format!(
+                "The address in this link, {h}, has an empty part (two dots in a row). Edit the server and put its real name or IP back."
+            ));
+        }
+        if label.len() > 63 {
+            return Some(format!(
+                "The address in this link, {h}, has a part longer than 63 characters. Edit the server and put its real name or IP back."
+            ));
+        }
+        if label.starts_with('-') || label.ends_with('-') {
+            return Some(format!(
+                "The address in this link, {h}, has a part that starts or ends with a hyphen. Edit the server and put its real name or IP back."
+            ));
+        }
+        if !label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Some(format!(
+                "The address in this link, {h}, has a character a host name cannot have. Edit the server and put its real name or IP back."
+            ));
+        }
+    }
+    None
 }
 
 pub fn pin_dial_within(srv: &Server, cap: std::time::Duration) -> Pinned {
+    // an address that is not a name is not a lookup: nothing is asked, and the
+    // sentence is about the link
+    if srv.address.trim().parse::<std::net::IpAddr>().is_err() {
+        if let Some(p) = name_problem(&srv.address) {
+            return Pinned {
+                srv: srv.clone(),
+                note: format!("warning: {p}"),
+                why: Some(Why::BadAddress(p)),
+            };
+        }
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     let s = srv.clone();
     std::thread::spawn(move || {
@@ -986,9 +1049,10 @@ pub fn pin_dial_dns(
     cap: std::time::Duration,
 ) -> Result<(Server, String), (Why, String)> {
     let host = srv.address.trim().to_string();
-    if host.is_empty() {
-        let e = "This server has no address. Edit it and put the server's name or IP back.";
-        return Err((Why::NoSuchHost(e.to_string()), e.to_string()));
+    if host.parse::<std::net::IpAddr>().is_err() {
+        if let Some(p) = name_problem(&host) {
+            return Err((Why::BadAddress(p.clone()), p));
+        }
     }
     let mut pinned = srv.clone();
     if pinned.sni.trim().is_empty() {
@@ -1046,10 +1110,10 @@ pub fn pin_dial_via(
 /// Returns the server with its address replaced, and the line to log.
 pub fn pin_dial(srv: &Server) -> Result<(Server, String), String> {
     let host = srv.address.trim().to_string();
-    if host.is_empty() {
-        return Err(
-            "This server has no address. Edit it and put the server's name or IP back.".into(),
-        );
+    if host.parse::<std::net::IpAddr>().is_err() {
+        if let Some(p) = name_problem(&host) {
+            return Err(p);
+        }
     }
     let mut pinned = srv.clone();
     // The TLS name has to stay a name: the address below becomes an IP, and an
@@ -2462,5 +2526,37 @@ mod dial_tests {
             !servers.iter().any(|s| s["tag"] == json!("server_name_secondary")),
             "nothing of his is added when he set nothing: {servers:?}"
         );
+    }
+
+    /// An address that is not a name is not a lookup, and it is not a dead name
+    /// either: nothing is asked, and the sentence is about the link.
+    #[test]
+    fn an_address_that_is_not_a_name_says_so_and_asks_nobody() {
+        for bad in ["", "gr6..example.com", "exa mple", "-gr6.example.com", "gr6.example.com-"] {
+            let p = name_problem(bad).unwrap_or_else(|| panic!("{bad:?} was accepted as a name"));
+            assert!(
+                !p.contains("does not exist"),
+                "an address that is not a name is not a dead name: {p}"
+            );
+            assert!(
+                !p.to_lowercase().contains("resolver in settings"),
+                "the sentence must not send him to a setting that cannot fix the link: {p}"
+            );
+        }
+        // and the names that are names are left alone
+        for good in ["gr6.example.com", "example.com.", "a-b.example", "xn--80ak6aa92e.example"] {
+            assert!(name_problem(good).is_none(), "{good} is a name a resolver can be asked about");
+        }
+        // the empty address keeps its own sentence
+        assert!(name_problem("").unwrap().contains("no address"));
+        // and the lookup path refuses before anything is asked: a name that is
+        // not a name never reaches a resolver, so the failure cannot be reported
+        // as one the network gave
+        let srv = Server { address: "gr6..example.com".into(), port: 443, ..Default::default() };
+        let pinned = pin_dial_within(&srv, std::time::Duration::from_millis(50));
+        match pinned.why {
+            Some(Why::BadAddress(p)) => assert!(p.contains("gr6..example.com"), "{p}"),
+            other => panic!("a malformed address was reported as {other:?}"),
+        }
     }
 }
