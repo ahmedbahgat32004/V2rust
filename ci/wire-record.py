@@ -40,16 +40,21 @@ def main() -> int:
         except socket.timeout:
             continue
         try:
-            c.settimeout(5)
+            # Read until the client stops sending, not until a line ends: an
+            # HTTP/1 request arrives in one write, and an HTTP/2 client sends its
+            # preface and then its frames in separate writes. Breaking at the
+            # first CRLF kept the preface and threw the HEADERS frame away, which
+            # is exactly the thing a grpc gate has to see.
+            c.settimeout(0.4)
             data = b""
             while len(data) < a.bytes:
-                chunk = c.recv(a.bytes)
+                try:
+                    chunk = c.recv(a.bytes)
+                except socket.timeout:
+                    break
                 if not chunk:
                     break
                 data += chunk
-                # a request line ends at CRLF: one read is enough for the gate
-                if b"\r\n" in data:
-                    break
             seen.append({"hex": data.hex(), "text": data.decode("latin-1")})
         except Exception as e:
             seen.append({"error": type(e).__name__})
