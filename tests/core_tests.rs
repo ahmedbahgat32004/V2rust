@@ -614,18 +614,18 @@ fn the_dns_shapes_are_what_the_settings_ask_for() {
     let plain = Resolver::Automatic;
     assert_eq!(plain.server_json_opts(&DnsOpts::default())["type"], "https");
     assert_eq!(
-        plain.server_json_opts(&DnsOpts { udp: true, h3: false, fakeip: false, doh_ip: None })["type"],
+        plain.server_json_opts(&DnsOpts { udp: true, h3: false, fakeip: false, doh_ip: None, server_dns: Default::default() })["type"],
         "https"
     );
     let ip = Resolver::Custom("9.9.9.9".to_string());
     assert_eq!(ip.server_json_opts(&DnsOpts::default())["type"], "tcp");
     assert_eq!(
-        ip.server_json_opts(&DnsOpts { udp: true, h3: false, fakeip: false, doh_ip: None })["type"],
+        ip.server_json_opts(&DnsOpts { udp: true, h3: false, fakeip: false, doh_ip: None, server_dns: Default::default() })["type"],
         "udp"
     );
     let doh = Resolver::Custom("https://dns.google/dns-query".to_string());
     assert_eq!(doh.server_json_opts(&DnsOpts::default())["type"], "https");
-    assert_eq!(doh.server_json_opts(&DnsOpts { udp: false, h3: true, fakeip: false, doh_ip: None })["type"], "h3");
+    assert_eq!(doh.server_json_opts(&DnsOpts { udp: false, h3: true, fakeip: false, doh_ip: None, server_dns: Default::default() })["type"], "h3");
 
     // fakeip is a server plus the rule that sends names to it
     let cfg = vpn::build_config_opts(
@@ -634,7 +634,7 @@ fn the_dns_shapes_are_what_the_settings_ask_for() {
         false,
         false,
         &vpn::RouteOpts::current(),
-        &DnsOpts { udp: false, h3: false, fakeip: true, doh_ip: None },
+        &DnsOpts { udp: false, h3: false, fakeip: true, doh_ip: None, server_dns: Default::default() },
     )
     .unwrap();
     let servers = cfg["dns"]["servers"].as_array().unwrap();

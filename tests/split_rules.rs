@@ -1799,8 +1799,14 @@ fn the_server_and_the_resolver_are_looked_up_at_once() {
         .find("let dns_thread = std::thread::spawn(")
         .expect("the DNS host lookup is not started before the server's");
     let server = text
-        .find("let mut pinned = vpn::pin_dial_within(&w.srv, cap_first);")
+        .find("vpn::pin_dial_within(&w.srv, cap_first)")
         .expect("the server's lookup is gone");
+    // and the same lookup, through the DNS addresses from Settings when he set
+    // them: one call site, chosen once, before anything is dialled
+    assert!(
+        text.contains("vpn::pin_dial_via(&w.srv, &server_dns, cap_first)"),
+        "the server's lookup no longer goes through the DNS he typed in Settings"
+    );
     assert!(
         dns_start < server,
         "the DNS lookup has to start before the server's lookup blocks the thread"

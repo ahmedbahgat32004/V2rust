@@ -58,7 +58,7 @@ fn opts() -> RouteOpts {
 }
 
 fn dns_opts() -> DnsOpts {
-    DnsOpts { udp: true, h3: true, fakeip: true, doh_ip: None }
+    DnsOpts { udp: true, h3: true, fakeip: true, doh_ip: None, server_dns: Default::default() }
 }
 
 /// Every protocol the app accepts, over every transport it accepts, with the

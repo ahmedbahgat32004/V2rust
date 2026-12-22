@@ -108,6 +108,9 @@ pub struct DnsOpts {
     pub h3: bool,
     /// a fake address per name, so the tunnel carries the name itself
     pub fakeip: bool,
+    /// The two DNS addresses from Settings, for the server's own name. Empty
+    /// means not set: every path below is then exactly what it was.
+    pub server_dns: ServerDns,
 }
 
 
@@ -429,6 +432,327 @@ pub fn validate_input(raw: &str) -> Result<String, String> {
         .into())
 }
 
+/// The two DNS addresses the user typed in Settings, used for the one name that
+/// has to resolve before the tunnel exists: the server's own.
+///
+/// That lookup is the one that goes to whatever the machine's network hands out,
+/// and on a network that filters DNS it is the one that fails. Two addresses he
+/// types himself replace it. An empty pair leaves every path exactly as it was.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerDns {
+    pub primary: String,
+    pub secondary: String,
+}
+
+impl ServerDns {
+    pub fn new(primary: &str, secondary: &str) -> ServerDns {
+        ServerDns {
+            primary: primary.trim().to_string(),
+            secondary: secondary.trim().to_string(),
+        }
+    }
+
+    /// Both fields empty means "not set", which is the only thing that leaves
+    /// the resolver path untouched.
+    pub fn is_set(&self) -> bool {
+        !self.primary.trim().is_empty() || !self.secondary.trim().is_empty()
+    }
+
+    /// The addresses to try, in the order he gave them. A secondary identical to
+    /// the primary is asked once.
+    pub fn addrs(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        let p = self.primary.trim();
+        if !p.is_empty() {
+            v.push(p.to_string());
+        }
+        let s = self.secondary.trim();
+        if !s.is_empty() && s != p {
+            v.push(s.to_string());
+        }
+        v
+    }
+
+    /// Which of the two an address was, for a log line he can read back.
+    pub fn which(&self, addr: &str) -> &'static str {
+        if self.primary.trim() == addr.trim() {
+            "the primary DNS from Settings"
+        } else if self.secondary.trim() == addr.trim() {
+            "the secondary DNS from Settings"
+        } else {
+            "a DNS from Settings"
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        match (self.primary.trim(), self.secondary.trim()) {
+            ("", "") => "Not set: the machine's own resolver is used for the server's name".to_string(),
+            (p, "") => p.to_string(),
+            (p, s) => format!("{p} then {s}"),
+        }
+    }
+}
+
+/// A DNS server address as he would type it: an IP literal and nothing else. A
+/// name here would need a resolver to resolve the resolver.
+///
+/// An empty string is not an error: it means "not set", which is what the field
+/// looks like before he touches it.
+pub fn validate_server_addr(raw: &str) -> Result<String, String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Ok(String::new());
+    }
+    if s.contains("://") {
+        return Err(format!(
+            "{s} is a web address, not a DNS server's address. Type an IP address like 9.9.9.9."
+        ));
+    }
+    if s.contains(':') && s.parse::<IpAddr>().is_err() {
+        return Err(format!(
+            "{s} is not an IP address. A DNS server has no port here: type just the address, like 9.9.9.9."
+        ));
+    }
+    match s.parse::<IpAddr>() {
+        Ok(_) => Ok(s.to_string()),
+        Err(_) => Err(format!(
+            "{s} is not an IP address. Type one like 9.9.9.9, or an IPv6 address like 2620:fe::fe."
+        )),
+    }
+}
+
+/// Why a lookup through his own DNS did not produce an address. The two cases are
+/// not the same sentence to him: one says the name is dead, the other says the
+/// servers did not answer and the core can still try.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServerDnsError {
+    NoSuchName(String),
+    NoAnswer(String),
+}
+
+/// Build a plain DNS query for `host`, type `qtype` (1 = A, 28 = AAAA).
+fn dns_query(host: &str, id: u16, qtype: u16) -> Vec<u8> {
+    let mut q = Vec::with_capacity(32);
+    q.extend_from_slice(&id.to_be_bytes());
+    q.extend_from_slice(&[0x01, 0x00]); // recursion desired
+    q.extend_from_slice(&1u16.to_be_bytes()); // one question
+    q.extend_from_slice(&[0, 0, 0, 0, 0, 0]); // no answer, authority, additional
+    for label in host.trim_end_matches('.').split('.') {
+        let b = label.as_bytes();
+        let n = b.len().min(63);
+        q.push(n as u8);
+        q.extend_from_slice(&b[..n]);
+    }
+    q.push(0);
+    q.extend_from_slice(&qtype.to_be_bytes());
+    q.extend_from_slice(&1u16.to_be_bytes()); // class IN
+    q
+}
+
+/// Step over a name, which may be a compression pointer, and return the offset
+/// just past it.
+fn skip_name(buf: &[u8], mut i: usize) -> Option<usize> {
+    loop {
+        let len = *buf.get(i)? as usize;
+        if len == 0 {
+            return Some(i + 1);
+        }
+        if len & 0xC0 == 0xC0 {
+            // a pointer ends the name here, whatever it points at
+            return Some(i + 2);
+        }
+        i += 1 + len;
+    }
+}
+
+/// The addresses in a DNS answer, or the reason there are none.
+fn dns_answers(buf: &[u8], id: u16) -> Result<Vec<IpAddr>, ServerDnsError> {
+    if buf.len() < 12 {
+        return Err(ServerDnsError::NoAnswer("the answer was too short to be DNS".into()));
+    }
+    if u16::from_be_bytes([buf[0], buf[1]]) != id {
+        return Err(ServerDnsError::NoAnswer("the answer had a different query id".into()));
+    }
+    let flags = u16::from_be_bytes([buf[2], buf[3]]);
+    if flags & 0x8000 == 0 {
+        return Err(ServerDnsError::NoAnswer("the answer was not a response".into()));
+    }
+    let rcode = flags & 0x000F;
+    let qd = u16::from_be_bytes([buf[4], buf[5]]) as usize;
+    let an = u16::from_be_bytes([buf[6], buf[7]]) as usize;
+    if rcode == 3 {
+        return Err(ServerDnsError::NoSuchName("the name does not exist".into()));
+    }
+    if rcode != 0 {
+        return Err(ServerDnsError::NoAnswer(format!("the server answered with error code {rcode}")));
+    }
+    let mut i = 12;
+    for _ in 0..qd {
+        i = skip_name(buf, i)
+            .ok_or_else(|| ServerDnsError::NoAnswer("the question was cut short".into()))?;
+        i += 4;
+    }
+    let mut out = Vec::new();
+    for _ in 0..an {
+        i = skip_name(buf, i)
+            .ok_or_else(|| ServerDnsError::NoAnswer("an answer was cut short".into()))?;
+        let tail = buf
+            .get(i..i + 10)
+            .ok_or_else(|| ServerDnsError::NoAnswer("an answer was cut short".into()))?;
+        let qtype = u16::from_be_bytes([tail[0], tail[1]]);
+        let rdlen = u16::from_be_bytes([tail[8], tail[9]]) as usize;
+        i += 10;
+        let rdata = buf
+            .get(i..i + rdlen)
+            .ok_or_else(|| ServerDnsError::NoAnswer("an answer was cut short".into()))?;
+        i += rdlen;
+        match (qtype, rdlen) {
+            (1, 4) => out.push(IpAddr::from([rdata[0], rdata[1], rdata[2], rdata[3]])),
+            (28, 16) => {
+                let mut b = [0u8; 16];
+                b.copy_from_slice(rdata);
+                out.push(IpAddr::from(b));
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+/// Ask one DNS server for a name, over UDP, with a cap on the wait.
+///
+/// UDP and not TCP: a plain query is one packet each way, and a network that
+/// filters DNS usually still passes it to a server he chose. The query is built
+/// here rather than through the system resolver, which is the point: the system
+/// resolver is the thing that does not answer on his network.
+pub fn ask_server(
+    server: &str,
+    host: &str,
+    cap: std::time::Duration,
+) -> Result<Vec<IpAddr>, ServerDnsError> {
+    ask_at(server, 53, host, cap)
+}
+
+/// The same ask, at a port of the caller's choosing: the port a DNS server
+/// listens on is 53 and is not something to configure, but a test has to put a
+/// responder somewhere it is allowed to bind.
+pub fn ask_at(
+    server: &str,
+    port: u16,
+    host: &str,
+    cap: std::time::Duration,
+) -> Result<Vec<IpAddr>, ServerDnsError> {
+    let ip: IpAddr = server
+        .trim()
+        .parse()
+        .map_err(|_| ServerDnsError::NoAnswer(format!("{server} is not an IP address")))?;
+    let mut last = ServerDnsError::NoAnswer(format!("{server} did not answer"));
+    for qtype in [1u16, 28u16] {
+        let id = (std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos() as u16)
+            .unwrap_or(7))
+            ^ qtype;
+        let sock = match std::net::UdpSocket::bind(("0.0.0.0", 0)) {
+            Ok(s) => s,
+            Err(e) => {
+                return Err(ServerDnsError::NoAnswer(format!("could not open a socket: {e}")))
+            }
+        };
+        let dest = std::net::SocketAddr::new(ip, port);
+        if let Err(e) = sock.connect(dest) {
+            return Err(ServerDnsError::NoAnswer(format!("{server} could not be reached: {e}")));
+        }
+        let _ = sock.set_read_timeout(Some(cap));
+        if let Err(e) = sock.send(&dns_query(host, id, qtype)) {
+            return Err(ServerDnsError::NoAnswer(format!("{server} could not be reached: {e}")));
+        }
+        let mut buf = [0u8; 1232];
+        match sock.recv(&mut buf) {
+            Ok(n) => match dns_answers(&buf[..n], id) {
+                Ok(v) if !v.is_empty() => return Ok(v),
+                Ok(_) => last = ServerDnsError::NoAnswer(format!("{server} answered with no address")),
+                Err(e) => {
+                    // "does not exist" is the one answer worth stopping on: a
+                    // second server cannot make the name exist
+                    if matches!(e, ServerDnsError::NoSuchName(_)) {
+                        return Err(e);
+                    }
+                    last = e;
+                }
+            },
+            Err(_) => {
+                last = ServerDnsError::NoAnswer(format!(
+                    "{server} did not answer within {} ms",
+                    cap.as_millis()
+                ))
+            }
+        }
+    }
+    Err(last)
+}
+
+/// Resolve the server's name through the DNS addresses from Settings, primary
+/// first, and say in one line which of them answered.
+pub fn resolve_name(
+    host: &str,
+    dns: &ServerDns,
+    cap: std::time::Duration,
+) -> Result<(IpAddr, String), ServerDnsError> {
+    resolve_name_at(host, dns, 53, cap)
+}
+
+/// The same, at a port of the caller's choosing, for a test that cannot bind 53.
+pub fn resolve_name_at(
+    host: &str,
+    dns: &ServerDns,
+    port: u16,
+    cap: std::time::Duration,
+) -> Result<(IpAddr, String), ServerDnsError> {
+    let addrs = dns.addrs();
+    if addrs.is_empty() {
+        return Err(ServerDnsError::NoAnswer("no DNS address is set in Settings".into()));
+    }
+    let mut last = ServerDnsError::NoAnswer("no DNS address answered".into());
+    for server in &addrs {
+        match ask_at(server, port, host, cap) {
+            Ok(found) => {
+                // IPv4 first: the tunnel refuses IPv6 for everything else, so a
+                // dual-stack answer that puts IPv6 first would send the dial
+                // down the family nothing else uses
+                let pick = found
+                    .iter()
+                    .find(|a| a.is_ipv4())
+                    .or_else(|| found.first())
+                    .copied()
+                    .ok_or_else(|| {
+                        ServerDnsError::NoAnswer(format!("{server} answered with no address"))
+                    })?;
+                return Ok((
+                    pick,
+                    format!(
+                        "server: {host} is {pick} (looked up through {}, {server})",
+                        dns.which(server)
+                    ),
+                ));
+            }
+            Err(ServerDnsError::NoSuchName(_)) => {
+                return Err(ServerDnsError::NoSuchName(format!(
+                    "{host} does not exist, according to {server}, {}.",
+                    dns.which(server)
+                )))
+            }
+            Err(e) => last = e,
+        }
+    }
+    Err(match last {
+        ServerDnsError::NoSuchName(s) => ServerDnsError::NoSuchName(s),
+        ServerDnsError::NoAnswer(s) => ServerDnsError::NoAnswer(format!(
+            "neither DNS address in Settings answered for {host} ({s})."
+        )),
+    })
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -640,5 +964,178 @@ mod tests {
         assert_eq!(known_doh_address(&Resolver::Cloudflare), Some("1.1.1.1"));
         assert_eq!(known_doh_address(&Resolver::Google), Some("8.8.8.8"));
         assert_eq!(known_doh_address(&Resolver::Custom("1.2.3.4".into())), None);
+    }
+
+    // ---- the two DNS addresses from Settings -------------------------------
+
+    use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+    use std::time::Duration;
+
+    /// Answer one query, then stop. The answer names the question with a
+    /// compression pointer, which is what a real server sends and what the
+    /// parser has to step over.
+    fn answer_once(sock: UdpSocket, ip: Option<IpAddr>, rcode: u8) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            let (n, from) = match sock.recv_from(&mut buf) {
+                Ok(v) => v,
+                Err(_) => return,
+            };
+            let _ = n;
+            let mut i = 12;
+            loop {
+                let l = buf[i] as usize;
+                if l == 0 {
+                    i += 1;
+                    break;
+                }
+                if l & 0xC0 == 0xC0 {
+                    i += 2;
+                    break;
+                }
+                i += 1 + l;
+            }
+            let qend = i + 4;
+            let mut r = Vec::new();
+            r.extend_from_slice(&buf[0..2]);
+            r.extend_from_slice(&[0x81, 0x80 | rcode]);
+            r.extend_from_slice(&[0, 1]);
+            r.extend_from_slice(&[0, if ip.is_some() { 1 } else { 0 }]);
+            r.extend_from_slice(&[0, 0, 0, 0]);
+            r.extend_from_slice(&buf[12..qend]);
+            if let Some(a) = ip {
+                r.extend_from_slice(&[0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60]);
+                match a {
+                    IpAddr::V4(v4) => {
+                        r.extend_from_slice(&[0, 4]);
+                        r.extend_from_slice(&v4.octets());
+                    }
+                    IpAddr::V6(v6) => {
+                        r.extend_from_slice(&[0, 16]);
+                        r.extend_from_slice(&v6.octets());
+                    }
+                }
+            }
+            let _ = sock.send_to(&r, from);
+        })
+    }
+
+    /// The query this app sends is a real DNS question, and the answer to it is
+    /// read back as an address.
+    #[test]
+    fn a_dns_server_he_typed_answers_the_servers_name() {
+        let sock = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        let port = sock.local_addr().unwrap().port();
+        let h = answer_once(sock, Some(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9))), 0);
+        let got = super::ask_at("127.0.0.1", port, "gr6.example.com", Duration::from_millis(600));
+        h.join().unwrap();
+        assert_eq!(
+            got,
+            Ok(vec![IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9))]),
+            "the address the server gave is the address the app uses"
+        );
+    }
+
+    /// Primary first. When it does not answer, the secondary is asked and the
+    /// line says which of the two answered, so his log answers it for him.
+    #[test]
+    fn the_primary_is_asked_first_and_the_secondary_answers_when_it_does_not() {
+        // the secondary's socket first, to learn a free port both can share
+        let secondary = UdpSocket::bind(("127.0.0.2", 0)).unwrap();
+        let port = secondary.local_addr().unwrap().port();
+        let h = answer_once(secondary, Some(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7))), 0);
+        // a primary that is listening and never answers: bound, held, silent
+        let _silent = UdpSocket::bind(("127.0.0.1", port)).unwrap();
+        let pair = super::ServerDns::new("127.0.0.1", "127.0.0.2");
+        let got = super::resolve_name_at("gr6.example.com", &pair, port, Duration::from_millis(150));
+        h.join().unwrap();
+        let (ip, line) = got.expect("the secondary answered, so there is an address");
+        assert_eq!(ip, IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7)));
+        assert!(line.contains("the secondary DNS from Settings"), "{line}");
+        assert!(line.contains("198.51.100.7"), "the line names the address: {line}");
+    }
+
+    /// And when the primary answers, the line says so - the other half of the
+    /// same sentence, so "which one was used" is never a guess.
+    #[test]
+    fn a_primary_that_answers_is_named_as_the_one_that_answered() {
+        let primary = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        let port = primary.local_addr().unwrap().port();
+        let h = answer_once(primary, Some(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 11))), 0);
+        let pair = super::ServerDns::new("127.0.0.1", "127.0.0.2");
+        let got = super::resolve_name_at("gr6.example.com", &pair, port, Duration::from_millis(300));
+        h.join().unwrap();
+        let (ip, line) = got.expect("the primary answered");
+        assert_eq!(ip, IpAddr::V4(Ipv4Addr::new(203, 0, 113, 11)));
+        assert!(line.contains("the primary DNS from Settings"), "{line}");
+    }
+
+    /// "No such host" is a different answer from "nobody answered", and only the
+    /// second one leaves the core a way forward.
+    #[test]
+    fn a_name_that_does_not_exist_is_not_the_same_as_silence() {
+        let sock = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        let port = sock.local_addr().unwrap().port();
+        let h = answer_once(sock, None, 3);
+        let pair = super::ServerDns::new("127.0.0.1", "127.0.0.2");
+        let got = super::resolve_name_at("dead.invalid", &pair, port, Duration::from_millis(200));
+        h.join().unwrap();
+        match got {
+            Err(super::ServerDnsError::NoSuchName(line)) => {
+                assert!(line.contains("does not exist"), "{line}");
+                assert!(line.contains("dead.invalid"), "the sentence names the name: {line}");
+            }
+            other => panic!("a nonexistent name is not silence: {other:?}"),
+        }
+    }
+
+    /// Two addresses that do not answer give one sentence naming both, and no
+    /// invented address.
+    #[test]
+    fn two_silent_servers_give_a_sentence_and_no_address() {
+        let a = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+        let port = a.local_addr().unwrap().port();
+        let _b = UdpSocket::bind(("127.0.0.2", port)).unwrap();
+        let pair = super::ServerDns::new("127.0.0.1", "127.0.0.2");
+        let got = super::resolve_name_at("gr6.example.com", &pair, port, Duration::from_millis(120));
+        match got {
+            Err(super::ServerDnsError::NoAnswer(line)) => {
+                assert!(line.contains("neither DNS address in Settings answered"), "{line}");
+                assert!(line.contains("gr6.example.com"), "{line}");
+            }
+            other => panic!("silence is not an address: {other:?}"),
+        }
+    }
+
+    /// What the fields accept: an address, IPv4 or IPv6, and empty for not set.
+    /// Anything else is refused with a sentence rather than dropped quietly.
+    #[test]
+    fn the_dns_fields_take_an_address_and_refuse_everything_else() {
+        assert_eq!(super::validate_server_addr(" 8.8.8.8 "), Ok("8.8.8.8".to_string()));
+        assert_eq!(super::validate_server_addr("1.1.1.1"), Ok("1.1.1.1".to_string()));
+        assert_eq!(super::validate_server_addr("2620:fe::fe"), Ok("2620:fe::fe".to_string()));
+        assert_eq!(super::validate_server_addr(""), Ok(String::new()), "empty is not set");
+        for bad in ["dns.google", "1.1.1.1:53", "https://dns.google/dns-query", "8.8.8", "1.1.1.300"] {
+            let e = match super::validate_server_addr(bad) {
+                Err(e) => e,
+                Ok(v) => panic!("{bad} must be refused, but was accepted as {v:?}"),
+            };
+            assert!(e.contains(bad), "the sentence names what was typed: {e}");
+        }
+    }
+
+    /// An empty pair is not set, and it is the only thing that leaves the
+    /// resolver path exactly as it was.
+    #[test]
+    fn an_empty_pair_is_not_set_and_a_filled_one_is() {
+        assert!(!super::ServerDns::new("", " ").is_set());
+        assert!(super::ServerDns::new("8.8.8.8", "").is_set());
+        assert_eq!(super::ServerDns::new("8.8.8.8", "8.8.8.8").addrs(), vec!["8.8.8.8".to_string()]);
+        assert_eq!(
+            super::ServerDns::new("8.8.8.8", "1.1.1.1").addrs(),
+            vec!["8.8.8.8".to_string(), "1.1.1.1".to_string()]
+        );
+        assert!(super::ServerDns::new("", "").summary().contains("Not set"));
+        assert_eq!(super::ServerDns::new("8.8.8.8", "1.1.1.1").summary(), "8.8.8.8 then 1.1.1.1");
     }
 }

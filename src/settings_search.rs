@@ -18,8 +18,9 @@ pub const SECTION_WORDS: &[(&str, &str)] = &[
     ),
     (
         "DNS",
-        "dns resolver protocol address custom lookup name fake ip ad domains block \
-         دنس ريسولفر بروتوكول عنوان اعلانات دومينات اسم",
+        "dns resolver protocol address custom lookup name fake ip ad domains block primary \
+         secondary server name \
+         دنس ريسولفر بروتوكول عنوان اعلانات دومينات اسم اساسي احتياطي",
     ),
     (
         "Servers",

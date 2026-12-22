@@ -214,6 +214,12 @@ struct App {
     colour_group: usize,
     to_copy: Option<String>,
     dns_custom: String,
+    /// The two DNS addresses he typed for the server's own name, as they are in
+    /// the fields: saved to the settings when Save is pressed, and never written
+    /// from a half-typed address.
+    dns_primary: String,
+    dns_secondary: String,
+    dns_pair_error: Option<String>,
     dns_error: Option<String>,
     rx_probe: Option<Receiver<Result<u32, String>>>,
     probed: bool,

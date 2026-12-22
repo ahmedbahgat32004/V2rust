@@ -60,10 +60,18 @@ pub(crate) fn arm_kill_switch_for(
     // its own lookups are named by address instead: its DoH endpoint, resolved
     // before the core starts, and the plain resolver when the setting is one.
     let doh = doh.and_then(|s| s.trim().parse::<std::net::IpAddr>().ok());
-    let dns: Vec<std::net::IpAddr> = v2rayrust::dns::Resolver::from_stored(&st.dns)
+    let mut dns: Vec<std::net::IpAddr> = v2rayrust::dns::Resolver::from_stored(&st.dns)
         .plain_addr()
         .into_iter()
         .collect();
+    // and the two he typed, when they are set: the core's own lookups go there
+    for a in v2rayrust::dns::ServerDns::new(&st.dns_primary, &st.dns_secondary).addrs() {
+        if let Ok(ip) = a.parse::<std::net::IpAddr>() {
+            if !dns.contains(&ip) {
+                dns.push(ip);
+            }
+        }
+    }
     Some(v2rayrust::killswitch::arm_for_core_full(
         &srv.address,
         srv.port,
@@ -203,6 +211,7 @@ pub(crate) fn prepare_config(
             h3: st.dns_h3,
             fakeip: st.dns_fakeip,
             doh_ip,
+            server_dns: v2rayrust::dns::ServerDns::new(&st.dns_primary, &st.dns_secondary),
         };
         let built = match mode {
             Mode::Vpn => vpn::build_config_opts(
@@ -626,14 +635,23 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
     });
     let cap_first = Duration::from_millis(w.lookup_cap_ms.unwrap_or(1500));
     let cap_second = Duration::from_millis(w.lookup_cap_ms.unwrap_or(4000));
-    let mut pinned = vpn::pin_dial_within(&w.srv, cap_first);
+    let server_dns = v2rayrust::dns::ServerDns::new(&w.st.dns_primary, &w.st.dns_secondary);
+    let mut pinned = if server_dns.is_set() {
+        vpn::pin_dial_via(&w.srv, &server_dns, cap_first)
+    } else {
+        vpn::pin_dial_within(&w.srv, cap_first)
+    };
     if pinned.why.is_some() {
         // A slow resolver is not a broken one. One more try with a longer cap,
         // because an address is what keeps the server out of the tunnel's own
         // routes: a name in the config means `server_cidr` is None, no
         // `route_exclude_address` is written, the tunnel's routes cover the
         // server, and the core's dial to it goes into the tunnel it is opening.
-        let retry = vpn::pin_dial_within(&w.srv, cap_second);
+        let retry = if server_dns.is_set() {
+            vpn::pin_dial_via(&w.srv, &server_dns, cap_second)
+        } else {
+            vpn::pin_dial_within(&w.srv, cap_second)
+        };
         if retry.why.is_none() {
             log_to(
                 &w.logs,
@@ -1060,6 +1078,8 @@ impl App {
         }
         // read before the state moves into the app
         let autoconnect = st.connect_on_launch;
+        let dns_primary_init = st.dns_primary.clone();
+        let dns_secondary_init = st.dns_secondary.clone();
         let sort_by = v2rayrust::design::servers::sort_from(&st.list_sort);
         let win_last = window_from_state(&st.window);
         let mut app = Self {
@@ -1127,6 +1147,9 @@ impl App {
             colour_group: 0,
             to_copy: None,
             dns_custom: String::new(),
+            dns_primary: dns_primary_init.clone(),
+            dns_secondary: dns_secondary_init.clone(),
+            dns_pair_error: None,
             dns_error: None,
             rx_probe: None,
             probed: false,
@@ -2175,6 +2198,7 @@ impl App {
             h3: self.st.dns_h3,
             fakeip: self.st.dns_fakeip,
             doh_ip: None,
+            server_dns: v2rayrust::dns::ServerDns::new(&self.st.dns_primary, &self.st.dns_secondary),
         };
         let mut cfg = match self.mode {
             Mode::Vpn => vpn::build_config_opts(

@@ -456,13 +456,15 @@ pub fn route_opts_key(opts: &RouteOpts, dns: &crate::dns::DnsOpts) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}",
         split,
         opts.bypass_lan,
         opts.ads.is_some(),
         dns.udp,
         dns.h3,
-        dns.fakeip
+        dns.fakeip,
+        dns.server_dns.primary.trim(),
+        dns.server_dns.secondary.trim()
     )
 }
 
@@ -972,6 +974,75 @@ pub fn pin_dial_within(srv: &Server, cap: std::time::Duration) -> Pinned {
     }
 }
 
+/// The same lookup, through the two DNS addresses he typed in Settings instead
+/// of the machine's resolver.
+///
+/// The machine's resolver is the thing that does not answer on a filtered
+/// network, and it is also the thing the app has no say over. These two are his,
+/// they are asked in his order, and the line says which one answered.
+pub fn pin_dial_dns(
+    srv: &Server,
+    dns: &crate::dns::ServerDns,
+    cap: std::time::Duration,
+) -> Result<(Server, String), (Why, String)> {
+    let host = srv.address.trim().to_string();
+    if host.is_empty() {
+        let e = "This server has no address. Edit it and put the server's name or IP back.";
+        return Err((Why::NoSuchHost(e.to_string()), e.to_string()));
+    }
+    let mut pinned = srv.clone();
+    if pinned.sni.trim().is_empty() {
+        pinned.sni = host.clone();
+    }
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return Ok((
+            pinned,
+            format!("server: the link gives an address, {host}, so nothing is looked up"),
+        ));
+    }
+    match crate::dns::resolve_name(&host, dns, cap) {
+        Ok((ip, line)) => {
+            pinned.address = ip.to_string();
+            Ok((pinned, line))
+        }
+        Err(crate::dns::ServerDnsError::NoSuchName(s)) => Err((Why::NoSuchHost(s.clone()), s)),
+        Err(crate::dns::ServerDnsError::NoAnswer(s)) => {
+            Err((Why::Timeout { ms: cap.as_millis() }, s))
+        }
+    }
+}
+
+/// `pin_dial_dns` with the same ceiling on the caller's wait as `pin_dial_within`.
+pub fn pin_dial_via(
+    srv: &Server,
+    dns: &crate::dns::ServerDns,
+    cap: std::time::Duration,
+) -> Pinned {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let s = srv.clone();
+    let d = dns.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(pin_dial_dns(&s, &d, cap));
+    });
+    match rx.recv_timeout(cap + std::time::Duration::from_millis(100)) {
+        Ok(Ok((srv, note))) => Pinned { srv, note, why: None },
+        Ok(Err((why, note))) => Pinned {
+            srv: srv.clone(),
+            note: format!("warning: {note}"),
+            why: Some(why),
+        },
+        Err(_) => Pinned {
+            srv: srv.clone(),
+            note: format!(
+                "warning: looking up {} took longer than {} ms, so the core will resolve it itself.",
+                srv.address,
+                cap.as_millis()
+            ),
+            why: Some(Why::Timeout { ms: cap.as_millis() }),
+        },
+    }
+}
+
 /// Returns the server with its address replaced, and the line to log.
 pub fn pin_dial(srv: &Server) -> Result<(Server, String), String> {
     let host = srv.address.trim().to_string();
@@ -1089,7 +1160,20 @@ pub fn dns_block_with(
     // happens - the DoH host is resolved before the core starts and handed over
     // as an address, so nothing asks `local` for the resolver's own name.
     let mut dns_servers = vec![dns.server_json_opts(dns_opts), json!({ "type": "local", "tag": "local" })];
-    if direct_for_server_name {
+    // The server's own name, when the core has to resolve it: the addresses he
+    // typed in Settings take the entry, and the DoH one is not written at all.
+    // Two plain resolvers, reached directly: a query that has to happen before
+    // the tunnel exists cannot go through it, and the settings pair is the answer
+    // to a network that filters the machine's own resolver.
+    if direct_for_server_name && dns_opts.server_dns.is_set() {
+        for (i, addr) in dns_opts.server_dns.addrs().iter().enumerate() {
+            dns_servers.push(json!({
+                "type": if dns_opts.udp { "udp" } else { "tcp" },
+                "tag": if i == 0 { "server_name" } else { "server_name_secondary" },
+                "server": addr
+            }));
+        }
+    } else if direct_for_server_name {
         if let (Some(url), Some(ip)) = (crate::dns::doh_url_of(dns), dns_opts.doh_ip.as_deref()) {
             dns_servers.push(crate::dns::direct_doh_for_server_name(url, ip));
         }
@@ -1142,8 +1226,8 @@ pub fn build_config_opts(
     // the system resolver is the one that failed. Then the name goes to the
     // resolver from the settings, reached directly - see `dns_block_with`.
     let server_name_needs_a_resolver = srv.address.parse::<std::net::IpAddr>().is_err()
-        && dns_opts.doh_ip.is_some()
-        && crate::dns::doh_url_of(dns).is_some();
+        && (dns_opts.server_dns.is_set()
+            || (dns_opts.doh_ip.is_some() && crate::dns::doh_url_of(dns).is_some()));
     proxy["domain_resolver"] = json!(if server_name_needs_a_resolver {
         "server_name"
     } else {
@@ -2071,6 +2155,7 @@ mod test_outbound_tests {
             doh_ip: Some("1.1.1.1".to_string()),
             h3: false,
             fakeip: false,
+            server_dns: Default::default(),
         };
         let cfg = build_config_opts(
             &server,
@@ -2114,6 +2199,7 @@ mod test_outbound_tests {
             doh_ip: Some("1.1.1.1".to_string()),
             h3: false,
             fakeip: false,
+            server_dns: Default::default(),
         };
         let cfg = build_config_opts(
             &server,
@@ -2295,5 +2381,86 @@ mod dial_tests {
         let (p, note) = (pinned.srv, pinned.note);
         assert_eq!(p.address, "127.0.0.1");
         assert!(note.contains("localhost"), "{note}");
+    }
+
+    /// The two DNS addresses from Settings, in the config: when they are set the
+    /// server's name is resolved through them, and the DoH entry is not written.
+    #[test]
+    fn the_dns_pair_takes_the_server_name_entry_when_it_is_set() {
+        let mut server = srv();
+        server.address = "gr6.example.com".to_string();
+        let opts = crate::dns::DnsOpts {
+            udp: false,
+            doh_ip: Some("1.1.1.1".to_string()),
+            h3: false,
+            fakeip: false,
+            server_dns: crate::dns::ServerDns::new("8.8.8.8", "1.1.1.1"),
+        };
+        let cfg = build_config_opts(
+            &server,
+            &crate::dns::Resolver::Cloudflare,
+            false,
+            false,
+            &RouteOpts::current(),
+            &opts,
+        )
+        .expect("the config builds");
+        let servers = cfg["dns"]["servers"].as_array().unwrap();
+        let entry = servers
+            .iter()
+            .find(|s| s["tag"] == json!("server_name"))
+            .expect("the server's name has a resolver entry");
+        assert_eq!(entry["type"], json!("tcp"), "{entry}");
+        assert_eq!(entry["server"], json!("8.8.8.8"), "the primary is the one used: {entry}");
+        assert!(
+            entry.get("detour").is_none(),
+            "a query that happens before the tunnel cannot go through it: {entry}"
+        );
+        let second = servers
+            .iter()
+            .find(|s| s["tag"] == json!("server_name_secondary"))
+            .expect("the secondary is written too");
+        assert_eq!(second["server"], json!("1.1.1.1"), "{second}");
+        assert!(
+            !servers.iter().any(|s| s["tag"] == json!("server_name") && s["type"] == json!("https")),
+            "the DoH entry gives way to his pair: {servers:?}"
+        );
+        assert_eq!(cfg["outbounds"][0]["domain_resolver"], json!("server_name"));
+    }
+
+    /// And when the two fields are empty, the entry is exactly the DoH one it
+    /// was: the pair changes nothing until he types something.
+    #[test]
+    fn an_empty_pair_leaves_the_doh_entry_exactly_as_it_was() {
+        let mut server = srv();
+        server.address = "gr6.example.com".to_string();
+        let opts = crate::dns::DnsOpts {
+            udp: false,
+            doh_ip: Some("1.1.1.1".to_string()),
+            h3: false,
+            fakeip: false,
+            server_dns: Default::default(),
+        };
+        let cfg = build_config_opts(
+            &server,
+            &crate::dns::Resolver::Cloudflare,
+            false,
+            false,
+            &RouteOpts::current(),
+            &opts,
+        )
+        .expect("the config builds");
+        let servers = cfg["dns"]["servers"].as_array().unwrap();
+        let entry = servers
+            .iter()
+            .find(|s| s["tag"] == json!("server_name"))
+            .expect("the DoH entry is still there");
+        assert_eq!(entry["type"], json!("https"), "{entry}");
+        assert_eq!(entry["server"], json!("1.1.1.1"), "{entry}");
+        assert_eq!(entry["tls"]["server_name"], json!("cloudflare-dns.com"), "{entry}");
+        assert!(
+            !servers.iter().any(|s| s["tag"] == json!("server_name_secondary")),
+            "nothing of his is added when he set nothing: {servers:?}"
+        );
     }
 }

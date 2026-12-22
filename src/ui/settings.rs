@@ -1390,6 +1390,76 @@ impl App {
                             });
                         }
                         Self::hairline(ui, &p);
+                        // The server's own name is the one lookup that has to
+                        // happen before the tunnel exists, so it is the one that
+                        // goes to whatever this network hands out. These two are
+                        // his answer to that: asked in his order, and named in
+                        // the log so he can see which one answered. Empty means
+                        // not set, and then nothing about the lookup changes.
+                        Self::field_row(ui, 62.0, |ui, _| {
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(t("Primary DNS for the server's name"))
+                                            .size(px(11.5))
+                                            .color(p.muted),
+                                    );
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.dns_primary)
+                                            .desired_width(150.0)
+                                            .hint_text(t("8.8.8.8"))
+                                            .font(TextStyle::Monospace),
+                                    );
+                                    ui.label(
+                                        RichText::new(t("Secondary DNS for the server's name"))
+                                            .size(px(11.5))
+                                            .color(p.muted),
+                                    );
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.dns_secondary)
+                                            .desired_width(150.0)
+                                            .hint_text(t("1.1.1.1"))
+                                            .font(TextStyle::Monospace),
+                                    );
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new(t("Save"))
+                                                    .size(px(11.5))
+                                                    .color(p.on_accent),
+                                            )
+                                            .fill(p.accent)
+                                            .rounding(Rounding::same(7.0))
+                                            .min_size(egui::vec2(64.0, 26.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        let a = v2rayrust::dns::validate_server_addr(&self.dns_primary);
+                                        let b = v2rayrust::dns::validate_server_addr(&self.dns_secondary);
+                                        match (a, b) {
+                                            (Ok(a), Ok(b)) => {
+                                                self.dns_primary = a.clone();
+                                                self.dns_secondary = b.clone();
+                                                self.st.dns_primary = a;
+                                                self.st.dns_secondary = b;
+                                                self.dns_pair_error = None;
+                                                dirty = true;
+                                            }
+                                            (Err(e), _) | (_, Err(e)) => self.dns_pair_error = Some(e),
+                                        }
+                                    }
+                                });
+                                ui.label(
+                                    RichText::new(t("Empty means the machine's own resolver is used for the server's name."))
+                                        .size(px(10.5))
+                                        .color(p.muted),
+                                );
+                                if let Some(e) = &self.dns_pair_error {
+                                    ui.label(RichText::new(e.clone()).size(px(11.0)).color(p.err));
+                                }
+                            });
+                        });
+                        Self::hairline(ui, &p);
                         let udp = self.st.dns_proto == "udp";
                         let mut udp_now = udp;
                         if Self::toggle_row(
@@ -1875,6 +1945,10 @@ impl App {
             ("allow quic", self.st.allow_quic.to_string()),
             ("detailed log", self.st.detailed_log.to_string()),
             ("dns", self.st.dns.clone()),
+            (
+                "dns for the server's name",
+                v2rayrust::dns::ServerDns::new(&self.st.dns_primary, &self.st.dns_secondary).summary(),
+            ),
         ];
         // a locked server's address must not go into a file he sends on
         let hidden: Vec<String> = self

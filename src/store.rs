@@ -215,6 +215,13 @@ pub struct AppState {
     /// auto | google | cloudflare | custom:<value>
     #[serde(default = "def_dns")]
     pub dns: String,
+    /// Two DNS addresses he typed, used for the server's own name before the
+    /// tunnel exists. Empty means not set, and an empty pair leaves that lookup on
+    /// the machine's resolver exactly as it was.
+    #[serde(default)]
+    pub dns_primary: String,
+    #[serde(default)]
+    pub dns_secondary: String,
     /// dark | light | midnight
     #[serde(default = "def_theme")]
     pub theme: String,
@@ -493,6 +500,8 @@ impl Default for AppState {
             set_system_proxy: true,
             mode: def_mode(),
             dns: def_dns(),
+            dns_primary: String::new(),
+            dns_secondary: String::new(),
             theme: def_theme(),
             theme_overrides: Vec::new(),
             allow_insecure: false,

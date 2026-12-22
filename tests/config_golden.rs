@@ -55,6 +55,7 @@ fn everything_on() -> (RouteOpts, DnsOpts) {
         h3: false,
         fakeip: true,
         doh_ip: None,
+        server_dns: Default::default(),
     };
     (opts, dns)
 }
