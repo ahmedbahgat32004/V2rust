@@ -202,10 +202,16 @@ jobs:
           # an alert, so the only thing that can fail the run is the ALPN list
           # the client actually offered
           Start-Process -FilePath "python" -ArgumentList @("ci/stability-alpn.py","--port","20041","--out",$seen,"--want","1","--timeout","120") -NoNewWindow
+          # and the recorder for the transports whose question is the request
+          # itself rather than the ALPN list
+          $wire = Join-Path $PWD "wire-seen.json"
+          Start-Process -FilePath "python" -ArgumentList @("ci/wire-record.py","--port","20051","--out",$wire,"--want","1","--timeout","120") -NoNewWindow
           Start-Sleep -Seconds 2
           $env:V2R_STABILITY_CORE = (Resolve-Path "built-core/sing-box.exe").Path
           $env:V2R_STABILITY_ALPN = $seen
           $env:V2R_STABILITY_PORT = "20041"
+          $env:V2R_STABILITY_WIRE = $wire
+          $env:V2R_STABILITY_WIRE_PORT = "20051"
           # one at a time: the two tests share one data folder and one config
           # path, and the config's own digest check refuses a file another test
           # wrote between the write and the read

@@ -741,6 +741,87 @@ mod stability {
         );
     }
 
+    /// The other transports, by what the client actually put on the wire.
+    ///
+    /// The ALPN gate above is the shape: run the real core at a loopback
+    /// endpoint, read what arrived, assert the thing the transport is for. This
+    /// is that shape for httpupgrade, whose whole point is an HTTP/1.1 GET with
+    /// an Upgrade header on a path the link names. A hostile input here is a
+    /// path with a query in it: if the client drops the query or the header, the
+    /// gate says which, in words, rather than timing out.
+    #[test]
+    fn an_httpupgrade_outbound_puts_its_path_and_upgrade_header_on_the_wire() {
+        let Some(seen_path) = env("V2R_STABILITY_WIRE") else {
+            panic!(
+                "nothing measured: V2R_STABILITY_WIRE is not set, so the recording endpoint was not running and the httpupgrade gate did not run"
+            );
+        };
+        let port: u16 = env("V2R_STABILITY_WIRE_PORT")
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(20051);
+        let socks_port = port + 100;
+        let srv = Server {
+            protocol: "vless".into(),
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            address: "127.0.0.1".into(),
+            port,
+            network: "httpupgrade".into(),
+            security: "none".into(),
+            path: "/stability-hu?ed=2048".into(),
+            host: "hu.example.com".into(),
+            sni: String::new(),
+            ..Default::default()
+        };
+        let cfg = vpn::build_proxy_config(
+            &srv,
+            socks_port,
+            socks_port + 1,
+            &v2rayrust::dns::Resolver::System,
+        )
+        .expect("the config builds");
+        let dir = std::env::temp_dir().join("v2r-stability-wire");
+        std::fs::create_dir_all(&dir).expect("a temp folder");
+        let path = dir.join("wire.json");
+        std::fs::write(&path, serde_json::to_string_pretty(&cfg).unwrap()).expect("the config writes");
+        let logs: v2rayrust::core_proc::Logs = v2rayrust::core_proc::new_logs();
+        let mut child = v2rayrust::core_proc::start(
+            std::path::Path::new(&env("V2R_STABILITY_CORE").expect("the core")),
+            &path,
+            logs.clone(),
+            false,
+        )
+        .expect("the core starts");
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        socks_connect(socks_port, "127.0.0.1", port);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let _ = child.kill();
+        let _ = child.wait();
+
+        let text = std::fs::read_to_string(&seen_path).expect("the endpoint wrote what it saw");
+        let seen: Vec<serde_json::Value> = serde_json::from_str(&text).expect("the endpoint writes a list");
+        let first = seen.first().expect("the core never reached the loopback endpoint, so nothing was measured");
+        let got = first["text"].as_str().unwrap_or_default();
+        // What the core actually puts on the wire, measured against the pinned
+        // core before this gate was written: the query in the path is escaped,
+        // so the request line reads `?ed=2048` as `%3Fed=2048`. That is the
+        // core's own escaping, not ours, and the gate asserts what arrived
+        // rather than what the config said.
+        assert!(
+            got.starts_with("GET /stability-hu%3Fed=2048 HTTP/1.1"),
+            "an httpupgrade outbound sent {:?}: the path and its query are the transport, and a \
+             client that drops them connects to nothing. Recorded: {got:?}",
+            got.lines().next().unwrap_or("")
+        );
+        assert!(
+            got.to_lowercase().contains("upgrade: websocket"),
+            "the upgrade header never reached the wire: {got:?}"
+        );
+        assert!(
+            got.to_lowercase().contains("host: hu.example.com"),
+            "the Host header the link names never reached the wire: {got:?}"
+        );
+    }
+
     /// One free port, asked of the system rather than picked: a number written
     /// down in a test is a number two runs can want at the same time.
     fn free_port() -> u16 {
