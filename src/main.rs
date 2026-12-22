@@ -81,6 +81,9 @@ enum Dialog {
     Delete,
     DeleteMany,
     Share,
+    /// Turning the certificate check off is a decision about one server, and
+    /// this is where it is made.
+    Insecure,
 }
 
 struct App {

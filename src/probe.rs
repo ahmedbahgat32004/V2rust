@@ -657,6 +657,46 @@ pub fn ws_probe(srv: &crate::link::Server) -> Result<WsAnswer, String> {
 /// connection still validates what it always validated - so this layer answers
 /// "does the server complete a handshake at this address", which is the question
 /// a failure has to be sorted into.
+/// One verifying handshake, for the certificate state: the chain and the name
+/// are checked the way the tunnel's own connection checks them, and the answer is
+/// the state rather than a sentence.
+///
+/// This is the check that can see an expired certificate even when the app is
+/// running insecure: with the check off, the core never reports one, so the only
+/// honest way to know is to ask once, verifying, and record what came back.
+#[cfg(windows)]
+pub fn cert_check(srv: &crate::link::Server) -> Result<crate::cert::CertState, String> {
+    let (pinned, _) = crate::vpn::pin_dial(srv)?;
+    let sa = format!("{}:{}", pinned.address, pinned.port);
+    let target = sa
+        .to_socket_addrs()
+        .map_err(|e| format!("{sa}: {e}"))?
+        .next()
+        .ok_or_else(|| format!("{sa} has no address"))?;
+    let tcp = TcpStream::connect_timeout(&target, Duration::from_secs(5))
+        .map_err(|e| format!("could not connect to {sa}: {e}"))?;
+    tcp.set_read_timeout(Some(Duration::from_secs(8))).ok();
+    let name = if pinned.sni.trim().is_empty() { pinned.address.clone() } else { pinned.sni.clone() };
+    let connector = match native_tls::TlsConnector::new() {
+        Ok(c) => c,
+        Err(e) => return Err(format!("TLS could not be set up: {e}")),
+    };
+    match connector.connect(&name, tcp) {
+        Ok(_) => Ok(crate::cert::CertState::Ok),
+        // the error text is the platform's, and `from_core_line` reads the same
+        // three shapes from it: expired, wrong name, no trusted authority
+        Err(e) => match crate::cert::CertState::from_core_line(&e.to_string()) {
+            Some(state) => Ok(state),
+            None => Err(format!("the handshake failed: {e}")),
+        },
+    }
+}
+
+#[cfg(not(windows))]
+pub fn cert_check(_srv: &crate::link::Server) -> Result<crate::cert::CertState, String> {
+    Err("the certificate can only be checked in the Windows build.".to_string())
+}
+
 #[cfg(windows)]
 pub fn tls_only(srv: &crate::link::Server) -> Result<String, String> {
     let (pinned, _) = crate::vpn::pin_dial(srv)?;

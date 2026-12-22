@@ -44,6 +44,9 @@ pub fn rotate(logs: &Logs) {
 pub fn push(logs: &Logs, line: impl Into<String>) {
     let line = strip_ansi(&line.into());
     crate::dials::feed(&line);
+    // a certificate the core refused is a fact about the server, and it belongs
+    // on the card rather than in a log line nobody reads
+    crate::cert::note_line(&line);
     if let Ok(mut g) = logs.lock() {
         if g.len() > 2000 {
             g.pop_front();

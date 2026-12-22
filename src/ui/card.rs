@@ -111,6 +111,17 @@ impl App {
                     // words on the last line. `paragraph` wraps in reading
                     // order and shapes each line on its own.
                     Self::paragraph(ui, &s.text, 12.0, ink);
+                    // A certificate this machine does not accept is a fact about
+                    // who answers, and it stays on the card while that server is
+                    // active - the same weight as the state beside it, not a
+                    // footnote in a log.
+                    if let Some(b) = self.cert_state_now().badge() {
+                        ui.label(
+                            RichText::new(v2rayrust::lang::tr_any_shaped(b))
+                                .size(px(11.0))
+                                .color(p.warn),
+                        );
+                    }
                     for a in &s.actions {
                         if ui
                             .add(

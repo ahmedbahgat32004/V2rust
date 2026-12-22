@@ -723,6 +723,12 @@ impl App {
                 name,
                 addr,
                 proto,
+                cert: self
+                    .st
+                    .servers
+                    .get(idx)
+                    .map(|s| self.cert_state(&s.key()))
+                    .and_then(|c| c.row_mark()),
                 latency,
                 picked: sel,
                 live,
@@ -1697,6 +1703,10 @@ pub(crate) struct ServerRowView<'a> {
     pub name: &'a str,
     pub addr: &'a str,
     pub proto: &'a str,
+    /// The certificate mark, when this server's certificate is not accepted.
+    /// Drawn beside the transport, before a connection: the state is visible in
+    /// the list, not only on the card once he is already connected.
+    pub cert: Option<&'a str>,
     /// The latency reading, if this row has one, and the ink it is drawn in.
     pub latency: Option<(&'a str, Color32)>,
     pub picked: bool,
@@ -1857,6 +1867,15 @@ pub(crate) fn draw_server_row(
         FontId::monospace(px(12.5)),
         dim(p.text),
     );
+    let proto_w = ui
+        .painter()
+        .layout_no_wrap(
+            r.proto.to_string(),
+            FontId::proportional(px(10.5)),
+            dim(p.accent),
+        )
+        .size()
+        .x;
     ui.painter().text(
         egui::pos2(tx, rr.top() + 56.0),
         Align2::LEFT_CENTER,
@@ -1864,6 +1883,15 @@ pub(crate) fn draw_server_row(
         FontId::proportional(px(10.5)),
         dim(p.accent),
     );
+    if let Some(mark) = r.cert {
+        ui.painter().text(
+            egui::pos2(tx + proto_w + 8.0, rr.top() + 56.0),
+            Align2::LEFT_CENTER,
+            v2rayrust::lang::tr_any_shaped(mark),
+            FontId::proportional(px(10.5)),
+            p.warn,
+        );
+    }
     if let Some((text, ink)) = r.latency {
         if !text.is_empty() {
             let role = if ink == p.ping_good {

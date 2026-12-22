@@ -830,6 +830,8 @@ impl App {
             name: "Amsterdam",
             addr: "ams1.example.net:443",
             proto: "VMESS + WS",
+            // the preview draws the same row the list does, marks and all
+            cert: Some("cert expired"),
             latency: Some(("42 ms", p.ping_good)),
             picked: true,
             live: false,
@@ -968,6 +970,7 @@ impl App {
                 name,
                 addr,
                 proto,
+                cert: None,
                 latency: *lat,
                 picked: *picked,
                 live: *live,
@@ -1292,6 +1295,7 @@ impl App {
                         &mut self.st.bypass_lan,
                     );
                     Self::hairline(ui, &p);
+                    let was_insecure = self.st.allow_insecure;
                     dirty |= Self::toggle_row(
                         ui,
                         &p,
@@ -1300,6 +1304,19 @@ impl App {
                         "Connect even when the server's certificate cannot be verified. Only a server you set up yourself should ever need this.",
                         &mut self.st.allow_insecure,
                     );
+                    if self.st.allow_insecure && !was_insecure {
+                        // Turning the check off is a decision about one server,
+                        // and it is made in a sentence that names it and says
+                        // what is given up - not in a switch that quietly
+                        // applies to everything.
+                        self.st.allow_insecure = false;
+                        self.dialog = Dialog::Insecure;
+                    } else if !self.st.allow_insecure && was_insecure {
+                        // the check is back on, so no server keeps an old
+                        // permission to skip it
+                        self.st.insecure_ok.clear();
+                        dirty = true;
+                    }
                     Self::hairline(ui, &p);
                     dirty |= Self::toggle_row(
                         ui,

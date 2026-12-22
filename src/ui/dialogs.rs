@@ -44,6 +44,7 @@ impl App {
             Dialog::Delete => 4,
             Dialog::DeleteMany => 5,
             Dialog::Share => 6,
+            Dialog::Insecure => 7,
         };
         let id = egui::Id::new("dialog_opened").with(which);
         // With no dialog open there is nothing to fade in. This used to stamp the
@@ -863,6 +864,78 @@ impl App {
                 }
             }
 
+            Dialog::Insecure => {
+                let mut open = true;
+                let srv = self.st.current().cloned();
+                let name = srv
+                    .as_ref()
+                    .map(|s| {
+                        if s.name.trim().is_empty() {
+                            s.shown_address().to_string()
+                        } else {
+                            s.name.clone()
+                        }
+                    })
+                    .unwrap_or_else(|| tr("the server").to_string());
+                let state = self.cert_state_now();
+                egui::Window::new(tr("Certificate check"))
+                    .collapsible(false)
+                    .resizable(false)
+                    .open(&mut open)
+                    .default_width(440.0)
+                    .show(ctx, |ui| {
+                        ui.set_opacity(0.4 + 0.6 * t);
+                        Self::paragraph(
+                            ui,
+                            &v2rayrust::cert::confirmation(&name, state),
+                            12.0,
+                            self.pal.text,
+                        );
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(tr("Turn the check off for this server"))
+                                            .size(px(11.5))
+                                            .color(self.pal.on_accent),
+                                    )
+                                    .fill(self.pal.accent)
+                                    .rounding(Rounding::same(7.0)),
+                                )
+                                .clicked()
+                            {
+                                self.st.allow_insecure = true;
+                                if let Some(s) = &srv {
+                                    let key = s.key();
+                                    if !self.st.insecure_ok.contains(&key) {
+                                        self.st.insecure_ok.push(key);
+                                    }
+                                }
+                                self.log(v2rayrust::cert::turned_off_line(&name));
+                                self.save_due = Some(std::time::Instant::now());
+                                self.dialog = Dialog::None;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(tr("Keep the check"))
+                                            .size(px(11.5))
+                                            .color(self.pal.text),
+                                    )
+                                    .fill(self.pal.card_hi)
+                                    .rounding(Rounding::same(7.0)),
+                                )
+                                .clicked()
+                            {
+                                self.dialog = Dialog::None;
+                            }
+                        });
+                    });
+                if !open {
+                    self.dialog = Dialog::None;
+                }
+            }
             Dialog::Share => {
                 let mut open = true;
                 let n = self.selected_servers_in_order().len();

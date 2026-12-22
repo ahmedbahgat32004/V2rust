@@ -40,6 +40,17 @@ pub(crate) fn log_to(logs: &core_proc::Logs, line: impl Into<String>) {
     core_proc::push(logs, format!("{} {}", clock(), line.into()));
 }
 
+/// Whether this server goes without the certificate check.
+///
+/// The switch in Settings is the master, and the confirmation he gave is per
+/// server. A file written before the confirmation existed has the switch on and
+/// no server named, and that is the old global behaviour: it keeps working
+/// exactly as it did, and the first server he confirms is the first one that
+/// starts being tracked.
+pub(crate) fn insecure_for(st: &store::AppState, key: &str) -> bool {
+    st.allow_insecure && (st.insecure_ok.is_empty() || st.insecure_ok.iter().any(|k| k == key))
+}
+
 /// Arm the kill switch for a connection that is about to dial.
 ///
 /// Free, and taking everything it needs, so the bring-up can call it from the
@@ -262,7 +273,7 @@ pub(crate) fn prepare_config(
         // the tunnel. The connection itself is untouched - these outbounds are
         // only reachable by tag through the stats endpoint below.
         vpn::with_test_outbounds(&mut cfg, &st.servers, st.selected);
-        if st.allow_insecure {
+        if insecure_for(st, &srv.key()) {
             vpn::apply_insecure(&mut cfg);
         }
         vpn::set_log_level(&mut cfg, st.detailed_log);
@@ -2231,7 +2242,7 @@ impl App {
             Mode::Proxy => vpn::build_proxy_config(&srv, self.st.socks_port, self.st.http_port, &resolver).ok()?,
         };
         vpn::with_test_outbounds(&mut cfg, &self.st.servers, self.st.selected);
-        if self.st.allow_insecure {
+        if insecure_for(&self.st, &srv.key()) {
             vpn::apply_insecure(&mut cfg);
         }
         // the stats section the app asks for, so a core built without the clash
@@ -2772,7 +2783,20 @@ impl App {
             };
             let tls = {
                 let srv = srv.clone();
-                move || v2rayrust::probe::tls_only(&srv)
+                move || {
+                    // The verifying handshake first: it is what can see an
+                    // expired or wrong-name certificate even when the app runs
+                    // insecure, and its answer is written against this server so
+                    // the card and the row can show it.
+                    match v2rayrust::probe::cert_check(&srv) {
+                        Ok(state) => {
+                            v2rayrust::cert::note(state);
+                            let line = v2rayrust::probe::tls_only(&srv)?;
+                            Ok(format!("{} {}", line, v2rayrust::cert::log_line(&srv.name, state)))
+                        }
+                        Err(_) => v2rayrust::probe::tls_only(&srv),
+                    }
+                }
             };
             let upgrade = {
                 let srv = srv.clone();
@@ -2807,6 +2831,45 @@ impl App {
                 },
             );
         });
+    }
+
+    /// What was learned about a server's certificate, as stored.
+    pub(crate) fn cert_state(&self, key: &str) -> v2rayrust::cert::CertState {
+        self.st
+            .cert_states
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v2rayrust::cert::CertState::from_stored(v))
+            .unwrap_or_default()
+    }
+
+    /// The certificate state of the server the window is showing.
+    pub(crate) fn cert_state_now(&self) -> v2rayrust::cert::CertState {
+        self.st
+            .current()
+            .map(|s| self.cert_state(&s.key()))
+            .unwrap_or_default()
+    }
+
+    /// Write what a handshake or the core just proved about the active server,
+    /// once, and say it in one line.
+    fn record_cert(&mut self, state: v2rayrust::cert::CertState) {
+        let Some(srv) = self.st.current().cloned() else {
+            return;
+        };
+        let key = srv.key();
+        let stored = state.to_stored().to_string();
+        match self.st.cert_states.iter_mut().find(|(k, _)| *k == key) {
+            Some(e) => {
+                if e.1 == stored {
+                    return;
+                }
+                e.1 = stored;
+            }
+            None => self.st.cert_states.push((key, stored)),
+        }
+        self.log(v2rayrust::cert::log_line(&srv.name, state));
+        self.save_due = Some(Instant::now());
     }
 
     /// One pre-flight result per frame, and the verdict when the walk ends.
@@ -2854,6 +2917,11 @@ impl App {
         // one pre-flight result per frame: the walk runs on its own thread and
         // this is where each layer lands on the screen
         self.tick_preflight();
+        // and whatever a handshake or the core's own line just proved about the
+        // active server's certificate
+        if let Some(state) = v2rayrust::cert::take_learned() {
+            self.record_cert(state);
+        }
         if let Some(rx) = &self.rx_probe {
             if let Ok(res) = rx.try_recv() {
                 self.rx_probe = None;

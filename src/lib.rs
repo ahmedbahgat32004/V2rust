@@ -15,6 +15,7 @@ pub mod arabic;
 pub mod autostart;
 pub mod worker_gate;
 pub mod bind;
+pub mod cert;
 pub mod cfgfile;
 pub mod checkcache;
 pub mod chart;

@@ -12,6 +12,9 @@ on:
       release:
         description: 'the version to tag and publish, as in 1.193'
         required: true
+      cadence_override:
+        description: 'set only for a cut that fixes something he can see, and say why'
+        required: false
 
 # Every action is pinned to a commit SHA, not to a tag: a tag can be moved, and
 # a moved tag would run code nobody reviewed in a job that holds a token. The
@@ -434,6 +437,17 @@ jobs:
       # names a version the tree does not carry stops before it creates
       # anything, and a version that already has a tag stops too: a version
       # number is spent once.
+      # One cut a day, or one per theme, whichever is fewer: 28 cuts landed in
+      # three days and a person cannot work out which of them matters. The check
+      # is before the tag, so a second cut on the same day creates nothing. The
+      # override is for a cut that fixes something he can see, and it is a
+      # sentence, not a flag: it is printed into the run.
+      - name: one cut a day
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V2R_CADENCE_OVERRIDE: ${{ inputs.cadence_override }}
+        run: sh scripts/cadence.sh
       - name: the tag this run publishes, created only now
         if: github.event_name == 'workflow_dispatch'
         env:

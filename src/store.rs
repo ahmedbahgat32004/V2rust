@@ -222,6 +222,17 @@ pub struct AppState {
     /// the machine's resolver exactly as it was.
     #[serde(default)]
     pub dns_primary: String,
+    /// The servers he turned the certificate check off for, by key. Insecure is
+    /// a per-server decision now: the switch in Settings opens a confirmation
+    /// that names the server, and only the servers he confirmed go without the
+    /// check.
+    #[serde(default)]
+    pub insecure_ok: Vec<String>,
+    /// What was learned about each server's certificate, as (server key, state).
+    /// Written from a real handshake or a real refusal and never guessed, so the
+    /// card and the list can say it before and during a connection.
+    #[serde(default)]
+    pub cert_states: Vec<(String, String)>,
     #[serde(default)]
     pub dns_secondary: String,
     /// dark | light | midnight
@@ -502,6 +513,8 @@ impl Default for AppState {
             set_system_proxy: true,
             mode: def_mode(),
             dns: def_dns(),
+            insecure_ok: Vec::new(),
+            cert_states: Vec::new(),
             dns_primary: String::new(),
             dns_secondary: String::new(),
             theme: def_theme(),
