@@ -33,6 +33,43 @@ pub fn should_fall_back(
     mux_on && !already_fell_back && !probe_ok && opened == 0 && timeouts > 0
 }
 
+/// The file a fallback writes itself into, so the question "how often does mux
+/// fail on his server" is answered by three sessions rather than by three manual
+/// runs he has to remember to do.
+pub fn session_file(dir: &std::path::Path) -> std::path::PathBuf {
+    dir.join("mux-fallback.txt")
+}
+
+/// One line, in the shape the document asks for: the server, when, and the three
+/// numbers at that moment. The numbers are the ones the decision was made on, so
+/// a reader can check the decision rather than trust the sentence.
+pub fn record_line(server: &str, at: &str, opened: u64, asked: u64, timeouts: u64) -> String {
+    format!("{at}  server={server}  opened={opened}  asked={asked}  timeouts={timeouts}")
+}
+
+/// Append one line. Failure is not an error worth surfacing: a diagnostics file
+/// that cannot be written must never be a reason a connection does not come up.
+pub fn record(path: &std::path::Path, line: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+    writeln!(f, "{line}")
+}
+
+/// What the diagnostics bundle shows: the file as it is, capped so a session
+/// that fell back a hundred times cannot bury the rest of the report.
+pub fn read_log(path: &std::path::Path, keep: usize) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let tail = if lines.len() > keep { &lines[lines.len() - keep..] } else { &lines[..] };
+    format!("{} line(s), newest {}:\n{}\n", lines.len(), tail.len(), tail.join("\n"))
+}
+
 /// The one line the diagnostics carry, whether it fired or not.
 static NOTE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
@@ -83,5 +120,30 @@ mod tests {
         assert!(line().unwrap().contains("4 dials"));
         reset();
         assert!(line().is_none());
+    }
+
+    /// The line the session file carries, and the file itself: appended, never
+    /// rewritten, and read back newest-last.
+    #[test]
+    fn a_fallback_writes_one_line_and_the_file_keeps_every_session() {
+        let dir = std::env::temp_dir().join(format!("v2r-muxfb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = super::session_file(&dir);
+        assert_eq!(super::read_log(&path, 40), "", "no file yet, nothing to show");
+        let one = super::record_line("Berlin-02", "22 Dec 20:10", 0, 4, 4);
+        assert!(one.contains("server=Berlin-02"), "{one}");
+        assert!(one.contains("opened=0") && one.contains("asked=4") && one.contains("timeouts=4"), "{one}");
+        super::record(&path, &one).expect("the file is writable");
+        super::record(&path, &super::record_line("Oslo", "22 Dec 21:00", 0, 2, 2))
+            .expect("the second line appends");
+        let shown = super::read_log(&path, 40);
+        assert!(shown.contains("Berlin-02"), "the first session is still there: {shown}");
+        assert!(shown.contains("Oslo"), "{shown}");
+        assert!(shown.starts_with("2 line(s)"), "{shown}");
+        // the cap keeps the newest and says how many there were
+        let capped = super::read_log(&path, 1);
+        assert!(capped.starts_with("2 line(s)"), "{capped}");
+        assert!(capped.contains("Oslo") && !capped.contains("Berlin-02"), "{capped}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

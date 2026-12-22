@@ -57,7 +57,7 @@ pub fn is_secret_key(key: &str) -> bool {
 /// One text file, in the order a person reads it: what this run is, what it
 /// logged, how the last one ended, and the config it built.
 pub fn build(head: &[(&str, String)], log: &[String], crash: &str, previous: &str, config: &Value) -> String {
-    build_redacted("", head, log, crash, previous, config, "", &[])
+    build_redacted("", "", head, log, crash, previous, config, "", &[])
 }
 
 /// The same bundle, with these strings taken out of it wherever they appear.
@@ -73,6 +73,7 @@ pub fn build(head: &[(&str, String)], log: &[String], crash: &str, previous: &st
 #[allow(clippy::too_many_arguments)]
 pub fn build_redacted(
     preflight: &str,
+    mux_log: &str,
     head: &[(&str, String)],
     log: &[String],
     crash: &str,
@@ -116,6 +117,14 @@ pub fn build_redacted(
     match crate::muxfb::line() {
         Some(l) => out.push_str(&format!("mux fallback: {l}\n")),
         None => out.push_str("mux fallback: not needed this session\n"),
+    }
+    // Every fallback this machine has ever written, newest last: three sessions
+    // answer the mux question without him repeating a manual run.
+    out.push_str("\n---- mux fallbacks on this machine (one line per session that fell back) ----\n");
+    if mux_log.trim().is_empty() {
+        out.push_str("none recorded yet\n");
+    } else {
+        out.push_str(mux_log);
     }
     // A series, not a point: one sample at connect said the route was right at
     // that moment and could say nothing about the moment a dial failed.
@@ -193,6 +202,7 @@ mod tests {
         let prev = "dial 203.0.113.9: no route\n".to_string();
         let crash = "core died talking to 203.0.113.9\n".to_string();
         let out = build_redacted(
+            "",
             "",
             &[("app", "x".to_string())],
             &log,

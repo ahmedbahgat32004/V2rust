@@ -2958,6 +2958,25 @@ impl App {
                                 d.opened, d.timeouts
                             );
                             v2rayrust::muxfb::note(&line);
+                            // and the same numbers go into the session file, so
+                            // three sessions answer "how often does mux fail on
+                            // this server" without him repeating anything by hand
+                            let tag = self
+                                .st
+                                .current()
+                                .map(|s| s.name.clone())
+                                .filter(|n| !n.trim().is_empty())
+                                .unwrap_or_else(|| "the server".to_string());
+                            let _ = v2rayrust::muxfb::record(
+                                &v2rayrust::muxfb::session_file(&store::data_dir()),
+                                &v2rayrust::muxfb::record_line(
+                                    &tag,
+                                    &crate::ui::clock(),
+                                    d.opened,
+                                    d.asked_for(),
+                                    d.timeouts,
+                                ),
+                            );
                             self.log(line);
                             self.notice = Some(v2rayrust::lang::trf(
                                 v2rayrust::muxfb::SENTENCE,

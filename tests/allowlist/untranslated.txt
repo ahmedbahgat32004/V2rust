@@ -381,3 +381,7 @@ dns for the server's name  |  a key in the diagnostics bundle: a name for a line
 not run  |  a value in the pre-flight block of the diagnostics bundle: it says the pre-flight was never run, never drawn
 the state machine and the timers  |  a name for one part of a frame in the frame-budget line, never drawn
 drawing the window  |  a name for one part of a frame in the frame-budget line, never drawn
+mux-fallback.txt  |  a file name in the app's data folder, never drawn
+{at}  server={server}  opened={opened}  asked={asked}  timeouts={timeouts}  |  the shape of one line in that file: numbers and a server name, never drawn
+{line}  |  the one line being appended to that file, never drawn
+{} line(s), newest {}:\n{}\n  |  the header of that file inside the diagnostics bundle, never drawn

@@ -1998,8 +1998,12 @@ impl App {
             &self.preflight_steps,
             &self.preflight_at.clone().unwrap_or_else(|| "not run".to_string()),
         );
+        let mux_log = v2rayrust::muxfb::read_log(
+            &v2rayrust::muxfb::session_file(&store::data_dir()),
+            40,
+        );
         let text = v2rayrust::diagbundle::build_redacted(
-            &block, &head, &log, &crash, &previous, &config, &days, &hidden,
+            &block, &mux_log, &head, &log, &crash, &previous, &config, &days, &hidden,
         );
         let path = dir.join("diagnostics.txt");
         if let Some(parent) = path.parent() {

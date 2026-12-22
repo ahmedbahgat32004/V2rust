@@ -13,6 +13,13 @@ cannot separate:
 
 Three runs separate them. Nothing here is a conclusion until the numbers are in.
 
+The three runs are now the confirmation, not the only source. Every mux fallback writes one line
+of its own into `mux-fallback.txt` in the app's data folder - the server, the time, and the dials
+opened, asked for and timed out at that moment - and the diagnostics bundle carries that file. So a
+session that fell back answers the question by itself: three sessions are three lines, and none of
+them needs him to repeat a run by hand. What the manual runs below still add is the deliberate
+comparison: the same server, once with mux on and once with it off, on purpose.
+
 ## What to change between runs
 
 1. **mux off** (today's state): the server's setting stays as it is, and the server in the app has
