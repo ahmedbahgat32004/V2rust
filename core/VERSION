@@ -1,5 +1,6 @@
 # The one core every platform ships. Read by the build scripts; ci/check-core-parity.py
-# (Block E) compares it against what is actually inside the built libbox.so.
-version=1.14.8
-commit=b5576563db0e9cd475f2140d40c269e99dab0085
-go=go1.26.6
+# compares it against what is actually inside the built libbox.so, and against the core
+# version the Windows package carries. One core, one version, one place.
+version=1.14.9
+commit=45705f2fd5aaece9b64ee55802b5ec04e658c6a0
+go=go1.26.11

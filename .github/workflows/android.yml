@@ -72,13 +72,24 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           sudo udevadm settle
           test -r /dev/kvm && test -w /dev/kvm
+      # One core, one version: the APK and the Windows package must name the same core, and
+      # the APK must carry the licences of the GPL-3 binary it redistributes. Both are gates,
+      # not notes: the licence check is driven against four APKs here, three of them wrong on
+      # purpose, and the parity check reads the Windows branch's pin.
+      - name: Check core parity and the licence gate
+        run: |
+          set -euo pipefail
+          git fetch --depth 1 origin windows-1.99
+          bash ci/check-core-parity.sh FETCH_HEAD
+          bash ci/test-apk-licences.sh
       # The smoke APK carries the test-only hook reader, which the deliverable must never
       # have: point the deliverable verifier at it and require a refusal that names the hook.
       - name: Prove the smoke build is refused as a deliverable
         run: |
           set -euo pipefail
           build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          if out=$(python3 ci/verify-apk.py --apk build/v2rust-x86_64.apk --build-tools "$build_tools" --abi x86_64 2>&1); then
+          core=$(grep -E '^version=' core/VERSION | cut -d= -f2-)
+          if out=$(python3 ci/verify-apk.py --apk build/v2rust-x86_64.apk --build-tools "$build_tools" --abi x86_64 --expect-core "$core" 2>&1); then
             echo "::error::the smoke build passed as a deliverable: $out"
             exit 1
           fi

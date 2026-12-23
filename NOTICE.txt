@@ -1,0 +1,23 @@
+V2RayRust for Android bundles one third-party binary:
+
+  libbox.so     sing-box v1.14.9, GPL-3.0-or-later
+                https://github.com/SagerNet/sing-box
+                Built from tag v1.14.9 (commit 45705f2) with gomobile, unmodified:
+                  gomobile bind -target android/arm64 -androidapi 24 \
+                    -javapkg=io.nekohasekai -libname=box -trimpath -buildvcs=false \
+                    -tags with_gvisor,with_utls,badlinkname,tfogo_checklinkname0 \
+                    -ldflags "-checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=v1.14.9 \
+                      -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -s -w -buildid=" \
+                    ./experimental/libbox
+                No source changes. The complete corresponding source is the upstream
+                tag v1.14.9 at the URL above, plus the build command printed here;
+                that is everything needed to rebuild this library.
+                The version and the sha256 of the libbox.so inside this APK are in
+                assets/BUILD.txt (core.version, core.digest), so the file and the
+                record cannot disagree.
+                License text: assets/LICENSE-singbox.txt and
+                assets/LICENSE-GPL-3.0.txt. The written offer for the source is
+                assets/SOURCE-OFFER.txt.
+
+Everything else in the APK - the Rust UI library, the dex, the resources - is
+V2RayRust's own code, under the terms in the repository it is built from.

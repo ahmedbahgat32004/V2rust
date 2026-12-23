@@ -1,0 +1,14 @@
+Written offer for source
+
+This APK contains libbox.so, a binary of sing-box v1.14.9 (GPL-3.0-or-later),
+built by the recipe in this project's ci/build-libbox.sh from the unmodified
+upstream tag.
+
+The complete corresponding source is:
+
+  https://github.com/SagerNet/sing-box  tag v1.14.9  commit 45705f2fd5aaece9b64ee55802b5ec04e658c6a0
+  https://github.com/ahmedbahgat32004/V2rust  (the build recipe and the app)
+
+and the exact build command is printed in NOTICE.txt and in ci/build-libbox.sh.
+For a copy of the source on physical media, ask the address the app is published
+from, and it will be provided for no more than the cost of the media and postage.
