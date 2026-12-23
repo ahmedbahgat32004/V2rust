@@ -119,6 +119,14 @@ if [[ $manifest == Phase4Manifest.xml || $manifest == ReleaseManifest.xml ]]; th
   (cd "$work/dex" && zip -q "$work/raw.apk" classes*.dex)
 fi
 mkdir -p "$work/stage/assets"
+# The APK redistributes a GPL-3 sing-box binary, so the licence, the notice and the
+# source offer travel inside it, under the same names the Windows package uses. A
+# build whose assets/ is missing any of them fails in ci/verify-apk.py, so this
+# cannot drift back to a 22-entry APK with no licence in it.
+cp "$root/../COPYING" "$work/stage/assets/LICENSE-GPL-3.0.txt"
+cp "$root/../SING-BOX-LICENSE" "$work/stage/assets/LICENSE-singbox.txt"
+cp "$root/../NOTICE.txt" "$work/stage/assets/NOTICE.txt"
+cp "$root/../SOURCE-OFFER.txt" "$work/stage/assets/SOURCE-OFFER.txt"
 {
   echo "version=$version_name"
   echo "versionCode=$version_code"
@@ -129,6 +137,14 @@ mkdir -p "$work/stage/assets"
     value=$(grep -E "^$line=" "$root/../core/VERSION" | cut -d= -f2-)
     echo "core.$line=${value:-unknown}"
   done
+  # Both halves of "one core, one digest": the version above is the one Windows
+  # ships, and the digest is of the libbox.so actually inside this APK, so the
+  # next bundle can tell a stale APK from a current one without trusting a note.
+  if [[ -f "$work/stage/lib/$abi/libbox.so" ]]; then
+    echo "core.digest=sha256:$(sha256sum "$work/stage/lib/$abi/libbox.so" | cut -d' ' -f1)"
+  else
+    echo "core.digest=unknown"
+  fi
 } > "$work/stage/assets/BUILD.txt"
 cat "$work/stage/assets/BUILD.txt"
 (cd "$work/stage" && zip -q ${zip_opts[@]+"${zip_opts[@]}"} "$work/raw.apk" lib assets)

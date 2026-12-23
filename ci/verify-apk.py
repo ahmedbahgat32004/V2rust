@@ -33,12 +33,51 @@ ALLOWED_PERMISSIONS = {
 }
 
 NATIVE_LIBRARIES = {'libbox.so', 'libv2rust_ui.so'}
+
+# The APK redistributes a GPL-3 sing-box binary, so the licence, the notice and the
+# source offer have to be inside it. The 0.1.6 APK had 22 entries and none of these,
+# which is why this list is a gate and not a note.
+REQUIRED_ASSETS = (
+    'NOTICE.txt',
+    'LICENSE-singbox.txt',
+    'LICENSE-GPL-3.0.txt',
+    'SOURCE-OFFER.txt',
+)
 MACHINES = {'arm64-v8a': 183, 'x86_64': 62}
 
 
 def fail(message):
     print(f'FAIL: {message}', file=sys.stderr)
     raise SystemExit(1)
+
+
+def check_licences(apk, expect_core=None):
+    """The APK carries the licences of what it redistributes, and says which core it is.
+
+    Called from main() on every build, and on its own by --licences-only so a test
+    can hand it an APK built to be wrong and watch it fail by name.
+    """
+    with zipfile.ZipFile(apk) as archive:
+        names = set(archive.namelist())
+        missing = [f'assets/{n}' for n in REQUIRED_ASSETS if f'assets/{n}' not in names]
+        if missing:
+            fail(f'the APK carries no licence for what it redistributes: missing {missing}')
+        build = archive.read('assets/BUILD.txt').decode('utf-8', 'replace') \
+            if 'assets/BUILD.txt' in names else ''
+    if not build:
+        fail('assets/BUILD.txt is missing, so the APK does not say which core it carries')
+    fields = {}
+    for line in build.splitlines():
+        if '=' in line:
+            key, _, value = line.partition('=')
+            fields[key.strip()] = value.strip()
+    if not fields.get('core.version'):
+        fail('BUILD.txt carries no core.version')
+    if not fields.get('core.digest') or fields['core.digest'] == 'unknown':
+        fail('BUILD.txt carries no core.digest: the APK does not say which core binary it ships')
+    if expect_core and fields['core.version'] != expect_core:
+        fail(f"the APK ships core {fields['core.version']}, the Windows package ships {expect_core}")
+    print(f"licences: {', '.join(REQUIRED_ASSETS)}; core {fields['core.version']} {fields['core.digest']}")
 
 
 def tool(build_tools, name):
@@ -71,9 +110,20 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--apk', required=True)
     parser.add_argument('--abi', default='arm64-v8a')
-    parser.add_argument('--build-tools', required=True)
+    parser.add_argument('--build-tools')
     parser.add_argument('--expect-cert', default=os.environ.get('EXPECTED_CERT_SHA256', EXPECTED_CERT_SHA256))
+    # The core version Windows ships. One core, one version: a mismatch is a failure.
+    parser.add_argument('--expect-core', default=os.environ.get('EXPECT_CORE_VERSION'))
+    # Run only the licence and core checks: what the gate's own test drives.
+    parser.add_argument('--licences-only', action='store_true')
     args = parser.parse_args()
+
+    if args.licences_only:
+        check_licences(args.apk, args.expect_core)
+        return
+    if not args.build_tools:
+        fail('--build-tools is required for a full check')
+    check_licences(args.apk, args.expect_core)
 
     aapt2 = tool(args.build_tools, 'aapt2')
     apksigner = tool(args.build_tools, 'apksigner')

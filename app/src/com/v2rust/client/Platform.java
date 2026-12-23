@@ -335,6 +335,10 @@ public class Platform implements PlatformInterface {
         return owner;
     }
     @Override public boolean underNetworkExtension() { return false; }
+    /** 1.14.9 asks this before it uses anything an app store forbids. Nothing here is
+     *  distributed through one, and there is no Android equivalent to answer, so it is
+     *  false: the same answer iOS gives outside the App Store. */
+    @Override public boolean underAppStore() { return false; }
     @Override public boolean includeAllNetworks() { return false; }
     @Override public void clearDNSCache() { }
     @Override public WIFIState readWIFIState() { return null; }
