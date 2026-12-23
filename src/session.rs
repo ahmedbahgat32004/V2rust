@@ -1308,8 +1308,7 @@ impl App {
             let ctx = cc.egui_ctx.clone();
             instance::serve(l, instance_key.as_deref(), move || {
                 tray::request_show();
-                v2rayrust::wakes::request_now("instance");
-                ctx.request_repaint();
+                v2rayrust::wakes::request_now("instance"); ctx.request_repaint();
             });
         }
         // a rule from an older build is upgraded once, and saved back, so the

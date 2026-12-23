@@ -385,3 +385,5 @@ mux-fallback.txt  |  a file name in the app's data folder, never drawn
 {at}  server={server}  opened={opened}  asked={asked}  timeouts={timeouts}  |  the shape of one line in that file: numbers and a server name, never drawn
 {line}  |  the one line being appended to that file, never drawn
 {} line(s), newest {}:\n{}\n  |  the header of that file inside the diagnostics bundle, never drawn
+drag  |  a frame-request site name in the diagnostics, never drawn: the attribution line says which site asked
+fonts  |  a frame-request site name in the diagnostics, never drawn: the attribution line says which site asked
