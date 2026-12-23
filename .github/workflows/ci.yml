@@ -311,6 +311,61 @@ jobs:
           Write-Output "the core resolved example.com through the app's dns block"
           Add-Content $env:GITHUB_STEP_SUMMARY "dns through the core: example.com resolved over DoH with the app's own dns block"
 
+      # 1.223 made the machine's own resolver the default, and this gate still only
+      # probed cloudflare - so the shape that ships to everyone was the one shape
+      # nothing resolved a name through. Same probe, same core, the other entry: the
+      # local resolver as the block's `final`, which is the 1.195 arrangement, and
+      # the question is whether it comes back with an address or keeps asking itself.
+      - name: the core resolves a name with the local resolver as final (the default since 1.223)
+        shell: pwsh
+        run: |
+          cargo run --example dnsprobe -- probe-system.json system 2>&1 | Write-Output
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::error::the system probe config was refused before the core saw it"
+            exit 1
+          }
+          $core = "./built-core/sing-box.exe"
+          $out = "core-dns-system.out"
+          $err = "core-dns-system.err"
+          $p = Start-Process -FilePath $core -ArgumentList @("run", "-c", "probe-system.json") `
+               -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+          $ok = $false
+          try {
+            for ($i = 0; $i -lt 40; $i++) {
+              Start-Sleep -Milliseconds 500
+              $code = & curl.exe -s -o NUL -w "%{http_code}" --socks5-hostname 127.0.0.1:18080 -m 10 https://example.com 2>&1
+              if ("$code" -eq "200") { $ok = $true; break }
+            }
+          } finally {
+            if ($p -and -not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          }
+          Write-Output "---- the core's own lines:"
+          Get-Content $out -ErrorAction SilentlyContinue | Select-Object -Last 40 | Write-Output
+          Get-Content $err -ErrorAction SilentlyContinue | Select-Object -Last 40 | Write-Output
+          $log = ((Get-Content $out -ErrorAction SilentlyContinue) + (Get-Content $err -ErrorAction SilentlyContinue)) -join "`n"
+          # A loop shows as the same question asked over and over, so the count of lookups
+          # is checked, not just the outcome: one lookup per query type is an answer.
+          $lookups = ([regex]::Matches($log, "dns: lookup domain")).Count
+          $answered = ([regex]::Matches($log, "dns: exchanged")).Count
+          if ($log -match "exchange failed" -or $log -match "circular") {
+            Write-Output "::error::the local resolver as final did not answer: $(($log -split "`n" | Where-Object { $_ -match 'dns' } | Select-Object -First 3) -join ' | ')"
+            exit 1
+          }
+          if ($lookups -gt 4) {
+            Write-Output "::error::the local resolver as final asked $lookups times: that is a loop, not a lookup"
+            exit 1
+          }
+          if (-not $ok) {
+            Write-Output "::error::the core did not resolve a name with the local resolver as final"
+            exit 1
+          }
+          if ($answered -lt 1) {
+            Write-Output "::error::the core resolved nothing: no dns exchange in its log"
+            exit 1
+          }
+          Write-Output "the core resolved example.com with the local resolver as final ($lookups lookups, $answered answers)"
+          Add-Content $env:GITHUB_STEP_SUMMARY "dns through the core: example.com resolved by the machine's own resolver as final, $lookups lookups, no loop"
+
   # The logic has to build and pass on a plain Linux box too: that is what makes
   # the pure parts testable without a window.
   linux:

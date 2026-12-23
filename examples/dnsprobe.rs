@@ -17,6 +17,9 @@ fn main() {
     let out = args.get(1).cloned().unwrap_or_else(|| "dnsprobe.json".into());
     let which = args.get(2).map(|s| s.as_str()).unwrap_or("cloudflare");
     let dns = match which {
+        // the default the app now ships: this machine's own resolver. It was the one
+        // shape nothing resolved a name through, because the probe had no case for it.
+        "system" => v2rayrust::dns::Resolver::System,
         "google" => v2rayrust::dns::Resolver::Google,
         "automatic" => v2rayrust::dns::Resolver::Automatic,
         "custom" => v2rayrust::dns::Resolver::Custom("https://dns.quad9.net:443/dns-query".into()),
@@ -48,6 +51,14 @@ fn main() {
                 entry.as_object_mut().map(|o| o.remove("detour"));
             }
         }
+    }
+    // The 1.195 shape, on purpose: the machine's own resolver as the block's `final`,
+    // not as a DoH entry. That is the arrangement that shipped broken once - a name with
+    // no rule of its own is handed to the local resolver while the route sends everything
+    // to `proxy`, and the question this answers is whether the core comes back with an
+    // address or keeps asking itself.
+    if which == "system" {
+        block["final"] = serde_json::json!("local");
     }
     // the server sing-box is handed, printed before anything runs: when the
     // probe fails, this line says whether the config or the network is the
