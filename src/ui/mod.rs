@@ -248,6 +248,7 @@ impl App {
         self.fonts_applied = want;
         // every galley in the window was measured at the old size, so the next
         // frame has to be drawn: this one is already on its way out
+        v2rayrust::wakes::request_now("fonts");
         ctx.request_repaint();
     }
 

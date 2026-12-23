@@ -98,6 +98,33 @@ pub fn tick_deadline(ms: u64) -> std::time::Duration {
 
 /// What the sites asked for in the frame being built.
 static WANTS: Mutex<BTreeMap<&'static str, Cadence>> = Mutex::new(BTreeMap::new());
+/// A repaint asked for right now, outside the scheduler.
+///
+/// Three places have to ask for a frame immediately rather than at a cadence: the
+/// tick thread while the window is shown, the traffic reader while its page is on
+/// screen, and a drag that has to follow the pointer. They used to call
+/// `Context::request_repaint` directly, which left the frame with no cause at all:
+/// his 1.216 bundle shows 393 of 416 frames credited to "egui", the name this file
+/// gives a frame nobody claimed. A frame that arrives because one of them asked is
+/// now credited to that site, so a bundle cannot answer "no site" to "what asked
+/// for this frame" again.
+static NOW: Mutex<Option<&'static str>> = Mutex::new(None);
+
+/// Note that this site asked for a frame now, then let the caller do the request.
+/// The first asker in a frame wins: it is the one that woke the loop.
+pub fn request_now(site: &'static str) {
+    if let Ok(mut n) = NOW.lock() {
+        if n.is_none() {
+            *n = Some(site);
+        }
+    }
+}
+
+/// Take the site that asked for the frame being started, if any.
+fn take_now() -> Option<&'static str> {
+    NOW.lock().ok().and_then(|mut n| n.take())
+}
+
 /// The repaint the last frame armed: which site won, and the delay it asked for.
 static ARMED: Mutex<Option<(&'static str, u64)>> = Mutex::new(None);
 /// Frames credited to each cause since the last report.
@@ -194,10 +221,16 @@ pub fn frame_start(input: bool) {
         }
         // A frame caused by the pointer, a key, focus or a scroll belongs to the
         // person using it, whatever else was waiting for a deadline.
+        let immediate = take_now();
         let cause = if input {
             "input"
         } else {
-            armed.map(|(site, _)| site).unwrap_or("egui")
+            armed
+                .map(|(site, _)| site)
+                // asked for immediately, by the tick thread or the traffic
+                // reader or a drag: that site's frame, not nobody's
+                .or(immediate)
+                .unwrap_or("egui")
         };
         if let Ok(mut c) = COUNTS.lock() {
             *c.entry(cause).or_insert(0) += 1;
@@ -285,6 +318,55 @@ mod tests {
         want("idle", Cadence::Idle);
         assert_eq!(arm(false), Some(Cadence::F16.ms()));
         assert_eq!(arm(false), None, "the wants were taken with the arm");
+    }
+
+    /// A frame the app asked for itself is that site's frame, not nobody's.
+    ///
+    /// His 1.216 bundle answers "what asked for this frame" with "no-site(egui)
+    /// 393" of 416, because the tick thread, the traffic reader and a drag each
+    /// called `Context::request_repaint` directly and the frame arrived with no
+    /// cause on record. Each of them now says so first, and the frame is credited
+    /// to it by name.
+    #[test]
+    fn a_frame_the_app_asked_for_itself_is_credited_to_the_site_that_asked() {
+        let _g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = arm(false);
+        frame_start(false);
+        let _ = take_counted();
+        request_now("tick");
+        frame_start(false);
+        assert_eq!(
+            take_counted().0,
+            "tick 1",
+            "the tick's own request is the tick's frame"
+        );
+    }
+
+    /// A frame nobody claimed is still counted, under the name that says so, so
+    /// a bundle can never lose the frames that fall between the sites.
+    #[test]
+    fn a_frame_nobody_claimed_is_counted_as_egui() {
+        let _g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = arm(false);
+        frame_start(false);
+        let _ = take_counted();
+        frame_start(false);
+        assert_eq!(take_counted().0, "egui 1");
+    }
+
+    /// A frame that arrives on a deadline the scheduler armed belongs to that
+    /// site, even when something else also asked for it now: the deadline is the
+    /// cause the frame was drawn for.
+    #[test]
+    fn an_armed_deadline_beats_an_immediate_request() {
+        let _g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        want("disc", Cadence::F50);
+        assert_eq!(arm(false), Some(Cadence::F50.ms()));
+        frame_start(false);
+        let _ = take_counted();
+        request_now("tick");
+        frame_start(false);
+        assert_eq!(take_counted().0, "disc 1");
     }
 
     /// A hidden window arms nothing at all, whatever a site wants, and the want

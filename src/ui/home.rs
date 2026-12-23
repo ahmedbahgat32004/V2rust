@@ -1646,6 +1646,7 @@ impl App {
             self.drag_target = None;
         } else {
             // the line has to follow the pointer, so the drag owns the frames
+            v2rayrust::wakes::request_now("drag");
             ui.ctx().request_repaint();
         }
     }

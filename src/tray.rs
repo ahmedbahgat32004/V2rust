@@ -65,6 +65,7 @@ pub fn spawn_event_thread(ctx: egui::Context) {
                 }
                 | tray_icon::TrayIconEvent::DoubleClick { .. } => {
                     request_show();
+                    v2rayrust::wakes::request_now("tray");
                     ctx.request_repaint();
                 }
                 _ => {}
@@ -84,6 +85,7 @@ pub fn spawn_event_thread(ctx: egui::Context) {
         } else if ev.id == quit {
             push(TrayAction::Quit);
         }
+        v2rayrust::wakes::request_now("tray");
         ctx.request_repaint();
     });
 }
