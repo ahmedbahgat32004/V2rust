@@ -387,3 +387,4 @@ mux-fallback.txt  |  a file name in the app's data folder, never drawn
 {} line(s), newest {}:\n{}\n  |  the header of that file inside the diagnostics bundle, never drawn
 drag  |  a frame-request site name in the diagnostics, never drawn: the attribution line says which site asked
 fonts  |  a frame-request site name in the diagnostics, never drawn: the attribution line says which site asked
+kill switch DNS  |  a key in the diagnostics bundle, never drawn: the file names which resolver addresses the switch permitted

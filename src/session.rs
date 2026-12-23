@@ -81,6 +81,11 @@ pub(crate) fn arm_kill_switch_for(
             }
         }
     }
+    // and the resolvers this machine's adapters are actually configured to use:
+    // since the default resolver is the machine's own, a public resolver typed on
+    // the adapter is the address a query really goes to, and the private-range
+    // permit does not cover it
+    let dns = v2rayrust::killswitch::dns_to_permit(&dns, &v2rayrust::killswitch::system_dns_servers());
     Some(v2rayrust::killswitch::arm_for_core_full(
         &srv.address,
         srv.port,

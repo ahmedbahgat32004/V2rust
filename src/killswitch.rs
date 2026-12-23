@@ -189,6 +189,119 @@ pub fn arm_for_core(addr: &str, port: u16, core: Option<&std::path::Path>) -> Ou
     arm_for_core_full(addr, port, core, None, &[])
 }
 
+/// The resolver addresses the packet layer has to permit.
+///
+/// Two sources, and the second one is the fix: what the settings say (a plain
+/// resolver, or the pair typed in the DNS fields), and what this machine's adapters
+/// are actually configured to use. The local-resolver permit only covers the private
+/// ranges, which was right while the app's own DNS was DoH: the only port-53 traffic
+/// on the wire then was a query to a resolver on the LAN. Since 1.223 the default
+/// resolver is the machine's own, so a machine whose adapter carries 8.8.8.8 sends
+/// its queries to a public address, and the packet layer dropped them while the
+/// switch was armed. His 1.217 bundle has the switch armed and the lookups failing.
+pub fn dns_to_permit(settings: &[IpAddr], adapter: &[IpAddr]) -> Vec<IpAddr> {
+    let mut out: Vec<IpAddr> = Vec::new();
+    for ip in settings.iter().chain(adapter.iter()) {
+        // loopback and the unspecified address are never a resolver on the wire:
+        // one is already permitted by the loopback permit, the other is not an
+        // address anything can be sent to
+        if ip.is_loopback() || ip.is_unspecified() {
+            continue;
+        }
+        if !out.contains(ip) {
+            out.push(*ip);
+        }
+    }
+    out
+}
+
+/// Parse the resolver list Windows keeps for an adapter: `8.8.8.8 8.8.4.4`,
+/// `1.1.1.1,1.0.0.1`, either family, spaces or commas. Anything that is not an
+/// address is dropped rather than guessed at.
+pub fn parse_dns_list(text: &str) -> Vec<IpAddr> {
+    let mut out: Vec<IpAddr> = Vec::new();
+    for part in text.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if let Ok(ip) = part.parse::<IpAddr>() {
+            if !out.contains(&ip) {
+                out.push(ip);
+            }
+        }
+    }
+    out
+}
+
+/// The DNS servers this machine's adapters are configured to use.
+///
+/// Read from the registry rather than asked of the API: the two values below are
+/// exactly what the adapter hands to a resolver, they are the ones a person edits
+/// when they type 8.8.8.8 into the adapter, and reading them needs no unsafe code
+/// and no elevation.
+#[cfg(windows)]
+pub fn system_dns_servers() -> Vec<IpAddr> {
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+    use winreg::RegKey;
+    let mut out: Vec<IpAddr> = Vec::new();
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    for root in [
+        "SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces",
+        "SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters\\Interfaces",
+    ] {
+        let Ok(ifaces) = hklm.open_subkey_with_flags(root, KEY_READ) else {
+            continue;
+        };
+        for name in ifaces.enum_keys().flatten() {
+            let Ok(iface) = ifaces.open_subkey_with_flags(&name, KEY_READ) else {
+                continue;
+            };
+            // NameServer is what was set by hand, DhcpNameServer what the network
+            // handed over; both can be present, and the machine may use either
+            for value in ["NameServer", "DhcpNameServer"] {
+                if let Ok(text) = iface.get_value::<String, _>(value) {
+                    for ip in parse_dns_list(&text) {
+                        if !out.contains(&ip) {
+                            out.push(ip);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+pub fn system_dns_servers() -> Vec<IpAddr> {
+    Vec::new()
+}
+
+/// The resolver addresses the last armed plan permitted, kept so the diagnostics
+/// can say them rather than describe them.
+static LAST_DNS: std::sync::Mutex<Vec<IpAddr>> = std::sync::Mutex::new(Vec::new());
+
+pub fn last_dns_permits() -> Vec<IpAddr> {
+    LAST_DNS
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|e| e.into_inner().clone())
+}
+
+/// The line the bundle carries: which resolver addresses went through with the
+/// switch on, so the next bundle answers "was DNS allowed out" without a guess.
+pub fn dns_line() -> String {
+    let d = last_dns_permits();
+    if d.is_empty() {
+        "nothing outside the local network: port 53 to the private ranges and link-local only"
+            .to_string()
+    } else {
+        let list: Vec<String> = d.iter().map(|ip| format!("{ip}:53")).collect();
+        format!("{} (UDP and TCP)", list.join(", "))
+    }
+}
+
 /// The same, for a real session: `doh` is the address the core's own DNS goes
 /// to, and `dns` the plain resolver it may ask. Both are known before the core
 /// starts, which is the only moment they can be named.
@@ -231,6 +344,9 @@ pub fn arm_for_core_full(
         doh,
         dns.to_vec(),
     );
+    if let Ok(mut g) = LAST_DNS.lock() {
+        *g = p.dns.clone();
+    }
     if !can_arm(&p) {
         return Outcome::NoAddress;
     }
@@ -1425,6 +1541,82 @@ mod tests {
     /// link-local range a device answers on before it has an address; DHCP and
     /// mDNS have their own permits and are not repeated here.
     #[test]
+    /// An adapter resolver that is a public address is permitted while armed.
+    ///
+    /// This is the shape that could not work before: the local-resolver permit
+    /// covers port 53 to the private ranges only, so a machine whose adapter says
+    /// 8.8.8.8 had its queries dropped with the switch on - which is what his 1.217
+    /// bundle shows, armed and failing to resolve.
+    #[test]
+    fn a_public_adapter_resolver_is_permitted_while_armed() {
+        let adapter = parse_dns_list("8.8.8.8 8.8.4.4");
+        assert_eq!(adapter.len(), 2);
+        let p = plan_full(
+            Some((IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7)), 443)),
+            None,
+            None,
+            dns_to_permit(&[], &adapter),
+        );
+        let fs = filters_for(&p);
+        for proto in [UDP, TCP] {
+            assert!(
+                fs.iter().any(|f| {
+                    f.permit
+                        && f.conds.contains(&Cond::Addr(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 32))
+                        && f.conds.contains(&Cond::Port(53))
+                        && f.conds.contains(&Cond::Proto(proto))
+                }),
+                "8.8.8.8:53 was not permitted on proto {proto}: {fs:#?}"
+            );
+        }
+    }
+
+    /// Without the adapter's list the permit is not there, which is exactly what
+    /// the old code did: the same plan, the same filters, and 8.8.8.8 blocked.
+    #[test]
+    fn without_the_adapters_list_a_public_resolver_is_not_permitted() {
+        let p = plan_full(
+            Some((IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7)), 443)),
+            None,
+            None,
+            dns_to_permit(&[], &[]),
+        );
+        let fs = filters_for(&p);
+        assert!(
+            !fs.iter().any(|f| f.permit
+                && f.conds.contains(&Cond::Addr(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 32))
+                && f.conds.contains(&Cond::Port(53))),
+            "the private-range permit alone must not be read as covering 8.8.8.8"
+        );
+    }
+
+    /// The parser takes what Windows writes and nothing it does not understand.
+    #[test]
+    fn the_adapter_list_is_parsed_and_nothing_else_is_guessed() {
+        assert_eq!(
+            parse_dns_list("8.8.8.8 8.8.4.4"),
+            vec![
+                IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+                IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4))
+            ]
+        );
+        assert_eq!(
+            parse_dns_list("1.1.1.1,1.0.0.1"),
+            vec![
+                IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+                IpAddr::V4(Ipv4Addr::new(1, 0, 0, 1))
+            ]
+        );
+        assert_eq!(parse_dns_list(""), Vec::<IpAddr>::new());
+        assert_eq!(parse_dns_list("not-an-address"), Vec::<IpAddr>::new());
+        assert_eq!(
+            parse_dns_list("2606:4700:4700::1111"),
+            vec![IpAddr::V6(Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111))]
+        );
+        // loopback and the unspecified address are never permitted as resolvers
+        assert!(dns_to_permit(&[], &parse_dns_list("127.0.0.1 0.0.0.0")).is_empty());
+    }
+
     fn the_local_network_permit_is_dns_and_link_local_only() {
         let p = plan(Some((IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)), 443)));
         let lan: Vec<_> = ale(&p)

@@ -1971,6 +1971,9 @@ impl App {
                 "dns for the server's name",
                 v2rayrust::dns::ServerDns::new(&self.st.dns_primary, &self.st.dns_secondary).summary(),
             ),
+            // which resolver addresses the switch let out, so a bundle answers
+            // "was DNS permitted" without a guess
+            ("kill switch DNS", v2rayrust::killswitch::dns_line()),
         ];
         // a locked server's address must not go into a file he sends on
         let hidden: Vec<String> = self
