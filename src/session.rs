@@ -911,7 +911,7 @@ impl App {
             // period ahead is what keeps the loop from being woken for a paint
             // that cannot happen.
             if v2rayrust::wakes::shown() {
-                v2rayrust::wakes::request_now("tick");
+                v2rayrust::wakes::request_now_if(v2rayrust::wakes::shown(), "tick");
                 ctx_tick.request_repaint();
             } else {
                 ctx_tick.request_repaint_after(v2rayrust::wakes::tick_deadline(ms));
@@ -1308,7 +1308,7 @@ impl App {
             let ctx = cc.egui_ctx.clone();
             instance::serve(l, instance_key.as_deref(), move || {
                 tray::request_show();
-                v2rayrust::wakes::request_now("instance"); ctx.request_repaint();
+                v2rayrust::wakes::request_now_if(true, "instance"); ctx.request_repaint();
             });
         }
         // a rule from an older build is upgraded once, and saved back, so the
@@ -1992,7 +1992,7 @@ impl App {
                 // the panel is not redrawn for numbers nobody is looking at
                 if visible.load(Ordering::Relaxed) {
                     if let Some(c) = &ctx {
-                        v2rayrust::wakes::request_now("traffic");
+                        v2rayrust::wakes::request_now_if(visible.load(Ordering::Relaxed), "traffic");
                         c.request_repaint();
                     }
                 }
@@ -2700,7 +2700,7 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         // a hidden window can sit in an idle event loop, so poke it: the close
         // above must be acted on now, not at the next unrelated event
-        v2rayrust::wakes::request_now("quit");
+        v2rayrust::wakes::request_now_if(true, "quit");
         ctx.request_repaint();
         // teardown finished: this line is what tells a clean exit from a crash
         crash::note_clean_exit();

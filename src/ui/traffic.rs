@@ -339,8 +339,7 @@ impl App {
         if self.picked_day.is_some() && !picked_now && ui.input(|i| i.pointer.any_click()) {
             self.picked_day = None;
             self.picked_rows.clear();
-            v2rayrust::wakes::request_now("traffic");
-            v2rayrust::wakes::request_now("traffic");
+            v2rayrust::wakes::request_now_if(true, "traffic");
             ui.ctx().request_repaint();
         }
     }
@@ -588,7 +587,7 @@ impl App {
                     self.picked_rows = apps::day_apps(day);
                     picked_now = true;
                     // the cards above were drawn before the click landed
-                    v2rayrust::wakes::request_now("traffic");
+                    v2rayrust::wakes::request_now_if(true, "traffic");
                     ui.ctx().request_repaint();
                 }
             }

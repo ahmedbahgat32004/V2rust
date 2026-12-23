@@ -110,9 +110,16 @@ static WANTS: Mutex<BTreeMap<&'static str, Cadence>> = Mutex::new(BTreeMap::new(
 /// for this frame" again.
 static NOW: Mutex<Option<&'static str>> = Mutex::new(None);
 
-/// Note that this site asked for a frame now, then let the caller do the request.
-/// The first asker in a frame wins: it is the one that woke the loop.
-pub fn request_now(site: &'static str) {
+/// Note that this site asked for a frame now, and only if it had a reason to.
+///
+/// The condition is the argument, not a line of distance: a site cannot ask for a
+/// frame it has no reason to ask for, and no arrangement of surrounding lines can
+/// make an unguarded call look guarded. The first asker in a frame wins: it is the
+/// one that woke the loop.
+pub fn request_now_if(cond: bool, site: &'static str) {
+    if !cond {
+        return;
+    }
     if let Ok(mut n) = NOW.lock() {
         if n.is_none() {
             *n = Some(site);
@@ -333,12 +340,29 @@ mod tests {
         let _ = arm(false);
         frame_start(false);
         let _ = take_counted();
-        request_now("tick");
+        request_now_if(true, "tick");
         frame_start(false);
         assert_eq!(
             take_counted().0,
             "tick 1",
             "the tick's own request is the tick's frame"
+        );
+    }
+
+    /// A site that had no reason cannot claim a frame. The condition is the
+    /// argument, so the only way to write an unguarded ask is not to write one.
+    #[test]
+    fn a_site_that_had_no_reason_cannot_claim_the_frame() {
+        let _g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = arm(false);
+        frame_start(false);
+        let _ = take_counted();
+        request_now_if(false, "tick");
+        frame_start(false);
+        assert_eq!(
+            take_counted().0,
+            "egui 1",
+            "a site with no reason to ask claimed the frame"
         );
     }
 
@@ -364,7 +388,7 @@ mod tests {
         assert_eq!(arm(false), Some(Cadence::F50.ms()));
         frame_start(false);
         let _ = take_counted();
-        request_now("tick");
+        request_now_if(true, "tick");
         frame_start(false);
         assert_eq!(take_counted().0, "disc 1");
     }
