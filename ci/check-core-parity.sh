@@ -27,4 +27,17 @@ if [[ $mine != "$win" ]]; then
   echo "FAIL: the APK ships core $mine, the Windows package ships $win" >&2
   exit 1
 fi
-echo "core parity: both platforms ship $mine"
+# The Go line in core/VERSION is part of the core, not a detail: a different toolchain is
+# a different libbox.so, and a workflow that pins a different Go ships a BUILD.txt that
+# names a toolchain it was not built with. That was true of both workflows until now.
+go_mine=$(grep -E '^go=' "$root/core/VERSION" | cut -d= -f2- | sed 's/^go//')
+: "${go_mine:?core/VERSION has no go version}"
+for wf in .github/workflows/android.yml .github/workflows/release.yml; do
+  go_wf=$(grep -oE "go-version: '[0-9]+\.[0-9]+\.[0-9]+'" "$root/$wf" | head -1 | tr -dc '0-9.')
+  : "${go_wf:?$wf pins no Go version}"
+  if [[ $go_mine != "$go_wf" ]]; then
+    echo "FAIL: $wf builds with Go $go_wf, core/VERSION says Go $go_mine" >&2
+    exit 1
+  fi
+done
+echo "core parity: both platforms ship $mine, built with Go $go_mine"
