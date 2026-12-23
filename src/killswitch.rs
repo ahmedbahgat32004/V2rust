@@ -1540,7 +1540,6 @@ mod tests {
     /// on. What this app actually needs there is the local resolver on 53 and the
     /// link-local range a device answers on before it has an address; DHCP and
     /// mDNS have their own permits and are not repeated here.
-    #[test]
     /// An adapter resolver that is a public address is permitted while armed.
     ///
     /// This is the shape that could not work before: the local-resolver permit
@@ -1617,6 +1616,7 @@ mod tests {
         assert!(dns_to_permit(&[], &parse_dns_list("127.0.0.1 0.0.0.0")).is_empty());
     }
 
+    #[test]
     fn the_local_network_permit_is_dns_and_link_local_only() {
         let p = plan(Some((IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)), 443)));
         let lan: Vec<_> = ale(&p)
