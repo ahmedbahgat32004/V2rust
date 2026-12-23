@@ -369,6 +369,46 @@ mod tests {
         assert_eq!(take_counted().0, "disc 1");
     }
 
+    /// Sixty frames of a window where nothing changed: the only thing that asks
+    /// is the tick's own clock, every frame is credited to it, and not one frame
+    /// is credited to a site that asked for it immediately.
+    ///
+    /// This is the property his 1.216 bundle broke - 393 of 416 frames asked for
+    /// with nothing due. A screen that draws 35 times a second with nothing
+    /// changing is the "light" complaint in its real form, and this test is what
+    /// stops it coming back: if a site starts asking for an immediate repaint out
+    /// of idle, or a frame arrives with no cause, the count here stops matching.
+    #[test]
+    fn sixty_idle_frames_ask_for_nothing_but_the_tick() {
+        let _g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        // whatever a previous test left armed belongs to that test
+        let _ = arm(false);
+        frame_start(false);
+        let _ = take_counted();
+        let mut armed_ms = Vec::new();
+        for _ in 0..60 {
+            // the app's own idle ask: the clock, once a second, and nothing else
+            want("clock", Cadence::Watch);
+            armed_ms.push(arm(false));
+            frame_start(false);
+        }
+        assert!(
+            armed_ms.iter().all(|a| *a == Some(Cadence::Watch.ms())),
+            "an idle frame armed something other than the tick: {armed_ms:?}"
+        );
+        let (counts, total) = take_counted();
+        assert_eq!(total, 60, "a frame went unaccounted: {counts}");
+        assert_eq!(counts, "clock 60", "a site asked for an idle frame: {counts}");
+    }
+
+    /// Ten seconds of an idle window is ten frames, not six hundred: the tick's
+    /// period is the whole frame budget of a screen with nothing to show.
+    #[test]
+    fn ten_idle_seconds_are_ten_frames() {
+        assert_eq!(Cadence::Watch.ms(), 1000);
+        assert_eq!(10_000 / Cadence::Watch.ms(), 10);
+    }
+
     /// A hidden window arms nothing at all, whatever a site wants, and the want
     /// does not survive to be armed by the next frame.
     #[test]
