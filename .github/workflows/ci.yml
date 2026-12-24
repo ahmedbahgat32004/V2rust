@@ -555,7 +555,11 @@ jobs:
   publish:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    needs: [windows, package]
+    # Every test job, not only the two that produce the assets. 1.230 published
+    # while the linux and msrv suites were red, because this line did not name
+    # them: the tag is created here, so a cut has to be green everywhere before
+    # this job is allowed to run.
+    needs: [linux, msrv, windows, package]
     permissions:
       contents: write
     steps:

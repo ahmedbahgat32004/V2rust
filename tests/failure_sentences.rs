@@ -338,6 +338,11 @@ fn a_plain_resolver_is_labelled_unauthenticated_in_both_places() {
 #[test]
 fn a_locked_link_and_a_failed_repair_speak_his_language() {
     let _serial = lang_lock();
+    // the language is process-wide, and this file leaves it where the last test
+    // put it: the English pass has to start from English, which it did not in
+    // 1.230's first CI run - the test passed here by the order the tests happened
+    // to run in and failed on the runner
+    lang::set(Lang::English);
     use v2rayrust::locked;
     let mut sentences: Vec<(String, String)> = Vec::new();
     // locked: every refusal the module can give for text that is not a link
