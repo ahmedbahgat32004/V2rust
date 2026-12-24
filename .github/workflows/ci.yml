@@ -467,6 +467,56 @@ jobs:
             echo "::error::this run built a core that is not the pin ($size bytes, sha256 $sha); the app would refuse to start it, so nothing is packaged"
             exit 1
           fi
+      - name: the folder the installer carries
+        shell: pwsh
+        run: |
+          $d = "out/V2RayRust"
+          New-Item -ItemType Directory -Force -Path $d | Out-Null
+          Copy-Item "target/x86_64-pc-windows-gnu/release/V2RayRust.exe" $d
+          Copy-Item "pkg/sing-box.exe" $d
+          Copy-Item "dist/wintun.dll" $d
+          Copy-Item "dist/NOTICE.txt" $d
+          Copy-Item "dist/Fix-Network.bat" $d
+          Copy-Item "dist/licenses/LICENSE-*.txt" $d
+          Copy-Item "README.txt" $d
+          git rev-parse HEAD | Out-File -Encoding ascii "$d/SOURCE-COMMIT.txt"
+          Get-ChildItem $d | ForEach-Object { "{0} {1} bytes" -f $_.Name, $_.Length }
+      # The installer, built here rather than on a laptop: it carries the same exe
+      # and core this job just built and checked, and it is the artifact that gets
+      # published. ISCC comes with the runner image; a missing copy is installed
+      # once rather than assumed.
+      - name: build the installer
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version' | Select-Object -First 1).Line.Split('"')[1]
+          $v = ($v -split '\.')[0..1] -join '.'
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            Write-Output "no ISCC on the runner image: installing Inno Setup"
+            choco install innosetup --no-progress -y
+          }
+          if (!(Test-Path $iscc)) {
+            Write-Output "::error::no ISCC on this runner, so no installer was built"
+            exit 1
+          }
+          & $iscc "/DAppVersion=$v" "/O$PWD" "dist/v2rayrust.iss"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::error::ISCC refused the installer script"
+            exit 1
+          }
+          $setup = "V2RayRust-$v-setup.exe"
+          if (!(Test-Path $setup)) {
+            Write-Output "::error::ISCC ran and produced no $setup"
+            exit 1
+          }
+          $size = (Get-Item $setup).Length
+          $sha = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "setup: $setup, $size bytes, sha256 $sha" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-setup
+          path: V2RayRust-*-setup.exe
+          if-no-files-found: error
       - name: assemble the zip
         run: |
           set -eu
@@ -559,6 +609,10 @@ jobs:
         with:
           name: windows-zip
           path: dist-zip
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-setup
+          path: dist-setup
       - name: the note is the README's own section for this version
         run: |
           set -eu
@@ -588,14 +642,27 @@ jobs:
           # overwritten, because a published asset is not a thing to replace
           # quietly.
           want="sha256:$(sha256sum dist-zip/V2RayRust-*-windows-x64.zip | cut -d' ' -f1)"
-          have=$(gh release view "$tag" --json assets -q '.assets[] | select(.name | startswith("V2RayRust-")) | .digest' | head -1)
+          have=$(gh release view "$tag" --json assets -q '.assets[] | select(.name | endswith("-windows-x64.zip")) | .digest' | head -1)
           if [ -n "$have" ] && [ "$have" = "$want" ]; then
-            echo "the release already carries this exact asset ($want): nothing to upload"
+            echo "the release already carries this exact zip ($want): nothing to upload"
           elif [ -n "$have" ]; then
-            echo "::error::the release already carries a different asset ($have); this run built $want"
+            echo "::error::the release already carries a different zip ($have); this run built $want"
             exit 1
           else
             gh release upload "$tag" dist-zip/V2RayRust-*-windows-x64.zip
+          fi
+          # The installer, held to the same rule: the same bytes are left alone,
+          # different bytes under the same name stop the run instead of replacing
+          # a published asset.
+          want_setup="sha256:$(sha256sum dist-setup/V2RayRust-*-setup.exe | cut -d' ' -f1)"
+          have_setup=$(gh release view "$tag" --json assets -q '.assets[] | select(.name | endswith("-setup.exe")) | .digest' | head -1)
+          if [ -n "$have_setup" ] && [ "$have_setup" = "$want_setup" ]; then
+            echo "the release already carries this exact installer ($want_setup): nothing to upload"
+          elif [ -n "$have_setup" ]; then
+            echo "::error::the release already carries a different installer ($have_setup); this run built $want_setup"
+            exit 1
+          else
+            gh release upload "$tag" dist-setup/V2RayRust-*-setup.exe
           fi
           gh release view "$tag" --json assets -q '.assets[] | "\(.name) \(.size) \(.digest)"' | tee -a "$GITHUB_STEP_SUMMARY"
       # The release records which branch it was cut from. `gh release create`
@@ -623,5 +690,17 @@ jobs:
           echo "asset    sha256: $b" | tee -a "$GITHUB_STEP_SUMMARY"
           if [ "$a" != "$b" ]; then
             echo "::error::the published asset is not the artifact this run built and tested"
+            exit 1
+          fi
+          # and the installer, the same way: downloaded from the release and
+          # compared with the file this run built
+          mkdir -p back-setup
+          gh release download "$tag" --pattern 'V2RayRust-*-setup.exe' --dir back-setup
+          c=$(sha256sum dist-setup/V2RayRust-*-setup.exe | cut -d' ' -f1)
+          d=$(sha256sum back-setup/V2RayRust-*-setup.exe | cut -d' ' -f1)
+          echo "installer artifact sha256: $c" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "installer asset    sha256: $d" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$c" != "$d" ]; then
+            echo "::error::the published installer is not the artifact this run built"
             exit 1
           fi
