@@ -558,6 +558,30 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-zip
+          path: dist-zip
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-setup
+          path: dist-setup
+      # Both artifacts, checked before the tag exists. A cut is one thing: the zip
+      # and the installer it carries. If the setup was not built, this stops while
+      # there is still no tag, rather than publishing a release whose notes promise
+      # an installer it does not have.
+      - name: both artifacts are here before anything is tagged
+        run: |
+          set -eu
+          ls -l dist-zip dist-setup
+          if ! ls dist-zip/V2RayRust-*-windows-x64.zip >/dev/null 2>&1; then
+            echo "::error::no zip artifact: nothing to publish, so nothing is tagged"
+            exit 1
+          fi
+          if ! ls dist-setup/V2RayRust-*-setup.exe >/dev/null 2>&1; then
+            echo "::error::no installer artifact: a cut without the installer is not this cut, so nothing is tagged"
+            exit 1
+          fi
       # The order is the whole point of this job: the tag is created here, after
       # the matrix is green, at the commit the matrix built. A dispatch run that
       # names a version the tree does not carry stops before it creates
@@ -605,14 +629,6 @@ jobs:
           else
             echo "TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
           fi
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: windows-zip
-          path: dist-zip
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: windows-setup
-          path: dist-setup
       - name: the note is the README's own section for this version
         run: |
           set -eu
