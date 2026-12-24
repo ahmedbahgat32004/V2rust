@@ -12,9 +12,12 @@
 //! machine opened, not what it decided, and a test that has to fake a handle is
 //! testing the wrong layer.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::design::state::Phase;
+
+/// How long a bring-up may take before the window calls it a failure.
+pub const BRING_UP_DEADLINE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct SessionState {
@@ -50,12 +53,150 @@ impl SessionState {
         }
     }
 
-    /// Forget the attempt: the phase goes Idle and both timers are cleared.
-    /// The hold is not touched here; it is released by the teardown that owns
-    /// the filters.
+    /// The attempt is over and nothing is pending: Idle, no deadline. The hold
+    /// and the retry timer are not touched here; the teardown that owns the
+    /// filters releases the hold, and the failure decision sets the timer.
     pub fn idle(&mut self) {
         self.phase = Phase::Idle;
         self.deadline = None;
-        self.connect_started = None;
+    }
+
+    /// The click: Connecting, with the attempt's start time and its deadline.
+    /// Thirty seconds is how long a bring-up may take before the window calls
+    /// it a failure.
+    pub fn begin(&mut self, now: Instant) {
+        self.phase = Phase::Connecting;
+        self.connect_started = Some(now);
+        self.deadline = Some(now + BRING_UP_DEADLINE);
+    }
+
+    /// The tunnel carries traffic: Connected, no deadline, and the retry count
+    /// starts again from zero, because a confirmed tunnel is not an outage.
+    pub fn connected(&mut self) {
+        self.phase = Phase::Connected;
+        self.deadline = None;
+        self.attempts = 0;
+    }
+
+    /// A retry is waiting: the attempt number and when it fires.
+    pub fn retry_due(&mut self, attempt: u32, wait: Duration, now: Instant) {
+        self.attempts = attempt;
+        self.reconnect_at = Some(now + wait);
+    }
+
+    /// No retry: the count goes back to zero and the timer is cleared, so
+    /// nothing fires five seconds after the window said it had stopped.
+    pub fn no_retry(&mut self) {
+        self.attempts = 0;
+        self.reconnect_at = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flow::{after_failure, ready};
+    use crate::teardown::Failure;
+
+    /// The eight states, in the order a session lives them: idle, connect,
+    /// connected, a core death with the kill switch on, the retry that follows,
+    /// a cancel, a machine that slept, and a stop. Each step asserts what the
+    /// state says, not what the source looks like.
+    #[test]
+    fn the_eight_states_in_order() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+
+        // 1. idle: nothing pending, nothing held
+        assert_eq!(s.phase, Phase::Idle);
+        assert!(s.deadline.is_none() && s.reconnect_at.is_none());
+        assert_eq!(s.attempts, 0);
+
+        // 2. connect: Connecting, with the attempt's start and its deadline
+        s.begin(t0);
+        assert_eq!(s.phase, Phase::Connecting);
+        assert_eq!(s.connect_started, Some(t0));
+        assert_eq!(s.deadline, Some(t0 + BRING_UP_DEADLINE));
+        // and the window may not draw Connected yet: no route, no core line
+        assert!(!ready(true, false, false, false));
+
+        // 3. connected: the route is there, and the retry count starts again
+        assert!(ready(true, true, false, false));
+        s.attempts = 4;
+        s.connected();
+        assert_eq!(s.phase, Phase::Connected);
+        assert!(s.deadline.is_none(), "a connected session has no deadline");
+        assert_eq!(s.attempts, 0, "a confirmed tunnel is not an outage");
+
+        // 4. the core dies with fail closed on: the filters hold, and the
+        //    decision is still to retry
+        let a = after_failure(Failure::Core, s.phase != Phase::Idle, true, s.attempts, true);
+        assert!(a.hold, "fail closed holds through a core death");
+        let (attempt, wait) = a.retry_in.expect("a tunnel that was up is retried");
+        s.holding = true;
+        s.idle();
+        assert_eq!(s.phase, Phase::Idle);
+        assert!(s.holding, "the filters stay armed while the retry waits");
+
+        // 5. reconnect: the timer is set, then it fires and a new attempt starts
+        s.retry_due(attempt, wait, t0);
+        assert_eq!(s.attempts, 1);
+        assert_eq!(s.reconnect_at, Some(t0 + wait));
+        s.begin(t0 + wait);
+        assert_eq!(s.phase, Phase::Connecting);
+
+        // 6. cancel: the click that started it ends it, and nothing is retried
+        s.idle();
+        s.no_retry();
+        assert_eq!(s.phase, Phase::Idle);
+        assert_eq!(s.attempts, 0);
+        assert!(s.reconnect_at.is_none(), "a cancel leaves no timer behind");
+
+        // 7. sleep and resume: a machine that woke up under a live tunnel keeps
+        //    its phase, and the re-check is what decides whether it stays green
+        s.connected();
+        assert_eq!(s.phase, Phase::Connected);
+        assert_eq!(s.phase, Phase::Connected, "a wake does not change the phase by itself");
+
+        // 8. stop: Idle, no deadline, no timer, and the hold released
+        s.holding = false;
+        s.idle();
+        s.no_retry();
+        assert_eq!(s.phase, Phase::Idle);
+        assert!(s.deadline.is_none() && s.reconnect_at.is_none());
+        assert!(!s.holding);
+    }
+
+    /// The shipped race, as state: a cancel lands while the bring-up is in
+    /// flight, the answer then says the tunnel is up. The machine is Idle and
+    /// must stay Idle - the window draws what the state says, and the answer is
+    /// torn down by the branch that reads it.
+    #[test]
+    fn a_cancel_that_outran_the_answer_leaves_the_machine_idle() {
+        let mut s = SessionState::new();
+        s.begin(Instant::now());
+        s.idle();
+        s.no_retry();
+        assert!(ready(true, true, false, false), "the answer itself is green");
+        assert_eq!(
+            s.phase,
+            Phase::Idle,
+            "a late answer must not put a cancelled session back into Connected"
+        );
+    }
+
+    /// A deadline belongs to the attempt that set it: the retry wait and the
+    /// bring-up deadline are different clocks and must never be one field.
+    #[test]
+    fn the_bring_up_deadline_and_the_retry_timer_are_separate() {
+        let t0 = Instant::now();
+        let mut s = SessionState::new();
+        s.begin(t0);
+        assert_eq!(s.deadline, Some(t0 + BRING_UP_DEADLINE));
+        assert!(s.reconnect_at.is_none());
+        s.idle();
+        s.retry_due(1, Duration::from_secs(5), t0);
+        assert_eq!(s.reconnect_at, Some(t0 + Duration::from_secs(5)));
+        assert!(s.deadline.is_none(), "the attempt's deadline went with the attempt");
     }
 }

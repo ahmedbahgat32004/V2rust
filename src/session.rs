@@ -1411,8 +1411,7 @@ impl App {
             return;
         }
         if self.state.phase != Phase::Idle {
-            self.state.attempts = 0;
-            self.state.reconnect_at = None;
+            self.state.no_retry();
             self.disconnect(true);
         }
         self.mode = m;
@@ -1547,8 +1546,7 @@ impl App {
             self.stop_traffic();
             self.stats_pending = None;
         }
-        self.state.phase = Phase::Idle;
-        self.state.deadline = None;
+        self.state.idle();
         self.state.holding = hold;
         if hold {
             self.notice = Some(
@@ -1621,8 +1619,7 @@ impl App {
         }
         let w = release_in(s, self.child.take(), self.proxy_backup.take());
         self.apply_released(w, s, hold);
-        self.state.phase = Phase::Idle;
-        self.state.deadline = None;
+        self.state.idle();
     }
 
     pub(crate) fn rollback(&mut self, reason: String) {
@@ -1657,12 +1654,10 @@ impl App {
             self.st.fail_closed,
         );
         if let Some((attempt, wait)) = after.retry_in {
-            self.state.attempts = attempt;
-            self.state.reconnect_at = Some(Instant::now() + wait);
+            self.state.retry_due(attempt, wait, Instant::now());
             self.log(format!("Retrying in {}s (attempt {})", wait.as_secs(), self.state.attempts));
         } else {
-            self.state.attempts = 0;
-            self.state.reconnect_at = None;
+            self.state.no_retry();
             if f == v2rayrust::teardown::Failure::Config {
                 self.log("Not retrying: the core refused this config. Fix the server or the link, then press Retry.");
             } else {
@@ -1787,9 +1782,8 @@ impl App {
         // name lookup, the config, the check, the kill switch and the core -
         // happens on a worker. His log measured that at 1802 ms; none of it is
         // drawing, and none of it may hold the frame that drew the click.
-        self.state.phase = Phase::Connecting;
-        self.state.connect_started = Some(Instant::now());
-        self.state.deadline = Some(Instant::now() + Duration::from_secs(30));
+        // the attempt's own state, in one place a test can drive
+        self.state.begin(Instant::now());
         self.bringup_cancel
             .store(false, std::sync::atomic::Ordering::Relaxed);
         let plan = BringUp {
@@ -1835,8 +1829,7 @@ impl App {
                     );
                     let hold = v2rayrust::teardown::holds_filters(f, true, self.st.fail_closed);
                     self.stop_async_with(StopKind::Quiet, s, hold, Some(u.child), u.proxy_backup);
-                    self.state.phase = Phase::Idle;
-                    self.state.deadline = None;
+                    self.state.idle();
                     return;
                 }
                 self.child = Some(u.child);
@@ -1912,8 +1905,7 @@ impl App {
             }
             Brought::Cancelled => {
                 self.release_async(v2rayrust::teardown::Failure::Stop);
-                self.state.phase = Phase::Idle;
-                self.state.deadline = None;
+                self.state.idle();
             }
         }
     }
@@ -2723,8 +2715,7 @@ impl App {
         self.cleanup_tunnel();
         let _ = std::fs::remove_file(store::data_dir().join("tunnel-active"));
         self.disarm_kill_switch();
-        self.state.phase = Phase::Idle;
-        self.state.deadline = None;
+        self.state.idle();
         self.torn_down = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         // a hidden window can sit in an idle event loop, so poke it: the close
@@ -3640,9 +3631,7 @@ impl App {
                     let socks_open = !vpn && core_proc::port_open(self.st.socks_port);
                     let ready = v2rayrust::flow::ready(vpn, owns, by_log, socks_open);
                     if ready {
-                        self.state.phase = Phase::Connected;
-                        self.state.deadline = None;
-                        self.state.attempts = 0;
+                        self.state.connected();
                         // green has to mean a packet got through: ask the server
                         // the real question once, now, rather than waiting for a
                         // refusal in the core's log to prompt it
