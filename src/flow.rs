@@ -116,6 +116,28 @@ pub fn ready(vpn: bool, owns_default_route: bool, core_said_tun_started: bool, s
     }
 }
 
+/// What to do with an answer that says the tunnel is up.
+///
+/// The race: the click that cancels lands while the bring-up is in flight, and
+/// the answer arrives after it saying the tunnel is up. Adopting it puts a
+/// cancelled session back into Connected over a core the user already asked to
+/// stop; the child the worker started is a child only that worker's answer can
+/// hand over, so it is torn down instead. Both the flag and the answer are real;
+/// the flag wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpAnswer {
+    Adopt,
+    TearDownLate,
+}
+
+pub fn on_up_answer(cancel_seen: bool) -> UpAnswer {
+    if cancel_seen {
+        UpAnswer::TearDownLate
+    } else {
+        UpAnswer::Adopt
+    }
+}
+
 /// Whether a wake - the machine slept, or the network moved under a live tunnel
 /// - means the tunnel has to be checked again.
 ///
@@ -238,6 +260,18 @@ mod tests {
         assert!(ready(false, false, false, true));
         assert!(!ready(false, false, false, false));
         assert!(!ready(false, true, true, false), "a route table is not a socks port");
+    }
+
+    /// The shipped race: a cancel lands while the bring-up is in flight, and the
+    /// answer then says the tunnel is up. It is torn down, never adopted.
+    #[test]
+    fn a_cancel_that_arrived_after_the_tunnel_came_up_is_torn_down_not_adopted() {
+        assert_eq!(on_up_answer(false), UpAnswer::Adopt, "no cancel: adopt the tunnel");
+        assert_eq!(
+            on_up_answer(true),
+            UpAnswer::TearDownLate,
+            "a cancel that outran the answer must tear the late tunnel down, not draw it green"
+        );
     }
 
     /// The lid closed under a green tunnel: the machine woke with the core

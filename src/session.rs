@@ -1811,9 +1811,13 @@ impl App {
     pub(crate) fn apply_brought(&mut self, b: Brought) {
         match b {
             Brought::Up(u) => {
-                if self
+                // the flag wins over the answer, and the rule is tested in
+                // flow::on_up_answer
+                let cancelled = self
                     .bringup_cancel
-                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                if v2rayrust::flow::on_up_answer(cancelled)
+                    == v2rayrust::flow::UpAnswer::TearDownLate
                 {
                     // Cancelled while it was starting: the child it started and
                     // the proxy backup it made go to a worker with the rest of
