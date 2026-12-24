@@ -137,3 +137,39 @@ fn collect(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
         }
     }
 }
+
+/// Green means the route table hands the tunnel the traffic, and nothing else.
+///
+/// The branch this guards reported the connection as up after eight seconds
+/// because the adapter existed - true before any route is installed, and true for a
+/// leftover adapter from an earlier run - so the window said Connected over a tunnel
+/// that carried nothing. It is gone, and this fails the day it comes back in any
+/// wording: no fallback that turns "the adapter is there" into "connected".
+#[test]
+fn nothing_reports_the_tunnel_up_on_the_adapter_alone() {
+    let src = read("src/session.rs");
+    for phrase in [
+        "Reporting the connection as up",
+        "read_tunnel(v2rayrust::vpn::TUN_NAME)\n                                .is_some()\n                                && self",
+    ] {
+        assert!(
+            !src.contains(phrase),
+            "the eight-second fallback that called a bare adapter Connected is back: {phrase}"
+        );
+    }
+    // and the phase is entered on the route, or on the core's own started line
+    let at = src.find("Mode::Vpn => {").expect("the VPN readiness branch");
+    let end = at + 2000.min(src.len() - at);
+    let body = &src[at..end];
+    assert!(body.contains("tunnel_owns_default_route"), "the route check is gone from readiness");
+}
+
+/// A failed upgrade against the connected server is the amber state, not green.
+#[test]
+fn a_probe_that_fails_reaches_the_card() {
+    let src = read("src/session.rs");
+    let at = src.find("let found = self.hs_result").expect("the probe's answer is never read");
+    let body = &src[at..(at + 900).min(src.len())];
+    assert!(body.contains("self.tunnel_bad = Some(e)"), "a failed probe does not mark the tunnel bad");
+    assert!(body.contains("self.tunnel_bad = None"), "a good probe never clears the mark");
+}

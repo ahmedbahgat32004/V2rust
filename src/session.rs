@@ -1258,6 +1258,7 @@ impl App {
             ip_tries: 0,
             ping_at: None,
             handshake_probe_at: None,
+            hs_result: std::sync::Arc::new(std::sync::Mutex::new(None)),
             handshake_probe_len: 0,
             route_warned: false,
             resolver_input: String::new(),
@@ -1944,11 +1945,20 @@ impl App {
         // decided here, before the thread: the probe sends the server's own path,
         // so it only goes over a certificate the user has already accepted
         let insecure = self.st.allow_insecure || self.st.insecure_confirmed;
+        // The answer goes two places: the log, where it always went, and a slot the
+        // next frame reads, because a failed upgrade against the server we are
+        // connected to is the tunnel being up and carrying nothing - the amber
+        // state, not a green one.
+        let slot = self.hs_result.clone();
         std::thread::spawn(move || {
-            let line = match v2rayrust::probe::ws_probe(&srv, insecure) {
-                Ok(a) => format!("handshake check: {}", a.summary()),
+            let res = v2rayrust::probe::ws_probe(&srv, insecure).map(|_| ());
+            let line = match &res {
+                Ok(()) => "handshake check: the server answered the upgrade".to_string(),
                 Err(e) => format!("handshake check could not be made: {e}"),
             };
+            if let Ok(mut g) = slot.lock() {
+                *g = Some(res);
+            }
             core_proc::push(&logs, format!("{} {}", clock(), line));
         });
     }
@@ -3493,6 +3503,28 @@ impl App {
             ));
             self.probe_hold = Some(now + v2rayrust::probe::BURST_PROBE_HOLD);
         }
+        // What the last probe found, read here: a failed upgrade against the
+        // server we are connected to means the tunnel is up and nothing is
+        // getting through it, which the card shows in amber instead of green.
+        let found = self.hs_result.lock().ok().and_then(|mut g| g.take());
+        if let Some(res) = found {
+            match res {
+                Ok(()) => {
+                    if self.tunnel_bad.is_some() {
+                        self.tunnel_bad = None;
+                        self.log("the tunnel is carrying traffic again: the server answered the upgrade.");
+                    }
+                }
+                Err(e) => {
+                    if self.tunnel_bad.is_none() {
+                        self.log(format!(
+                            "warning: the tunnel is up but the server did not answer the upgrade, so nothing may be getting through it - {e}"
+                        ));
+                    }
+                    self.tunnel_bad = Some(e);
+                }
+            }
+        }
         // A handshake the front refused is not fatal, and the core's line
         // carries only the code. One probe turns it into the address the
         // request was sent to and the server that answered it, and the rate
@@ -3583,25 +3615,15 @@ impl App {
                                     })
                                 })
                                 .unwrap_or(false);
-                            if owns || by_log {
-                                true
-                            } else if v2rayrust::usage::read_tunnel(v2rayrust::vpn::TUN_NAME)
-                                .is_some()
-                                && self
-                                    .deadline
-                                    .map(|d| Instant::now() + Duration::from_secs(8) > d)
-                                    .unwrap_or(false)
-                            {
-                                if !self.route_warned {
-                                    self.route_warned = true;
-                                    self.log(
-                                        "warning: the tunnel adapter is up but the default route does not point at it yet. Reporting the connection as up; if pages do not load, disconnect and reconnect.",
-                                    );
-                                }
-                                true
-                            } else {
-                                false
-                            }
+                            // No grace period, no "report it up and warn": green
+                            // means the route table hands the tunnel the traffic.
+                            // The branch that used to sit here reported the
+                            // connection as up after eight seconds because the
+                            // adapter existed, which is true before any route is
+                            // installed and true for a leftover adapter from an
+                            // earlier run - so the window said Connected over a
+                            // tunnel that carried nothing.
+                            owns || by_log
                         }
                         Mode::Proxy => core_proc::port_open(self.st.socks_port),
                     };
@@ -3609,6 +3631,10 @@ impl App {
                         self.phase = Phase::Connected;
                         self.deadline = None;
                         self.attempts = 0;
+                        // green has to mean a packet got through: ask the server
+                        // the real question once, now, rather than waiting for a
+                        // refusal in the core's log to prompt it
+                        self.start_handshake_probe();
                         // When this server last carried a connection, for the
                         // list's "last used" order. The key is the server's own,
                         // so a subscription refresh that replaces the record
