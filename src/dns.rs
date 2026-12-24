@@ -574,6 +574,19 @@ fn dns_query(host: &str, id: u16, qtype: u16) -> Vec<u8> {
 
 /// Step over a name, which may be a compression pointer, and return the offset
 /// just past it.
+/// The sentence a person reads, in the language the window is in.
+///
+/// Every failure this module reports is something he sees when a lookup does not
+/// work, so each one goes through the table rather than reaching him in English at
+/// the moment something is wrong.
+fn say(en: &'static str) -> String {
+    crate::lang::tr(en).to_string()
+}
+
+fn sayf(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
+    crate::lang::trf(en, args)
+}
+
 fn skip_name(buf: &[u8], mut i: usize) -> Option<usize> {
     loop {
         let len = *buf.get(i)? as usize;
@@ -624,14 +637,14 @@ fn dns_answers(
     asked_type: u16,
 ) -> Result<Vec<IpAddr>, ServerDnsError> {
     if buf.len() < 12 {
-        return Err(ServerDnsError::NoAnswer("the answer was too short to be DNS".into()));
+        return Err(ServerDnsError::NoAnswer(say("the answer was too short to be DNS")));
     }
     if u16::from_be_bytes([buf[0], buf[1]]) != id {
-        return Err(ServerDnsError::NoAnswer("the answer had a different query id".into()));
+        return Err(ServerDnsError::NoAnswer(say("the answer had a different query id")));
     }
     let flags = u16::from_be_bytes([buf[2], buf[3]]);
     if flags & 0x8000 == 0 {
-        return Err(ServerDnsError::NoAnswer("the answer was not a response".into()));
+        return Err(ServerDnsError::NoAnswer(say("the answer was not a response")));
     }
     let rcode = flags & 0x000F;
     let qd = u16::from_be_bytes([buf[4], buf[5]]) as usize;
@@ -640,7 +653,7 @@ fn dns_answers(
         return Err(ServerDnsError::NoSuchName("the name does not exist".into()));
     }
     if rcode != 0 {
-        return Err(ServerDnsError::NoAnswer(format!("the server answered with error code {rcode}")));
+        return Err(ServerDnsError::NoAnswer(sayf("the server answered with error code {}", &[&rcode])));
     }
     // The answer has to be an answer to the question we asked. Without this a
     // server - or anything that can win the race to reply - answers with any name
@@ -654,12 +667,12 @@ fn dns_answers(
     }
     let mut i = 12;
     let (name, next) = read_question_name(buf, i)
-        .ok_or_else(|| ServerDnsError::NoAnswer("the question was not a name".into()))?;
+        .ok_or_else(|| ServerDnsError::NoAnswer(say("the question was not a name")))?;
     i = next;
     let qtype = buf
         .get(i..i + 2)
         .map(|b| u16::from_be_bytes([b[0], b[1]]))
-        .ok_or_else(|| ServerDnsError::NoAnswer("the question was cut short".into()))?;
+        .ok_or_else(|| ServerDnsError::NoAnswer(say("the question was cut short")))?;
     if name != asked.trim_end_matches('.').to_ascii_lowercase() {
         return Err(ServerDnsError::NoAnswer(
             "the answer was for a different name than the one asked".into(),
@@ -674,16 +687,16 @@ fn dns_answers(
     let mut out = Vec::new();
     for _ in 0..an {
         i = skip_name(buf, i)
-            .ok_or_else(|| ServerDnsError::NoAnswer("an answer was cut short".into()))?;
+            .ok_or_else(|| ServerDnsError::NoAnswer(say("an answer was cut short")))?;
         let tail = buf
             .get(i..i + 10)
-            .ok_or_else(|| ServerDnsError::NoAnswer("an answer was cut short".into()))?;
+            .ok_or_else(|| ServerDnsError::NoAnswer(say("an answer was cut short")))?;
         let qtype = u16::from_be_bytes([tail[0], tail[1]]);
         let rdlen = u16::from_be_bytes([tail[8], tail[9]]) as usize;
         i += 10;
         let rdata = buf
             .get(i..i + rdlen)
-            .ok_or_else(|| ServerDnsError::NoAnswer("an answer was cut short".into()))?;
+            .ok_or_else(|| ServerDnsError::NoAnswer(say("an answer was cut short")))?;
         i += rdlen;
         match (qtype, rdlen) {
             (1, 4) => out.push(IpAddr::from([rdata[0], rdata[1], rdata[2], rdata[3]])),
@@ -724,8 +737,8 @@ pub fn ask_at(
     let ip: IpAddr = server
         .trim()
         .parse()
-        .map_err(|_| ServerDnsError::NoAnswer(format!("{server} is not an IP address")))?;
-    let mut last = ServerDnsError::NoAnswer(format!("{server} did not answer"));
+        .map_err(|_| ServerDnsError::NoAnswer(sayf("{} is not an IP address", &[&server])))?;
+    let mut last = ServerDnsError::NoAnswer(sayf("{} did not answer", &[&server]));
     for qtype in [1u16, 28u16] {
         let id = (std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -735,22 +748,22 @@ pub fn ask_at(
         let sock = match std::net::UdpSocket::bind(("0.0.0.0", 0)) {
             Ok(s) => s,
             Err(e) => {
-                return Err(ServerDnsError::NoAnswer(format!("could not open a socket: {e}")))
+                return Err(ServerDnsError::NoAnswer(sayf("could not open a socket: {}", &[&e])))
             }
         };
         let dest = std::net::SocketAddr::new(ip, port);
         if let Err(e) = sock.connect(dest) {
-            return Err(ServerDnsError::NoAnswer(format!("{server} could not be reached: {e}")));
+            return Err(ServerDnsError::NoAnswer(sayf("{} could not be reached: {}", &[&server, &e])));
         }
         let _ = sock.set_read_timeout(Some(cap));
         if let Err(e) = sock.send(&dns_query(host, id, qtype)) {
-            return Err(ServerDnsError::NoAnswer(format!("{server} could not be reached: {e}")));
+            return Err(ServerDnsError::NoAnswer(sayf("{} could not be reached: {}", &[&server, &e])));
         }
         let mut buf = [0u8; 1232];
         match sock.recv(&mut buf) {
             Ok(n) => match dns_answers(&buf[..n], id, host, qtype) {
                 Ok(v) if !v.is_empty() => return Ok(v),
-                Ok(_) => last = ServerDnsError::NoAnswer(format!("{server} answered with no address")),
+                Ok(_) => last = ServerDnsError::NoAnswer(sayf("{} answered with no address", &[&server])),
                 Err(e) => {
                     // "does not exist" is the one answer worth stopping on: a
                     // second server cannot make the name exist
@@ -805,7 +818,7 @@ pub fn resolve_name_at(
                     .or_else(|| found.first())
                     .copied()
                     .ok_or_else(|| {
-                        ServerDnsError::NoAnswer(format!("{server} answered with no address"))
+                        ServerDnsError::NoAnswer(sayf("{} answered with no address", &[&server]))
                     })?;
                 return Ok((
                     pick,

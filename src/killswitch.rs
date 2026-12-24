@@ -361,9 +361,13 @@ pub fn arm_for_core_full(
 pub fn arm_line(o: &Outcome) -> String {
     match o {
         Outcome::Armed(n) => line(true, *n),
-        Outcome::NoAddress => "warning: the kill switch was not armed: the server address is not one this app can allow through, so blocking everything would also block the tunnel.".to_string(),
-        Outcome::Refused(e) => format!(
-            "warning: the kill switch could not be armed: {e}. The tunnel still runs, but nothing is blocked if it drops."
+        Outcome::NoAddress => crate::lang::tr(
+            "warning: the kill switch was not armed: the server address is not one this app can allow through, so blocking everything would also block the tunnel.",
+        )
+        .to_string(),
+        Outcome::Refused(e) => crate::lang::trf(
+            "warning: the kill switch could not be armed: {}. The tunnel still runs, but nothing is blocked if it drops.",
+            &[&e],
         ),
     }
 }
@@ -376,8 +380,9 @@ pub fn arm_line(o: &Outcome) -> String {
 /// a server that suddenly cannot be reached with the switch on is the switch
 /// refusing them, not the server being down.
 pub fn failure_sentence(why: &str) -> String {
-    format!(
-        "The kill switch is on but Windows would not accept its filters ({why}), so nothing is being blocked. The tunnel itself is fine; if it drops, traffic is not held back. If connecting fails from here, read it as the switch refusing, not as the server being unreachable. The exact message is in the log."
+    crate::lang::trf(
+        "The kill switch is on but Windows would not accept its filters ({}), so nothing is being blocked. The tunnel itself is fine; if it drops, traffic is not held back. If connecting fails from here, read it as the switch refusing, not as the server being unreachable. The exact message is in the log.",
+        &[&why],
     )
 }
 
@@ -663,8 +668,10 @@ pub fn packet_layer_covers_addr(addr: &str) -> bool {
 
 /// The sentence for the window when only one layer is covering the session.
 pub fn one_layer_line() -> String {
-    "The switch is covering new connections only this session: the server's address could not be resolved in advance, so the packet layer is not armed and a connection that was already open is not held back."
-        .to_string()
+    crate::lang::tr(
+        "The switch is covering new connections only this session: the server's address could not be resolved in advance, so the packet layer is not armed and a connection that was already open is not held back.",
+    )
+    .to_string()
 }
 
 /// Whether arming has to replace what is already there. A second session can be
