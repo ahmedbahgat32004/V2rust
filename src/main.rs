@@ -348,6 +348,10 @@ struct App {
     /// when the post-connect reading is next due, and how many have been tried
     ip_due: Option<Instant>,
     ip_tries: u8,
+    /// Sleep, resume and the network moving under a live tunnel, noticed
+    /// between frames: the app's own state does not change when the machine
+    /// sleeps, so nothing else here would ever see it.
+    resume: v2rayrust::resume::Watch,
     /// when the ping button's answer appeared, so it can clear itself
     ping_at: Option<Instant>,
     /// the last share that copied, and how many links: shown for a few seconds

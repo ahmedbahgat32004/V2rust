@@ -1255,6 +1255,7 @@ impl App {
             rx_real: None,
             real_next: None,
             ip_due: None,
+            resume: v2rayrust::resume::Watch::new(),
             ip_tries: 0,
             ping_at: None,
             handshake_probe_at: None,
@@ -2940,6 +2941,24 @@ impl App {
     }
 
     pub(crate) fn tick(&mut self) {
+        // A machine that slept, or a network that moved under a live tunnel,
+        // leaves every piece of the app's own state untouched: the core keeps
+        // running and the disc keeps its green. Both are noticed here and answered
+        // with a check, and only a failed check turns the disc amber.
+        match self.resume.tick(Instant::now(), v2rayrust::resume::net_fingerprint) {
+            v2rayrust::resume::Change::Nothing => {}
+            change => {
+                let what = match change {
+                    v2rayrust::resume::Change::Resumed => "the machine woke up",
+                    _ => "the network changed",
+                };
+                self.log(format!("{what}, so the tunnel is being checked again."));
+                if self.phase == Phase::Connected {
+                    self.start_handshake_probe();
+                    self.ip_due = Some(Instant::now());
+                }
+            }
+        }
         // one pre-flight result per frame: the walk runs on its own thread and
         // this is where each layer lands on the screen
         self.tick_preflight();
