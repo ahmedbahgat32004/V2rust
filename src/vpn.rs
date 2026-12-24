@@ -113,6 +113,17 @@ pub fn check_supported(srv: &Server, mode: Mode) -> Result<(), String> {
             &[&security],
         ));
     }
+    // Trojan is TLS by definition, and a trojan outbound without a TLS block is
+    // one the server can only drop: sing-box would dial plaintext trojan at the
+    // server's TLS port. Refused here, with the fix in the sentence, rather than
+    // written and run.
+    // tls and reality both put a TLS session on the wire; "none" and an empty
+    // field put plaintext trojan there, which no server accepts.
+    if crate::link::tls_implied(&srv.protocol) && (security.is_empty() || security == "none") {
+        return Err(say(
+            "a trojan server needs TLS: the connection is a TLS session with the password hashed inside it, so a trojan server saved without TLS cannot be accepted by any server. Open the server and set TLS to tls.",
+        ));
+    }
     if srv.mux && !matches!(srv.protocol.as_str(), "vless" | "vmess" | "trojan" | "shadowsocks") {
         return Err(sayf(
             "multiplexing is not available for {} servers. Turn it off for this server.",
@@ -2185,6 +2196,27 @@ mod stats_tests {
 #[cfg(test)]
 mod test_outbound_tests {
     use super::*;
+
+    /// Trojan is a TLS session with the password hashed inside it, so an
+    /// outbound without a TLS block is one no server can accept. The config
+    /// builder refuses it with the fix in the sentence, rather than writing a
+    /// plaintext trojan dial at a TLS port - the shape of "the same server works
+    /// in another client and not in ours".
+    #[test]
+    fn a_trojan_outbound_without_tls_is_refused_and_the_reason_names_the_fix() {
+        let mut t = srv("trojan.example.com", "trojan");
+        t.password = "hunter2".to_string();
+        t.security = "none".to_string();
+        let e = check_supported(&t, Mode::Vpn).expect_err("a plaintext trojan server was accepted");
+        assert!(e.contains("needs TLS"), "the sentence does not name the reason: {e}");
+        assert!(e.contains("set TLS to tls"), "the sentence does not name the fix: {e}");
+
+        // and the same server with TLS is accepted, and its outbound carries one
+        t.security = "tls".to_string();
+        check_supported(&t, Mode::Vpn).expect("a trojan server with TLS was refused");
+        let ob = outbound(&t).expect("an outbound");
+        assert!(ob.get("tls").is_some(), "the trojan outbound carries no tls block: {ob}");
+    }
 
     fn srv(host: &str, proto: &str) -> Server {
         let mut s = crate::link::parse_link(

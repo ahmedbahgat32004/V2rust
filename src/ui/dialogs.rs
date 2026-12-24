@@ -1127,6 +1127,9 @@ impl App {
         self.edit_security = match srv.security.as_str() {
             "tls" => "tls".to_string(),
             "reality" => "reality".to_string(),
+            // a trojan server with nothing saved yet is TLS: the form shows what
+            // the config will do, not a blank that saves as plaintext
+            "" if v2rayrust::link::tls_implied(&srv.protocol) => "tls".to_string(),
             _ => "none".to_string(),
         };
         self.edit_sni = srv.sni.clone();
@@ -1206,7 +1209,21 @@ if addr.is_empty() {
         cand.host = host;
         cand.network = if network.is_empty() { "tcp".to_string() } else { network };
         cand.service_name = service;
-        cand.security = if security.is_empty() { "none".to_string() } else { security };
+        // Trojan has no plaintext mode: its first bytes are a hashed password
+        // and a CONNECT request inside a TLS session, so a trojan server saved
+        // with an empty TLS field became "none" and its outbound carried no TLS
+        // block at all - a config the server can only drop. The link parser has
+        // always defaulted trojan to TLS; this is the same rule on the form.
+        let default_security = if v2rayrust::link::tls_implied(&cand.protocol) {
+            "tls"
+        } else {
+            "none"
+        };
+        cand.security = if security.is_empty() {
+            default_security.to_string()
+        } else {
+            security
+        };
         cand.sni = sni;
         cand.fingerprint = fp;
         cand.alpn = alpn;

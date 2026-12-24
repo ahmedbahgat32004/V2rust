@@ -81,6 +81,18 @@ pub struct Server {
     pub sub_key: String,
 }
 
+/// Whether a protocol is TLS by its own definition, so a server of it saved
+/// without a TLS choice is still a TLS server.
+///
+/// One rule, in one place, because it was in three and only one of them was
+/// right: the link parser defaulted trojan to TLS, `normalize` set it for an
+/// empty field, and the form and the config builder did not - so a trojan
+/// server typed in by hand could be saved with no TLS at all and the outbound
+/// then carried no TLS block, which no server accepts.
+pub fn tls_implied(protocol: &str) -> bool {
+    protocol.trim().eq_ignore_ascii_case("trojan")
+}
+
 impl Server {
     /// What makes this the same server across edits to other records, a
     /// reordering, or a delete somewhere else in the list. A reading is kept
@@ -154,7 +166,18 @@ impl Server {
             self.network = "tcp".to_string();
         }
         if self.security.is_empty() {
-            self.security = "none".to_string();
+            // Trojan has no plaintext mode: its first bytes are a hashed
+            // password and a CONNECT request inside a TLS session. The link
+            // parser has always known this (`parse_link`, "trojan is TLS by
+            // default; only an explicit security=none turns it off"); this is
+            // the same rule for a server typed in by hand, where an empty field
+            // used to become "none" and the outbound then carried no TLS block
+            // at all - a config the server can only drop.
+            self.security = if tls_implied(&self.protocol) {
+                "tls".to_string()
+            } else {
+                "none".to_string()
+            };
         }
         if self.fingerprint.is_empty() && self.security != "none" {
             self.fingerprint = "chrome".to_string();
@@ -1060,6 +1083,44 @@ pub fn to_link(s: &Server) -> Result<String, String> {
 #[cfg(test)]
 mod export_tests {
     use super::*;
+
+    /// Trojan has no plaintext mode. A server typed in by hand, whose TLS field
+    /// was left empty, used to become "none" - and the outbound then carried no
+    /// TLS block at all. The link parser has always known the rule; this is the
+    /// same rule on the manual path.
+    #[test]
+    fn a_trojan_server_typed_in_by_hand_is_tls_unless_it_says_otherwise() {
+        let mut t = Server {
+            protocol: "trojan".into(),
+            address: "t.example.com".into(),
+            port: 443,
+            password: "hunter2".into(),
+            ..Default::default()
+        };
+        t.normalize();
+        assert_eq!(t.security, "tls", "a hand-typed trojan server saved without TLS");
+        // an explicit none is the user's choice and stays
+        let mut n = Server {
+            protocol: "trojan".into(),
+            address: "t.example.com".into(),
+            port: 443,
+            password: "hunter2".into(),
+            security: "none".into(),
+            ..Default::default()
+        };
+        n.normalize();
+        assert_eq!(n.security, "none");
+        // and every other protocol keeps the old default
+        let mut v = Server {
+            protocol: "vless".into(),
+            address: "v.example.com".into(),
+            port: 443,
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            ..Default::default()
+        };
+        v.normalize();
+        assert_eq!(v.security, "none");
+    }
 
     fn srv(protocol: &str) -> Server {
         Server {
