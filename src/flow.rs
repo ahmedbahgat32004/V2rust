@@ -1,0 +1,217 @@
+//! What the session does after a failure: retry, wait, or stop.
+//!
+//! `teardown` owns what the machine has to put back; this owns the decision
+//! that follows it. The two are separate because they answer different
+//! questions and got both wrong at different times: teardown asked "what do I
+//! undo", and the retry question - whether the same attempt is worth repeating
+//! at all - was answered inline in the frame, in a chain of `if`s that no test
+//! could drive.
+//!
+//! Every rule here is a bug that shipped:
+//!
+//! * a config the core refused was retried every five seconds, so the reason
+//!   the window was showing was replaced by "Retrying in 5s" before he could
+//!   read it;
+//! * an attempt that never came up was retried on the same timer, so a wrong
+//!   server knocked ten times before the app admitted it;
+//! * a core death with the kill switch armed tore the filters down on the way
+//!   to a retry that was about to need them, which is the one moment they exist
+//!   for.
+//!
+//! The wait itself is `retry_wait` below; this module decides whether to ask for
+//! one and what number to hand it.
+
+use std::time::Duration;
+
+use crate::teardown::{holds_filters, Failure};
+
+/// How long to wait before retrying a dropped connection, by attempt.
+///
+/// The first retry is quick, because most drops are a hiccup. The second and
+/// third are not: a server whose front resets the handshake answers the same way
+/// to a retry a second later, and a client that keeps knocking turns one refusal
+/// into a burst that looks exactly like something worth rate limiting. Five
+/// seconds, then thirty, then two minutes, and a confirmed tunnel resets the
+/// count.
+pub fn retry_wait(attempt: u32) -> Duration {
+    match attempt {
+        0 | 1 => Duration::from_secs(5),
+        2 => Duration::from_secs(30),
+        _ => Duration::from_secs(120),
+    }
+}
+
+/// The most attempts in a row before the app stops knocking on its own. A
+/// person who wants another ten presses Retry, which resets the count.
+pub const MAX_ATTEMPTS: u32 = 10;
+
+/// What happens after a failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct After {
+    /// The attempt number to wait for, and how long. `None` means do not retry.
+    pub retry_in: Option<(u32, Duration)>,
+    /// Whether the kill switch's filters stay armed while this happens.
+    pub hold: bool,
+    /// Why, in one clause, for the log line and for the test's failure message.
+    pub why: &'static str,
+}
+
+impl After {
+    pub fn retries(&self) -> bool {
+        self.retry_in.is_some()
+    }
+}
+
+/// Decide what follows a failure.
+///
+/// `live` is whether a tunnel was actually up when it failed: an attempt that
+/// never came up is a different thing from a tunnel that dropped, and only the
+/// second is worth repeating on a timer. `attempts` is how many retries have
+/// already been spent on this outage.
+pub fn after_failure(
+    f: Failure,
+    live: bool,
+    auto_reconnect: bool,
+    attempts: u32,
+    fail_closed: bool,
+) -> After {
+    let hold = holds_filters(f, live, fail_closed);
+    let no = |why: &'static str| After { retry_in: None, hold, why };
+    if f == Failure::Stop {
+        return no("the session was stopped");
+    }
+    if !f.retry_allowed() {
+        // the same config fails the same way every five seconds
+        return no("the core refused this config");
+    }
+    if !live {
+        return no("the tunnel never came up");
+    }
+    if !auto_reconnect {
+        return no("reconnect is off");
+    }
+    if attempts >= MAX_ATTEMPTS {
+        return no("ten attempts spent");
+    }
+    let attempt = attempts + 1;
+    After { retry_in: Some((attempt, retry_wait(attempt))), hold, why: "a tunnel that was up dropped" }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 1.230's red dispatch run: a refused config was retried on the timer, and
+    /// the sentence that said why scrolled away behind the retry line.
+    #[test]
+    fn a_config_the_core_refused_is_not_retried_every_five_seconds() {
+        let a = after_failure(Failure::Config, true, true, 0, false);
+        assert!(!a.retries(), "a refused config must not be retried: {}", a.why);
+        assert_eq!(a.why, "the core refused this config");
+    }
+
+    /// The bug the judge hit twice: a first attempt that never came up knocked
+    /// on the timer, ten times, over two minutes of "Connecting".
+    #[test]
+    fn a_first_attempt_that_never_came_up_does_not_loop() {
+        for f in [Failure::Core, Failure::Connect] {
+            let a = after_failure(f, false, true, 0, false);
+            assert!(!a.retries(), "{:?} on a tunnel that was never up retried", f);
+            assert_eq!(a.why, "the tunnel never came up");
+        }
+        // a refused config is refused whether or not a tunnel was up, and that
+        // sentence is the one the window has to keep
+        let a = after_failure(Failure::Config, false, true, 0, false);
+        assert!(!a.retries());
+        assert_eq!(a.why, "the core refused this config");
+    }
+
+    /// A tunnel that was up and dropped is exactly what the timer is for.
+    #[test]
+    fn a_tunnel_that_was_up_is_retried_with_the_backoff() {
+        let a = after_failure(Failure::Core, true, true, 0, false);
+        assert_eq!(a.retry_in, Some((1, Duration::from_secs(5))));
+        let a = after_failure(Failure::Core, true, true, 1, false);
+        assert_eq!(a.retry_in, Some((2, Duration::from_secs(30))));
+        assert!(!a.hold, "nothing was asked to hold");
+    }
+
+    /// The one moment the kill switch exists for: the core died with a tunnel
+    /// up, fail closed is on. The filters stay, and the retry that needs them
+    /// still happens.
+    #[test]
+    fn a_core_that_died_with_fail_closed_on_holds_the_filters_while_it_retries() {
+        let a = after_failure(Failure::Core, true, true, 0, true);
+        assert!(a.hold, "fail closed must hold the filters through a core death");
+        assert!(a.retries(), "holding the filters does not cancel the retry");
+    }
+
+    /// Everything else releases them, because in none of those is there a
+    /// tunnel to protect.
+    #[test]
+    fn a_stop_releases_the_filters_and_never_retries() {
+        let a = after_failure(Failure::Stop, true, true, 0, true);
+        assert!(!a.hold, "stopping must release the filters");
+        assert!(!a.retries(), "a stop is not an outage to retry");
+        assert_eq!(a.why, "the session was stopped");
+    }
+
+    /// A refused config releases them too: there was no tunnel to hold for.
+    #[test]
+    fn a_refused_config_releases_the_filters() {
+        assert!(!after_failure(Failure::Config, true, true, 0, true).hold);
+    }
+
+    #[test]
+    fn ten_attempts_then_it_stops_knocking() {
+        let a = after_failure(Failure::Core, true, true, MAX_ATTEMPTS - 1, false);
+        assert_eq!(a.retry_in.map(|(n, _)| n), Some(MAX_ATTEMPTS));
+        let a = after_failure(Failure::Core, true, true, MAX_ATTEMPTS, false);
+        assert!(!a.retries());
+        assert_eq!(a.why, "ten attempts spent");
+    }
+
+    #[test]
+    fn reconnect_off_means_no_retry() {
+        let a = after_failure(Failure::Core, true, false, 0, false);
+        assert!(!a.retries());
+        assert_eq!(a.why, "reconnect is off");
+    }
+
+    /// The wait never shrinks as the attempts go on, and never reaches zero.
+    #[test]
+    fn the_wait_never_shrinks() {
+        let mut last = Duration::ZERO;
+        for a in 1..=10 {
+            let w = retry_wait(a);
+            assert!(w >= last, "attempt {} waits {}s, less than {}s", a, w.as_secs(), last.as_secs());
+            assert!(w > Duration::ZERO);
+            last = w;
+        }
+    }
+
+    /// A whole outage, event by event, on the decisions alone: the count goes
+    /// up, the wait grows, and the filters hold throughout because each death
+    /// had a tunnel up when it happened.
+    #[test]
+    fn an_outage_walks_the_backoff_and_keeps_holding() {
+        let mut attempts = 0;
+        let mut waits = Vec::new();
+        loop {
+            let a = after_failure(Failure::Core, true, true, attempts, true);
+            match a.retry_in {
+                Some((n, w)) => {
+                    assert!(a.hold);
+                    attempts = n;
+                    waits.push(w.as_secs());
+                }
+                None => {
+                    assert_eq!(attempts, MAX_ATTEMPTS);
+                    break;
+                }
+            }
+        }
+        assert_eq!(waits, vec![5, 30, 120, 120, 120, 120, 120, 120, 120, 120]);
+        assert_eq!(waits.len(), MAX_ATTEMPTS as usize);
+    }
+}

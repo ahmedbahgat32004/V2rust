@@ -94,6 +94,7 @@ pub mod share;
 pub mod startup;
 pub mod stats;
 pub mod status;
+pub mod flow;
 pub mod teardown;
 pub mod update;
 pub mod theme;

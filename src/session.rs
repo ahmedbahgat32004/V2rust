@@ -1645,19 +1645,34 @@ impl App {
             .or_else(|| diag::core_failure(&reason))
             .unwrap_or_else(|| diag::plain(&reason));
         self.last_error = Some(plain);
-        if self.config_error {
-            // the core rejected the config itself: the same config fails the
-            // same way every five seconds, and the loop only buries the reason
-            self.attempts = 0;
-            self.reconnect_at = None;
-            self.log("Not retrying: the core refused this config. Fix the server or the link, then press Retry.");
-            return;
-        }
-        if was_live && self.auto_reconnect && self.attempts < 10 {
-            self.attempts += 1;
-            let wait = retry_wait(self.attempts);
+        // What follows a failure - the timer, the attempt cap, and the case the
+        // kill switch holds for - is decided in `v2rayrust::flow::after_failure`
+        // and tested there, one case per bug that shipped. This path used to
+        // answer it inline, where no test could reach it.
+        let f = if self.config_error {
+            v2rayrust::teardown::Failure::Config
+        } else {
+            v2rayrust::teardown::Failure::Core
+        };
+        let after = v2rayrust::flow::after_failure(
+            f,
+            was_live,
+            self.auto_reconnect,
+            self.attempts,
+            self.st.fail_closed,
+        );
+        if let Some((attempt, wait)) = after.retry_in {
+            self.attempts = attempt;
             self.reconnect_at = Some(Instant::now() + wait);
             self.log(format!("Retrying in {}s (attempt {})", wait.as_secs(), self.attempts));
+        } else {
+            self.attempts = 0;
+            self.reconnect_at = None;
+            if f == v2rayrust::teardown::Failure::Config {
+                self.log("Not retrying: the core refused this config. Fix the server or the link, then press Retry.");
+            } else {
+                self.log(format!("Not retrying: {}.", after.why));
+            }
         }
     }
 
@@ -3976,38 +3991,11 @@ mod tests {
 
 }
 
-/// How long to wait before retrying a dropped or refused connection, by attempt.
-///
-/// The first retry is quick, because most drops are a hiccup. The second and
-/// third are not: a server whose front resets the handshake answers the same way
-/// to a retry a second later, and a client that keeps knocking turns one refusal
-/// into a burst that looks exactly like something worth rate limiting. Five
-/// seconds, then thirty, then two minutes, and a confirmed tunnel resets the
-/// count.
-pub fn retry_wait(attempt: u32) -> Duration {
-    match attempt {
-        0 | 1 => Duration::from_secs(5),
-        2 => Duration::from_secs(30),
-        _ => Duration::from_secs(120),
-    }
-}
+/// The backoff and the decision that asks for it live together in
+/// `v2rayrust::flow`, where a test can drive the whole outage without a window.
+/// Nothing in the frame asks for a wait any more: `rollback` asks for the
+/// decision and the decision asks for the wait.
 
 #[cfg(test)]
-mod retry_tests {
-    use super::*;
+// the backoff's own tests moved with it, to `flow::tests`
 
-    #[test]
-    fn a_retry_backs_off_and_stops_at_two_minutes() {
-        assert_eq!(retry_wait(1), Duration::from_secs(5));
-        assert_eq!(retry_wait(2), Duration::from_secs(30));
-        assert_eq!(retry_wait(3), Duration::from_secs(120));
-        assert_eq!(retry_wait(9), Duration::from_secs(120));
-        // never zero, and never shorter as it goes on
-        let mut last = Duration::ZERO;
-        for a in 1..=10 {
-            let w = retry_wait(a);
-            assert!(w >= last);
-            last = w;
-        }
-    }
-}
