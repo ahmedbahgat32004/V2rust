@@ -679,12 +679,11 @@ fn dns_answers(
     let rcode = flags & 0x000F;
     let qd = u16::from_be_bytes([buf[4], buf[5]]) as usize;
     let an = u16::from_be_bytes([buf[6], buf[7]]) as usize;
-    if rcode == 3 {
-        return Err(ServerDnsError::NoSuchName("the name does not exist".into()));
-    }
-    if rcode != 0 {
-        return Err(ServerDnsError::NoAnswer(sayf("the server answered with error code {}", &[&rcode])));
-    }
+    // The question is read and checked before any rcode is believed. An
+    // NXDOMAIN that answers a different name - or a different record type - is
+    // not an answer to this question: accepting it stops the attempt on this
+    // resolver and reports "the name does not exist" for a name nobody asked
+    // about, which is both wrong and exactly what a spoofed packet wants.
     // The answer has to be an answer to the question we asked. Without this a
     // server - or anything that can win the race to reply - answers with any name
     // it likes and the addresses go into the cache under the name we wanted, which
@@ -713,6 +712,13 @@ fn dns_answers(
             "the answer was for a different record type than the one asked".into(),
         ));
     }
+    // Now the answer is to our question, so its rcode is about our question.
+    if rcode == 3 {
+        return Err(ServerDnsError::NoSuchName("the name does not exist".into()));
+    }
+    if rcode != 0 {
+        return Err(ServerDnsError::NoAnswer(sayf("the server answered with error code {}", &[&rcode])));
+    }
     i += 4;
     let mut out = Vec::new();
     for _ in 0..an {
@@ -739,6 +745,30 @@ fn dns_answers(
         }
     }
     Ok(out)
+}
+
+/// A query id that is not guessable from the clock.
+///
+/// It used to be the low sixteen bits of the clock's subsecond field, xored with
+/// the record type - so the two queries of one lookup differed by two, and a
+/// packet that arrived at the right microsecond could carry the id it wanted.
+/// Plain UDP has no authentication, so the id is the only thing tying an answer
+/// to a question: a counter mixed with the clock through splitmix64 is enough
+/// to stop it being predictable from either.
+pub fn next_query_id() -> u16 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static STATE: AtomicU64 = AtomicU64::new(0x243F_6A88_85A3_08D3);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9E37_79B9_7F4A_7C15);
+    let mut x = STATE.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed) ^ nanos;
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 31;
+    ((x >> 16) as u16) ^ (x as u16)
 }
 
 /// Ask one DNS server for a name, over UDP, with a cap on the wait.
@@ -770,11 +800,7 @@ pub fn ask_at(
         .map_err(|_| ServerDnsError::NoAnswer(sayf("{} is not an IP address", &[&server])))?;
     let mut last = ServerDnsError::NoAnswer(sayf("{} did not answer", &[&server]));
     for qtype in [1u16, 28u16] {
-        let id = (std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.subsec_nanos() as u16)
-            .unwrap_or(7))
-            ^ qtype;
+        let id = next_query_id();
         let sock = match std::net::UdpSocket::bind(("0.0.0.0", 0)) {
             Ok(s) => s,
             Err(e) => {
@@ -878,9 +904,94 @@ pub fn resolve_name_at(
 #[cfg(test)]
 mod tests {
 
+    /// A response with one question and no answers, built by hand: the tests
+    /// below are about what the reader does with it, not about the network.
+    fn response(id: u16, rcode: u16, name: &str, qtype: u16) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(&id.to_be_bytes());
+        b.extend_from_slice(&(0x8000u16 | rcode).to_be_bytes()); // a response, this rcode
+        b.extend_from_slice(&1u16.to_be_bytes()); // one question
+        b.extend_from_slice(&0u16.to_be_bytes()); // no answers
+        b.extend_from_slice(&0u16.to_be_bytes());
+        b.extend_from_slice(&0u16.to_be_bytes());
+        for label in name.split('.') {
+            b.push(label.len() as u8);
+            b.extend_from_slice(label.as_bytes());
+        }
+        b.push(0);
+        b.extend_from_slice(&qtype.to_be_bytes());
+        b.extend_from_slice(&1u16.to_be_bytes()); // IN
+        b
+    }
+
+    /// A spoofed NXDOMAIN is not an answer to this question.
+    ///
+    /// The branch used to return NoSuchName for rcode 3 before reading the
+    /// question at all, so one forged packet naming a different domain stopped
+    /// the attempt on this resolver and put "the name does not exist" in front
+    /// of the user for a name nobody asked about.
+    #[test]
+    fn a_mismatched_nxdomain_is_ignored() {
+        let id = 0x1234;
+        let buf = response(id, 3, "attacker.example", 1);
+        match dns_answers(&buf, id, "real.example", 1) {
+            Err(ServerDnsError::NoAnswer(_)) => {}
+            Err(other) => panic!("a mismatched NXDOMAIN was believed: {other:?}"),
+            Ok(v) => panic!("a mismatched NXDOMAIN produced addresses: {v:?}"),
+        }
+        // and the same answer with a different record type is ignored too
+        let buf = response(id, 3, "real.example", 28);
+        match dns_answers(&buf, id, "real.example", 1) {
+            Err(ServerDnsError::NoAnswer(_)) => {}
+            other => panic!("an NXDOMAIN for another record type was believed: {other:?}"),
+        }
+    }
+
+    /// A matching NXDOMAIN is an answer, and the reason it gives is the right
+    /// one: the name really does not exist, so the next resolver is not asked.
+    #[test]
+    fn a_matching_nxdomain_is_accepted_as_no_such_name() {
+        let id = 0x4321;
+        let buf = response(id, 3, "gone.example", 1);
+        match dns_answers(&buf, id, "gone.example", 1) {
+            Err(ServerDnsError::NoSuchName(_)) => {}
+            other => panic!("a matching NXDOMAIN was not taken as no such name: {other:?}"),
+        }
+    }
+
+    /// The id is not the clock's low bits xored with the record type any more:
+    /// the two queries of one lookup used to differ by exactly two, and a packet
+    /// that arrived at the right microsecond could carry the id it wanted.
+    ///
+    /// A sixteen-bit id collides by chance - 500 draws over 65,536 expect about
+    /// two - so the assertion is a floor far below what a real generator gives
+    /// and far above what a clock or a constant would.
+    #[test]
+    fn query_ids_are_not_predictable_from_the_clock_or_the_type() {
+        let mut seen = std::collections::HashSet::new();
+        let mut last = next_query_id();
+        let mut differing_by_two = 0;
+        for _ in 0..500 {
+            let id = next_query_id();
+            assert_ne!(id, last, "the same id twice in a row: {id}");
+            if id ^ last == 2 {
+                differing_by_two += 1;
+            }
+            seen.insert(id);
+            last = id;
+        }
+        assert_eq!(differing_by_two, 0, "ids differing by the record type came back");
+        assert!(
+            seen.len() > 480,
+            "only {} distinct ids in 500 draws, which is a clock or a constant, not a generator",
+            seen.len()
+        );
+    }
+
     /// The DoH entry with the host already resolved: an address, the name as
     /// its TLS name, and nothing left to look up.
     #[test]
+
     fn a_pinned_doh_host_carries_its_address_and_no_lookup() {
         let o = super::DnsOpts { doh_ip: Some("203.0.113.10".to_string()), ..Default::default() };
         let j = super::Resolver::Cloudflare.server_json_opts(&o);

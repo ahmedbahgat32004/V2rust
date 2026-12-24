@@ -3610,7 +3610,7 @@ impl App {
                         self.save();
                         self.log("warning: the core refused the stats endpoint, so per-app traffic is off. Reconnecting without it.");
                     }
-                    self.rollback(format!("the core could not start: {f}"));
+                    self.rollback(v2rayrust::sentences::core_could_not_start(&f));
                 } else {
                     // The tunnel is carrying traffic when Windows would send an
                     // unrouted packet into it: the default route belongs to the
@@ -3710,7 +3710,7 @@ impl App {
                         }
                     } else if let Some(d) = self.state.deadline {
                         if Instant::now() > d {
-                            self.rollback(format!("{} mode did not come up within 30 seconds", self.mode.label()));
+                            self.rollback(v2rayrust::sentences::did_not_come_up(self.mode.label()));
                         }
                     }
                 }
@@ -3721,7 +3721,7 @@ impl App {
                     None => true,
                 };
                 if exited {
-                    self.rollback("the core stopped unexpectedly".into());
+                    self.rollback(v2rayrust::sentences::core_stopped_unexpectedly());
                 }
             }
             Phase::Idle => {}

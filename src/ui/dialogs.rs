@@ -107,7 +107,9 @@ impl App {
                                 "A config file carries the servers it names; its routing rules are not imported.",
                             ] {
                                 ui.label(
-                                    RichText::new(line).size(px(10.5)).color(self.pal.muted),
+                                    RichText::new(v2rayrust::lang::tr_any(line))
+                                        .size(px(10.5))
+                                        .color(self.pal.muted),
                                 );
                             }
                         }

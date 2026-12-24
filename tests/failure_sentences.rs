@@ -679,3 +679,73 @@ fn the_editors_labels_and_hints_speak_his_language() {
     }
     lang::set(Lang::English);
 }
+
+/// The sentences `session.rs` puts on screen when a connection fails.
+///
+/// They were built inline in the bin target with `format!`, and the gate above
+/// reads the library, so the banner he saw was English inside an Arabic
+/// window: "Proxy mode did not come up within 30 seconds". These ask the same
+/// functions the frame asks.
+#[test]
+fn the_failure_banner_speaks_his_language() {
+    let _g = lang_lock();
+    for mode in ["Proxy", "VPN"] {
+        let (a, e) = both_ways(|| v2rayrust::sentences::did_not_come_up(mode));
+        speaks_his_language("the thirty-second banner", &a, &e);
+        assert!(e.contains(mode), "the English banner dropped the mode: {e}");
+        assert!(e.contains("30"), "the English banner dropped the number: {e}");
+        assert!(a.contains("30"), "the Arabic banner dropped the number: {a}");
+        assert!(!a.contains("{}"), "a hole was never filled: {a}");
+    }
+    let (a, e) = both_ways(|| v2rayrust::sentences::core_stopped_unexpectedly());
+    speaks_his_language("the core stopped unexpectedly", &a, &e);
+    let (a, e) = both_ways(|| v2rayrust::sentences::core_could_not_start("exit status 1"));
+    speaks_his_language("the core could not start", &a, &e);
+    assert!(a.contains("exit status 1"), "the reason was dropped: {a}");
+    assert!(!a.contains("{}"), "a hole was never filled: {a}");
+}
+
+/// And the frame has to ask those functions, not build its own sentence.
+///
+/// This is the gate that was missing: the sentences lived in `session.rs`, the
+/// translation gate reads `src/ui/**` and the library, and nothing looked at
+/// the bin. A raw `rollback(format!` or `rollback("` there is the defect
+/// coming back.
+#[test]
+fn no_sentence_on_the_failure_path_is_built_in_the_frame() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for rel in ["src/session.rs"] {
+        let text = std::fs::read_to_string(root.join(rel)).expect("a source file");
+        for (i, line) in text.lines().enumerate() {
+            let l = line.trim();
+            for call in ["rollback(", "last_error = Some("] {
+                if let Some(rest) = l.split(call).nth(1) {
+                    let bad = rest.starts_with("format!(\"") || rest.starts_with('"');
+                    assert!(
+                        !bad,
+                        "{}:{}: a sentence built in the frame instead of asked for: {l}",
+                        rel,
+                        i + 1
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The three hint lines under the add-server box. They were drawn raw, so an
+/// Arabic dialog carried three English sentences - and one of them had a table
+/// entry that was never asked for, which is how a table can look complete and
+/// still draw English.
+#[test]
+fn the_add_server_hints_speak_his_language() {
+    let _g = lang_lock();
+    for line in [
+        "A share link carries one server: its address, its transport and its key.",
+        "A subscription body carries many servers, and the app keeps the address it came from.",
+        "A config file carries the servers it names; its routing rules are not imported.",
+    ] {
+        let (a, e) = both_ways(|| v2rayrust::lang::tr_any(line).to_string());
+        speaks_his_language("an add-server hint", &a, &e);
+    }
+}
