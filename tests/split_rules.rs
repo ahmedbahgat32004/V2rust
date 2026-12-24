@@ -513,9 +513,7 @@ fn every_module_that_speaks_to_him_can_speak_arabic() {
     // What is still English, module by module, as measured today. The target is
     // an empty list: every name here is a module that speaks to him and cannot
     // say it in his language.
-    const STILL_ENGLISH: &[&str] = &[
-        "src/editor.rs",
-    ];
+    const STILL_ENGLISH: &[&str] = &[];
     let mut mute: Vec<String> = Vec::new();
     for (path, why) in SENTENCE_MODULES {
         let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
@@ -536,9 +534,9 @@ fn every_module_that_speaks_to_him_can_speak_arabic() {
     );
     assert_eq!(
         measured, STILL_ENGLISH,
-        "the list of modules that cannot speak Arabic changed. A module that went mute again is \
-         a regression; a module that was wired has to be taken off STILL_ENGLISH in the same \
-         commit. Measured now: {mute:#?}"
+        "every module that puts a sentence in front of him has to call the table. This list is \
+         the target - empty - so any name here is a module that speaks to him and cannot say it \
+         in his language. Measured now: {mute:#?}"
     );
 }
 

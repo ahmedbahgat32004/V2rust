@@ -40,12 +40,18 @@ pub fn label(protocol: &str) -> &'static str {
 }
 
 /// The hint under the field, in the editor's own voice.
+///
+/// Through `tr_any` rather than left English: the window shapes what this
+/// returns, and a hint that only some protocols have a table entry for is a field
+/// that explains itself in Arabic for vless and in English for trojan. The
+/// protocol's own words - UUID, TLS, SNI, ALPN, Multiplexing - stay Latin on
+/// purpose: they are the names the core and the link use, not words to translate.
 pub fn hint(protocol: &str) -> &'static str {
-    match secret(protocol) {
+    crate::lang::tr_any(match secret(protocol) {
         Secret::Uuid => "the id from your config",
         Secret::Password => "the password from your config",
         Secret::MethodAndPassword => "the password from your config",
-    }
+    })
 }
 
 /// Whether this protocol also needs the shadowsocks method beside the password.
@@ -162,8 +168,12 @@ pub fn shows(protocol: &str, row: Row) -> bool {
 }
 
 /// The label over a row, as the window shows it.
+///
+/// The same rule as the hint: the window's word for it, and the protocol's own
+/// vocabulary stays Latin because it is what the link and the core call the
+/// field.
 pub fn row_label(row: Row) -> &'static str {
-    match row {
+    crate::lang::tr_any(match row {
         Row::Name => "Name",
         Row::Address => "Address",
         Row::Port => "Port",
@@ -182,7 +192,7 @@ pub fn row_label(row: Row) -> &'static str {
         Row::Sni => "SNI",
         Row::Fingerprint => "Fingerprint",
         Row::Alpn => "ALPN",
-    }
+    })
 }
 
 /// Clear every value this protocol does not use. A trojan server that somehow

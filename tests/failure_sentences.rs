@@ -29,6 +29,11 @@ fn has_arabic(s: &str) -> bool {
         .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c) || ('\u{FE70}'..='\u{FEFF}').contains(&c))
 }
 
+/// A named failure, asked for in whichever language is set at the time: the
+/// sentence is produced twice, once per language, because a sentence with a
+/// filled hole cannot be looked up a second time.
+type Case = (&'static str, Box<dyn Fn() -> String>);
+
 /// The same sentence in both languages, with the language put back afterwards
 /// even when an assertion inside `f` panics.
 fn both_ways(f: impl Fn() -> String) -> (String, String) {
@@ -413,7 +418,7 @@ fn a_link_that_will_not_parse_speaks_his_language() {
     let _serial = lang_lock();
     use v2rayrust::link::{self, Server};
 
-    let cases: Vec<(&str, Box<dyn Fn() -> String>)> = vec![
+    let cases: Vec<Case> = vec![
         ("empty text", Box::new(|| link::parse_link("").unwrap_err())),
         ("not a link", Box::new(|| link::parse_link("hello").unwrap_err())),
         ("socks", Box::new(|| link::parse_link("socks://1.2.3.4:1080").unwrap_err())),
@@ -484,7 +489,7 @@ fn a_subscription_that_will_not_import_speaks_his_language() {
     let _serial = lang_lock();
     use v2rayrust::sub;
 
-    let cases: Vec<(&str, Box<dyn Fn() -> String>)> = vec![
+    let cases: Vec<Case> = vec![
         ("empty body", Box::new(|| sub::decode_subscription_report("").unwrap_err())),
         (
             "links nobody could read",
@@ -524,7 +529,7 @@ fn a_plain_sentence_for_a_failure_speaks_his_language() {
     let _serial = lang_lock();
     use v2rayrust::diag;
 
-    let cases: Vec<(&str, Box<dyn Fn() -> String>)> = vec![
+    let cases: Vec<Case> = vec![
         (
             "a blocked file",
             Box::new(|| diag::plain("could not write the config file: Access is denied. (os error 5)")),
@@ -606,4 +611,66 @@ fn a_plain_sentence_for_a_failure_speaks_his_language() {
         assert!(has_arabic(&arabic), "{what}: the window says this in English: {english:?}");
         assert!(!arabic.contains('{'), "{what}: a hole was never filled: {arabic:?}");
     }
+}
+
+/// The editor's own words: the label over a row and the hint under a field.
+///
+/// These are drawn by the window through `tr_any_shaped`, so a string with no
+/// table entry is a label that stays English inside an Arabic page - which is how
+/// "Fragment the TLS handshake" and the trojan password hint were drawn.
+#[test]
+fn the_editors_labels_and_hints_speak_his_language() {
+    let _serial = lang_lock();
+    use v2rayrust::editor::{self, Row};
+
+    let rows = [
+        Row::Name,
+        Row::Address,
+        Row::Port,
+        Row::Uuid,
+        Row::Password,
+        Row::Method,
+        Row::Flow,
+        Row::AlterId,
+        Row::Mux,
+        Row::Fragment,
+        Row::Transport,
+        Row::ServiceName,
+        Row::Path,
+        Row::HostHeader,
+        Row::Tls,
+        Row::Sni,
+        Row::Fingerprint,
+        Row::Alpn,
+    ];
+    // the protocol's own vocabulary stays Latin on purpose: UUID, TLS, SNI, ALPN
+    // are what the link and the core call the field
+    let stays_latin = ["UUID", "TLS", "SNI", "ALPN"];
+    lang::set(Lang::Arabic);
+    let arabic: Vec<&'static str> = rows.iter().map(|r| editor::row_label(*r)).collect();
+    let hints: Vec<&'static str> = ["vless", "vmess", "trojan", "shadowsocks"]
+        .iter()
+        .map(|p| editor::hint(p))
+        .collect();
+    lang::set(Lang::English);
+    let english: Vec<&'static str> = rows.iter().map(|r| editor::row_label(*r)).collect();
+    let hints_en: Vec<&'static str> = ["vless", "vmess", "trojan", "shadowsocks"]
+        .iter()
+        .map(|p| editor::hint(p))
+        .collect();
+    lang::set(Lang::Arabic);
+
+    for (i, (a, e)) in arabic.iter().zip(english.iter()).enumerate() {
+        if stays_latin.contains(e) {
+            assert_eq!(a, e, "the protocol's own word {e:?} was translated");
+            continue;
+        }
+        assert!(has_arabic(a), "row {i} is drawn in English: {e:?}");
+        assert!(!has_arabic(e), "row {i} is drawn in Arabic in English: {e:?}");
+    }
+    for (a, e) in hints.iter().zip(hints_en.iter()) {
+        assert!(has_arabic(a), "the hint {e:?} is drawn in English");
+        assert!(!has_arabic(e), "the hint is drawn in Arabic in English: {e:?}");
+    }
+    lang::set(Lang::English);
 }
