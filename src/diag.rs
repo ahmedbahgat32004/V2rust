@@ -40,7 +40,9 @@ pub fn plain(msg: &str) -> String {
             .and_then(|n| CODE_TEXT.iter().find(|(c, _)| *c == n))
         {
             Some((_, text)) => {
-                out.push_str(text);
+                // the phrase is drawn inside a sentence he reads, so it goes
+                // through the table like the sentence around it
+                out.push_str(crate::lang::tr(text));
                 rest = &after[digits.len()..];
             }
             None => {
@@ -53,30 +55,38 @@ pub fn plain(msg: &str) -> String {
     out
 }
 
+/// The sentence a person reads, in the language the window is in.
+///
+/// Everything this module produces is a sentence for a failure that would
+/// otherwise reach the screen as raw OS text, so each one goes through the table:
+/// an Arabic window that turned English exactly when something failed was the
+/// defect this exists to close.
+fn say(en: &'static str) -> String {
+    crate::lang::tr(en).to_string()
+}
+
+fn sayf(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
+    crate::lang::trf(en, args)
+}
+
 /// A sentence for a core failure, or None when the core's own words are the
 /// clearest thing available.
 pub fn core_failure(output: &str) -> Option<String> {
     let low = output.to_lowercase();
     if low.contains("wintun") {
-        return Some(
-            "wintun.dll is missing or blocked, so VPN mode cannot create the tunnel adapter. \
-             Put wintun.dll back next to V2RayRust.exe, or switch to Proxy mode."
-                .into(),
-        );
+        return Some(say(
+            "wintun.dll is missing or blocked, so VPN mode cannot create the tunnel adapter. Put wintun.dll back next to V2RayRust.exe, or switch to Proxy mode.",
+        ));
     }
     if low.contains("only one usage of each socket address") || low.contains("bind:") {
-        return Some(
-            "One of the local ports is already in use by another program. \
-             Change the SOCKS and HTTP ports in Settings."
-                .into(),
-        );
+        return Some(say(
+            "One of the local ports is already in use by another program. Change the SOCKS and HTTP ports in Settings.",
+        ));
     }
     if low.contains("access is denied") && low.contains("tun") {
-        return Some(
-            "Windows refused to create the tunnel adapter. Run the app as administrator \
-             (the button at the top), or switch to Proxy mode."
-                .into(),
-        );
+        return Some(say(
+            "Windows refused to create the tunnel adapter. Run the app as administrator (the button at the top), or switch to Proxy mode.",
+        ));
     }
     if low.contains("decode config")
         || low.contains("unknown field")
@@ -89,28 +99,24 @@ pub fn core_failure(output: &str) -> Option<String> {
         // read as a blank "connection failed".
         let named = refused_part(output);
         return Some(match named {
-            Some(part) => format!(
-                "The core refused the config this server produces: {part}. The full line is in \
-                 the log; check the link, or try Proxy mode."
+            Some(part) => sayf(
+                "The core refused the config this server produces: {}. The full line is in the log; check the link, or try Proxy mode.",
+                &[&part],
             ),
-            None => "The core refused the config this server produces. The exact line is in the \
-                     log; check the link, or try Proxy mode."
-                .into(),
+            None => say(
+                "The core refused the config this server produces. The exact line is in the log; check the link, or try Proxy mode.",
+            ),
         });
     }
     if low.contains("no such host") || low.contains("lookup ") {
-        return Some(
-            "The server's name did not resolve. Check the address in the link, or try another DNS \
-             resolver in Settings."
-                .into(),
-        );
+        return Some(say(
+            "The server's name did not resolve. Check the address in the link, or try another DNS resolver in Settings.",
+        ));
     }
     if low.contains("connection refused") || low.contains("i/o timeout") || low.contains("timeout") {
-        return Some(
-            "The core could not reach the server. The tunnel was not started, so nothing on this \
-             machine was changed."
-                .into(),
-        );
+        return Some(say(
+            "The core could not reach the server. The tunnel was not started, so nothing on this machine was changed.",
+        ));
     }
     None
 }
@@ -185,13 +191,11 @@ pub fn certificate_mismatch(output: &str, tls_name: &str, address: &str) -> Opti
     let claims = if names.is_empty() {
         String::new()
     } else {
-        format!(" The certificate is for {}.", names.join(", "))
+        sayf(" The certificate is for {}.", &[&names.join(", ")])
     };
-    Some(format!(
-        "The server's certificate does not match the name this connection asked for ({tls_name}), \
-         so the connection was refused before any traffic was sent.{claims} The name in this \
-         server's SNI field has to be the name on its certificate, or the certificate has to cover \
-         it; the dial reached {address}. If the link carries no SNI, the server's own name is used."
+    Some(sayf(
+        "The server's certificate does not match the name this connection asked for ({}), so the connection was refused before any traffic was sent.{} The name in this server's SNI field has to be the name on its certificate, or the certificate has to cover it; the dial reached {}. If the link carries no SNI, the server's own name is used.",
+        &[&tls_name, &claims, &address],
     ))
 }
 
@@ -316,10 +320,9 @@ pub fn tun_blocked(raw: &str) -> Option<String> {
         || r.contains("access is denied")
         || r.contains("拒绝")
     {
-        return Some(
-            "The tunnel adapter is still on this PC from an earlier session, so the core cannot create it again. Close any other copy of V2RayRust, then press Retry. If it still fails, run Fix-Network.bat as administrator."
-                .to_string(),
-        );
+        return Some(say(
+            "The tunnel adapter is still on this PC from an earlier session, so the core cannot create it again. Close any other copy of V2RayRust, then press Retry. If it still fails, run Fix-Network.bat as administrator.",
+        ));
     }
     None
 }

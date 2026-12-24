@@ -514,3 +514,96 @@ fn a_subscription_that_will_not_import_speaks_his_language() {
         assert!(!arabic.contains('{'), "{what}: a hole was never filled: {arabic:?}");
     }
 }
+
+/// A failure that arrived as raw OS text or a core line, in his language.
+///
+/// This is the module that decides what he reads instead of `os error 5` or a
+/// sing-box stack line, so its sentences are the ones a broken machine shows him.
+#[test]
+fn a_plain_sentence_for_a_failure_speaks_his_language() {
+    let _serial = lang_lock();
+    use v2rayrust::diag;
+
+    let cases: Vec<(&str, Box<dyn Fn() -> String>)> = vec![
+        (
+            "a blocked file",
+            Box::new(|| diag::plain("could not write the config file: Access is denied. (os error 5)")),
+        ),
+        (
+            "an antivirus block",
+            Box::new(|| diag::plain("could not start the core: (os error 225)")),
+        ),
+        (
+            "a port in use",
+            Box::new(|| diag::plain("could not start: (os error 10048)")),
+        ),
+        (
+            "a name that did not resolve",
+            Box::new(|| diag::plain("could not look up the name: (os error 11001)")),
+        ),
+        (
+            "wintun",
+            Box::new(|| {
+                diag::core_failure("FATAL[0000] start inbound/tun[tun-in]: wintun.dll not found")
+                    .expect("a wintun failure")
+            }),
+        ),
+        (
+            "the ports",
+            Box::new(|| {
+                diag::core_failure("FATAL bind: Only one usage of each socket address").expect("a port failure")
+            }),
+        ),
+        (
+            "access denied on the adapter",
+            Box::new(|| {
+                diag::core_failure("FATAL start inbound/tun: access is denied").expect("a tun refusal")
+            }),
+        ),
+        (
+            "a refused config",
+            Box::new(|| {
+                diag::core_failure("FATAL[0000] decode config at x.json: outbounds[0]: unknown field \"tls\"")
+                    .expect("a config refusal")
+            }),
+        ),
+        (
+            "a name that did not resolve",
+            Box::new(|| diag::core_failure("FATAL dial: no such host").expect("a dead name")),
+        ),
+        (
+            "a server that could not be reached",
+            Box::new(|| diag::core_failure("FATAL dial: i/o timeout").expect("a timeout")),
+        ),
+        (
+            "a certificate for another name",
+            Box::new(|| {
+                diag::certificate_mismatch(
+                    "x509: certificate is valid for other.example, not this.example",
+                    "this.example",
+                    "1.2.3.4",
+                )
+                .expect("a certificate mismatch")
+            }),
+        ),
+        (
+            "the adapter left behind",
+            Box::new(|| {
+                diag::tun_blocked(
+                    "FATAL[0000] start inbound/tun[tun-in]: configure tun interface: Cannot create a file when that file already exists.",
+                )
+                .expect("an adapter left behind")
+            }),
+        ),
+    ];
+    for (what, make) in &cases {
+        lang::set(Lang::English);
+        let english = make();
+        lang::set(Lang::Arabic);
+        let arabic = make();
+        lang::set(Lang::English);
+        assert!(!has_arabic(&english), "{what}: the English sentence is Arabic: {english:?}");
+        assert!(has_arabic(&arabic), "{what}: the window says this in English: {english:?}");
+        assert!(!arabic.contains('{'), "{what}: a hole was never filled: {arabic:?}");
+    }
+}

@@ -514,7 +514,6 @@ fn every_module_that_speaks_to_him_can_speak_arabic() {
     // an empty list: every name here is a module that speaks to him and cannot
     // say it in his language.
     const STILL_ENGLISH: &[&str] = &[
-        "src/diag.rs",
         "src/editor.rs",
     ];
     let mut mute: Vec<String> = Vec::new();
