@@ -651,6 +651,7 @@ static TABLE: &[(&str, &str)] = &[
     ("not connected", "مش متصل"),
     ("off", "مقفول"),
     ("on", "شغّال"),
+    ("on · not in the firewall", "شغّال · مش في الفايروول"),
     ("only if the server asks for it", "بس لو السيرفر طالبه"),
     ("or use Proxy mode", "أو استخدم وضع البروكسي"),
     ("proxy mode", "وضع البروكسي"),

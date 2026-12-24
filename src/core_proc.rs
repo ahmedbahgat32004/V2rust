@@ -256,6 +256,41 @@ fn verified_core(core: &Path) -> Result<(u64, String), String> {
     Ok((size, digest))
 }
 
+/// Run something with the core, but only after the same gate `start` uses.
+///
+/// Every path that executes the core has to pass through here: `core_version`,
+/// the config check, and `start` itself. Before this, only `start` verified the
+/// file, so a sing-box.exe dropped next to the app was executed - as
+/// Administrator, at every launch, from a thread - by the version query and by
+/// the self-test's first step, and the digest check came later, if at all. The
+/// check is the pure `coresrc::check` rule, so there is one set of sentences.
+pub fn with_verified_core<T>(core: &Path, run: impl FnOnce(&Path) -> T) -> Result<T, String> {
+    let (size, digest) = verified_core(core)?;
+    if let Err(why) = crate::coresrc::check(size, &digest) {
+        return Err(format!(
+            "{why} (found at {}, {size} bytes, sha256 {digest})",
+            core.display()
+        ));
+    }
+    Ok(run(core))
+}
+
+/// The adapter library, checked against its pin before anything loads it.
+///
+/// A missing wintun.dll is the window's plain sentence, not an error here: the
+/// caller already says it. A present one that is not the file we shipped is an
+/// error, because the core is about to load it.
+pub fn verified_wintun(exe_dir: &Path) -> Result<Option<PathBuf>, String> {
+    let Some(dll) = find_wintun(exe_dir) else {
+        return Ok(None);
+    };
+    let (size, digest) = crate::hashfile::measure(&dll)
+        .map_err(|e| format!("wintun.dll at {} {e}", dll.display()))?;
+    crate::coresrc::check_wintun(size, &digest)
+        .map_err(|why| format!("{why} (found at {}, {size} bytes, sha256 {digest})", dll.display()))?;
+    Ok(Some(dll))
+}
+
 pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> Result<Child, String> {
     // The file that runs is the file that was verified. Everything below this
     // line ends in Administrator: this process creates the adapter, rewrites the
@@ -267,6 +302,12 @@ pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> 
     // and run whatever is at that path a moment later; this handle is held until
     // the child exists, and on Windows it cannot be written, renamed or deleted
     // while it is held, so the bytes that were checked are the bytes that run.
+    // The adapter library is loaded by the core a moment from now, so it is
+    // checked first: a replaced dll used to run with the core's rights and was
+    // never looked at.
+    if let Some(dir) = core.parent() {
+        verified_wintun(dir)?;
+    }
     let hash_t0 = std::time::Instant::now();
     let (size, digest) = verified_core(core)?;
     if let Err(why) = crate::coresrc::check(size, &digest) {
@@ -344,6 +385,9 @@ pub fn port_open(port: u16) -> bool {
 
 /// `xray version` first line, for the About row.
 pub fn core_version(core: &Path) -> Option<String> {
+    // The version query used to run whatever file was at that path, on a thread,
+    // at every launch, in the elevated process - before any digest was checked.
+    with_verified_core(core, |_| ()).ok()?;
     let run = |args: &[&str]| -> Option<String> {
         let out = Command::new(core)
             .args(args)
@@ -384,6 +428,7 @@ pub fn check_singbox(core: &Path, config: &Path) -> Result<(), String> {
 /// config: a core can take a config and warn that a field in it no longer means
 /// what it used to, and that warning is the only place it says so.
 pub fn check_output(core: &Path, config: &Path) -> Result<String, String> {
+    with_verified_core(core, |_| ())?;
     let out = Command::new(core)
         .arg("check")
         .arg("-c")
@@ -402,6 +447,7 @@ pub fn check_output(core: &Path, config: &Path) -> Result<String, String> {
 }
 
 fn check_with(core: &Path, args: &[&str], config: &Path) -> Result<(), String> {
+    with_verified_core(core, |_| ())?;
     let mut cmd = Command::new(core);
     for a in args {
         cmd.arg(a);
@@ -440,6 +486,28 @@ mod pin_tests {
             "without a handle that stops replacement, the digest is not worth reusing"
         );
         assert_eq!(decide(None, p, true), Check::Hash, "nothing hashed yet");
+    }
+
+    /// A core that is not the one this build expects is not executed at all.
+    ///
+    /// The defect this pins: `core_version` ran the file first and asked
+    /// afterwards - if it asked at all - so a dropped sing-box.exe ran as
+    /// Administrator at every launch. The gate has to come before the process, and
+    /// the way to prove it is a file that is not the core and a closure that must
+    /// not run.
+    #[test]
+    fn an_unpinned_core_never_runs() {
+        let dir = std::env::temp_dir().join(format!("v2r-gate-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let fake = dir.join("sing-box.exe");
+        std::fs::write(&fake, b"not the core").unwrap();
+        let mut ran = false;
+        let out = with_verified_core(&fake, |_| {
+            ran = true;
+        });
+        assert!(out.is_err(), "a file that is not the pinned core must be refused");
+        assert!(!ran, "the core ran before the digest was checked");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Releasing the pin is what lets an update replace the file, and the next

@@ -238,7 +238,7 @@ mod win {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     fn run(step: &Step) -> Result<(), String> {
-        let out = std::process::Command::new(step.program)
+        let out = std::process::Command::new(crate::sysbin::exe(step.program))
             .args(&step.args)
             .creation_flags(CREATE_NO_WINDOW)
             .output()
@@ -258,7 +258,7 @@ mod win {
     }
 
     fn has(program: &str, args: &[&str]) -> bool {
-        std::process::Command::new(program)
+        std::process::Command::new(crate::sysbin::exe(program))
             .args(args)
             .creation_flags(CREATE_NO_WINDOW)
             .stdout(std::process::Stdio::null())

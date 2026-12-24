@@ -23,7 +23,7 @@ fn base64_encode(data: &[u8]) -> String {
 }
 
 fn run_ps(script: &str) -> Result<String, String> {
-    let out = Command::new("powershell")
+    let out = Command::new(crate::sysbin::exe("powershell"))
         .arg("-NoProfile")
         .arg("-NonInteractive")
         .arg("-ExecutionPolicy")
@@ -125,7 +125,7 @@ pub fn cleanup_tunnel_detached(tun: &str) {
     // PowerShell start. The full cleanup still runs after it, for the adapter
     // and the DNS entries.
     let _ = cleanup_routes_direct(tun);
-    let _ = Command::new("powershell")
+    let _ = Command::new(crate::sysbin::exe("powershell"))
         .arg("-NoProfile")
         .arg("-NonInteractive")
         .arg("-ExecutionPolicy")

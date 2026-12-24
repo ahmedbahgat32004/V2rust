@@ -75,6 +75,9 @@ pub mod admin;
 #[cfg(windows)]
 pub mod core_proc;
 pub mod coresrc;
+pub mod ksstate;
+#[cfg(windows)]
+pub mod sysbin;
 #[cfg(windows)]
 pub mod folder_guard;
 #[cfg(windows)]

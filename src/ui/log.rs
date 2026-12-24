@@ -22,7 +22,7 @@ impl App {
                     )
                     .clicked()
                 {
-                    let _ = std::process::Command::new("explorer")
+                    let _ = std::process::Command::new(v2rayrust::sysbin::exe("explorer"))
                         .arg(store::data_dir())
                         .spawn();
                 }

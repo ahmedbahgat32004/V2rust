@@ -82,6 +82,32 @@ pub fn check(size: u64, sha256: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The adapter library the core loads, pinned the same way.
+///
+/// wintun.dll was never checked at all: it sits next to the app, the verified core
+/// loads it, and a replaced dll therefore ran with the same rights as the core
+/// without a single question. Its size and digest are the ones in the package
+/// manifest, written here so a build whose dll is not the one we shipped refuses
+/// to start rather than loading whatever is there.
+pub const WINTUN_SIZE: u64 = 427_552;
+pub const WINTUN_SHA256: &str = "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce";
+
+/// Check the adapter library against its pin.
+pub fn check_wintun(size: u64, sha256: &str) -> Result<(), String> {
+    if size != WINTUN_SIZE {
+        return Err(format!(
+            "wintun.dll is {size} bytes and the one this build ships is {WINTUN_SIZE} bytes, so the tunnel was not started"
+        ));
+    }
+    if !sha256.trim().eq_ignore_ascii_case(WINTUN_SHA256) {
+        return Err(
+            "wintun.dll does not match the digest built into this copy, so the tunnel was not started"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 /// Whether the version a core answered is the version this build expects. Asked
 /// of the binary itself after the digest matched: a digest proves which file it
 /// is, and this proves the file is the one that runs.
@@ -176,5 +202,26 @@ mod tests {
         for s in [same, older, unknown] {
             assert!(!s.contains("{}"), "a hole was left unfilled: {s}");
         }
+    }
+}
+
+#[cfg(test)]
+mod wintun_tests {
+    use super::*;
+
+    #[test]
+    fn a_wintun_that_is_not_the_one_we_shipped_is_refused() {
+        assert!(check_wintun(WINTUN_SIZE, WINTUN_SHA256).is_ok());
+        assert!(check_wintun(WINTUN_SIZE, &"0".repeat(64)).is_err(), "another dll with the same size");
+        assert!(check_wintun(WINTUN_SIZE + 1, WINTUN_SHA256).is_err(), "a truncated dll");
+        assert!(check_wintun(0, "").is_err());
+    }
+
+    /// The pin has to be a pin: the manifest value, not a placeholder.
+    #[test]
+    fn the_wintun_pin_is_a_digest_and_a_size() {
+        assert_eq!(WINTUN_SHA256.len(), 64);
+        assert!(WINTUN_SHA256.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)));
+        assert_eq!(WINTUN_SIZE, 427_552);
     }
 }

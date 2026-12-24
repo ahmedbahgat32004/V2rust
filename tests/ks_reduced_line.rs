@@ -59,9 +59,20 @@ fn every_way_the_switch_ends_clears_the_reduced_state() {
 #[test]
 fn the_page_draws_the_line_while_the_state_is_set() {
     let s = source("src/ui/settings.rs");
+    // The chip's decision moved into ksstate so it could be tested on its own; what
+    // this guards is unchanged - an arm at one layer still reads differently from a
+    // full one, and the reduced state is what decides it.
     assert!(
-        s.contains("} else if self.ks_reduced {"),
+        s.contains("v2rayrust::ksstate::chip("),
+        "the switch's own state chip no longer asks the one decision function"
+    );
+    assert!(
+        s.contains("Chip::NewOnly"),
         "the switch's own state chip no longer distinguishes an arm at one layer"
+    );
+    assert!(
+        s.contains("self.ks_reduced,"),
+        "the chip is no longer decided from the reduced state"
     );
     let at = s
         .find("if self.st.kill_switch && self.ks_reduced {")

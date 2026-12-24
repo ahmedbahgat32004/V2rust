@@ -1193,17 +1193,26 @@ impl App {
             // he is most likely to want it: the block first, then what it does
             // when the tunnel dies, then the protocols, then the risky two.
             if Self::section_on(&q, "Connection") {
-                let ks_chip = if !self.st.kill_switch {
-                    ("kill switch off", ChipTone::Neutral)
-                } else if self.ks_reduced {
-                    // armed, but covering new connections only: he chose
-                    // fail-closed, so this is a smaller promise and it is said
-                    // here, where the switch's own state already shows
-                    ("armed · new connections only", ChipTone::Warn)
-                } else if self.mode == Mode::Vpn {
-                    ("armed · kill switch", ChipTone::Ok)
-                } else {
-                    ("armed · VPN mode only", ChipTone::Err)
+                // The chip reads the same predicate the rest of the window reads:
+                // a setting that is on with nothing in the firewall is not green,
+                // whatever the mode says. `ks_in_force` is the count the arming
+                // plan returned, not a live query, so this costs nothing per frame.
+                let ks_chip = match v2rayrust::ksstate::chip(
+                    self.st.kill_switch,
+                    self.ks_in_force(),
+                    self.ks_reduced,
+                    self.mode == Mode::Vpn,
+                ) {
+                    v2rayrust::ksstate::Chip::Off => ("kill switch off", ChipTone::Neutral),
+                    v2rayrust::ksstate::Chip::NewOnly => {
+                        // armed, but covering new connections only: he chose
+                        // fail-closed, so this is a smaller promise and it is said
+                        // here, where the switch's own state already shows
+                        ("armed · new connections only", ChipTone::Warn)
+                    }
+                    v2rayrust::ksstate::Chip::Armed => ("armed · kill switch", ChipTone::Ok),
+                    v2rayrust::ksstate::Chip::VpnOnly => ("armed · VPN mode only", ChipTone::Err),
+                    v2rayrust::ksstate::Chip::NotArmed => ("on · not in the firewall", ChipTone::Err),
                 };
                 let insecure = self.st.allow_insecure || self.st.allow_insecure_ciphers;
                 let mut chips: Vec<(&str, ChipTone)> = vec![ks_chip, ("gvisor", ChipTone::Neutral)];

@@ -180,7 +180,7 @@ pub fn extract(zip: &Path, out: &Path) -> Result<(), String> {
         let utf16: Vec<u8> = script.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
         STANDARD.encode(utf16)
     };
-    let o = Command::new("powershell")
+    let o = Command::new(crate::sysbin::exe("powershell"))
         .arg("-NoProfile")
         .arg("-NonInteractive")
         .arg("-ExecutionPolicy")
