@@ -52,16 +52,24 @@ pub fn is_elevated() -> bool {
 }
 
 /// Start a second copy of ourselves with the UAC prompt.
+/// The argument the app hands the copy it starts, so that copy knows it is a
+/// relaunch and waits for this one to let go of the port.
+pub const RELAUNCH_FLAG: &str = "--relaunched";
+
 pub fn relaunch_as_admin() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe_w = wide(&exe.display().to_string());
     let verb = wide("runas");
+    // The flag is the difference between "a second copy" and "the copy that
+    // replaces this one": the old code slept 250 ms and left, and pressing the
+    // button could leave him with no window at all.
+    let params = wide(RELAUNCH_FLAG);
     let rc = unsafe {
         ShellExecuteW(
             ptr::null_mut(),
             verb.as_ptr(),
             exe_w.as_ptr(),
-            ptr::null(),
+            params.as_ptr(),
             ptr::null(),
             1,
         )

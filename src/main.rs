@@ -470,7 +470,23 @@ fn main() -> eframe::Result<()> {
     // The hand-shake key, made once and kept in the app's own data folder, so a
     // program running as another user cannot ask this window to come forward.
     let instance_key = instance::key(&store::data_dir());
-    let listener = match instance::claim(instance::PORT, instance_key.as_deref()) {
+    // A copy the app started itself, to replace itself with an elevated one,
+    // waits for the copy that started it to let go of the port. One attempt is
+    // not enough there: the old copy owns the port until it has finished
+    // leaving, and giving up after 250 ms is how pressing "Run as administrator"
+    // could leave him with no window at all.
+    let relaunched = std::env::args().any(|a| a == v2rayrust::admin::RELAUNCH_FLAG);
+    let claim = if relaunched {
+        instance::claim_patiently(
+            instance::PORT,
+            instance_key.as_deref(),
+            instance::RELAUNCH_WAIT,
+            instance::RELAUNCH_STEP,
+        )
+    } else {
+        instance::claim(instance::PORT, instance_key.as_deref())
+    };
+    let listener = match claim {
         instance::Claim::First(l) => Some(l),
         instance::Claim::AlreadyRunning => {
             // give the running instance a moment to bring itself up

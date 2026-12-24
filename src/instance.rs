@@ -71,6 +71,39 @@ pub enum Claim {
     Taken,
 }
 
+/// How long a relaunched copy waits for the copy that started it to let go of
+/// the port, and how often it asks.
+///
+/// The old copy closes the moment Windows says the elevated process is on its
+/// way, and it owns the port until it has finished leaving. Twenty seconds is
+/// far longer than that takes and far shorter than a person's patience; the
+/// answer that matters is the one after the wait, not the one during it.
+pub const RELAUNCH_WAIT: Duration = Duration::from_secs(20);
+pub const RELAUNCH_STEP: Duration = Duration::from_millis(100);
+
+/// The same question, asked again while the answer is "somebody has it".
+///
+/// This exists for one case, and it cost the app its window: "Run as
+/// administrator" starts an elevated copy and closes the old one, the elevated
+/// copy found the port still held by the copy that was closing, slept 250 ms,
+/// and left - so pressing the button could leave him with nothing running at
+/// all. A relaunch is not a second launch, and it has to outlast the exit it
+/// asked for rather than guess at it.
+pub fn claim_patiently(port: u16, key: Option<&str>, deadline: Duration, step: Duration) -> Claim {
+    let start = std::time::Instant::now();
+    loop {
+        match claim(port, key) {
+            Claim::First(l) => return Claim::First(l),
+            other => {
+                if start.elapsed() >= deadline {
+                    return other;
+                }
+                std::thread::sleep(step);
+            }
+        }
+    }
+}
+
 pub fn claim(port: u16, key: Option<&str>) -> Claim {
     match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => Claim::First(l),
@@ -232,4 +265,58 @@ mod tests {
     fn nothing_listening_means_no_answer() {
         assert!(!ask(free_port(), Some(KEY)));
     }
+    /// The state machine a relaunch depends on, in the three states it has.
+    #[test]
+    fn a_free_port_is_taken_at_once() {
+        let port = free_port();
+        let claim = claim_patiently(port, None, Duration::from_millis(200), Duration::from_millis(10));
+        assert!(
+            matches!(claim, Claim::First(_)),
+            "a free port was not taken, so a relaunch waits for nothing"
+        );
+    }
+
+    /// A live instance answers the hand-shake, and waiting does not change that:
+    /// after the deadline the answer is still "already running", which is what
+    /// makes the second copy come forward instead of opening a second window.
+    #[test]
+    fn a_live_instance_is_still_there_after_the_wait() {
+        let port = free_port();
+        let l = TcpListener::bind(("127.0.0.1", port)).expect("the port");
+        serve(l, Some(KEY), || {});
+        let claim = claim_patiently(port, Some(KEY), Duration::from_millis(400), Duration::from_millis(20));
+        assert!(
+            matches!(claim, Claim::AlreadyRunning),
+            "a running instance was reported as something else after the wait"
+        );
+    }
+
+    /// The defect itself: the copy that started the relaunch answers once and
+    /// then goes away. A single attempt sees a held port; a patient one sees the
+    /// port come free and takes it.
+    #[test]
+    fn a_relaunch_outlasts_the_copy_that_is_leaving() {
+        let port = free_port();
+        let l = TcpListener::bind(("127.0.0.1", port)).expect("the port");
+        let leaving = std::thread::spawn(move || {
+            // one hand-shake answered the way the old copy answers it, then the
+            // listener goes away - which is what an exiting copy does
+            if let Ok((mut s, _)) = l.accept() {
+                let mut buf = [0u8; 64];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(ANSWER);
+                let _ = s.flush();
+            }
+            std::thread::sleep(Duration::from_millis(150));
+            drop(l);
+        });
+        let claim = claim_patiently(port, None, Duration::from_secs(5), Duration::from_millis(20));
+        let first = matches!(claim, Claim::First(_));
+        let _ = leaving.join();
+        assert!(
+            first,
+            "the relaunched copy gave up while the copy that started it was still leaving"
+        );
+    }
+
 }
