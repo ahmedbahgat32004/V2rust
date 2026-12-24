@@ -367,7 +367,59 @@ jobs:
           Add-Content $env:GITHUB_STEP_SUMMARY "dns through the core: example.com resolved by the machine's own resolver as final, $lookups lookups, no loop"
 
   # The logic has to build and pass on a plain Linux box too: that is what makes
-  # the pure parts testable without a window.
+  # the pure parts testable without a window.      # The installer is built here, on Windows, from the same exe and core this
+      # job has just tested: ISCC only runs on Windows, and the exe the package
+      # job zips on Linux is the artifact this job already downloaded.
+      - name: the folder the installer carries
+        shell: pwsh
+        run: |
+          $d = "out/V2RayRust"
+          New-Item -ItemType Directory -Force -Path $d | Out-Null
+          Copy-Item "shipped/V2RayRust.exe" $d
+          Copy-Item "built-core/sing-box.exe" $d
+          Copy-Item "dist/wintun.dll" $d
+          Copy-Item "dist/NOTICE.txt" $d
+          Copy-Item "dist/Fix-Network.bat" $d
+          Copy-Item "dist/licenses/LICENSE-*.txt" $d
+          Copy-Item "README.txt" $d
+          git rev-parse HEAD | Out-File -Encoding ascii "$d/SOURCE-COMMIT.txt"
+          Get-ChildItem $d | ForEach-Object { "{0} {1} bytes" -f $_.Name, $_.Length }
+      # ISCC comes with the windows runner image; a missing copy is installed once
+      # rather than assumed. A failure here fails the job, and the publish job
+      # checks for the setup artifact before it creates any tag.
+      - name: build the installer
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version' | Select-Object -First 1).Line.Split('"')[1]
+          $v = ($v -split '\.')[0..1] -join '.'
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            Write-Output "no ISCC on the runner image: installing Inno Setup"
+            choco install innosetup --no-progress -y
+          }
+          if (!(Test-Path $iscc)) {
+            Write-Output "::error::no ISCC on this runner, so no installer was built"
+            exit 1
+          }
+          & $iscc "/DAppVersion=$v" "/O$PWD" "dist/v2rayrust.iss"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::error::ISCC refused the installer script"
+            exit 1
+          }
+          $setup = "V2RayRust-$v-setup.exe"
+          if (!(Test-Path $setup)) {
+            Write-Output "::error::ISCC ran and produced no $setup"
+            exit 1
+          }
+          $size = (Get-Item $setup).Length
+          $sha = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "setup: $setup, $size bytes, sha256 $sha" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-setup
+          path: V2RayRust-*-setup.exe
+          if-no-files-found: error
+
   linux:
     runs-on: ubuntu-latest
     steps:
@@ -467,56 +519,6 @@ jobs:
             echo "::error::this run built a core that is not the pin ($size bytes, sha256 $sha); the app would refuse to start it, so nothing is packaged"
             exit 1
           fi
-      - name: the folder the installer carries
-        shell: pwsh
-        run: |
-          $d = "out/V2RayRust"
-          New-Item -ItemType Directory -Force -Path $d | Out-Null
-          Copy-Item "target/x86_64-pc-windows-gnu/release/V2RayRust.exe" $d
-          Copy-Item "pkg/sing-box.exe" $d
-          Copy-Item "dist/wintun.dll" $d
-          Copy-Item "dist/NOTICE.txt" $d
-          Copy-Item "dist/Fix-Network.bat" $d
-          Copy-Item "dist/licenses/LICENSE-*.txt" $d
-          Copy-Item "README.txt" $d
-          git rev-parse HEAD | Out-File -Encoding ascii "$d/SOURCE-COMMIT.txt"
-          Get-ChildItem $d | ForEach-Object { "{0} {1} bytes" -f $_.Name, $_.Length }
-      # The installer, built here rather than on a laptop: it carries the same exe
-      # and core this job just built and checked, and it is the artifact that gets
-      # published. ISCC comes with the runner image; a missing copy is installed
-      # once rather than assumed.
-      - name: build the installer
-        shell: pwsh
-        run: |
-          $v = (Select-String -Path Cargo.toml -Pattern '^version' | Select-Object -First 1).Line.Split('"')[1]
-          $v = ($v -split '\.')[0..1] -join '.'
-          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $iscc)) {
-            Write-Output "no ISCC on the runner image: installing Inno Setup"
-            choco install innosetup --no-progress -y
-          }
-          if (!(Test-Path $iscc)) {
-            Write-Output "::error::no ISCC on this runner, so no installer was built"
-            exit 1
-          }
-          & $iscc "/DAppVersion=$v" "/O$PWD" "dist/v2rayrust.iss"
-          if ($LASTEXITCODE -ne 0) {
-            Write-Output "::error::ISCC refused the installer script"
-            exit 1
-          }
-          $setup = "V2RayRust-$v-setup.exe"
-          if (!(Test-Path $setup)) {
-            Write-Output "::error::ISCC ran and produced no $setup"
-            exit 1
-          }
-          $size = (Get-Item $setup).Length
-          $sha = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
-          "setup: $setup, $size bytes, sha256 $sha" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: windows-setup
-          path: V2RayRust-*-setup.exe
-          if-no-files-found: error
       - name: assemble the zip
         run: |
           set -eu
