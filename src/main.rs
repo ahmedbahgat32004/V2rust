@@ -106,14 +106,11 @@ struct App {
     elevated: bool,
     core_path: Option<PathBuf>,
     core_version: Option<String>,
-    phase: Phase,
+    state: v2rayrust::session_state::SessionState,
     child: Option<Child>,
     logs: Logs,
-    deadline: Option<Instant>,
     proxy_backup: Option<ProxyBackup>,
     auto_reconnect: bool,
-    reconnect_at: Option<Instant>,
-    attempts: u32,
     /// the filters the kill switch put in the firewall, from the arming plan
     ks_filters: usize,
     /// the switch is armed for this session but at one layer only: the server's
@@ -258,8 +255,6 @@ struct App {
     /// leaves it false, so the disc does not spin for work it did not start.
     ping_disc: bool,
     session_start: Option<Instant>,
-    /// when this attempt started, so the card can say how long it has tried
-    connect_started: Option<Instant>,
         search: String,   // design package: search box, row order, rail mark
         sort_by: v2rayrust::design::servers::SortBy,
         logo: Option<egui::TextureHandle>,
@@ -377,7 +372,6 @@ struct App {
     rx_core_version: Option<Receiver<Option<String>>>,
     rx_ruleset: Option<Receiver<Result<Vec<(String, String)>, String>>>,   // the rule set's
     ruleset_msg: Option<String>,   // what the rule-set check last said
-    holding: bool,   // fail-closed: tunnel down, filters still on
     /// the inputs of the last config that passed the core's own check, so the
     /// same config is not validated twice by a second core process
     checked_cfg: Option<String>,

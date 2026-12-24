@@ -121,7 +121,7 @@ impl App {
         ui.add_space(10.0);
         // the number is checkable instead of trusted: one click pulls a file of
         // known size through the tunnel and prints what each layer counted
-        if self.phase == Phase::Connected {
+        if self.state.phase == Phase::Connected {
             let running = self.check_rx.is_some();
             ui.horizontal(|ui| {
                 let label = if running {
@@ -212,7 +212,7 @@ impl App {
                 width,
                 &now_title,
                 &now_rows,
-                Some(if self.phase != Phase::Connected {
+                Some(if self.state.phase != Phase::Connected {
                     "Not connected."
                 } else if !snap.seen {
                     "Waiting for the first reading."

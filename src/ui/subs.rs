@@ -233,7 +233,7 @@ impl App {
     pub(crate) fn status_color(&self) -> Color32 {
         // green live, yellow while connecting, red after a failure, and the
         // quiet grey when the app is simply not connected
-        match self.phase {
+        match self.state.phase {
             Phase::Connected => self.pal.green,
             Phase::Connecting => self.pal.yellow,
             Phase::Idle => {
@@ -247,7 +247,7 @@ impl App {
     }
 
     pub(crate) fn status_text(&self) -> String {
-        match self.phase {
+        match self.state.phase {
             Phase::Idle => {
                 if self.last_error.is_some() {
                     "Error".to_string()

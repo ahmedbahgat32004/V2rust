@@ -1157,7 +1157,7 @@ impl App {
                         dirty = true;
                         // the running sampler keeps its old pace until the next
                         // connection, so say that instead of pretending otherwise
-                        if self.phase != Phase::Idle {
+                        if self.state.phase != Phase::Idle {
                             self.log("Per-app refresh changed. It takes effect on the next connection.");
                         }
                     }
@@ -1240,7 +1240,7 @@ impl App {
                     }
                     if self.st.kill_switch != was_kill {
                         if self.st.kill_switch {
-                            if self.phase != Phase::Idle {
+                            if self.state.phase != Phase::Idle {
                                 if let Some(srv) = self.st.current().cloned() {
                                     self.arm_kill_switch(&srv);
                                 }
@@ -1278,7 +1278,7 @@ impl App {
                         "Off is the safe setting: with it off, no IPv6 traffic leaves this machine on a path the server does not carry. On means IPv6 addresses travel inside the connection to the server, which is fine for a server that only has IPv4, and slower than IPv4. Turn it on only if something you use needs IPv6. Either way it takes effect on the next connection.",
                         &mut self.st.ipv6,
                     );
-                    if self.st.ipv6 != was_ipv6 && self.phase != Phase::Idle {
+                    if self.st.ipv6 != was_ipv6 && self.state.phase != Phase::Idle {
                         self.log("The IPv6 setting takes effect on the next connection.");
                     }
                     Self::hairline(ui, &p);
@@ -1291,7 +1291,7 @@ impl App {
                         "Off is the safe setting: a QUIC connection is refused with an immediate error and the browser retries the same request over TCP without any wait, so pages load the same and only the UDP path is gone. Turn it on if an app or a game that uses UDP 443 stops working. Either way it takes effect on the next connection.",
                         &mut self.st.allow_quic,
                     );
-                    if self.st.allow_quic != was_quic && self.phase != Phase::Idle {
+                    if self.st.allow_quic != was_quic && self.state.phase != Phase::Idle {
                         self.log("The QUIC setting takes effect on the next connection.");
                     }
                     Self::hairline(ui, &p);
@@ -1713,7 +1713,7 @@ impl App {
                         "Off is the normal setting, and it is what keeps the app light: with it on, the core writes two lines for every connection a program opens, which is hundreds a second while a browser is busy. Errors and warnings are written either way, so a failure is never hidden. Turn it on only when you are asked for a log.",
                         &mut self.st.detailed_log,
                     );
-                    if self.st.detailed_log != was_detailed && self.phase != Phase::Idle {
+                    if self.st.detailed_log != was_detailed && self.state.phase != Phase::Idle {
                         self.log("The log setting takes effect on the next connection.");
                     }
                     Self::hairline(ui, &p);
@@ -1778,7 +1778,7 @@ impl App {
                         120.0,
                         |ui, _| {
                             let busy = self.core_update_rx.is_some();
-                            let running = self.phase != Phase::Idle;
+                            let running = self.state.phase != Phase::Idle;
                             ui.add_enabled(
                                 !busy && !running,
                                 egui::Button::new(

@@ -38,7 +38,7 @@ impl App {
     /// The rows a batch delete would remove: the live row is left out while a
     /// tunnel is up, so a batch delete can never pull the floor out.
     pub(crate) fn ms_delete_list(&self) -> Vec<usize> {
-        let live = if self.phase == Phase::Idle {
+        let live = if self.state.phase == Phase::Idle {
             None
         } else {
             Some(self.st.selected)
@@ -225,7 +225,7 @@ impl App {
         // a failed connect says why, once, with the one action that can follow:
         // a config the core refused is never retried on a timer, so the button
         // is how the user asks again after fixing it
-        if self.phase == Phase::Idle {
+        if self.state.phase == Phase::Idle {
             if let Some(e) = self.last_error.clone() {
                 egui::Frame::none()
                     .fill(tint(p.err, p.card, if p.light { 0.08 } else { 0.14 }))
@@ -268,7 +268,7 @@ impl App {
                                     {
                                         self.last_error = None;
                                         self.config_error = false;
-                                        self.attempts = 0;
+                                        self.state.attempts = 0;
                                         self.connect();
                                     }
                                     if ui
@@ -608,11 +608,11 @@ impl App {
         // the row the tunnel is using, marked apart from the selection: an
         // accent edge bar and border, never the mauve of a picked row
         let live = self.st.selected == idx
-            && matches!(self.phase, Phase::Connected | Phase::Connecting);
+            && matches!(self.state.phase, Phase::Connected | Phase::Connecting);
         // While a tunnel is up the other rows are inert: no hover, no click, no
         // keyboard, and visibly dimmed. The live row keeps its full weight so
         // the one that matters stays the easiest thing to read.
-        let locked = matches!(self.phase, Phase::Connected | Phase::Connecting) && !live;
+        let locked = matches!(self.state.phase, Phase::Connected | Phase::Connecting) && !live;
         // Where the row was drawn, so a drag can be dropped on the row under the
         // pointer instead of on a row height that could drift from the drawing.
         self.row_rects.push((idx, rect));
@@ -758,7 +758,7 @@ impl App {
             self.st.selected = active;
             self.save();
         }
-        if resp.double_clicked() && self.phase == Phase::Idle && !locked {
+        if resp.double_clicked() && self.state.phase == Phase::Idle && !locked {
             self.st.selected = idx;
             self.ms_clear();
             self.connect();
@@ -890,7 +890,7 @@ impl App {
         // One animated number drives the mark and the pill beside it, so the
         // pill slides out of the way instead of being covered, and neither of
         // them jumps when the answer lands.
-        let connected = self.phase == Phase::Connected;
+        let connected = self.state.phase == Phase::Connected;
         // While it measures it is a tight circle with the turning arc in it. The
         // widening belongs to the answer: it opens once, when the number lands,
         // and closes after the hold (three seconds for a number, six for a
@@ -917,7 +917,7 @@ impl App {
         // the burst starts on the click rather than after the tunnel lands, and an
         // attempt that fails or is cancelled retargets the same values back from
         // wherever they are instead of starting again.
-        let connecting = self.phase == Phase::Connecting;
+        let connecting = self.state.phase == Phase::Connecting;
         let burst_s = v2rayrust::design::disc::BURST_MS as f32 / 1000.0;
         let conn = ui.ctx().animate_bool_with_time(
             ui.id().with("fab_conn"),
@@ -1017,7 +1017,7 @@ impl App {
             &p,
             &mut Vec::new(),
         );
-        let hint = match self.phase {
+        let hint = match self.state.phase {
             Phase::Idle => tr("Connect").to_string(),
             Phase::Connecting => tr("Cancel connecting").to_string(),
             Phase::Connected => match &self.tunnel_bad {
@@ -1037,12 +1037,12 @@ impl App {
         };
         if resp.on_hover_text(hint).clicked() {
             self.row_hit = true;
-            match self.phase {
+            match self.state.phase {
                 Phase::Idle => self.connect(),
                 Phase::Connecting => self.cancel_connect(),
                 Phase::Connected => {
-                    self.attempts = 0;
-                    self.reconnect_at = None;
+                    self.state.attempts = 0;
+                    self.state.reconnect_at = None;
                     self.disconnect(true);
                 }
             }
@@ -1482,7 +1482,7 @@ impl App {
         // test core would have its dials captured by the tunnel, and its
         // numbers would be the tunnel's, which is why this used to give up and
         // time the connected server alone.
-        if matches!(self.phase, Phase::Connected | Phase::Connecting) {
+        if matches!(self.state.phase, Phase::Connected | Phase::Connecting) {
             if self.stat_port == 0 || self.stat_secret.is_empty() {
                 let why = "the running core has no stats endpoint, so it cannot be asked";
                 let keys = self.ping_keys.clone();

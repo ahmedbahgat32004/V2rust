@@ -1126,14 +1126,11 @@ impl App {
             elevated,
             core_path,
             core_version,
-            phase: Phase::Idle,
+            state: v2rayrust::session_state::SessionState::new(),
             child: None,
             logs,
-            deadline: None,
             proxy_backup: None,
             auto_reconnect: true,
-            reconnect_at: None,
-            attempts: 0,
             ks_filters: 0,
             ks_reduced: false,
             last_error: None,
@@ -1207,7 +1204,6 @@ impl App {
             proc_prev: None,
             frames_since: Instant::now(),
             session_start: None,
-            connect_started: None,
                         search: String::new(),
             drag_srv: None,
             drag_target: None,
@@ -1269,7 +1265,6 @@ impl App {
             rx_core_version: Some(rx_cv),
             rx_ruleset: None,
             ruleset_msg: None,
-            holding: false,
             checked_cfg: None,
             check_ok_key: None,
             order_cache: std::cell::RefCell::new(None),
@@ -1404,8 +1399,8 @@ impl App {
             v2rayrust::teardown::Failure::Core
         };
         self.release_async(f);
-        self.attempts = 0;
-        self.reconnect_at = None;
+        self.state.attempts = 0;
+        self.state.reconnect_at = None;
         if self.config_error {
             self.log("Not retrying: the core refused this config.");
         }
@@ -1415,9 +1410,9 @@ impl App {
         if self.mode == m {
             return;
         }
-        if self.phase != Phase::Idle {
-            self.attempts = 0;
-            self.reconnect_at = None;
+        if self.state.phase != Phase::Idle {
+            self.state.attempts = 0;
+            self.state.reconnect_at = None;
             self.disconnect(true);
         }
         self.mode = m;
@@ -1517,7 +1512,7 @@ impl App {
         if w.disarmed {
             self.ks_filters = 0;
         }
-        self.holding = hold;
+        self.state.holding = hold;
     }
 
     /// The stop path, the way the connect path works: the click sets the state
@@ -1552,9 +1547,9 @@ impl App {
             self.stop_traffic();
             self.stats_pending = None;
         }
-        self.phase = Phase::Idle;
-        self.deadline = None;
-        self.holding = hold;
+        self.state.phase = Phase::Idle;
+        self.state.deadline = None;
+        self.state.holding = hold;
         if hold {
             self.notice = Some(
                 "The tunnel is down and the kill switch is still blocking: nothing leaves this machine while this window is running. Closing the app or a crash takes the filters with it."
@@ -1584,11 +1579,11 @@ impl App {
     /// drew its state, which used to kill the core and rewrite the routes inside
     /// the frame.
     pub(crate) fn release_async(&mut self, f: v2rayrust::teardown::Failure) {
-        let live = self.phase != Phase::Idle;
+        let live = self.state.phase != Phase::Idle;
         let hold = v2rayrust::teardown::holds_filters(f, live, self.st.fail_closed);
         let s = v2rayrust::teardown::steps_with(f, live, self.mode == Mode::Vpn, self.st.fail_closed);
         if hold {
-            self.holding = true;
+            self.state.holding = true;
             self.notice = Some(
                 "The tunnel is down and the kill switch is still blocking: nothing leaves this machine while this window is running. Closing the app or a crash takes the filters with it."
                     .to_string(),
@@ -1601,7 +1596,7 @@ impl App {
     }
 
     pub(crate) fn release_network(&mut self, f: v2rayrust::teardown::Failure) {
-        let live = self.phase != Phase::Idle;
+        let live = self.state.phase != Phase::Idle;
         // Fail closed, when the user asked for it, keeps the filters armed for
         // the one case they exist for: the core died while a tunnel was up.
         // Everything else - stopping, quitting, a refused config - releases
@@ -1609,7 +1604,7 @@ impl App {
         let hold = v2rayrust::teardown::holds_filters(f, live, self.st.fail_closed);
         let s = v2rayrust::teardown::steps_with(f, live, self.mode == Mode::Vpn, self.st.fail_closed);
         if hold {
-            self.holding = true;
+            self.state.holding = true;
             self.notice = Some(
                 "The tunnel is down and the kill switch is still blocking: nothing leaves this machine while this window is running. Closing the app or a crash takes the filters with it."
                     .to_string(),
@@ -1626,12 +1621,12 @@ impl App {
         }
         let w = release_in(s, self.child.take(), self.proxy_backup.take());
         self.apply_released(w, s, hold);
-        self.phase = Phase::Idle;
-        self.deadline = None;
+        self.state.phase = Phase::Idle;
+        self.state.deadline = None;
     }
 
     pub(crate) fn rollback(&mut self, reason: String) {
-        let was_live = self.phase != Phase::Idle;
+        let was_live = self.state.phase != Phase::Idle;
         // every step of the teardown is decided in teardown::steps, and tested
         self.release_network(v2rayrust::teardown::Failure::Core);
         self.log(format!("error: {reason}"));
@@ -1658,16 +1653,16 @@ impl App {
             f,
             was_live,
             self.auto_reconnect,
-            self.attempts,
+            self.state.attempts,
             self.st.fail_closed,
         );
         if let Some((attempt, wait)) = after.retry_in {
-            self.attempts = attempt;
-            self.reconnect_at = Some(Instant::now() + wait);
-            self.log(format!("Retrying in {}s (attempt {})", wait.as_secs(), self.attempts));
+            self.state.attempts = attempt;
+            self.state.reconnect_at = Some(Instant::now() + wait);
+            self.log(format!("Retrying in {}s (attempt {})", wait.as_secs(), self.state.attempts));
         } else {
-            self.attempts = 0;
-            self.reconnect_at = None;
+            self.state.attempts = 0;
+            self.state.reconnect_at = None;
             if f == v2rayrust::teardown::Failure::Config {
                 self.log("Not retrying: the core refused this config. Fix the server or the link, then press Retry.");
             } else {
@@ -1677,7 +1672,7 @@ impl App {
     }
 
     pub(crate) fn connect(&mut self) {
-        if self.phase != Phase::Idle {
+        if self.state.phase != Phase::Idle {
             return;
         }
         v2rayrust::gaps::note("connect clicked");
@@ -1704,7 +1699,7 @@ impl App {
         // a reconnect after a drop is the same session and keeps its log: the
         // lines that explain the drop are the ones worth having. A connection
         // the user starts is a new session, and it starts clean.
-        let auto_retry = self.reconnect_at.is_some();
+        let auto_retry = self.state.reconnect_at.is_some();
         if !auto_retry {
             // a connection the user starts is a new session, so mux is tried
             // again; an automatic retry keeps the fallback it already made
@@ -1728,7 +1723,7 @@ impl App {
         // that did the waiting, so the number and the wait are in one place.
         // a batch picked before connecting is meaningless once a tunnel is up
         self.ms_clear();
-        self.reconnect_at = None;
+        self.state.reconnect_at = None;
         self.last_error = None;
         self.config_error = false;
         self.attempt_from = self.logs.lock().map(|g| g.len()).unwrap_or(0);
@@ -1792,9 +1787,9 @@ impl App {
         // name lookup, the config, the check, the kill switch and the core -
         // happens on a worker. His log measured that at 1802 ms; none of it is
         // drawing, and none of it may hold the frame that drew the click.
-        self.phase = Phase::Connecting;
-        self.connect_started = Some(Instant::now());
-        self.deadline = Some(Instant::now() + Duration::from_secs(30));
+        self.state.phase = Phase::Connecting;
+        self.state.connect_started = Some(Instant::now());
+        self.state.deadline = Some(Instant::now() + Duration::from_secs(30));
         self.bringup_cancel
             .store(false, std::sync::atomic::Ordering::Relaxed);
         let plan = BringUp {
@@ -1840,8 +1835,8 @@ impl App {
                     );
                     let hold = v2rayrust::teardown::holds_filters(f, true, self.st.fail_closed);
                     self.stop_async_with(StopKind::Quiet, s, hold, Some(u.child), u.proxy_backup);
-                    self.phase = Phase::Idle;
-                    self.deadline = None;
+                    self.state.phase = Phase::Idle;
+                    self.state.deadline = None;
                     return;
                 }
                 self.child = Some(u.child);
@@ -1900,7 +1895,7 @@ impl App {
                         Outcome::NoAddress => {}
                     }
                 }
-                self.deadline = Some(Instant::now() + Duration::from_secs(30));
+                self.state.deadline = Some(Instant::now() + Duration::from_secs(30));
             }
             Brought::Failed {
                 message,
@@ -1917,8 +1912,8 @@ impl App {
             }
             Brought::Cancelled => {
                 self.release_async(v2rayrust::teardown::Failure::Stop);
-                self.phase = Phase::Idle;
-                self.deadline = None;
+                self.state.phase = Phase::Idle;
+                self.state.deadline = None;
             }
         }
     }
@@ -2078,7 +2073,7 @@ impl App {
         if self.core_update_rx.is_some() {
             return;
         }
-        if self.phase != Phase::Idle || self.child.is_some() || self.release.busy() {
+        if self.state.phase != Phase::Idle || self.child.is_some() || self.release.busy() {
             self.log(
                 "warning: the core can only be replaced while nothing is running. Disconnect first.",
             );
@@ -2295,7 +2290,7 @@ impl App {
     /// the window's thread, and re-checks that nothing started while the download
     /// was running: the file being replaced is the one a tunnel would be running.
     fn install_core(&mut self, new: PathBuf, version: String) {
-        if self.phase != Phase::Idle || self.child.is_some() {
+        if self.state.phase != Phase::Idle || self.child.is_some() {
             self.log(
                 "warning: a connection started while the core was downloading, so the new core was not put in place.",
             );
@@ -2480,9 +2475,9 @@ impl App {
         // looked like one that never left. Forgetting it here makes the next
         // idle period re-learn it with the network actually restored.
         self.real_ip = None;
-        self.attempts = 0;
-        self.reconnect_at = None;
-        let live = self.phase != Phase::Idle;
+        self.state.attempts = 0;
+        self.state.reconnect_at = None;
+        let live = self.state.phase != Phase::Idle;
         let f = v2rayrust::teardown::Failure::Stop;
         let hold = v2rayrust::teardown::holds_filters(f, live, self.st.fail_closed);
         let s = v2rayrust::teardown::steps_with(f, live, self.mode == Mode::Vpn, self.st.fail_closed);
@@ -2500,7 +2495,7 @@ impl App {
     /// the click that ends it: the core is killed, the proxy and the routes go
     /// back, and the retry timer is cleared so nothing fires five seconds later.
     pub(crate) fn cancel_connect(&mut self) {
-        if self.phase != Phase::Connecting {
+        if self.state.phase != Phase::Connecting {
             return;
         }
         // The bring-up may be on a worker mid-flight. It is told to stop, and
@@ -2508,8 +2503,8 @@ impl App {
         // late answer is still cleaned up rather than left running.
         self.bringup_cancel
             .store(true, std::sync::atomic::Ordering::Relaxed);
-        self.attempts = 0;
-        self.reconnect_at = None;
+        self.state.attempts = 0;
+        self.state.reconnect_at = None;
         self.probed = false;
         self.rx_probe = None;
         // a cancel releases everything, in both modes: an attempt that never
@@ -2532,7 +2527,7 @@ impl App {
     /// of described.
 
     pub(crate) fn start_accounting_check(&mut self) {
-        if self.phase != Phase::Connected || self.check_rx.is_some() {
+        if self.state.phase != Phase::Connected || self.check_rx.is_some() {
             return;
         }
         if self.stat_port == 0 {
@@ -2728,8 +2723,8 @@ impl App {
         self.cleanup_tunnel();
         let _ = std::fs::remove_file(store::data_dir().join("tunnel-active"));
         self.disarm_kill_switch();
-        self.phase = Phase::Idle;
-        self.deadline = None;
+        self.state.phase = Phase::Idle;
+        self.state.deadline = None;
         self.torn_down = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         // a hidden window can sit in an idle event loop, so poke it: the close
@@ -2968,7 +2963,7 @@ impl App {
                     _ => "the network changed",
                 };
                 self.log(format!("{what}, so the tunnel is being checked again."));
-                if self.phase == Phase::Connected {
+                if self.state.phase == Phase::Connected {
                     self.start_handshake_probe();
                     self.ip_due = Some(Instant::now());
                 }
@@ -3042,9 +3037,9 @@ impl App {
                                 v2rayrust::muxfb::SENTENCE,
                                 &[],
                             ));
-                            self.attempts = 0;
+                            self.state.attempts = 0;
                             self.disconnect(true);
-                            self.reconnect_at = Some(Instant::now());
+                            self.state.reconnect_at = Some(Instant::now());
                         }
                     }
                 }
@@ -3054,7 +3049,7 @@ impl App {
         // and not while a stop is still putting the network back, because a
         // lookup that leaves through the tunnel on its way down would record
         // the tunnel's own exit address as this machine's
-        if self.phase == Phase::Idle && !self.release.busy() {
+        if self.state.phase == Phase::Idle && !self.release.busy() {
             self.start_real_ip_lookup();
         }
         if let Some(rx) = &self.rx_real {
@@ -3069,7 +3064,7 @@ impl App {
         // the exit address is read after the tunnel has had a moment to take
         // the machine's traffic, and re-read if the first answer was not taken
         // through it
-        if self.phase == Phase::Connected && self.rx_ip.is_none() {
+        if self.state.phase == Phase::Connected && self.rx_ip.is_none() {
             if let Some(due) = self.ip_due {
                 if Instant::now() >= due {
                     if self.ip_tries < 3 {
@@ -3161,7 +3156,7 @@ impl App {
             }
         }
         // the timer starts on a confirmed tunnel, not on the button press
-        if self.phase == Phase::Connected && self.session_start.is_none() {
+        if self.state.phase == Phase::Connected && self.session_start.is_none() {
             self.session_start = Some(Instant::now());
             self.log("Tunnel confirmed. Session timer started.");
             // Where a dial to the server leaves from now that the tun is up. The
@@ -3175,7 +3170,7 @@ impl App {
             self.spawn_dial_sample();
             self.start_ip_lookup();
         }
-        if self.phase != Phase::Connected {
+        if self.state.phase != Phase::Connected {
             self.session_start = None;
             // an address from a past session must never look current
             self.pub_ip = None;
@@ -3294,7 +3289,7 @@ impl App {
         // seconds, not the one sample taken at connect. Every sample is a socket
         // and a line, so it runs on its own thread and its answer is kept for
         // the diagnostics.
-        if self.phase == Phase::Connected
+        if self.state.phase == Phase::Connected
             && self.rx_dial.is_none()
             && self
                 .dial_sampled
@@ -3310,7 +3305,7 @@ impl App {
                 self.log(line);
             }
         }
-        if self.phase == Phase::Connected && !self.probed && self.rx_probe.is_none() {
+        if self.state.phase == Phase::Connected && !self.probed && self.rx_probe.is_none() {
             self.probed = true;
             let mode = self.mode;
             let socks = self.st.socks_port;
@@ -3411,7 +3406,7 @@ impl App {
             }
         }
         // the tunnel going down takes the button, and its answer, with it
-        if self.phase != Phase::Connected {
+        if self.state.phase != Phase::Connected {
             self.ping_at = None;
             self.tunnel_bad = None;
         }
@@ -3590,7 +3585,7 @@ impl App {
             }
         }
 
-        match self.phase {
+        match self.state.phase {
             Phase::Connecting => {
                 let fatal = self.logs.lock().ok().and_then(|g| {
                     // only the lines this attempt wrote: the previous attempt's
@@ -3645,9 +3640,9 @@ impl App {
                     let socks_open = !vpn && core_proc::port_open(self.st.socks_port);
                     let ready = v2rayrust::flow::ready(vpn, owns, by_log, socks_open);
                     if ready {
-                        self.phase = Phase::Connected;
-                        self.deadline = None;
-                        self.attempts = 0;
+                        self.state.phase = Phase::Connected;
+                        self.state.deadline = None;
+                        self.state.attempts = 0;
                         // green has to mean a packet got through: ask the server
                         // the real question once, now, rather than waiting for a
                         // refusal in the core's log to prompt it
@@ -3718,7 +3713,7 @@ impl App {
                                 self.log("Connected.");
                             }
                         }
-                    } else if let Some(d) = self.deadline {
+                    } else if let Some(d) = self.state.deadline {
                         if Instant::now() > d {
                             self.rollback(format!("{} mode did not come up within 30 seconds", self.mode.label()));
                         }
@@ -3737,17 +3732,17 @@ impl App {
             Phase::Idle => {}
         }
 
-        if let Some(at) = self.reconnect_at {
-            if Instant::now() >= at && self.phase == Phase::Idle {
-                self.reconnect_at = None;
+        if let Some(at) = self.state.reconnect_at {
+            if Instant::now() >= at && self.state.phase == Phase::Idle {
+                self.state.reconnect_at = None;
                 self.connect();
             }
         }
     }
 
     pub(crate) fn restore_network(&mut self) {
-        self.attempts = 0;
-        self.reconnect_at = None;
+        self.state.attempts = 0;
+        self.state.reconnect_at = None;
         self.disconnect(true);
         match netfix::restore_network(vpn::TUN_NAME) {
             Ok(_) => {

@@ -173,7 +173,7 @@ impl App {
         // saying which resolver answered matters: with a tunnel up the system
         // resolver is the tunnel's, and the answer comes from there, not from
         // the connection this PC would use otherwise
-        let who = if self.phase == Phase::Connected {
+        let who = if self.state.phase == Phase::Connected {
             "Answered by this PC's resolver, which is the tunnel's resolver right now."
         } else {
             "Answered by this PC's own resolver, with no tunnel up."

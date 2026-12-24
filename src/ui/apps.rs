@@ -351,7 +351,7 @@ impl App {
                 // that was just removed is still in force until a reconnect.
                 // Saying only "takes effect on the next connection" left him
                 // with a program that looked unblocked and had no internet.
-                if self.phase == Phase::Idle {
+                if self.state.phase == Phase::Idle {
                     self.log(format!(
                         "{exe}: {}. Takes effect on the next connection.",
                         mode.label()

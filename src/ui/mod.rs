@@ -589,7 +589,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
         ui.painter()
             .circle_filled(egui::pos2(cx, dy), hr, col.gamma_multiply(ha));
         ui.painter().circle_filled(egui::pos2(cx, dy), 3.4, col);
-        let live = self.phase == Phase::Connected;
+        let live = self.state.phase == Phase::Connected;
         let t = match self.session_start {
             Some(t0) if live => v2rayrust::usage::fmt_duration(t0.elapsed().as_secs()),
             _ => "--:--:--".to_string(),
@@ -699,7 +699,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                         ));
                     ui.add_space(8.0);
                 }
-            } else if self.phase == Phase::Connected && self.ip_note.is_none() {
+            } else if self.state.phase == Phase::Connected && self.ip_note.is_none() {
                 // a reading in flight shows as pending: the old address is
                 // never left on screen while the new one is being read
                 if room > 110.0 {
@@ -1185,7 +1185,7 @@ impl eframe::App for App {
                     (ctx.screen_rect().width() * ctx.pixels_per_point()).round() as i64,
                     (ctx.screen_rect().height() * ctx.pixels_per_point()).round() as i64,
                     ctx.pixels_per_point(),
-                    if self.phase == Phase::Idle { "idle" } else { "up" },
+                    if self.state.phase == Phase::Idle { "idle" } else { "up" },
                     if threads.is_empty() { "no named thread has used measurable time".to_string() } else { threads }
                 ));
                 self.frame_build_ms = 0.0;
@@ -1274,7 +1274,7 @@ impl eframe::App for App {
                 ));
                 // and the gaps themselves, with what the app had just done: the
                 // line that turns "984 ms and nothing in the log" into a cause
-                let phase = if self.phase == Phase::Idle { "idle" } else { "up" };
+                let phase = if self.state.phase == Phase::Idle { "idle" } else { "up" };
                 let (slow, actions) = v2rayrust::gaps::take_slow();
                 if let Some(line) = v2rayrust::gaps::report(&slow, &actions, phase) {
                     self.log(line);
@@ -1365,7 +1365,7 @@ impl eframe::App for App {
             }
             // with a tunnel up only the live row exists, so there is nothing
             // for Ctrl+A to add
-            let tunnel_up = matches!(self.phase, Phase::Connected | Phase::Connecting);
+            let tunnel_up = matches!(self.state.phase, Phase::Connected | Phase::Connecting);
             if sel_all && !self.st.servers.is_empty() && !tunnel_up {
                 self.sel.all(self.st.selected, self.st.servers.len());
             }
@@ -1435,11 +1435,11 @@ impl eframe::App for App {
         // window itself, so this works whether or not a frame is being painted
         for act in tray::take_actions() {
             match act {
-            tray::TrayAction::Toggle => match self.phase {
+            tray::TrayAction::Toggle => match self.state.phase {
                 Phase::Idle => self.connect(),
                 _ => {
-                    self.attempts = 0;
-                    self.reconnect_at = None;
+                    self.state.attempts = 0;
+                    self.state.reconnect_at = None;
                     self.disconnect(true);
                 }
             },
@@ -1450,7 +1450,7 @@ impl eframe::App for App {
             tray::TrayAction::Quit => self.hard_quit(ctx),
             }
         }
-        let (conn, lbl) = match self.phase {
+        let (conn, lbl) = match self.state.phase {
             Phase::Connected => (true, "connected"),
             Phase::Connecting => (false, "connecting"),
             Phase::Idle => (false, "not connected"),
@@ -1463,7 +1463,7 @@ impl eframe::App for App {
         // alive, so the app leaves for good - core stopped, network back, tray
         // icon taken out, process gone.
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
-            let running = matches!(self.phase, Phase::Connected | Phase::Connecting);
+            let running = matches!(self.state.phase, Phase::Connected | Phase::Connecting);
             if running && self.tray.is_some() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
@@ -1706,7 +1706,7 @@ impl eframe::App for App {
             || self.page_anim.is_some()
             || self.ip_due.is_some()
             || self.rx_ping.is_some()
-            || self.phase == Phase::Connecting;
+            || self.state.phase == Phase::Connecting;
         self.tick_ms
             .store(if busy { 250 } else { 1000 }, Ordering::Relaxed);
         // and close the frame's accounting: a frame no site of ours asked for

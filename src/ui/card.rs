@@ -22,6 +22,7 @@ impl App {
             .map(|s| s.name.clone())
             .unwrap_or_else(|| "the server".to_string());
         let connecting_secs = self
+            .state
             .connect_started
             .map(|t| t.elapsed().as_secs())
             .unwrap_or(0);
@@ -44,7 +45,7 @@ impl App {
             || self.st.dns_fakeip
             || self.st.dns_proto.trim() != "tcp";
         Flags {
-            phase: Some(self.phase),
+            phase: Some(self.state.phase),
             server_name,
             connecting_secs,
             latency_ms,
@@ -54,10 +55,10 @@ impl App {
             kill_switch_in_force: self.ks_in_force(),
             config_refused: self.config_error,
             // the retry cap is the one the reconnect loop uses (session.rs: ten)
-            holding: self.holding,
-            dropped: self.reconnect_at.map(|at| {
+            holding: self.state.holding,
+            dropped: self.state.reconnect_at.map(|at| {
                 let left = at.saturating_duration_since(std::time::Instant::now());
-                (left.as_secs(), self.attempts.max(1), 10)
+                (left.as_secs(), self.state.attempts.max(1), 10)
             }),
             proxy_mode: self.st.mode.trim().eq_ignore_ascii_case("proxy"),
             vpn_only_settings: vpn_only,
@@ -139,7 +140,7 @@ impl App {
                             pressed = Some(*a);
                         }
                     }
-                    if self.phase == Phase::Connected {
+                    if self.state.phase == Phase::Connected {
                         if let Some(t) = self.session_start {
                             let e = t.elapsed().as_secs();
                             let clock =
@@ -160,19 +161,19 @@ impl App {
         pub(crate) fn card_action(&mut self, a: Action) {
         match a {
             Action::Connect | Action::RetryNow | Action::Retry => {
-                if self.phase == Phase::Idle {
+                if self.state.phase == Phase::Idle {
                     self.connect();
                 } else {
-                    self.attempts = 0;
-                    self.reconnect_at = None;
+                    self.state.attempts = 0;
+                    self.state.reconnect_at = None;
                     self.disconnect(true);
                     self.connect();
                 }
             }
             Action::Cancel | Action::Stop => self.cancel_connect(),
             Action::Disconnect => {
-                self.attempts = 0;
-                self.reconnect_at = None;
+                self.state.attempts = 0;
+                self.state.reconnect_at = None;
                 self.disconnect(true);
             }
             Action::Test => self.ping_one(self.st.selected),
