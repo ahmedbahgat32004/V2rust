@@ -588,8 +588,41 @@ fn skip_name(buf: &[u8], mut i: usize) -> Option<usize> {
     }
 }
 
+/// Read a name out of a question section, and the offset just past it.
+///
+/// A question's name is not compressed, so a pointer here is not a name: it is
+/// either a malformed answer or an attempt to make the parser read somewhere else.
+/// Both are refused rather than followed.
+fn read_question_name(buf: &[u8], mut i: usize) -> Option<(String, usize)> {
+    let mut out = String::new();
+    loop {
+        let len = *buf.get(i)? as usize;
+        if len == 0 {
+            return Some((out.trim_end_matches('.').to_ascii_lowercase(), i + 1));
+        }
+        if len & 0xC0 == 0xC0 {
+            return None;
+        }
+        let label = buf.get(i + 1..i + 1 + len)?;
+        // a label is bytes, not text; anything that is not ASCII is not a name we
+        // asked for
+        let s = std::str::from_utf8(label).ok()?;
+        if !s.is_ascii() {
+            return None;
+        }
+        out.push_str(s);
+        out.push('.');
+        i += 1 + len;
+    }
+}
+
 /// The addresses in a DNS answer, or the reason there are none.
-fn dns_answers(buf: &[u8], id: u16) -> Result<Vec<IpAddr>, ServerDnsError> {
+fn dns_answers(
+    buf: &[u8],
+    id: u16,
+    asked: &str,
+    asked_type: u16,
+) -> Result<Vec<IpAddr>, ServerDnsError> {
     if buf.len() < 12 {
         return Err(ServerDnsError::NoAnswer("the answer was too short to be DNS".into()));
     }
@@ -609,12 +642,35 @@ fn dns_answers(buf: &[u8], id: u16) -> Result<Vec<IpAddr>, ServerDnsError> {
     if rcode != 0 {
         return Err(ServerDnsError::NoAnswer(format!("the server answered with error code {rcode}")));
     }
-    let mut i = 12;
-    for _ in 0..qd {
-        i = skip_name(buf, i)
-            .ok_or_else(|| ServerDnsError::NoAnswer("the question was cut short".into()))?;
-        i += 4;
+    // The answer has to be an answer to the question we asked. Without this a
+    // server - or anything that can win the race to reply - answers with any name
+    // it likes and the addresses go into the cache under the name we wanted, which
+    // is the oldest trick in the plain-DNS book. Plain UDP has no authentication,
+    // so this is the one check that costs nothing and closes the obvious door.
+    if qd != 1 {
+        return Err(ServerDnsError::NoAnswer(format!(
+            "the answer carried {qd} questions, and exactly one was asked"
+        )));
     }
+    let mut i = 12;
+    let (name, next) = read_question_name(buf, i)
+        .ok_or_else(|| ServerDnsError::NoAnswer("the question was not a name".into()))?;
+    i = next;
+    let qtype = buf
+        .get(i..i + 2)
+        .map(|b| u16::from_be_bytes([b[0], b[1]]))
+        .ok_or_else(|| ServerDnsError::NoAnswer("the question was cut short".into()))?;
+    if name != asked.trim_end_matches('.').to_ascii_lowercase() {
+        return Err(ServerDnsError::NoAnswer(
+            "the answer was for a different name than the one asked".into(),
+        ));
+    }
+    if qtype != asked_type {
+        return Err(ServerDnsError::NoAnswer(
+            "the answer was for a different record type than the one asked".into(),
+        ));
+    }
+    i += 4;
     let mut out = Vec::new();
     for _ in 0..an {
         i = skip_name(buf, i)
@@ -692,7 +748,7 @@ pub fn ask_at(
         }
         let mut buf = [0u8; 1232];
         match sock.recv(&mut buf) {
-            Ok(n) => match dns_answers(&buf[..n], id) {
+            Ok(n) => match dns_answers(&buf[..n], id, host, qtype) {
                 Ok(v) if !v.is_empty() => return Ok(v),
                 Ok(_) => last = ServerDnsError::NoAnswer(format!("{server} answered with no address")),
                 Err(e) => {
@@ -1184,5 +1240,80 @@ mod tests {
         );
         assert!(super::ServerDns::new("", "").summary().contains("Not set"));
         assert_eq!(super::ServerDns::new("8.8.8.8", "1.1.1.1").summary(), "8.8.8.8 then 1.1.1.1");
+    }
+}
+
+#[cfg(test)]
+mod question_tests {
+    use super::*;
+
+    /// A reply carrying one A record for `name`, with the question section written
+    /// as `asked`: the two differ in the tests that matter.
+    fn reply(id: u16, asked: &str, name: &str, qtype: u16, addr: [u8; 4]) -> Vec<u8> {
+        let mut v = dns_query(asked, id, qtype);
+        v[2] = 0x81; // response, recursion available
+        v[3] = 0x80;
+        v[6] = 0;
+        v[7] = 1; // one answer
+        // answer: a pointer to the question's name, type, class, ttl, length, address
+        v.extend_from_slice(&[0xC0, 0x0C]);
+        v.extend_from_slice(&qtype.to_be_bytes());
+        v.extend_from_slice(&1u16.to_be_bytes());
+        v.extend_from_slice(&60u32.to_be_bytes());
+        v.extend_from_slice(&4u16.to_be_bytes());
+        v.extend_from_slice(&addr);
+        let _ = name;
+        v
+    }
+
+    #[test]
+    fn an_answer_to_the_question_we_asked_is_read() {
+        let v = reply(7, "example.com", "example.com", 1, [192, 0, 2, 5]);
+        let got = dns_answers(&v, 7, "example.com", 1).expect("the answer should be read");
+        assert_eq!(got, vec!["192.0.2.5".parse::<IpAddr>().unwrap()]);
+        // case and a trailing dot are not a different name
+        assert!(dns_answers(&v, 7, "Example.COM.", 1).is_ok());
+    }
+
+    #[test]
+    fn an_answer_for_another_name_is_refused() {
+        // the defect this pins: the reply is well formed, the id matches, and the
+        // question in it is a name nobody asked about
+        let v = reply(7, "attacker.test", "attacker.test", 1, [203, 0, 113, 9]);
+        let err = dns_answers(&v, 7, "example.com", 1).expect_err("a different name must be refused");
+        assert!(
+            format!("{err:?}").contains("different name"),
+            "refused for the wrong reason: {err:?}"
+        );
+    }
+
+    #[test]
+    fn an_answer_of_another_record_type_is_refused() {
+        let v = reply(7, "example.com", "example.com", 28, [192, 0, 2, 5]);
+        let err = dns_answers(&v, 7, "example.com", 1).expect_err("a different type must be refused");
+        assert!(format!("{err:?}").contains("different record type"), "{err:?}");
+    }
+
+    #[test]
+    fn a_reply_with_no_question_or_with_two_is_refused() {
+        let mut v = reply(7, "example.com", "example.com", 1, [192, 0, 2, 5]);
+        v[4] = 0;
+        v[5] = 0;
+        assert!(dns_answers(&v, 7, "example.com", 1).is_err());
+        let mut two = reply(7, "example.com", "example.com", 1, [192, 0, 2, 5]);
+        two[5] = 2;
+        assert!(dns_answers(&two, 7, "example.com", 1).is_err());
+    }
+
+    #[test]
+    fn a_compressed_question_name_is_refused_rather_than_followed() {
+        // a pointer where a question's name should be: either broken or an attempt
+        // to make the parser read somewhere else
+        let mut v = dns_query("example.com", 7, 1);
+        v[2] = 0x81;
+        v[3] = 0x80;
+        v[12] = 0xC0;
+        v[13] = 0x0C;
+        assert!(dns_answers(&v, 7, "example.com", 1).is_err());
     }
 }

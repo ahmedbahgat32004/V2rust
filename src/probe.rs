@@ -584,7 +584,7 @@ pub fn order_answers(addrs: Vec<std::net::IpAddr>) -> Vec<std::net::IpAddr> {
 /// It dials the same address the tunnel dials, sends the same path and the same
 /// headers the core sends, and reads only the response head. It is a read: it
 /// opens one connection, asks, and closes.
-pub fn ws_probe(srv: &crate::link::Server) -> Result<WsAnswer, String> {
+pub fn ws_probe(srv: &crate::link::Server, insecure_allowed: bool) -> Result<WsAnswer, String> {
     if !matches!(srv.network.as_str(), "ws" | "") {
         return Err(format!(
             "this server uses the {} transport, so there is no WebSocket upgrade to check",
@@ -592,6 +592,8 @@ pub fn ws_probe(srv: &crate::link::Server) -> Result<WsAnswer, String> {
         ));
     }
     let (pinned, _how) = crate::vpn::pin_dial(srv)?;
+    // the probe sends the server's own path, which is part of its credential, so
+    // it only goes over a connection the user has agreed to trust
     let sa = format!("{}:{}", pinned.address, pinned.port);
     let target = sa
         .to_socket_addrs()
@@ -610,7 +612,7 @@ pub fn ws_probe(srv: &crate::link::Server) -> Result<WsAnswer, String> {
             } else {
                 pinned.sni.clone()
             };
-            Box::new(tls_probe(tcp, &name)?)
+            Box::new(tls_probe(tcp, &name, insecure_allowed)?)
         }
         _ => Box::new(tcp),
     };
@@ -711,7 +713,10 @@ pub fn tls_only(srv: &crate::link::Server) -> Result<String, String> {
         .map_err(|e| format!("could not connect to {sa}: {e}"))?;
     tcp.set_read_timeout(Some(Duration::from_secs(8))).ok();
     let name = if pinned.sni.trim().is_empty() { pinned.address.clone() } else { pinned.sni.clone() };
-    tls_probe(tcp, &name)?;
+    // no path goes over this one - it asks for a handshake and hangs up - so an
+    // unverified certificate costs nothing here, and the line it prints says the
+    // certificate is not what this check is about
+    tls_probe(tcp, &name, true)?;
     Ok(format!(
         "the handshake with {name} completed in {} ms (the certificate is checked by the tunnel itself, not by this check).",
         t0.elapsed().as_millis()
@@ -728,17 +733,37 @@ pub fn tls_only(_srv: &crate::link::Server) -> Result<String, String> {
 /// are not enforced here. This probe decides nothing about trust: the tunnel's
 /// own connection still validates what it always validated.
 #[cfg(windows)]
+/// A TLS connection for the probe, verified unless this server is allowed to be
+/// insecure.
+///
+/// The probe asks the real server the real WebSocket question, which means the
+/// real path goes over this connection - and the path is part of the credential.
+/// Accepting any certificate would hand that path to anyone who can answer on the
+/// server's address. So the probe verifies like the tunnel does, and only relaxes
+/// where the user has already said this server is insecure: then it is their
+/// decision being carried out, not ours being skipped.
 fn tls_probe(
     tcp: TcpStream,
     name: &str,
+    insecure_allowed: bool,
 ) -> Result<native_tls::TlsStream<TcpStream>, String> {
-    let c = native_tls::TlsConnector::builder()
-        .danger_accept_invalid_certs(true)
-        .danger_accept_invalid_hostnames(true)
-        .build()
-        .map_err(|e| format!("TLS could not be set up: {e}"))?;
-    c.connect(name, tcp)
-        .map_err(|e| format!("the TLS handshake failed: {e}"))
+    let mut b = native_tls::TlsConnector::builder();
+    if insecure_allowed {
+        b.danger_accept_invalid_certs(true)
+            .danger_accept_invalid_hostnames(true);
+    }
+    let c = b.build().map_err(|e| format!("TLS could not be set up: {e}"))?;
+    c.connect(name, tcp).map_err(|e| {
+        if insecure_allowed {
+            format!("the TLS handshake failed: {e}")
+        } else {
+            format!(
+                "the certificate did not verify, so the probe stopped before sending the \
+                 server's path over it: {e}. Allow insecure for this server if you want the \
+                 probe to go ahead anyway"
+            )
+        }
+    })
 }
 
 #[cfg(not(windows))]
@@ -759,7 +784,7 @@ impl Write for NoTls {
     }
 }
 #[cfg(not(windows))]
-fn tls_probe(_tcp: TcpStream, _name: &str) -> Result<NoTls, String> {
+fn tls_probe(_tcp: TcpStream, _name: &str, _insecure_allowed: bool) -> Result<NoTls, String> {
     Err("TLS is only wired up in the Windows build".into())
 }
 

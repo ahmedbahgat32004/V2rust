@@ -1941,8 +1941,11 @@ impl App {
         self.handshake_probe_at = Some(Instant::now());
         self.handshake_probe_len = self.logs.lock().map(|g| g.len()).unwrap_or(0);
         let logs = self.logs.clone();
+        // decided here, before the thread: the probe sends the server's own path,
+        // so it only goes over a certificate the user has already accepted
+        let insecure = self.st.allow_insecure || self.st.insecure_confirmed;
         std::thread::spawn(move || {
-            let line = match v2rayrust::probe::ws_probe(&srv) {
+            let line = match v2rayrust::probe::ws_probe(&srv, insecure) {
                 Ok(a) => format!("handshake check: {}", a.summary()),
                 Err(e) => format!("handshake check could not be made: {e}"),
             };
@@ -2730,6 +2733,9 @@ impl App {
         };
         let pair = v2rayrust::dns::ServerDns::new(&self.st.dns_primary, &self.st.dns_secondary);
         let resolver = v2rayrust::dns::Resolver::from_stored(&self.st.dns);
+        // the upgrade probe sends the server's own path, so whether it may skip the
+        // certificate is decided here, before the thread that runs it
+        let insecure = self.st.allow_insecure || self.st.insecure_confirmed;
         let (tx, rx) = channel();
         self.rx_preflight = Some(rx);
         self.preflight_steps.clear();
@@ -2810,7 +2816,7 @@ impl App {
             };
             let upgrade = {
                 let srv = srv.clone();
-                move || match v2rayrust::probe::ws_probe(&srv) {
+                move || match v2rayrust::probe::ws_probe(&srv, insecure) {
                     Ok(a) => {
                         if a.is_switching() {
                             Ok(a.summary())
