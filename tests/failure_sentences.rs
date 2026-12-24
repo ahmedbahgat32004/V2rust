@@ -203,3 +203,80 @@ fn a_name_that_can_be_looked_up_gets_no_sentence() {
     }
     lang::set(Lang::Arabic);
 }
+
+/// The hover sentence on the disc, and the key it is looked up by.
+///
+/// The call site sends a real newline; the table stored a literal backslash and
+/// an `n`, because the entry was written with two backslashes in the source. The
+/// lookup is byte for byte, so the sentence fell back to English in the Arabic
+/// window and no test noticed: the table had an entry, and it was the wrong one.
+#[test]
+fn the_hover_sentence_is_looked_up_by_the_string_the_call_site_sends() {
+    let _serial = lang_lock();
+    let drawn = "The tunnel is up, but nothing is getting through it.\n{}\n\nClick to disconnect.";
+    let stored_as_a_backslash =
+        r"The tunnel is up, but nothing is getting through it.\n{}\n\nClick to disconnect.";
+    assert!(
+        lang::table_has(drawn),
+        "the sentence home.rs draws is not a key in the table"
+    );
+    assert!(
+        !lang::table_has(stored_as_a_backslash),
+        "the table still holds the key with a literal backslash-n, which no call site sends"
+    );
+    lang::set(Lang::Arabic);
+    let filled = lang::trf_plain(drawn, &[&"the core stopped"]);
+    lang::set(Lang::English);
+    assert!(
+        has_arabic(&filled),
+        "the hover sentence is still English: {filled:?}"
+    );
+    assert!(
+        !filled.contains("{}"),
+        "a hole was left in the sentence: {filled:?}"
+    );
+    // The tooltip wraps and shapes one line at a time, so the three line breaks
+    // the sentence was written with have to survive the fill. Shaping the whole
+    // string as one run - which is what `trf` does - draws it as one line.
+    let mut wide = |_: &str| 1.0_f32;
+    let shaped = v2rayrust::arabic::shape_wrapped(&filled, 10_000.0, &mut wide);
+    assert_eq!(
+        shaped.lines().count(),
+        4,
+        "the tooltip's line breaks are gone: {shaped:?}"
+    );
+    let lines: Vec<&str> = shaped.lines().collect();
+    // the sentence puts a blank line between the reason and the click, and that
+    // blank line is part of it
+    for i in [0usize, 1, 3] {
+        assert!(
+            !lines[i].trim().is_empty(),
+            "line {i} of the tooltip is empty: {shaped:?}"
+        );
+    }
+    assert!(lines[2].trim().is_empty(), "the blank line is gone: {shaped:?}");
+}
+
+/// Every sentence the shared paragraph draw is handed. `paragraph` shapes a
+/// paragraph and, until this change, never translated one - so the fail-closed
+/// notice, the sentence that says whether the machine is still protected,
+/// reached an Arabic window in English.
+#[test]
+fn the_sentences_a_paragraph_draws_are_keys() {
+    let _serial = lang_lock();
+    let sentences = [
+        "The tunnel is down and the kill switch is still blocking: nothing leaves this machine while this window is running. Closing the app or a crash takes the filters with it.",
+        "Turn off the certificate check for every server? With it off, this app no longer verifies who answers on the addresses you connect to: anything that holds a connection open can read what you send, and a certificate that has expired or is for another name stops being a reason to refuse. The badges on the card and the marks in the list stay, so you can still see which servers have a certificate this machine would not accept.",
+        "Several streams share one connection to the server. Turn it on if the server asks for it, or if the server drops connections when there are many: a server that does not carry it accepts the connection and then kills every stream inside it.",
+        "Splits the first TLS packet so a middlebox that inspects it sees less. Off unless the server or the network in front of it needs it.",
+        "Off. Nothing is added to Windows, and nothing starts on its own.",
+    ];
+    for s in sentences {
+        assert!(
+            lang::table_has(s),
+            "a paragraph draw has no entry for this sentence: {s:?}"
+        );
+        let arabic = lang::ar(s);
+        assert!(has_arabic(arabic), "the entry is not Arabic: {arabic:?}");
+    }
+}

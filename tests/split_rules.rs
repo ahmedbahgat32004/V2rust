@@ -2142,3 +2142,37 @@ fn the_colour_editor_has_one_owner_for_the_row_it_edits() {
     );
 }
 
+
+/// A dialog's title is drawn by egui from the string it is given, so
+/// `Window::new("Delete server")` puts an English title on an Arabic window -
+/// five of the seven dialogs did exactly that, while the table already held the
+/// Arabic for every one of them. The title has to be asked for in his language.
+#[test]
+fn every_dialog_title_is_asked_for_in_his_language() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut titles = 0;
+    let mut raw: Vec<String> = Vec::new();
+    for f in ui_files(root) {
+        let text = std::fs::read_to_string(&f).expect("a ui source file").replace("\r\n", "\n");
+        let name = f.file_name().and_then(|x| x.to_str()).unwrap_or("?").to_string();
+        for (i, _) in text.match_indices("Window::new(") {
+            let after = &text[i + "Window::new(".len()..];
+            titles += 1;
+            // tr(...), tr_any(...) or tr_any_shaped(...): a title that starts
+            // with a quote is a title nobody translated
+            if !(after.starts_with("tr(")
+                || after.starts_with("tr_any(")
+                || after.starts_with("tr_any_shaped("))
+            {
+                let end = after.find(')').map(|e| e + 1).unwrap_or(after.len().min(60));
+                raw.push(format!("{name}: Window::new({}", &after[..end.min(after.len())]));
+            }
+        }
+    }
+    assert!(titles >= 7, "the scan found {titles} dialog titles, which is too few to be a gate");
+    assert!(
+        raw.is_empty(),
+        "{} dialog title(s) are drawn in the English they were written with: {raw:#?}",
+        raw.len()
+    );
+}

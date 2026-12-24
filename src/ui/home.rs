@@ -1021,9 +1021,16 @@ impl App {
             Phase::Idle => tr("Connect").to_string(),
             Phase::Connecting => tr("Cancel connecting").to_string(),
             Phase::Connected => match &self.tunnel_bad {
-                Some(e) => trf(
-                    "The tunnel is up, but nothing is getting through it.\n{}\n\nClick to disconnect.",
-                    &[&v2rayrust::diag::plain(e)],
+                // Three lines, shaped one at a time: `trf` shapes the whole
+                // string as a single run, which turns a tooltip into one long
+                // line in Arabic. `trf_plain` fills the hole and leaves the
+                // line breaks to the tooltip's own wrap.
+                Some(e) => Self::tip(
+                    ui,
+                    &trf_plain(
+                        "The tunnel is up, but nothing is getting through it.\n{}\n\nClick to disconnect.",
+                        &[&v2rayrust::diag::plain(e)],
+                    ),
                 ),
                 None => tr("Disconnect").to_string(),
             },

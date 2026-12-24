@@ -73,7 +73,7 @@ impl App {
         match self.dialog {
             Dialog::Add => {
                 let mut open = true;
-                egui::Window::new("Add server")
+                egui::Window::new(tr("Add server"))
                     .collapsible(false)
                     .resizable(false)
                     .open(&mut open)
@@ -113,7 +113,7 @@ impl App {
                         }
                         if let Some(e) = &self.dialog_error {
                             ui.add_space(8.0);
-                            ui.label(RichText::new(e.clone()).size(px(11.5)).color(self.pal.err));
+                            ui.label(RichText::new(v2rayrust::lang::tr_any(e)).size(px(11.5)).color(self.pal.err));
                         }
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
@@ -176,7 +176,7 @@ impl App {
             }
             Dialog::Sub => {
                 let mut open = true;
-                egui::Window::new("Subscriptions")
+                egui::Window::new(tr("Subscriptions"))
                     .collapsible(false)
                     .resizable(false)
                     .open(&mut open)
@@ -331,7 +331,7 @@ impl App {
                         );
                         if let Some(e) = &self.dialog_error {
                             ui.add_space(8.0);
-                            ui.label(RichText::new(e.clone()).size(px(11.5)).color(self.pal.err));
+                            ui.label(RichText::new(v2rayrust::lang::tr_any(e)).size(px(11.5)).color(self.pal.err));
                         }
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
@@ -417,7 +417,7 @@ impl App {
                                 if let Some(e) = &self.dialog_error {
                                     ui.add_space(10.0);
                                     ui.label(
-                                        RichText::new(e.clone())
+                                        RichText::new(v2rayrust::lang::tr_any(e))
                                             .size(px(11.5))
                                             .color(self.pal.err),
                                     );
@@ -792,7 +792,7 @@ impl App {
                 if self.qr_open {
                     if let Some(tex) = &self.qr_tex {
                         let mut qopen = true;
-                        egui::Window::new("QR")
+                        egui::Window::new(tr("QR"))
                             .collapsible(false)
                             .resizable(false)
                             .open(&mut qopen)
@@ -816,7 +816,7 @@ impl App {
             Dialog::Delete => {
                 let mut open = true;
                 let name = self.st.current().map(|s| s.name.clone()).unwrap_or_default();
-                egui::Window::new("Delete server")
+                egui::Window::new(tr("Delete server"))
                     .collapsible(false)
                     .resizable(false)
                     .open(&mut open)
@@ -1016,7 +1016,7 @@ impl App {
                 let mut open = true;
                 let doomed = self.ms_delete_list();
                 let n = doomed.len();
-                egui::Window::new("Delete servers")
+                egui::Window::new(tr("Delete servers"))
                     .collapsible(false)
                     .resizable(false)
                     .open(&mut open)

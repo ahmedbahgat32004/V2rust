@@ -2,7 +2,7 @@
 
 /// The two ways a page asks for its words: `tr` for a sentence and `trf` for a
 /// sentence with holes in it. Every page module gets them through `use super::*`.
-pub(crate) use v2rayrust::lang::{tr, trf};
+pub(crate) use v2rayrust::lang::{tr, trf, trf_plain};
 
 pub(crate) mod apps;
 pub(crate) mod dialogs;
@@ -889,6 +889,11 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
     /// wide each candidate line is at the width it will be drawn at, wraps the
     /// text in the order it was written, and shapes each line on its own.
     pub(crate) fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, colour: egui::Color32) {
+        // The words first, then the shape: `tr_any` hands back the Arabic
+        // unshaped, which is what a paragraph needs. This is the one draw every
+        // long sentence goes through, and the fail-closed notice - the most
+        // important sentence in the app - was the one it drew in English.
+        let text = v2rayrust::lang::tr_any(text);
         let width = ui.available_width();
         let font = egui::FontId::proportional(px(size));
         let shaped = {
