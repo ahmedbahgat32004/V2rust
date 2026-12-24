@@ -588,6 +588,7 @@ static TABLE: &[(&str, &str)] = &[
     ("The tunnel is up, but nothing is getting through it. {}", "النفق شغّال، بس مفيش حاجة بتعدّي منه. {}"),
     ("Theme", "الثيم"),
     ("These runs are not comparable: they were not on the same server, or the download moved a different number of bytes.", "القياسات دي مش قابلة للمقارنة: مش على نفس السيرفر، أو التنزيل نقل عدد بايتات مختلف."),
+    ("This DNS server is not authenticated: the answer comes back with no check at all, so anyone on the network can forge it. If that matters to you, choose Google or Cloudflare, because both are encrypted.", "الـ DNS ده مش موثّق: الرد بيرجع من غير أي تحقّق، فأي حد على الشبكة يقدر يزوّره. لو ده يهمك، اختار Google أو Cloudflare لأن الاتنين مشفّرين."),
     ("This file listed your server keys in clear; it has been cleaned, and the log from before is not affected.", "الملف ده كان فيه مفاتيح سيرفراتك مكشوفة ومش مشفّرة، واتنضّف خلاص. اللوج اللي اتكتب قبل كده مش متأثر."),
     ("This server has no address. Edit it and put the server's name or IP back.", "السيرفر ده ملوش عنوان. عدّله وحطّ اسم السيرفر أو الـ IP بتاعه تاني."),
     ("This server needs its {} before it can be saved.", "السيرفر ده محتاج الـ{} قبل ما يتحفظ."),

@@ -159,6 +159,7 @@ mode  |  an id, a stored value or a token the reader looks for, not a word the w
 nf  |  an id, a stored value or a token the reader looks for, not a word the window says
 none  |  a protocol or product name: the core's own vocabulary, which stays Latin in both languages
 of 1   |  a number and its unit, no words of its own
+resolver  |  the bundle's own key, an id the reader looks for, not a word the window says
 os  |  an id, a stored value or a token the reader looks for, not a word the window says
 pal  |  an id, a stored value or a token the reader looks for, not a word the window says
 parsed  |  a value from the address lookup or a hostname example, not a word the window says

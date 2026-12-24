@@ -1385,6 +1385,20 @@ impl App {
                             self.dns_error = None;
                             dirty = true;
                         }
+                        // A resolver setting is not a security choice by itself:
+                        // a plain one answers with no authentication, so the page
+                        // says what that means. The DoH options say nothing - they
+                        // are authenticated by TLS, and a warning there would be
+                        // the same lie the other way round.
+                        if r.plain_line().is_some() {
+                            ui.add_space(4.0);
+                            Self::paragraph(
+                                ui,
+                                "This DNS server is not authenticated: the answer comes back with no check at all, so anyone on the network can forge it. If that matters to you, choose Google or Cloudflare, because both are encrypted.",
+                                10.5,
+                                p.warn,
+                            );
+                        }
                         if active == 3 {
                             Self::field_row(ui, 44.0, |ui, _| {
                                 let field = ui.add(
@@ -1962,7 +1976,7 @@ impl App {
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or(serde_json::Value::Null);
-        let head: Vec<(&str, String)> = vec![
+        let mut head: Vec<(&str, String)> = vec![
             ("app", format!("V2RayRust {}", env!("CARGO_PKG_VERSION"))),
             ("core", core),
             ("mode", self.mode.label().to_string()),
@@ -1984,6 +1998,12 @@ impl App {
             // "was DNS permitted" without a guess
             ("kill switch DNS", v2rayrust::killswitch::dns_line()),
         ];
+        // What the resolver choice costs: a plain one is unauthenticated, and a
+        // bundle that named it without saying so would read as a security
+        // setting that had been checked.
+        if let Some(line) = v2rayrust::dns::Resolver::from_stored(&self.st.dns).plain_line() {
+            head.push(("resolver", line));
+        }
         // a locked server's address must not go into a file he sends on
         let hidden: Vec<String> = self
             .st

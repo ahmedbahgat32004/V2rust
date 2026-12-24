@@ -280,3 +280,49 @@ fn the_sentences_a_paragraph_draws_are_keys() {
         assert!(has_arabic(arabic), "the entry is not Arabic: {arabic:?}");
     }
 }
+
+/// The resolver setting, and what it costs.
+///
+/// A plain resolver answers over UDP with no authentication, so anything on the
+/// path can forge the answer. The window says so on the DNS row and the bundle
+/// carries the same fact, and neither says it about the DoH options: those are
+/// authenticated by TLS, and a warning there would be a lie in the other
+/// direction.
+#[test]
+fn a_plain_resolver_is_labelled_unauthenticated_in_both_places() {
+    let _serial = lang_lock();
+    use v2rayrust::dns::Resolver;
+
+    // the window's sentence
+    let window = "This DNS server is not authenticated: the answer comes back with no check at all, so anyone on the network can forge it. If that matters to you, choose Google or Cloudflare, because both are encrypted.";
+    assert!(
+        lang::table_has(window),
+        "the DNS row's warning has no table entry"
+    );
+    let arabic = lang::ar(window);
+    assert!(has_arabic(arabic), "the warning is not Arabic: {arabic:?}");
+
+    // the bundle's line, for the two resolvers that are plain
+    for r in [Resolver::System, Resolver::Automatic] {
+        let line = r.plain_line().unwrap_or_else(|| panic!("{r:?} is a plain resolver"));
+        assert!(line.contains("plain UDP, unauthenticated"), "{line:?}");
+        assert!(
+            line.contains("a response can be forged by anything on the path"),
+            "{line:?}"
+        );
+        assert!(!has_arabic(&line), "the bundle stays English: {line:?}");
+    }
+    let plain = Resolver::Custom("9.9.9.9".to_string());
+    let line = plain.plain_line().expect("an address is a plain resolver");
+    assert!(line.starts_with("9.9.9.9,"), "the line names the address: {line:?}");
+
+    // and nothing for the resolvers that are authenticated
+    assert!(
+        Resolver::Custom("https://dns.example.com/dns-query".to_string())
+            .plain_line()
+            .is_none(),
+        "a DoH address is authenticated by TLS, and a warning about it would be false"
+    );
+    assert!(Resolver::Google.plain_line().is_none(), "Google is DoH here");
+    assert!(Resolver::Cloudflare.plain_line().is_none(), "Cloudflare is DoH here");
+}

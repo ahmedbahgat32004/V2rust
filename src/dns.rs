@@ -67,6 +67,36 @@ impl Resolver {
         }
     }
 
+    /// The line a bundle or a page carries about a resolver that answers with no
+    /// authentication, or `None` when the resolver is authenticated by TLS.
+    ///
+    /// A plain resolver is a question to an address and the answer is whatever
+    /// comes back first, so anything on the path can forge it. That is a fact
+    /// about the choice, and the window and the bundle say it rather than let a
+    /// resolver setting read as a security decision. An https resolver is
+    /// authenticated by TLS, and a warning there would be the same lie in the
+    /// other direction.
+    pub fn plain_line(&self) -> Option<String> {
+        let what = match self {
+            Resolver::System => "this machine's resolver".to_string(),
+            // the window shows Automatic as System, and it is a plain question
+            // to an address inside the tunnel: the tunnel hides the path, it
+            // does not authenticate the answer
+            Resolver::Automatic => format!("{AUTO_ADDR} inside the tunnel"),
+            Resolver::Custom(v) => {
+                let v = v.trim();
+                if v.to_ascii_lowercase().starts_with("https://") {
+                    return None;
+                }
+                v.to_string()
+            }
+            Resolver::Google | Resolver::Cloudflare => return None,
+        };
+        Some(format!(
+            "{what}, plain UDP, unauthenticated - a response can be forged by anything on the path"
+        ))
+    }
+
     /// The address the user would recognise, for the summary card.
     pub fn summary(&self) -> String {
         match self {
