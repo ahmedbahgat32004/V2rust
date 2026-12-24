@@ -38,9 +38,13 @@ fn the_frame_asks_whether_the_machine_moved() {
         body.contains("ip_due = Some("),
         "a change does not make the public-address read due, so 'traffic goes through' is never re-proved"
     );
+    // The phase test itself is a decision now, in `flow::recheck_after_wake`,
+    // and its case (`a_wake_rechecks_only_a_session_that_believes_it_is_connected`)
+    // drives all three phases. What this gate holds is that the frame asks it
+    // rather than answering with a check in every phase.
     assert!(
-        body.contains("Phase::Connected"),
-        "a change is answered with a check even when no tunnel is up"
+        body.contains("v2rayrust::flow::recheck_after_wake("),
+        "a change is answered with a check without asking which phase the session is in"
     );
 }
 

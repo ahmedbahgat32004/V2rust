@@ -2954,7 +2954,9 @@ impl App {
                     _ => "the network changed",
                 };
                 self.log(format!("{what}, so the tunnel is being checked again."));
-                if self.state.phase == Phase::Connected {
+                // only a session that believes it is connected has a green to
+                // defend; the decision and its case are in flow::recheck_after_wake
+                if v2rayrust::flow::recheck_after_wake(self.state.phase) {
                     self.start_handshake_probe();
                     self.ip_due = Some(Instant::now());
                 }

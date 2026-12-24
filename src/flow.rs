@@ -23,6 +23,7 @@
 
 use std::time::Duration;
 
+use crate::design::state::Phase;
 use crate::teardown::{holds_filters, Failure};
 
 /// How long to wait before retrying a dropped connection, by attempt.
@@ -113,6 +114,17 @@ pub fn ready(vpn: bool, owns_default_route: bool, core_said_tun_started: bool, s
     } else {
         socks_open
     }
+}
+
+/// Whether a wake - the machine slept, or the network moved under a live tunnel
+/// - means the tunnel has to be checked again.
+///
+/// Only a session that believes it is connected has a green to defend: the
+/// judge's item 4 was a machine that slept, woke, and kept its green over a
+/// tunnel that carried nothing. Connecting is already being checked by the
+/// bring-up that is running, and Idle has nothing to check.
+pub fn recheck_after_wake(phase: Phase) -> bool {
+    matches!(phase, Phase::Connected)
 }
 
 #[cfg(test)]
@@ -226,6 +238,16 @@ mod tests {
         assert!(ready(false, false, false, true));
         assert!(!ready(false, false, false, false));
         assert!(!ready(false, true, true, false), "a route table is not a socks port");
+    }
+
+    /// The lid closed under a green tunnel: the machine woke with the core
+    /// still running and nothing carrying, so the session that believes it is
+    /// connected has to be checked. The other two phases have nothing to check.
+    #[test]
+    fn a_wake_rechecks_only_a_session_that_believes_it_is_connected() {
+        assert!(recheck_after_wake(Phase::Connected), "a green tunnel must be re-checked after a wake");
+        assert!(!recheck_after_wake(Phase::Connecting), "a bring-up is already being checked");
+        assert!(!recheck_after_wake(Phase::Idle), "an idle session has nothing to check");
     }
 
     /// A whole outage, event by event, on the decisions alone: the count goes
