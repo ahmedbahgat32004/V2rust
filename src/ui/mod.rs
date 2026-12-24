@@ -1474,7 +1474,16 @@ impl eframe::App for App {
         // What the other threads read: whether a frame is worth asking for. It is
         // written here, once per frame, because this is the only place that knows
         // - and the tick thread stops waking the loop while it is false.
+        let was_shown = v2rayrust::wakes::shown();
         v2rayrust::wakes::set_shown(!hidden);
+        // Back in the foreground: the subscriptions are looked at at once instead
+        // of up to a minute later, because the machine may have been asleep for a
+        // day and a subscription that is worth adding is one that keeps itself
+        // current. Only the timer is reset; the decision to fetch is still the
+        // interval's, and the switch still has the last word.
+        if !was_shown && !hidden {
+            self.next_sub_check = None;
+        }
 
         // Nothing below this line can be seen. The state machine above has run,
         // the tray's queued clicks and a close request have been handled, and

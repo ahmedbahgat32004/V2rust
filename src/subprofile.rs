@@ -448,3 +448,128 @@ mod tests {
         assert_eq!(list.len(), 2);
     }
 }
+
+/// Whether a subscription is due for a fetch, given when it was last read and how
+/// often it asked to be read.
+///
+/// A subscription that has never been fetched is due. One inside its own interval
+/// is not. A clock that went backwards - `last_update` in the future - is not due
+/// either, and never loops: the alternative is a machine whose clock was wrong once
+/// fetching on every look until the clock catches up.
+pub fn due_now(last_update: Option<i64>, update_hours: u16, now: i64) -> bool {
+    let Some(last) = last_update else {
+        return true;
+    };
+    if now <= last {
+        return false;
+    }
+    // an interval of zero is a panel that said nothing usable: an hour, not a fetch
+    // every look
+    let hours = update_hours.max(1) as i64;
+    now - last >= hours * 3600
+}
+
+/// How long to wait before asking a subscription again after a failed fetch.
+///
+/// Without this a stale subscription is due on every look, so a panel that is down
+/// is hit once a minute for as long as the app runs. The wait widens with each
+/// failure - five minutes, then fifteen, then an hour - and never exceeds the
+/// subscription's own interval, because a subscription that asked to be read hourly
+/// should not be retried less often than it asked to be read.
+pub fn retry_delay_secs(failures: u32, update_hours: u16) -> i64 {
+    let step = match failures {
+        0 | 1 => 5 * 60,
+        2 => 15 * 60,
+        _ => 60 * 60,
+    };
+    let interval = (update_hours.max(1) as i64) * 3600;
+    step.min(interval)
+}
+
+/// The whole decision: is this subscription due, and is a failed one still in its
+/// waiting period.
+pub fn fetch_due(
+    last_update: Option<i64>,
+    update_hours: u16,
+    next_try: Option<i64>,
+    now: i64,
+) -> bool {
+    if let Some(t) = next_try {
+        if now < t {
+            return false;
+        }
+    }
+    due_now(last_update, update_hours, now)
+}
+
+/// The day number a warning was last shown for, and whether it should be shown now.
+/// Once a day, not once a look.
+pub fn warn_once(warned_day: i64, today: i64, warn: bool) -> bool {
+    warn && warned_day != today
+}
+
+#[cfg(test)]
+mod due_tests {
+    use super::*;
+
+    const H: i64 = 3600;
+
+    #[test]
+    fn a_subscription_never_fetched_is_due() {
+        assert!(due_now(None, 12, 1_000_000));
+    }
+
+    #[test]
+    fn one_inside_its_interval_is_not_due_and_one_at_or_past_it_is() {
+        let last = 1_000_000;
+        assert!(!due_now(Some(last), 12, last + 11 * H));
+        assert!(due_now(Some(last), 12, last + 12 * H), "exactly at the interval");
+        assert!(due_now(Some(last), 12, last + 13 * H));
+    }
+
+    #[test]
+    fn an_interval_of_zero_is_an_hour_not_a_fetch_every_look() {
+        let last = 1_000_000;
+        assert!(!due_now(Some(last), 0, last + 60), "a minute is not an hour");
+        assert!(due_now(Some(last), 0, last + H));
+    }
+
+    #[test]
+    fn a_clock_that_went_backwards_does_not_loop() {
+        let last = 2_000_000;
+        assert!(!due_now(Some(last), 12, last - H), "now before last_update");
+        assert!(!due_now(Some(last), 12, last), "the same second is not a fetch");
+    }
+
+    #[test]
+    fn a_failed_fetch_waits_and_the_wait_widens_and_caps() {
+        assert_eq!(retry_delay_secs(1, 12), 300);
+        assert_eq!(retry_delay_secs(2, 12), 900);
+        assert_eq!(retry_delay_secs(3, 12), 3600);
+        // never longer than the subscription's own interval
+        assert_eq!(retry_delay_secs(9, 1), 3600);
+        assert_eq!(retry_delay_secs(9, 0), 3600, "zero hours is one hour");
+    }
+
+    #[test]
+    fn a_subscription_in_its_waiting_period_is_not_due_and_is_after_it() {
+        let now = 1_000_000;
+        let last = now - 24 * H; // long past its interval, so staleness alone says fetch
+        assert!(fetch_due(Some(last), 12, None, now));
+        assert!(
+            !fetch_due(Some(last), 12, Some(now + 60), now),
+            "a failure that set a next try must not be retried on the next look"
+        );
+        assert!(fetch_due(Some(last), 12, Some(now), now), "the waiting period is over");
+        assert!(fetch_due(Some(last), 12, Some(now - 1), now));
+    }
+
+    #[test]
+    fn a_warning_is_shown_once_a_day() {
+        let today = 20_000;
+        assert!(warn_once(0, today, true), "never warned");
+        assert!(!warn_once(today, today, true), "already warned today");
+        assert!(warn_once(today - 1, today, true), "yesterday does not count");
+        assert!(!warn_once(today - 1, today, false), "nothing to warn about");
+    }
+}

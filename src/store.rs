@@ -75,6 +75,14 @@ pub struct Subscription {
     /// unix seconds of the last successful fetch
     #[serde(default)]
     pub last_update: Option<i64>,
+    /// unix seconds before which a fetch must not be tried again: set when one
+    /// fails, so a panel that is down is not asked once a minute for as long as
+    /// the app runs
+    #[serde(default)]
+    pub next_try: Option<i64>,
+    /// how many fetches have failed in a row, which is what widens the wait
+    #[serde(default)]
+    pub failures: u32,
     #[serde(default)]
     pub upload: u64,
     #[serde(default)]

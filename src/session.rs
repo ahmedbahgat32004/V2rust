@@ -3296,6 +3296,12 @@ impl App {
                         ));
                         if let Some(s) = self.st.subs.iter_mut().find(|s| s.url == url) {
                             s.last_error = Some(e.clone());
+                            // the failure sets its own next attempt: a stale
+                            // subscription is due on every look, and a panel that
+                            // is down would be asked once a minute otherwise
+                            s.failures = s.failures.saturating_add(1);
+                            let wait = v2rayrust::subprofile::retry_delay_secs(s.failures, s.update_hours);
+                            s.next_try = Some(unix_now() + wait);
                             self.save();
                         }
                         self.dialog_error = Some(e);
@@ -3330,15 +3336,17 @@ impl App {
                     let p = s.profile();
                     let low = v2rayrust::subprofile::low_quota(&p)
                         || v2rayrust::subprofile::expiring_soon(&p, now_unix);
-                    if low && s.warned_day != today {
+                    if v2rayrust::subprofile::warn_once(s.warned_day, today, low) {
                         s.warned_day = today;
                         let summary = v2rayrust::subprofile::quota_summary(&p);
                         warn = Some(format!("{}: {summary}", s.name));
                     }
-                    let stale = s
-                        .last_update
-                        .map(|t| now_unix - t >= (s.update_hours.max(1) as i64) * 3600)
-                        .unwrap_or(true);
+                    let stale = v2rayrust::subprofile::fetch_due(
+                        s.last_update,
+                        s.update_hours,
+                        s.next_try,
+                        now_unix,
+                    );
                     if stale && due.is_none() {
                         due = Some(s.url.clone());
                     }

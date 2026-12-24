@@ -178,6 +178,9 @@ impl App {
             s.announce = f.profile.announce.clone();
             s.update_hours = hours;
             s.last_update = Some(now);
+            // a fetch that worked clears the waiting period a failure set
+            s.next_try = None;
+            s.failures = 0;
             s.upload = f.profile.upload;
             s.download = f.profile.download;
             s.total = f.profile.total;
