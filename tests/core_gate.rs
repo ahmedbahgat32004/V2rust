@@ -157,11 +157,17 @@ fn nothing_reports_the_tunnel_up_on_the_adapter_alone() {
             "the eight-second fallback that called a bare adapter Connected is back: {phrase}"
         );
     }
-    // and the phase is entered on the route, or on the core's own started line
-    let at = src.find("Mode::Vpn => {").expect("the VPN readiness branch");
-    let end = at + 2000.min(src.len() - at);
-    let body = &src[at..end];
+    // The decision itself is `flow::ready`, and the proof that a bare adapter
+    // cannot turn it green is behavioural now: `flow::tests::the_eight_second_lie`
+    // drives it, and the signature has no adapter and no elapsed time in it, so
+    // the lie cannot come back without changing that signature. This gate only
+    // holds the frame to asking that function and to handing it the route check.
+    let at = src
+        .find("v2rayrust::flow::ready(")
+        .expect("the frame no longer asks flow::ready before it draws Connected");
+    let body = &src[at.saturating_sub(900)..at];
     assert!(body.contains("tunnel_owns_default_route"), "the route check is gone from readiness");
+    assert!(body.contains("socks_port"), "proxy mode's own port is gone from readiness");
 }
 
 /// A failed upgrade against the connected server is the amber state, not green.
