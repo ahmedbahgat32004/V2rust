@@ -430,6 +430,11 @@ jobs:
           rustup default 1.100.1
       - run: cargo test --lib
       - run: cargo test --tests
+      # Every target, not only the ones that run here. `hidden_bench` measures a
+      # hidden window, so it is behind the gui feature like the bin; without this
+      # step a target that needs the window can land and only bare `cargo test`
+      # would notice, on a machine with no window.
+      - run: cargo test --no-run
 
   # The declared minimum, actually run. A rust-version that CI never uses is the
   # same lie as no rust-version at all.

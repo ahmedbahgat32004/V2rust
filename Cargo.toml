@@ -16,6 +16,15 @@ required-features = ["gui"]
 [features]
 gui = []
 
+# The example measures what a hidden window costs, so it is part of the window:
+# it needs the same feature the bin declares. Without this, bare `cargo test` on
+# Linux tried to build it against eframe, which is not even a dependency there,
+# and the command failed for a reason that had nothing to do with the code under
+# test. The `linux` job runs `cargo test --no-run` so it stays that way.
+[[example]]
+name = "hidden_bench"
+required-features = ["gui"]
+
 # eframe is vendored for one change; the patch document in vendor/eframe says
 # what it is, why it is scoped to a hidden window, and what to re-apply at the
 # next egui upgrade.
