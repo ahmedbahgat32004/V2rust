@@ -5,6 +5,16 @@
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 
+/// The sentence a person reads, in the language the window is in: every failure
+/// this module reports is what he sees when the network repair does not work.
+fn say(en: &'static str) -> String {
+    crate::lang::tr(en).to_string()
+}
+
+fn sayf(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
+    crate::lang::trf(en, args)
+}
+
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn encode_ps(script: &str) -> String {
@@ -33,7 +43,7 @@ fn run_ps(script: &str) -> Result<String, String> {
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("could not run PowerShell: {e}"))?;
+        .map_err(|e| sayf("could not run PowerShell: {}", &[&e]))?;
     let mut s = String::from_utf8_lossy(&out.stdout).to_string();
     s.push_str(&String::from_utf8_lossy(&out.stderr));
     Ok(s.trim().to_string())
@@ -85,13 +95,13 @@ pub fn cleanup_routes_direct(tun: &str) -> Result<usize, String> {
             &mut luid,
         );
         if rc != 0 {
-            return Err("the tunnel adapter is not there".into());
+            return Err(say("the tunnel adapter is not there"));
         }
         let mut table: *mut windows_sys::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_TABLE2 =
             std::ptr::null_mut();
         let rc = GetIpForwardTable2(AF_UNSPEC, &mut table);
         if rc != 0 || table.is_null() {
-            return Err(format!("the route table could not be read (0x{rc:08x})"));
+            return Err(sayf("the route table could not be read (0x{})", &[&format!("{rc:08x}")]));
         }
         let mut removed = 0usize;
         let n = (*table).NumEntries as usize;
@@ -190,7 +200,7 @@ pub fn repair_elevated(tun: &str) -> Result<(), String> {
     );
     let out = run_ps(&script)?;
     if out.to_ascii_lowercase().contains("canceled") || out.contains("0x800704C7") {
-        return Err("the elevation prompt was cancelled".into());
+        return Err(say("the elevation prompt was cancelled"));
     }
     if out.is_empty() {
         Ok(())

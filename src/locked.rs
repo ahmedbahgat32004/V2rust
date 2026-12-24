@@ -116,11 +116,23 @@ fn fresh() -> ([u8; 32], [u8; 12]) {
     (key, nonce)
 }
 
+/// The sentence a person reads, in the language the window is in.
+///
+/// Every failure this module reports is what he sees when a locked link did not
+/// survive being pasted somewhere, so each one goes through the table.
+fn say(en: &'static str) -> String {
+    crate::lang::tr(en).to_string()
+}
+
+fn sayf(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
+    crate::lang::trf(en, args)
+}
+
 /// Wrap a link. The result is the whole secret: it carries the key.
 pub fn wrap(link: &str) -> Result<String, String> {
     let link = link.trim();
     if link.is_empty() {
-        return Err("there is no link to lock".to_string());
+        return Err(say("there is no link to lock"));
     }
     let (key, nonce) = fresh();
     let body = apply(&key, &nonce, link.as_bytes());
@@ -140,39 +152,40 @@ pub fn wrap(link: &str) -> Result<String, String> {
 pub fn unwrap(text: &str) -> Result<String, String> {
     let t = text.trim();
     let Some(rest) = t.strip_prefix(SCHEME) else {
-        return Err("this is not a locked link".to_string());
+        return Err(say("this is not a locked link"));
     };
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let mut parts = rest.split('.');
     let (Some(ver), Some(secret), Some(body)) = (parts.next(), parts.next(), parts.next()) else {
-        return Err("the locked link is incomplete".to_string());
+        return Err(say("the locked link is incomplete"));
     };
     if parts.next().is_some() {
-        return Err("the locked link has more in it than it should".to_string());
+        return Err(say("the locked link has more in it than it should"));
     }
     let ver: u8 = ver
         .parse()
-        .map_err(|_| "the locked link has no readable version".to_string())?;
+        .map_err(|_| say("the locked link has no readable version"))?;
     if ver != VERSION {
-        return Err(format!(
-            "this locked link is version {ver}, and this build reads version {VERSION}. Update the app."
+        return Err(sayf(
+            "this locked link is version {}, and this build reads version {}. Update the app.",
+            &[&ver, &VERSION],
         ));
     }
     let secret = b64
         .decode(secret)
-        .map_err(|_| "the locked link is damaged".to_string())?;
+        .map_err(|_| say("the locked link is damaged"))?;
     if secret.len() != 44 {
-        return Err("the locked link is damaged".to_string());
+        return Err(say("the locked link is damaged"));
     }
     let body = b64
         .decode(body)
-        .map_err(|_| "the locked link is damaged".to_string())?;
+        .map_err(|_| say("the locked link is damaged"))?;
     let mut key = [0u8; 32];
     let mut nonce = [0u8; 12];
     key.copy_from_slice(&secret[..32]);
     nonce.copy_from_slice(&secret[32..]);
     let plain = apply(&key, &nonce, &body);
-    String::from_utf8(plain).map_err(|_| "the locked link is damaged".to_string())
+    String::from_utf8(plain).map_err(|_| say("the locked link is damaged"))
 }
 
 /// Whether a string is meant to be a locked link, so the importer can route it

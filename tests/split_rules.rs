@@ -517,8 +517,6 @@ fn every_module_that_speaks_to_him_can_speak_arabic() {
         "src/diag.rs",
         "src/link.rs",
         "src/sub.rs",
-        "src/locked.rs",
-        "src/netfix.rs",
         "src/editor.rs",
     ];
     let mut mute: Vec<String> = Vec::new();

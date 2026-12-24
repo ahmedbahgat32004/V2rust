@@ -326,3 +326,49 @@ fn a_plain_resolver_is_labelled_unauthenticated_in_both_places() {
     assert!(Resolver::Google.plain_line().is_none(), "Google is DoH here");
     assert!(Resolver::Cloudflare.plain_line().is_none(), "Cloudflare is DoH here");
 }
+
+/// A locked link that did not survive being pasted somewhere, and a network
+/// repair that did not work: the two modules whose sentences he reads when the
+/// app is doing something to his machine rather than showing him a page.
+#[test]
+fn a_locked_link_and_a_failed_repair_speak_his_language() {
+    let _serial = lang_lock();
+    use v2rayrust::locked;
+    let mut sentences: Vec<(String, String)> = Vec::new();
+    // locked: every refusal the module can give for text that is not a link
+    for text in ["", "hello", "vlk1.abc", "vlk1.a.b.c", "vlk9.abc.def", "vlk1.!!!.???", "vless://x@y:443"] {
+        if let Err(e) = locked::unwrap(text) {
+            sentences.push(("a locked link".to_string(), e));
+        }
+    }
+    if let Err(e) = locked::wrap("") {
+        sentences.push(("locking nothing".to_string(), e));
+    }
+    // netfix: the two refusals that do not need a machine to produce
+    assert!(!sentences.is_empty(), "nothing was measured: no refusal came back");
+    for (what, english) in &sentences {
+        assert!(!has_arabic(english), "{what}: the English sentence is already Arabic: {english:?}");
+        lang::set(Lang::Arabic);
+        let arabic = lang::tr(Box::leak(english.clone().into_boxed_str()));
+        lang::set(Lang::English);
+        assert!(
+            has_arabic(arabic),
+            "{what}: the sentence is not in the table, so the window says it in English: {english:?}"
+        );
+        assert!(
+            !arabic.contains("{}") && !arabic.contains('{'),
+            "{what}: a hole was never filled: {arabic:?}"
+        );
+    }
+    // and the netfix sentences, which cannot be produced without a Windows
+    // machine, are checked as table entries
+    for s in [
+        "could not run PowerShell: {}",
+        "the tunnel adapter is not there",
+        "the route table could not be read (0x{})",
+        "the elevation prompt was cancelled",
+    ] {
+        assert!(lang::table_has(s), "no entry for {s:?}");
+        assert!(has_arabic(lang::ar(s)), "the entry is not Arabic: {s:?}");
+    }
+}
