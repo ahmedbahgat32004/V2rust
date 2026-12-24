@@ -33,6 +33,20 @@ impl Mode {
 /// The transports the bundled core can carry in either mode.
 const SUPPORTED_TRANSPORTS: [&str; 6] = ["tcp", "ws", "grpc", "h2", "http", "httpupgrade"];
 
+/// The sentence a person reads, in the language the window is in.
+///
+/// Every failure this module reports is one he sees when a connection does not
+/// work - a server this core cannot carry, an address in the link that is not a
+/// name, a name that does not answer - so each one goes through the table rather
+/// than reaching him in English at the moment something is wrong.
+fn say(en: &'static str) -> String {
+    crate::lang::tr(en).to_string()
+}
+
+fn sayf(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
+    crate::lang::trf(en, args)
+}
+
 /// Can this server actually be connected in this mode?
 ///
 /// One authority for the answer, used by the editor, by the import path and by
@@ -77,13 +91,15 @@ pub fn check_supported(srv: &Server, mode: Mode) -> Result<(), String> {
     let net = srv.network.trim();
     let net = if net.is_empty() { "tcp" } else { net };
     if !SUPPORTED_TRANSPORTS.contains(&net) {
-        return Err(format!(
-            "this server uses {net}, which the bundled sing-box core does not implement. {} Use another server, or one of the transports it does carry: tcp, ws, grpc, h2.",
-            match mode {
-                Mode::Vpn => "VPN mode cannot carry it either.",
-                Mode::Proxy => "Proxy mode cannot carry it either.",
-            }
-        ));
+        // One sentence per mode rather than one sentence with a clause dropped
+        // into its hole: a hole is filled before the line is shaped, so an
+        // Arabic clause inside an Arabic sentence would be shaped twice and
+        // read in the wrong order.
+        let template = match mode {
+            Mode::Vpn => "this server uses {}, which the bundled sing-box core does not implement. VPN mode cannot carry it either. Use another server, or one of the transports it does carry: tcp, ws, grpc, h2.",
+            Mode::Proxy => "this server uses {}, which the bundled sing-box core does not implement. Proxy mode cannot carry it either. Use another server, or one of the transports it does carry: tcp, ws, grpc, h2.",
+        };
+        return Err(sayf(template, &[&net]));
     }
     // A shadowsocks outbound in sing-box has no TLS settings at all: the field
     // is not part of the outbound, so a config that carries one is refused
@@ -92,14 +108,15 @@ pub fn check_supported(srv: &Server, mode: Mode) -> Result<(), String> {
     // arriving as a core error after a connection attempt.
     let security = srv.security.trim().to_ascii_lowercase();
     if srv.protocol == "shadowsocks" && (security == "tls" || security == "reality") {
-        return Err(format!(
-            "a shadowsocks server cannot carry {security} in the bundled core: shadowsocks has no TLS settings there, so this combination does not exist. Use a vless, vmess or trojan server when the server asks for it."
+        return Err(sayf(
+            "a shadowsocks server cannot carry {} in the bundled core: shadowsocks has no TLS settings there, so this combination does not exist. Use a vless, vmess or trojan server when the server asks for it.",
+            &[&security],
         ));
     }
     if srv.mux && !matches!(srv.protocol.as_str(), "vless" | "vmess" | "trojan" | "shadowsocks") {
-        return Err(format!(
+        return Err(sayf(
             "multiplexing is not available for {} servers. Turn it off for this server.",
-            srv.protocol
+            &[&srv.protocol],
         ));
     }
     Ok(())
@@ -704,7 +721,7 @@ fn transport_block(srv: &Server) -> Result<Option<Value>, String> {
             let _ = other;
             Err(check_supported(srv, Mode::Vpn)
                 .err()
-                .unwrap_or_else(|| format!("the {other} transport is not implemented")))
+                .unwrap_or_else(|| sayf("the {} transport is not implemented", &[&other])))
         }
     }
 }
@@ -840,7 +857,7 @@ pub fn outbound(srv: &Server) -> Result<Value, String> {
             "method": srv.method,
             "password": srv.password
         }),
-        other => return Err(format!("VPN mode does not support {other} yet")),
+        other => return Err(sayf("VPN mode does not support {} yet", &[&other])),
     };
     if let Some(tls) = tls_block(srv) {
         ob["tls"] = tls;
@@ -961,36 +978,40 @@ pub enum Why {
 pub fn name_problem(host: &str) -> Option<String> {
     let h = host.trim();
     if h.is_empty() {
-        return Some(
-            "This server has no address. Edit it and put the server's name or IP back.".to_string(),
-        );
+        return Some(say(
+            "This server has no address. Edit it and put the server's name or IP back.",
+        ));
     }
     let body = h.trim_end_matches('.');
     if body.len() > 253 {
-        return Some(format!(
+        return Some(sayf(
             "The address in this link is {} characters long, and a host name can be at most 253. Edit the server and put its real name or IP back.",
-            body.len()
+            &[&body.len()],
         ));
     }
     for label in body.split('.') {
         if label.is_empty() {
-            return Some(format!(
-                "The address in this link, {h}, has an empty part (two dots in a row). Edit the server and put its real name or IP back."
+            return Some(sayf(
+                "The address in this link, {}, has an empty part (two dots in a row). Edit the server and put its real name or IP back.",
+                &[&h],
             ));
         }
         if label.len() > 63 {
-            return Some(format!(
-                "The address in this link, {h}, has a part longer than 63 characters. Edit the server and put its real name or IP back."
+            return Some(sayf(
+                "The address in this link, {}, has a part longer than 63 characters. Edit the server and put its real name or IP back.",
+                &[&h],
             ));
         }
         if label.starts_with('-') || label.ends_with('-') {
-            return Some(format!(
-                "The address in this link, {h}, has a part that starts or ends with a hyphen. Edit the server and put its real name or IP back."
+            return Some(sayf(
+                "The address in this link, {}, has a part that starts or ends with a hyphen. Edit the server and put its real name or IP back.",
+                &[&h],
             ));
         }
         if !label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-            return Some(format!(
-                "The address in this link, {h}, has a character a host name cannot have. Edit the server and put its real name or IP back."
+            return Some(sayf(
+                "The address in this link, {}, has a character a host name cannot have. Edit the server and put its real name or IP back.",
+                &[&h],
             ));
         }
     }
@@ -1131,8 +1152,9 @@ pub fn pin_dial(srv: &Server) -> Result<(Server, String), String> {
     let addrs: Vec<std::net::SocketAddr> = (host.as_str(), port)
         .to_socket_addrs()
         .map_err(|e| {
-            format!(
-                "Could not look up {host}: {e}. Check the name in the link, and check that this computer is online."
+            sayf(
+                "Could not look up {}: {}. Check the name in the link, and check that this computer is online.",
+                &[&host, &e],
             )
         })?
         .collect();
@@ -1143,7 +1165,10 @@ pub fn pin_dial(srv: &Server) -> Result<(Server, String), String> {
         .find(|a| a.is_ipv4())
         .or_else(|| addrs.first())
         .ok_or_else(|| {
-            format!("{host} answered with no address at all. Check the name in the link.")
+            sayf(
+                "{} answered with no address at all. Check the name in the link.",
+                &[&host],
+            )
         })?;
     let ip = pick.ip().to_string();
     pinned.address = ip.clone();
