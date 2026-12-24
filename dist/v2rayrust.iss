@@ -83,14 +83,10 @@ Name: "{commondesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{a
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "{#AppName}"; Flags: dontcreatekey deletevalue uninsdeletevalue
 
 [Run]
-; The other zip-era entry: a logon task created with schtasks, pointing at the
-; same writable folder. Deleting it is best effort - a machine that never had one
-; answers "cannot find the task", which is not an error to stop an install for.
-Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""{#AppName}"" /F"; Flags: runhidden ignoreerrors; StatusMsg: "Removing the start-with-Windows entry the zip version made..."
+; The logon task is deleted from [Code] below rather than from here: schtasks
+; answers "cannot find the task" on a machine that never had one, and that exit
+; code must not be able to fail an install or an uninstall.
 Filename: "{app}\{#AppExe}"; Description: "Start {#AppName}"; Flags: nowait postinstall skipifsilent
-
-[UninstallRun]
-Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""{#AppName}"" /F"; Flags: runhidden ignoreerrors; RunOnceId: "RemoveLogonTask"
 
 [UninstallDelete]
 ; Only what setup itself wrote. %APPDATA%\V2RayRust is deliberately absent: it is
@@ -98,6 +94,31 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""{#AppName}"" /F"; Fla
 Type: filesandordirs; Name: "{app}"
 
 [Code]
+// The other zip-era entry: a logon task created with schtasks, pointing at the
+// same folder the user can write to. Deleted on install and again on uninstall,
+// with the exit code deliberately ignored - "cannot find the task" is the answer
+// on a machine that never had one, and it is not a failure.
+procedure RemoveLogonTask();
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\schtasks.exe'),
+       '/Delete /TN "{#AppName}" /F', '', SW_HIDE, ewWaitUntilTerminated,
+       ResultCode);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    RemoveLogonTask();
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    RemoveLogonTask();
+end;
+
 // A copy that is running holds V2RayRust.exe, and with a tunnel up it also holds
 // the adapter, the routes and the firewall session. Replacing the exe underneath
 // it either fails halfway or leaves two copies fighting for one port, so setup

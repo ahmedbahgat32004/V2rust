@@ -12,5 +12,5 @@ dist/licenses/LICENSE-lucide.txt  3208  b495047bd93a9b06913511076f504daba17d5bbe
 dist/licenses/LICENSE-nerdfonts.txt  1082  84a7a98c82140fb12c37fe42b93805baa16024cb3e5acc599b7ffe612c55d847
 dist/licenses/LICENSE-singbox.txt  808  bb3805862b583aee73ad6f7805ec634747a37257a637a3069857843f05ea589c
 dist/licenses/LICENSE-wintun.txt  5431  183adac21e7d96c508c8fd34d394b7b6708bc81564ad1bad61ab66143a008cd2
-dist/v2rayrust.iss  6077  223480c7b4d660b72e466936f631b44effeee1cf1a283ca4973f8544ce7f6b16
+dist/v2rayrust.iss  6490  498e1c2f7e0eeb0813b670f9a32abe1b418d0c74b98abf4efde9f74a03565bc8
 dist/wintun.dll  427552  e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce

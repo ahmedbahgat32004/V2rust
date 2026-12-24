@@ -136,15 +136,28 @@ fn the_installer_removes_the_zip_eras_start_with_windows_entries() {
         "the Run entry is named but never deleted"
     );
 
-    // the logon task, deleted by the same name the app creates it with
-    let deletes = iss.matches("schtasks.exe").count();
+    // the logon task, deleted by the same name the app creates it with. The
+    // delete lives in [Code] because schtasks answers "cannot find the task" on a
+    // machine that never had one, and that exit code must not fail an install.
+    let code = &iss[iss.find("[Code]").expect("no [Code] section")..];
+    assert!(code.contains("schtasks.exe"), "the logon task is never removed");
     assert!(
-        deletes >= 2,
-        "the logon task is not removed on install and on uninstall ({deletes} schtasks line(s))"
+        code.contains(&format!("/Delete /TN \"{task}\" /F")),
+        "no schtasks delete names the task {task:?}"
     );
     assert!(
-        iss.contains(&format!("/Delete /TN \"\"{task}\"\" /F")),
-        "no schtasks delete names the task {task:?}"
+        code.contains("CurStepChanged") && code.contains("ssPostInstall"),
+        "the task is not removed on install"
+    );
+    assert!(
+        code.contains("CurUninstallStepChanged") && code.contains("usUninstall"),
+        "the task is not removed on uninstall"
+    );
+    // and the install must not be able to fail on it: the exit code is taken and
+    // thrown away, never checked
+    assert!(
+        code.contains("ResultCode") && !code.contains("if ResultCode"),
+        "the delete's exit code is checked, so a machine without the task fails the install"
     );
 }
 
