@@ -3675,7 +3675,17 @@ impl App {
                         }
                         match self.mode {
                             Mode::Vpn => {
-                                self.log("Connected. All traffic is going through the server.");
+                                // What is true at this moment, and nothing more:
+                                // the core started and the route table points
+                                // into the tunnel. Nothing has yet proved a packet
+                                // gets through - the public-address check that
+                                // runs next is what proves it, and its own line
+                                // says so. The sentence here used to say "all
+                                // traffic is going through the server" before
+                                // anything had been through it.
+                                self.log(
+                                    "Connected. The core started and the route table points into the tunnel; the public-address check that follows is what proves a request gets through it.",
+                                );
                             }
                             Mode::Proxy => {
                                 if self.st.set_system_proxy {
