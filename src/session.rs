@@ -3620,47 +3620,30 @@ impl App {
                     }
                     self.rollback(format!("the core could not start: {f}"));
                 } else {
-                    let ready = match self.mode {
-                        // At the default level the core does not write its
-                        // "tun started" line, so the adapter itself is the
-                        // signal: it exists exactly when the tunnel does. The
-                        // log line still counts when detailed logging is on.
-                        Mode::Vpn => {
-                            // The tunnel is carrying traffic when Windows would
-                            // send an unrouted packet into it: the default route
-                            // belongs to the tunnel adapter. That is later and
-                            // stronger than the adapter merely existing, which is
-                            // true before any route is installed, and true for a
-                            // leftover adapter from an earlier run. The core's own
-                            // line is accepted too, when detailed logging has it
-                            // switched on, and if the route table still does not
-                            // name the tunnel after eight seconds the connection is
-                            // reported as up with a warning rather than left
-                            // waiting forever.
-                            let owns = v2rayrust::usage::tunnel_owns_default_route(
-                                v2rayrust::vpn::TUN_NAME,
-                            );
-                            let by_log = self
-                                .logs
-                                .lock()
-                                .map(|g| {
-                                    g.iter().any(|l| {
-                                        l.contains("inbound/tun") && l.contains("started")
-                                    })
+                    // The tunnel is carrying traffic when Windows would send an
+                    // unrouted packet into it: the default route belongs to the
+                    // tunnel adapter. That is later and stronger than the adapter
+                    // merely existing, which is true before any route is
+                    // installed, and true for a leftover adapter from an earlier
+                    // run. The core's own line counts too, when detailed logging
+                    // has it switched on. No grace period and no "report it up and
+                    // warn": the decision, and the eight-second lie it replaced,
+                    // are pinned in `v2rayrust::flow::ready`.
+                    let vpn = self.mode == Mode::Vpn;
+                    let owns = vpn
+                        && v2rayrust::usage::tunnel_owns_default_route(v2rayrust::vpn::TUN_NAME);
+                    let by_log = vpn
+                        && self
+                            .logs
+                            .lock()
+                            .map(|g| {
+                                g.iter().any(|l| {
+                                    l.contains("inbound/tun") && l.contains("started")
                                 })
-                                .unwrap_or(false);
-                            // No grace period, no "report it up and warn": green
-                            // means the route table hands the tunnel the traffic.
-                            // The branch that used to sit here reported the
-                            // connection as up after eight seconds because the
-                            // adapter existed, which is true before any route is
-                            // installed and true for a leftover adapter from an
-                            // earlier run - so the window said Connected over a
-                            // tunnel that carried nothing.
-                            owns || by_log
-                        }
-                        Mode::Proxy => core_proc::port_open(self.st.socks_port),
-                    };
+                            })
+                            .unwrap_or(false);
+                    let socks_open = !vpn && core_proc::port_open(self.st.socks_port);
+                    let ready = v2rayrust::flow::ready(vpn, owns, by_log, socks_open);
                     if ready {
                         self.phase = Phase::Connected;
                         self.deadline = None;
@@ -3990,12 +3973,4 @@ mod tests {
     }
 
 }
-
-/// The backoff and the decision that asks for it live together in
-/// `v2rayrust::flow`, where a test can drive the whole outage without a window.
-/// Nothing in the frame asks for a wait any more: `rollback` asks for the
-/// decision and the decision asks for the wait.
-
-#[cfg(test)]
-// the backoff's own tests moved with it, to `flow::tests`
 

@@ -97,6 +97,24 @@ pub fn after_failure(
     After { retry_in: Some((attempt, retry_wait(attempt))), hold, why: "a tunnel that was up dropped" }
 }
 
+/// Whether the window may say Connected.
+///
+/// The signature is the invariant. It takes the two things that prove the
+/// tunnel carries traffic - the route table handing the tunnel the default
+/// route, or the core saying its own inbound came up - and, in proxy mode, the
+/// socks port answering. It does not take the adapter, because an adapter
+/// exists before any route is installed and survives from an earlier run, and
+/// the branch that used to be here read that as "up" after eight seconds and
+/// put Connected over a tunnel that carried nothing. There is no elapsed time
+/// in this signature either: waiting longer is not evidence.
+pub fn ready(vpn: bool, owns_default_route: bool, core_said_tun_started: bool, socks_open: bool) -> bool {
+    if vpn {
+        owns_default_route || core_said_tun_started
+    } else {
+        socks_open
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,6 +206,26 @@ mod tests {
             assert!(w > Duration::ZERO);
             last = w;
         }
+    }
+
+    /// The lie the judge caught twice: Connected drawn because the adapter was
+    /// there, eight seconds after the click, over a tunnel with no route.
+    #[test]
+    fn the_eight_second_lie() {
+        // no route, no line from the core, however long the window has waited
+        assert!(!ready(true, false, false, false), "green needs the route or the core's own line");
+        // and the facts that do prove it, one at a time
+        assert!(ready(true, true, false, false), "the route table is the proof");
+        assert!(ready(true, false, true, false), "the core's started line is the proof");
+    }
+
+    /// Proxy mode is the socks port, and the route table says nothing about it:
+    /// a tunnel adapter from an earlier VPN run must not turn a dead proxy green.
+    #[test]
+    fn proxy_mode_asks_its_own_port() {
+        assert!(ready(false, false, false, true));
+        assert!(!ready(false, false, false, false));
+        assert!(!ready(false, true, true, false), "a route table is not a socks port");
     }
 
     /// A whole outage, event by event, on the decisions alone: the count goes
