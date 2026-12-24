@@ -697,7 +697,7 @@ fn the_failure_banner_speaks_his_language() {
         assert!(a.contains("30"), "the Arabic banner dropped the number: {a}");
         assert!(!a.contains("{}"), "a hole was never filled: {a}");
     }
-    let (a, e) = both_ways(|| v2rayrust::sentences::core_stopped_unexpectedly());
+    let (a, e) = both_ways(v2rayrust::sentences::core_stopped_unexpectedly);
     speaks_his_language("the core stopped unexpectedly", &a, &e);
     let (a, e) = both_ways(|| v2rayrust::sentences::core_could_not_start("exit status 1"));
     speaks_his_language("the core could not start", &a, &e);
@@ -714,7 +714,8 @@ fn the_failure_banner_speaks_his_language() {
 #[test]
 fn no_sentence_on_the_failure_path_is_built_in_the_frame() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    for rel in ["src/session.rs"] {
+    {
+        let rel = "src/session.rs";
         let text = std::fs::read_to_string(root.join(rel)).expect("a source file");
         for (i, line) in text.lines().enumerate() {
             let l = line.trim();
