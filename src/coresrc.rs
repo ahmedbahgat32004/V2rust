@@ -64,20 +64,22 @@ pub fn pin_is_usable() -> bool {
 /// digest is a different file.
 pub fn check(size: u64, sha256: &str) -> Result<(), String> {
     if !pin_is_usable() {
-        return Err(
-            "this build carries no usable digest for its core, so nothing was installed".to_string(),
-        );
+        return Err(crate::lang::tr(
+            "this build carries no usable digest for its core, so nothing was installed",
+        )
+        .to_string());
     }
     if size != SIZE {
-        return Err(format!(
-            "the download is {size} bytes and the core this build expects is {SIZE} bytes, so nothing was replaced"
+        return Err(crate::lang::trf(
+            "the download is {} bytes and the core this build expects is {} bytes, so nothing was replaced",
+            &[&size, &SIZE],
         ));
     }
     if !sha256.trim().eq_ignore_ascii_case(SHA256) {
-        return Err(
-            "the download does not match the digest built into this copy, so it was deleted and nothing was replaced"
-                .to_string(),
-        );
+        return Err(crate::lang::tr(
+            "the download does not match the digest built into this copy, so it was deleted and nothing was replaced",
+        )
+        .to_string());
     }
     Ok(())
 }
@@ -119,14 +121,17 @@ pub fn answers_ours(said: &str) -> bool {
 /// one this build expects. No network, so it cannot fail and cannot hang.
 pub fn state(local: Option<&str>) -> String {
     match local {
-        Some(v) if answers_ours(v) => format!(
-            "The core in this folder is {v}, which is the one this build expects."
+        Some(v) if answers_ours(v) => crate::lang::trf(
+            "The core in this folder is {}, which is the one this build expects.",
+            &[&v],
         ),
-        Some(v) => format!(
-            "The core in this folder is {v}; this build expects {VERSION}. Updating replaces it with the core built for this release."
+        Some(v) => crate::lang::trf(
+            "The core in this folder is {}; this build expects {}. Updating replaces it with the core built for this release.",
+            &[&v, &VERSION],
         ),
-        None => format!(
-            "The core in this folder did not report a version, so it cannot be compared. This build expects {VERSION}."
+        None => crate::lang::trf(
+            "The core in this folder did not report a version, so it cannot be compared. This build expects {}.",
+            &[&VERSION],
         ),
     }
 }

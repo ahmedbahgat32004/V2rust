@@ -53,15 +53,15 @@ pub fn plan(vpn_mode: bool, elevated: bool, exe: &str) -> Plan {
 /// registered or why a prompt may still appear.
 pub fn note(vpn_mode: bool, plan: &Plan) -> &'static str {
     match plan.kind {
-        Kind::Task => {
-            "Starts with Windows through a scheduled task that runs as administrator, so VPN mode comes up without a UAC prompt."
-        }
-        Kind::RunKey if vpn_mode => {
-            "Starts with Windows from your account's Run key. Windows starts it as you, so VPN mode will not connect until you press the administrator button; turn this on from a copy running as administrator to get a scheduled task instead."
-        }
-        Kind::RunKey => {
-            "Starts with Windows from your account's Run key. Proxy mode needs no administrator rights."
-        }
+        Kind::Task => crate::lang::tr(
+            "Starts with Windows through a scheduled task that runs as administrator, so VPN mode comes up without a UAC prompt.",
+        ),
+        Kind::RunKey if vpn_mode => crate::lang::tr(
+            "Starts with Windows from your account's Run key. Windows starts it as you, so VPN mode will not connect until you press the administrator button; turn this on from a copy running as administrator to get a scheduled task instead.",
+        ),
+        Kind::RunKey => crate::lang::tr(
+            "Starts with Windows from your account's Run key. Proxy mode needs no administrator rights.",
+        ),
     }
 }
 
@@ -150,7 +150,9 @@ pub fn on_launch(enabled: bool, has_server: bool, vpn_mode: bool, elevated: bool
         return OnLaunch::Skip("no server is selected");
     }
     if vpn_mode && !elevated {
-        return OnLaunch::Skip("VPN mode needs administrator rights, and this copy does not have them");
+        return OnLaunch::Skip(crate::lang::tr(
+            "VPN mode needs administrator rights, and this copy does not have them",
+        ));
     }
     OnLaunch::Connect
 }
@@ -165,7 +167,7 @@ pub fn set(enabled: bool, vpn_mode: bool, elevated: bool, exe: &str) -> Result<S
         Ok(format!("Start with Windows: {}", note(vpn_mode, &p)))
     } else {
         clear()?;
-        Ok("Start with Windows is off, and its entry is gone.".to_string())
+        Ok(crate::lang::tr("Start with Windows is off, and its entry is gone.").to_string())
     }
 }
 

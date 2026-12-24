@@ -452,6 +452,45 @@ fn the_colour_picker_does_not_save_on_every_frame_of_a_drag() {
 
 /// Every literal in a ui file is a decision.
 ///
+/// Every module that puts a sentence in front of him has to be able to say it in
+/// his language.
+///
+/// The judge's finding, made structural: eleven modules carried every failure
+/// sentence this app can produce - the core's, the resolver's, the kill switch's,
+/// autostart's - and not one of them called tr(). An Arabic window turned English at
+/// exactly the moment something went wrong, which is when a sentence matters most.
+/// The scan is on the file rather than on the strings: a module with no tr() or trf()
+/// call at all is a module whose sentences are English by construction.
+#[test]
+fn every_module_that_speaks_to_him_can_speak_arabic() {
+    const SENTENCE_MODULES: &[(&str, &str)] = &[
+        ("src/diag.rs", "the diagnostics sentences"),
+        ("src/link.rs", "what a link says when it cannot be read"),
+        ("src/sub.rs", "what a subscription says when it cannot be read"),
+        ("src/dns.rs", "the resolver's failures"),
+        ("src/vpn.rs", "the tunnel's failures"),
+        ("src/coresrc.rs", "the sentences about the core in this folder"),
+        ("src/killswitch.rs", "arming and refusing the switch"),
+        ("src/autostart.rs", "start with Windows"),
+        ("src/locked.rs", "a locked server"),
+        ("src/netfix.rs", "the network fix"),
+        ("src/editor.rs", "the config editor"),
+    ];
+    let mut mute: Vec<String> = Vec::new();
+    for (path, why) in SENTENCE_MODULES {
+        let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+        let s = std::fs::read_to_string(&full).unwrap_or_default();
+        if !s.contains("tr(") && !s.contains("trf(") {
+            mute.push(format!("{path} ({why})"));
+        }
+    }
+    assert!(
+        mute.is_empty(),
+        "these modules put sentences in front of him and never translate them, so an \
+         Arabic window turns English when something goes wrong: {mute:#?}"
+    );
+}
+
 /// The rules above count the strings a call draws, and that was not enough: a
 /// page drew a list of English words that reached the screen through a variable
 /// and an `if`, and the scan never saw one of them. This turns the rule round.
