@@ -46,5 +46,5 @@ how a red build stops meaning "the app is broken".
 It is a day or two of work, it buys a picture that nobody has asked for and that
 still needs a person to look at it, and it cannot answer the questions he actually
 asks - which are about smoothness, not about stills. The cheaper process is the one
-in `README.md`: a picture per changed screen committed with the cut, taken where the
+in the convention beside this file: a picture per changed screen committed with the cut, taken where the
 window runs, plus one line in the notes when that did not happen.

@@ -40,7 +40,7 @@ Two pictures of the same screen in one cut get a suffix that says what differs:
 
 Capturing the window from CI means running it on a Windows runner with a desktop
 session, which GitHub's Windows runners have only for the length of a step and not
-reliably with a GPU. Scoped in `harness.md`: what it would take, how flaky it is
+reliably with a GPU. Scoped in the harness document beside this one: what it would take, how flaky it is
 likely to be, and what it would not cover. Until then the process is this folder
 plus the pictures he already sends, and the honest line in the notes when neither
 happened.
