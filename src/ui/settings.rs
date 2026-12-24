@@ -1226,7 +1226,7 @@ impl App {
                         &p,
                         "Kill switch",
                         Some("Block traffic if the tunnel drops. A crash of this app drops the block with it, so a crash leaves the machine unprotected."),
-                        "Off is the normal setting. With it on, a tunnel that drops takes the machine offline instead of letting traffic out unguarded. What still gets out is only what the tunnel needs: its connection to your server, and name lookups to the DNS servers this PC is set to use - permitted by address, because Windows cannot tell the filter which program sent a packet. The block belongs to this program: close the app and it is gone.",
+                        "Off is the normal setting. With it on, a tunnel that drops takes the machine offline instead of letting traffic out unguarded. What still gets out is only what the tunnel needs: its connection to your server, and name lookups to the DNS servers this PC is set to use - permitted by address, because Windows cannot tell the filter which program sent a packet. Local housekeeping stays allowed too, and none of it leaves the local network: loopback, the link-local ranges, DHCP on ports 67 and 68, and mDNS on 5353. The block belongs to this program: close the app and it is gone.",
                         &mut self.st.kill_switch,
                     );
                     if self.st.kill_switch && self.ks_reduced {

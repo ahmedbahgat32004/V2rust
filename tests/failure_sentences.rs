@@ -372,3 +372,31 @@ fn a_locked_link_and_a_failed_repair_speak_his_language() {
         assert!(has_arabic(lang::ar(s)), "the entry is not Arabic: {s:?}");
     }
 }
+
+/// The switch page, made literally true.
+///
+/// The row says what still gets out while the switch is armed. It named the
+/// tunnel's own connection and the DNS lookups, and stopped there - but the
+/// permits also cover loopback, the link-local ranges, DHCP and mDNS, none of
+/// which reach the internet. A page that is true with an asterisk is the kind of
+/// claim this project keeps having to correct, so the clause is part of the
+/// sentence and part of the Arabic.
+#[test]
+fn the_switch_page_names_the_local_housekeeping_it_permits() {
+    let _serial = lang_lock();
+    let en = "Off is the normal setting. With it on, a tunnel that drops takes the machine offline instead of letting traffic out unguarded. What still gets out is only what the tunnel needs: its connection to your server, and name lookups to the DNS servers this PC is set to use - permitted by address, because Windows cannot tell the filter which program sent a packet. Local housekeeping stays allowed too, and none of it leaves the local network: loopback, the link-local ranges, DHCP on ports 67 and 68, and mDNS on 5353. The block belongs to this program: close the app and it is gone.";
+    assert!(lang::table_has(en), "the switch row has no entry with the local clause");
+    let ar = lang::ar(en);
+    for word in ["اللوكال هوست", "اللينك-لوكال", "DHCP", "67", "68", "mDNS", "5353"] {
+        assert!(ar.contains(word), "the Arabic sentence does not name {word}: {ar:?}");
+    }
+    // and the page draws that sentence, so the entry is not a copy nobody uses
+    let settings = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/settings.rs"),
+    )
+    .expect("settings.rs");
+    assert!(
+        settings.contains("Local housekeeping stays allowed too"),
+        "the switch row does not draw the sentence the table carries"
+    );
+}
