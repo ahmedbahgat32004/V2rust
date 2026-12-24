@@ -400,3 +400,80 @@ fn the_switch_page_names_the_local_housekeeping_it_permits() {
         "the switch row does not draw the sentence the table carries"
     );
 }
+
+/// A link that will not parse, in his language.
+///
+/// This is the module he meets most often and the one the gate used to pass by
+/// accident: 41 of its 43 "tr(" hits were `as_str(`, so an Arabic window turned
+/// English the moment he pasted something the app could not read. Every shape of
+/// bad link here is asked for twice - once in each language - because a sentence
+/// with a filled hole cannot be looked up a second time.
+#[test]
+fn a_link_that_will_not_parse_speaks_his_language() {
+    let _serial = lang_lock();
+    use v2rayrust::link::{self, Server};
+
+    let cases: Vec<(&str, Box<dyn Fn() -> String>)> = vec![
+        ("empty text", Box::new(|| link::parse_link("").unwrap_err())),
+        ("not a link", Box::new(|| link::parse_link("hello").unwrap_err())),
+        ("socks", Box::new(|| link::parse_link("socks://1.2.3.4:1080").unwrap_err())),
+        ("hysteria", Box::new(|| link::parse_link("hysteria2://x@example.com:443").unwrap_err())),
+        ("vmess not base64", Box::new(|| link::parse_link("vmess://not-base64!!").unwrap_err())),
+        ("vmess no address", Box::new(|| link::parse_link("vmess://eyJhZGQiOiIifQ").unwrap_err())),
+        ("vless no at", Box::new(|| link::parse_link("vless://no-at-sign").unwrap_err())),
+        ("vless no id", Box::new(|| link::parse_link("vless://@example.com:443").unwrap_err())),
+        ("vless no port", Box::new(|| link::parse_link("vless://id@example.com").unwrap_err())),
+        ("trojan no at", Box::new(|| link::parse_link("trojan://no-at-sign").unwrap_err())),
+        ("trojan no password", Box::new(|| link::parse_link("trojan://@example.com:443").unwrap_err())),
+        ("trojan no port", Box::new(|| link::parse_link("trojan://pw@example.com").unwrap_err())),
+        ("ss not base64", Box::new(|| link::parse_link("ss://not-base64").unwrap_err())),
+        ("ss no port", Box::new(|| link::parse_link("ss://YWVzOnB3@example.com").unwrap_err())),
+        (
+            "no address",
+            Box::new(|| Server { address: String::new(), ..Default::default() }.validate().unwrap_err()),
+        ),
+        (
+            "no port",
+            Box::new(|| {
+                Server { address: "example.com".to_string(), port: 0, ..Default::default() }
+                    .validate()
+                    .unwrap_err()
+            }),
+        ),
+        (
+            "vless without an id",
+            Box::new(|| Server { protocol: "vless".to_string(), ..Default::default() }.validate().unwrap_err()),
+        ),
+        (
+            "trojan without a password",
+            Box::new(|| Server { protocol: "trojan".to_string(), ..Default::default() }.validate().unwrap_err()),
+        ),
+        (
+            "shadowsocks without a method",
+            Box::new(|| Server { protocol: "shadowsocks".to_string(), ..Default::default() }.validate().unwrap_err()),
+        ),
+        (
+            "an unknown protocol",
+            Box::new(|| Server { protocol: "wireguard".to_string(), ..Default::default() }.validate().unwrap_err()),
+        ),
+    ];
+
+    for (what, make) in &cases {
+        lang::set(Lang::English);
+        let english = make();
+        lang::set(Lang::Arabic);
+        let arabic = make();
+        lang::set(Lang::English);
+        assert!(!has_arabic(&english), "{what}: the English sentence is Arabic: {english:?}");
+        assert!(
+            has_arabic(&arabic),
+            "{what}: the window says this in English: {english:?}"
+        );
+        assert!(
+            !arabic.contains('{'),
+            "{what}: a hole was never filled: {arabic:?}"
+        );
+        assert_ne!(arabic, english, "{what}: the two languages say the same thing");
+    }
+    assert!(cases.len() >= 20, "only {} shapes were asked", cases.len());
+}

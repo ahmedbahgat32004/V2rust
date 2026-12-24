@@ -515,7 +515,6 @@ fn every_module_that_speaks_to_him_can_speak_arabic() {
     // say it in his language.
     const STILL_ENGLISH: &[&str] = &[
         "src/diag.rs",
-        "src/link.rs",
         "src/sub.rs",
         "src/editor.rs",
     ];

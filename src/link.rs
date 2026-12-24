@@ -225,32 +225,31 @@ impl Server {
 
     pub fn validate(&self) -> Result<(), String> {
         if self.address.trim().is_empty() {
-            return Err("server address is empty".into());
+            return Err(say("server address is empty"));
         }
         if self.port == 0 {
-            return Err(
-                "the port is missing: the address needs :port after it, and it is never filled in for you"
-                    .into(),
-            );
+            return Err(say(
+                "the port is missing: the address needs :port after it, and it is never filled in for you",
+            ));
         }
         match self.protocol.as_str() {
             "vless" | "vmess" => {
                 if self.uuid.trim().is_empty() {
-                    return Err(format!("{} needs an id", self.protocol));
+                    return Err(sayf("{} needs an id", &[&self.protocol]));
                 }
             }
             "trojan" => {
                 if self.password.is_empty() {
-                    return Err("trojan needs a password".into());
+                    return Err(say("trojan needs a password"));
                 }
             }
             "shadowsocks" => {
                 if self.method.is_empty() || self.password.is_empty() {
-                    return Err("shadowsocks needs a method and a password".into());
+                    return Err(say("shadowsocks needs a method and a password"));
                 }
             }
             "custom" => {}
-            other => return Err(format!("unsupported protocol {other}")),
+            other => return Err(sayf("unsupported protocol {}", &[&other])),
         }
         // Whether the bundled core can carry this transport is
         // `vpn::check_supported`'s question, not this one's: this function only
@@ -259,10 +258,23 @@ impl Server {
     }
 }
 
+/// The sentence a person reads, in the language the window is in.
+///
+/// Every failure here is what he sees when a link will not parse: the sentence
+/// names the protocol, or the missing field, or the thing to fix. A window that
+/// spoke Arabic until a link failed was the defect this exists to close.
+fn say(en: &'static str) -> String {
+    crate::lang::tr(en).to_string()
+}
+
+fn sayf(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
+    crate::lang::trf(en, args)
+}
+
 pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
     let cleaned: String = s.chars().filter(|c| !c.is_whitespace()).collect();
     if cleaned.is_empty() {
-        return Err("empty base64".into());
+        return Err(say("empty base64"));
     }
     let mut t = cleaned.replace('-', "+").replace('_', "/");
     t = t.trim_end_matches('=').to_string();
@@ -271,7 +283,7 @@ pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
     }
     STANDARD
         .decode(t.as_bytes())
-        .map_err(|e| format!("bad base64: {e}"))
+        .map_err(|e| sayf("bad base64: {}", &[&e]))
 }
 
 fn hexval(c: u8) -> Option<u8> {
@@ -436,11 +448,11 @@ pub fn parse_link(link: &str) -> Result<Server, String> {
     } else if low.starts_with("ss://") {
         parse_ss(s)?
     } else if low.starts_with("socks://") || low.starts_with("socks5://") {
-        return Err("SOCKS upstream links are not supported yet".into());
+        return Err(say("SOCKS upstream links are not supported yet"));
     } else if low.starts_with("hysteria") || low.starts_with("tuic") {
-        return Err("Hysteria/TUIC links need a different core and are not supported".into());
+        return Err(say("Hysteria/TUIC links need a different core and are not supported"));
     } else {
-        return Err("Not a link I can read. Supported: vless://, vmess://, trojan://, ss://".into());
+        return Err(say("Not a link I can read. Supported: vless://, vmess://, trojan://, ss://"));
     };
     srv.raw = s.to_string();
     srv.normalize();
@@ -451,19 +463,19 @@ fn parse_vmess(link: &str) -> Result<Server, String> {
     let body = &link[8..];
     let body = body.split('#').next().unwrap_or(body).trim();
     let raw = b64_decode(body)?;
-    let txt = String::from_utf8(raw).map_err(|_| "vmess link is not base64 JSON".to_string())?;
-    let v: Value = serde_json::from_str(&txt).map_err(|_| "vmess link JSON is malformed".to_string())?;
+    let txt = String::from_utf8(raw).map_err(|_| say("vmess link is not base64 JSON"))?;
+    let v: Value = serde_json::from_str(&txt).map_err(|_| say("vmess link JSON is malformed"))?;
 
     let address = js(&v, "add");
     if address.is_empty() {
-        return Err("vmess link has no address".into());
+        return Err(say("vmess link has no address"));
     }
     let port: u16 = js(&v, "port")
         .parse()
-        .map_err(|_| "vmess link has a bad port".to_string())?;
+        .map_err(|_| say("vmess link has a bad port"))?;
     let id = js(&v, "id");
     if id.is_empty() {
-        return Err("vmess link has no id".into());
+        return Err(say("vmess link has no id"));
     }
     let tls = js(&v, "tls").to_ascii_lowercase();
     let security = if tls == "tls" || tls == "reality" {
@@ -503,15 +515,16 @@ fn parse_vless(link: &str) -> Result<Server, String> {
     let (body, query) = split_query(main);
     let (userinfo, hostport) = body
         .rsplit_once('@')
-        .ok_or_else(|| "vless link is missing '@'".to_string())?;
+        .ok_or_else(|| say("vless link is missing '@'"))?;
     let uuid = pct_decode(userinfo);
     if uuid.is_empty() {
-        return Err("vless link has no id".into());
+        return Err(say("vless link has no id"));
     }
     let (address, port) = split_host_port(hostport);
     if port == 0 {
-        return Err(format!(
-            "the vless link has no port: put it right after the address, as in {address}:443"
+        return Err(sayf(
+            "the vless link has no port: put it right after the address, as in {}:443",
+            &[&address],
         ));
     }
     let q = query_map(query);
@@ -552,15 +565,16 @@ fn parse_trojan(link: &str) -> Result<Server, String> {
     let (body, query) = split_query(main);
     let (userinfo, hostport) = body
         .rsplit_once('@')
-        .ok_or_else(|| "trojan link is missing '@'".to_string())?;
+        .ok_or_else(|| say("trojan link is missing '@'"))?;
     let password = pct_decode(userinfo);
     if password.is_empty() {
-        return Err("trojan link has no password".into());
+        return Err(say("trojan link has no password"));
     }
     let (address, port) = split_host_port(hostport);
     if port == 0 {
-        return Err(format!(
-            "the trojan link has no port: put it right after the address, as in {address}:443"
+        return Err(sayf(
+            "the trojan link has no port: put it right after the address, as in {}:443",
+            &[&address],
         ));
     }
     let q = query_map(query);
@@ -606,7 +620,7 @@ fn parse_ss(link: &str) -> Result<Server, String> {
     };
     let (userinfo, hostport) = inner
         .rsplit_once('@')
-        .ok_or_else(|| "ss link is malformed".to_string())?;
+        .ok_or_else(|| say("ss link is malformed"))?;
     let creds = if userinfo.contains(':') {
         pct_decode(userinfo)
     } else {
@@ -614,11 +628,12 @@ fn parse_ss(link: &str) -> Result<Server, String> {
     };
     let (method, password) = creds
         .split_once(':')
-        .ok_or_else(|| "ss link is missing method:password".to_string())?;
+        .ok_or_else(|| say("ss link is missing method:password"))?;
     let (address, port) = split_host_port(hostport);
     if port == 0 {
-        return Err(format!(
-            "the ss link has no port: put it right after the address, as in {address}:8388"
+        return Err(sayf(
+            "the ss link has no port: put it right after the address, as in {}:8388",
+            &[&address],
         ));
     }
     Ok(Server {
@@ -915,7 +930,7 @@ pub fn import_config_file(text: &str) -> Result<Vec<Server>, String> {
     let v: Value = serde_json::from_str(text).map_err(|e| format!("not valid JSON: {e}"))?;
     let servers = servers_from_config(&v);
     if servers.is_empty() {
-        return Err("no vless/vmess/trojan/shadowsocks outbound found in that config".into());
+        return Err(say("no vless/vmess/trojan/shadowsocks outbound found in that config"));
     }
     Ok(servers)
 }
@@ -1038,7 +1053,7 @@ pub fn to_link(s: &Server) -> Result<String, String> {
                 pct(&s.name)
             ))
         }
-        other => Err(format!("a {other} server cannot be exported as a link")),
+        other => Err(sayf("a {} server cannot be exported as a link", &[&other])),
     }
 }
 
