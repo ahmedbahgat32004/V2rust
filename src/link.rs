@@ -896,6 +896,14 @@ pub fn servers_from_singbox(v: &Value) -> Vec<Server> {
                 }
             }
         }
+        // A trojan outbound whose config left the tls block out is still a
+        // trojan server: the protocol has no plaintext mode, so an import that
+        // dropped the block must not turn into a server that can never connect.
+        // Only an explicit security of none is left alone, and `check_supported`
+        // refuses that one with the fix in the sentence.
+        if s.security.is_empty() && tls_implied(&s.protocol) {
+            s.security = "tls".to_string();
+        }
         if let Some(tr) = ob.get("transport") {
             let t = tr.get("type").and_then(|x| x.as_str()).unwrap_or("tcp");
             s.network = match t {
