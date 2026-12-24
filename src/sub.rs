@@ -14,23 +14,32 @@ use serde_json::Value;
 pub fn check_subscription_url(url: &str) -> Result<(), String> {
     let u = url.trim();
     if u.is_empty() {
-        return Err("Paste the subscription address first.".to_string());
+        return Err(say("Paste the subscription address first."));
     }
     let lower = u.to_ascii_lowercase();
     if lower.starts_with("https://") {
         return Ok(());
     }
     if lower.starts_with("http://") {
-        return Err(
-            "A subscription address has to start with https://. The address is the key that fetches your servers, so over plain http it would be sent in the clear every time the list refreshes."
-                .to_string(),
-        );
+        return Err(say(
+            "A subscription address has to start with https://. The address is the key that fetches your servers, so over plain http it would be sent in the clear every time the list refreshes.",
+        ));
     }
-    Err("A subscription address has to start with https://".to_string())
+    Err(say("A subscription address has to start with https://"))
 }
 
 pub fn decode_subscription(text: &str) -> Result<Vec<Server>, String> {
     decode_subscription_report(text).map(|(list, _)| list)
+}
+
+/// The sentence a person reads, in the language the window is in: every failure
+/// here is what he sees when a subscription does not import.
+fn say(en: &'static str) -> String {
+    crate::lang::tr(en).to_string()
+}
+
+fn sayf(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
+    crate::lang::trf(en, args)
 }
 
 /// The same, with the reasons servers were left out. A server that is dropped
@@ -39,7 +48,7 @@ pub fn decode_subscription(text: &str) -> Result<Vec<Server>, String> {
 pub fn decode_subscription_report(text: &str) -> Result<(Vec<Server>, Vec<String>), String> {
     let body = text.trim();
     if body.is_empty() {
-        return Err("nothing to import".into());
+        return Err(say("nothing to import"));
     }
 
     // Clash / ClashMeta: a `proxies:` list in YAML.
@@ -104,7 +113,7 @@ pub fn decode_subscription_report(text: &str) -> Result<(Vec<Server>, Vec<String
         }
         // the reason matters: a link with no port has to say so, not just fail
         return Err(first_error
-            .unwrap_or_else(|| "found links but none of them could be read".into()));
+            .unwrap_or_else(|| say("found links but none of them could be read")));
     }
     // Otherwise assume a base64 subscription body.
     let decoded = b64_decode(body)?;
@@ -112,7 +121,7 @@ pub fn decode_subscription_report(text: &str) -> Result<(Vec<Server>, Vec<String
     if txt.contains("://") || txt.trim_start().starts_with('{') || looks_like_clash(&txt) {
         return decode_subscription_report(&txt);
     }
-    Err("that subscription did not contain any servers".into())
+    Err(say("that subscription did not contain any servers"))
 }
 
 /// Parse every share link in a block of text, ignoring blank lines and comments.
@@ -199,10 +208,10 @@ fn y_alpn(v: &serde_yaml::Value) -> String {
 /// One entry of a Clash `proxies:` list, or the reason it was left out.
 fn clash_one(v: &serde_yaml::Value) -> Result<Server, String> {
     let ty = ystr(v, "type").unwrap_or_default().to_lowercase();
-    let address = ystr(v, "server").ok_or_else(|| "no server address".to_string())?;
+    let address = ystr(v, "server").ok_or_else(|| say("no server address"))?;
     let port = ynum(v, "port").unwrap_or(0);
     if port <= 0 || port > 65535 {
-        return Err("no usable port".to_string());
+        return Err(say("no usable port"));
     }
     let mut s = Server {
         name: ystr(v, "name").unwrap_or_default(),
@@ -213,31 +222,31 @@ fn clash_one(v: &serde_yaml::Value) -> Result<Server, String> {
     match ty.as_str() {
         "vmess" => {
             s.protocol = "vmess".into();
-            s.uuid = ystr(v, "uuid").ok_or_else(|| "vmess with no uuid".to_string())?;
+            s.uuid = ystr(v, "uuid").ok_or_else(|| say("vmess with no uuid"))?;
             s.alter_id = ynum(v, "alterId").unwrap_or(0).max(0) as u16;
             s.method = ystr(v, "cipher").unwrap_or_else(|| "auto".into());
         }
         "vless" => {
             s.protocol = "vless".into();
-            s.uuid = ystr(v, "uuid").ok_or_else(|| "vless with no uuid".to_string())?;
+            s.uuid = ystr(v, "uuid").ok_or_else(|| say("vless with no uuid"))?;
             s.flow = ystr(v, "flow").unwrap_or_default();
         }
         "trojan" => {
             s.protocol = "trojan".into();
-            s.password = ystr(v, "password").ok_or_else(|| "trojan with no password".to_string())?;
+            s.password = ystr(v, "password").ok_or_else(|| say("trojan with no password"))?;
         }
         "ss" => {
             s.protocol = "shadowsocks".into();
-            s.method = ystr(v, "cipher").ok_or_else(|| "ss with no cipher".to_string())?;
-            s.password = ystr(v, "password").ok_or_else(|| "ss with no password".to_string())?;
+            s.method = ystr(v, "cipher").ok_or_else(|| say("ss with no cipher"))?;
+            s.password = ystr(v, "password").ok_or_else(|| say("ss with no password"))?;
         }
-        other => return Err(format!("{other} is not supported")),
+        other => return Err(sayf("{} is not supported", &[&other])),
     }
     // the certificate check is not something one server can switch off here:
     // that is a setting of the whole app, so a server that asks for it is
     // reported instead of being imported with a promise this app will not keep
     if ybool(v, "skip-cert-verify") {
-        return Err("skip-cert-verify is not supported".to_string());
+        return Err(say("skip-cert-verify is not supported"));
     }
     // transport
     let net = ystr(v, "network").unwrap_or_else(|| "tcp".into()).to_lowercase();
@@ -343,16 +352,17 @@ pub fn yaml_depth(text: &str) -> usize {
 pub fn clash_servers(text: &str) -> Result<(Vec<Server>, Vec<String>), String> {
     let depth = yaml_depth(text);
     if depth > MAX_YAML_DEPTH {
-        return Err(format!(
-            "that YAML is nested {depth} levels deep, and this app reads {MAX_YAML_DEPTH}, so nothing was imported"
+        return Err(sayf(
+            "that YAML is nested {} levels deep, and this app reads {}, so nothing was imported",
+            &[&depth, &MAX_YAML_DEPTH],
         ));
     }
     let doc: serde_yaml::Value =
-        serde_yaml::from_str(text).map_err(|e| format!("that YAML could not be read: {e}"))?;
+        serde_yaml::from_str(text).map_err(|e| sayf("that YAML could not be read: {}", &[&e]))?;
     let list = doc
         .get("proxies")
         .and_then(|p| p.as_sequence())
-        .ok_or_else(|| "that YAML has no proxies list".to_string())?;
+        .ok_or_else(|| say("that YAML has no proxies list"))?;
     let mut out: Vec<Server> = Vec::new();
     let mut reasons: Vec<(String, usize)> = Vec::new();
     for item in list {
@@ -368,9 +378,9 @@ pub fn clash_servers(text: &str) -> Result<(Vec<Server>, Vec<String>), String> {
     }
     if out.is_empty() && !reasons.is_empty() {
         let (reason, n) = &reasons[0];
-        return Err(format!("{n} server(s) skipped: {reason}"));
+        return Err(sayf("{} server(s) skipped: {}", &[n, reason]));
     }
-    Ok((out, reasons.into_iter().map(|(r, n)| format!("{n} server(s) skipped: {r}")).collect()))
+    Ok((out, reasons.into_iter().map(|(r, n)| sayf("{} server(s) skipped: {}", &[&n, &r])).collect()))
 }
 
 /// SIP008: the JSON format shadowsocks clients share, a `servers` array.
@@ -379,7 +389,7 @@ pub fn sip008_servers(text: &str) -> Result<Vec<Server>, String> {
     let arr = v
         .get("servers")
         .and_then(|s| s.as_array())
-        .ok_or_else(|| "no servers list".to_string())?;
+        .ok_or_else(|| say("no servers list"))?;
     let mut out = Vec::new();
     for it in arr {
         let address = it.get("server").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
@@ -406,7 +416,7 @@ pub fn sip008_servers(text: &str) -> Result<Vec<Server>, String> {
         });
     }
     if out.is_empty() {
-        return Err("no usable server in that SIP008 list".into());
+        return Err(say("no usable server in that SIP008 list"));
     }
     Ok(out)
 }

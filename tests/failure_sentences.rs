@@ -477,3 +477,40 @@ fn a_link_that_will_not_parse_speaks_his_language() {
     }
     assert!(cases.len() >= 20, "only {} shapes were asked", cases.len());
 }
+
+/// A subscription that does not import, in his language.
+#[test]
+fn a_subscription_that_will_not_import_speaks_his_language() {
+    let _serial = lang_lock();
+    use v2rayrust::sub;
+
+    let cases: Vec<(&str, Box<dyn Fn() -> String>)> = vec![
+        ("empty body", Box::new(|| sub::decode_subscription_report("").unwrap_err())),
+        (
+            "links nobody could read",
+            Box::new(|| sub::decode_subscription_report("vless://nope\nvless://also-nope").unwrap_err()),
+        ),
+        (
+            "yaml that is not yaml",
+            Box::new(|| sub::decode_subscription_report("proxies:\n  - {type: ss, cipher: , password: }").unwrap_err()),
+        ),
+        (
+            "a subscription address that is not https",
+            Box::new(|| sub::check_subscription_url("http://example.com/sub").unwrap_err()),
+        ),
+        (
+            "no address at all",
+            Box::new(|| sub::check_subscription_url("   ").unwrap_err()),
+        ),
+    ];
+    for (what, make) in &cases {
+        lang::set(Lang::English);
+        let english = make();
+        lang::set(Lang::Arabic);
+        let arabic = make();
+        lang::set(Lang::English);
+        assert!(!has_arabic(&english), "{what}: the English sentence is Arabic: {english:?}");
+        assert!(has_arabic(&arabic), "{what}: the window says this in English: {english:?}");
+        assert!(!arabic.contains('{'), "{what}: a hole was never filled: {arabic:?}");
+    }
+}
