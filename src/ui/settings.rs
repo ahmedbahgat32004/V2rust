@@ -1042,156 +1042,6 @@ impl App {
             ui.add_space(18.0);
 
             // ---- Interface: the three things he changes without thinking.
-            if Self::section_on(&q, "Interface") {
-                Self::group(ui, &p, "Interface", &[], |ui| {
-                    // ---- The type: the size every string is drawn at, and the
-                    // face the Latin half of it is drawn in. The size is one
-                    // number the font set carries, so a label, a number and a log
-                    // line all move together; the family only ever changes the
-                    // Latin, because the Arabic forms stay on the bundled face.
-                    let size_labels = [t("Small"), t("Normal"), t("Large"), t("Largest")];
-                    let cur = v2rayrust::fonts::scale_index(self.st.font_scale);
-                    if let Some(i) = Self::choice_row(
-                        ui,
-                        &p,
-                        "Text size",
-                        "One scale for every size in the window: the labels, the numbers and the log lines all move together, and the window keeps its shape. It takes effect in the frame you pick it, with no restart.",
-                        "seg:fontsize",
-                        &size_labels,
-                        cur,
-                        240.0,
-                    ) {
-                        self.set_font_scale(v2rayrust::fonts::SCALES[i]);
-                    }
-                    Self::hairline(ui, &p);
-                    // Only the faces this machine passed the Arabic gate for are
-                    // in this row: a face without the letter forms this window
-                    // draws would turn every Arabic word into empty boxes, so it
-                    // is not offered at all rather than offered and then blamed
-                    // on the font.
-                    let fam_names: Vec<String> = self
-                        .font_families
-                        .iter()
-                        .map(|(_, label)| label.clone())
-                        .collect();
-                    let fam_labels: Vec<&str> = fam_names.iter().map(|s| s.as_str()).collect();
-                    let cur = self
-                        .font_families
-                        .iter()
-                        .position(|(id, _)| *id == self.st.font_family)
-                        .unwrap_or(0);
-                    if let Some(i) = Self::choice_row(
-                        ui,
-                        &p,
-                        "Font",
-                        "The face the window draws in. Every face in this row carries the Arabic letter forms the window draws, or it is not in the row at all. Arabic still falls back to the bundled face for anything the chosen one is missing.",
-                        "seg:fontface",
-                        &fam_labels,
-                        cur,
-                        300.0,
-                    ) {
-                        if let Some((id, _)) = self.font_families.get(i) {
-                            let id = id.clone();
-                            self.set_font_family(&id);
-                        }
-                    }
-                    Self::hairline(ui, &p);
-                    let cur = match self.st.lang {
-                        v2rayrust::lang::Lang::Arabic => 0,
-                        v2rayrust::lang::Lang::English => 1,
-                    };
-                    if let Some(i) = Self::choice_row(
-                        ui,
-                        &p,
-                        "Language",
-                        "Arabic is the default. English changes the words, not the design: the same rows, the same order, the same colours.",
-                        "seg:lang",
-                        &["العربية", "English"],
-                        cur,
-                        200.0,
-                    ) {
-                        self.set_lang(if i == 0 {
-                            v2rayrust::lang::Lang::Arabic
-                        } else {
-                            v2rayrust::lang::Lang::English
-                        });
-                    }
-                    Self::hairline(ui, &p);
-                    let cur = Pal::index_of(&self.st.theme);
-                    // the labels come from the one list the palette keeps, so a
-                    // theme added there is offered here without a second edit
-                    let names: Vec<&str> = Pal::NAMES.iter().map(|(_, l)| *l).collect();
-                    if let Some(i) = Self::choice_row(
-                        ui,
-                        &p,
-                        "Theme",
-                        "The switch is instant: the colours change in one frame.",
-                        "seg:theme",
-                        &names,
-                        cur,
-                        340.0,
-                    ) {
-                        self.set_theme(Pal::NAMES[i].0);
-                    }
-                    Self::hairline(ui, &p);
-                    let cur = match self.st.traffic_period_ms {
-                        500 => 0,
-                        2000 => 2,
-                        _ => 1,
-                    };
-                    if let Some(i) = Self::choice_row(
-                        ui,
-                        &p,
-                        "Per-app refresh",
-                        "How often the per-app numbers are read from the core. The day file is still written every 5 s.",
-                        "seg:period",
-                        &["0.5 s", "1 s", "2 s"],
-                        cur,
-                        210.0,
-                    ) {
-                        self.st.traffic_period_ms = match i {
-                            0 => 500,
-                            2 => 2000,
-                            _ => 1000,
-                        };
-                        dirty = true;
-                        // the running sampler keeps its old pace until the next
-                        // connection, so say that instead of pretending otherwise
-                        if self.state.phase != Phase::Idle {
-                            self.log("Per-app refresh changed. It takes effect on the next connection.");
-                        }
-                    }
-                });
-                ui.add_space(18.0);
-            }
-
-            // ---- Colours: the editor has a window of its own now, so this page
-            // only carries the way in. A second window can be moved beside the
-            // main one, which is the point of it: pick a colour there and watch
-            // it land on the window next to it in the same frame.
-            if Self::section_on(&q, "Colours") {
-                Self::group(ui, &p, "Colours", &[], |ui| {
-                    let mut go = false;
-                    let hint = v2rayrust::lang::tr(
-                        "Every colour the window draws with, in its own window.",
-                    );
-                    Self::row(ui, &p, "Colour editor", Some(hint), "", 200.0, |ui, cr| {
-                        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
-                        go = child
-                            .button(RichText::new(v2rayrust::lang::tr("Open")).size(px(12.0)))
-                            .clicked();
-                        go
-                    });
-                    if go {
-                        self.colours_open = true;
-                    }
-                });
-                ui.add_space(18.0);
-            }
-
-            // ---- Connection: what the tunnel does with traffic, in the order
-            // he is most likely to want it: the block first, then what it does
-            // when the tunnel dies, then the protocols, then the risky two.
             if Self::section_on(&q, "Connection") {
                 // The chip reads the same predicate the rest of the window reads:
                 // a setting that is on with nothing in the firewall is not green,
@@ -1339,7 +1189,6 @@ impl App {
                 ui.add_space(18.0);
             }
 
-            // ---- DNS: one place for every name question the tunnel asks.
             if Self::section_on(&q, "DNS") {
                 let r = v2rayrust::dns::Resolver::from_stored(&self.st.dns);
                 let (active, name) = match r {
@@ -1606,7 +1455,146 @@ impl App {
                 ui.add_space(18.0);
             }
 
-            // ---- Servers: how the list keeps itself up to date.
+            if Self::section_on(&q, "Appearance") {
+                Self::group(ui, &p, "Appearance", &[], |ui| {
+                    let cur = Pal::index_of(&self.st.theme);
+                    // the labels come from the one list the palette keeps, so a
+                    // theme added there is offered here without a second edit
+                    let names: Vec<&str> = Pal::NAMES.iter().map(|(_, l)| *l).collect();
+                    if let Some(i) = Self::choice_row(
+                        ui,
+                        &p,
+                        "Theme",
+                        "The switch is instant: the colours change in one frame.",
+                        "seg:theme",
+                        &names,
+                        cur,
+                        340.0,
+                    ) {
+                        self.set_theme(Pal::NAMES[i].0);
+                    }
+                    Self::hairline(ui, &p);
+                    // ---- The type: the size every string is drawn at, and the
+                    // face the Latin half of it is drawn in. The size is one
+                    // number the font set carries, so a label, a number and a log
+                    // line all move together; the family only ever changes the
+                    // Latin, because the Arabic forms stay on the bundled face.
+                    let size_labels = [t("Small"), t("Normal"), t("Large"), t("Largest")];
+                    let cur = v2rayrust::fonts::scale_index(self.st.font_scale);
+                    if let Some(i) = Self::choice_row(
+                        ui,
+                        &p,
+                        "Text size",
+                        "One scale for every size in the window: the labels, the numbers and the log lines all move together, and the window keeps its shape. It takes effect in the frame you pick it, with no restart.",
+                        "seg:fontsize",
+                        &size_labels,
+                        cur,
+                        240.0,
+                    ) {
+                        self.set_font_scale(v2rayrust::fonts::SCALES[i]);
+                    }
+                    Self::hairline(ui, &p);
+                    // Only the faces this machine passed the Arabic gate for are
+                    // in this row: a face without the letter forms this window
+                    // draws would turn every Arabic word into empty boxes, so it
+                    // is not offered at all rather than offered and then blamed
+                    // on the font.
+                    let fam_names: Vec<String> = self
+                        .font_families
+                        .iter()
+                        .map(|(_, label)| label.clone())
+                        .collect();
+                    let fam_labels: Vec<&str> = fam_names.iter().map(|s| s.as_str()).collect();
+                    let cur = self
+                        .font_families
+                        .iter()
+                        .position(|(id, _)| *id == self.st.font_family)
+                        .unwrap_or(0);
+                    if let Some(i) = Self::choice_row(
+                        ui,
+                        &p,
+                        "Font",
+                        "The face the window draws in. Every face in this row carries the Arabic letter forms the window draws, or it is not in the row at all. Arabic still falls back to the bundled face for anything the chosen one is missing.",
+                        "seg:fontface",
+                        &fam_labels,
+                        cur,
+                        300.0,
+                    ) {
+                        if let Some((id, _)) = self.font_families.get(i) {
+                            let id = id.clone();
+                            self.set_font_family(&id);
+                        }
+                    }
+                    Self::hairline(ui, &p);
+                    let cur = match self.st.lang {
+                        v2rayrust::lang::Lang::Arabic => 0,
+                        v2rayrust::lang::Lang::English => 1,
+                    };
+                    if let Some(i) = Self::choice_row(
+                        ui,
+                        &p,
+                        "Language",
+                        "Arabic is the default. English changes the words, not the design: the same rows, the same order, the same colours.",
+                        "seg:lang",
+                        &["العربية", "English"],
+                        cur,
+                        200.0,
+                    ) {
+                        self.set_lang(if i == 0 {
+                            v2rayrust::lang::Lang::Arabic
+                        } else {
+                            v2rayrust::lang::Lang::English
+                        });
+                    }
+                    Self::hairline(ui, &p);
+                    
+                    Self::hairline(ui, &p);
+                    let cur = match self.st.traffic_period_ms {
+                        500 => 0,
+                        2000 => 2,
+                        _ => 1,
+                    };
+                    if let Some(i) = Self::choice_row(
+                        ui,
+                        &p,
+                        "Per-app refresh",
+                        "How often the per-app numbers are read from the core. The day file is still written every 5 s.",
+                        "seg:period",
+                        &["0.5 s", "1 s", "2 s"],
+                        cur,
+                        210.0,
+                    ) {
+                        self.st.traffic_period_ms = match i {
+                            0 => 500,
+                            2 => 2000,
+                            _ => 1000,
+                        };
+                        dirty = true;
+                        // the running sampler keeps its old pace until the next
+                        // connection, so say that instead of pretending otherwise
+                        if self.state.phase != Phase::Idle {
+                            self.log("Per-app refresh changed. It takes effect on the next connection.");
+                        }
+                    }
+                    Self::hairline(ui, &p);
+    let mut go = false;
+                        let hint = v2rayrust::lang::tr(
+                            "Every colour the window draws with, in its own window.",
+                        );
+                        Self::row(ui, &p, "Colour editor", Some(hint), "", 200.0, |ui, cr| {
+                            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
+                            go = child
+                                .button(RichText::new(v2rayrust::lang::tr("Open")).size(px(12.0)))
+                                .clicked();
+                            go
+                        });
+                        if go {
+                            self.colours_open = true;
+                        }
+});
+                ui.add_space(18.0);
+            }
+
             if Self::section_on(&q, "Servers") {
                 Self::group(ui, &p, "Servers", &[], |ui| {
                     dirty |= Self::toggle_row(
@@ -1646,7 +1634,6 @@ impl App {
                 ui.add_space(18.0);
             }
 
-            // ---- Startup: what happens when Windows starts.
             if Self::section_on(&q, "Startup") {
                 let mode_chip = if self.mode == Mode::Vpn {
                     "VPN mode only"
@@ -1696,7 +1683,6 @@ impl App {
                 ui.add_space(18.0);
             }
 
-            // ---- Diagnostics: the log, the repair, and the core.
             if Self::section_on(&q, "Diagnostics") {
                 let log_chip = if self.st.detailed_log {
                     ("verbose · two lines per connection", ChipTone::Warn)

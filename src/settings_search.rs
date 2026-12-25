@@ -7,9 +7,9 @@
 /// whether a section has anything to show.
 pub const SECTION_WORDS: &[(&str, &str)] = &[
     (
-        "Interface",
-        "language theme dark light per-app refresh arabic english appearance \
-         لغة ثيم شكل عربي انجليزي تحديث البرامج",
+        "Appearance",
+        "language theme dark light per-app refresh arabic english interface colours \
+         لغة ثيم شكل مظهر عربي انجليزي تحديث البرامج",
     ),
     (
         "Connection",
@@ -107,5 +107,60 @@ mod tests {
         assert!(anything("dns"));
         // the section's own name counts, so a search for a heading finds it
         assert!(section_on("restore", "Diagnostics"));
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    /// The page's order, as a list a person can read: what he touches while
+    /// using the app first, the set-once things after it, diagnostics last.
+    ///
+    /// The sections are drawn in this order in `draw_settings`. The list lives
+    /// here so that moving a card is a decision with a diff, not a copy-paste
+    /// that leaves the search index pointing at the old order.
+    pub const PAGE_ORDER: &[&str] = &[
+        "Connection",
+        "DNS",
+        "Appearance",
+        "Servers",
+        "Startup",
+        "Diagnostics",
+    ];
+
+    #[test]
+    fn the_sections_are_the_ones_the_page_draws_and_each_has_a_name_in_his_language() {
+        for name in PAGE_ORDER {
+            assert!(
+                SECTION_WORDS.iter().any(|(n, _)| n == name),
+                "{name} is drawn but the search index has no words for it"
+            );
+            assert!(
+                crate::lang::table_has(name),
+                "{name} is a heading with no entry in the language table, so an Arabic window draws it in English"
+            );
+        }
+        assert_eq!(
+            SECTION_WORDS.len(),
+            PAGE_ORDER.len(),
+            "the search index has a section the page does not draw, or the other way round"
+        );
+    }
+
+    /// Every section still answers its own words: the order changed, the search
+    /// did not stop finding things.
+    #[test]
+    fn every_section_still_answers_a_word_from_its_own_list() {
+        for (name, words) in SECTION_WORDS {
+            let first = words.split_whitespace().next().expect("a word");
+            assert!(
+                section_on(first, name),
+                "{name} does not answer its own word {first:?}"
+            );
+        }
+        // and the heading itself, in both languages
+        assert!(section_on("appearance", "Appearance"));
+        assert!(section_on("مظهر", "Appearance"), "the word in the list is مظهر, without the article");
     }
 }
