@@ -674,6 +674,43 @@ pub fn one_layer_line() -> String {
     .to_string()
 }
 
+/// Replace one armed plan with another, in an order that cannot leave the
+/// machine unguarded.
+///
+/// The rule this exists for: a re-arm must never close the old session before
+/// the new one is fully added. Closing first is what the first version did, and
+/// a single failed filter add then left *nothing* in force - fail-open on the
+/// path that exists to fail closed. Here the new session is opened and every
+/// filter added first, and the old one is closed only after the last add
+/// succeeded. During the overlap both plans are live, which is the union: no
+/// connection that either plan permits is blocked, and the packet layer's
+/// unconditional blocks are in both.
+///
+/// The three steps are passed in rather than done here, because opening a
+/// firewall session is Windows work and this is the part that can be proved.
+pub fn arm_replacing<S>(
+    old: Option<S>,
+    open: impl FnOnce() -> Result<S, String>,
+    add: impl Fn(&S) -> Result<usize, String>,
+    close: impl Fn(S),
+) -> Result<(S, usize), String> {
+    let new = open()?;
+    match add(&new) {
+        Ok(n) => {
+            if let Some(o) = old {
+                close(o);
+            }
+            Ok((new, n))
+        }
+        Err(e) => {
+            // the old session was never touched, so it is still exactly in
+            // force; the new one goes, filters and all
+            close(new);
+            Err(e)
+        }
+    }
+}
+
 /// Whether arming has to replace what is already there. A second session can be
 /// pointed at a different server while the first is still holding, and the
 /// filters name one address: returning the old set would keep permitting the old
@@ -1024,15 +1061,34 @@ mod wfp {
             if !arm_replaces(&s.plan, p) {
                 return Ok(s.count);
             }
-            // a different plan, so the old filters describe a server this
-            // session is not using: they go before the new ones are added.
-            // Closing the dynamic session takes every one of them with it.
-            if let Some(old) = guard.take() {
-                unsafe {
-                    FwpmEngineClose0(old.engine);
-                }
-            }
         }
+        // The old session is taken out of the state but NOT closed: it stays in
+        // force until every filter of the new plan is in. Closing it first - what
+        // this did until now - meant one failed add left nothing armed at all,
+        // which is fail-open on the path that exists to fail closed. The order
+        // itself is `arm_replacing`, and its three cases run without Windows.
+        let old = guard.take();
+        let opened = arm_replacing(
+            old,
+            open_session,
+            |state| add_filters(state.engine, p),
+            |state| unsafe {
+                FwpmEngineClose0(state.engine);
+            },
+        );
+        match opened {
+            Ok((mut state, n)) => {
+                state.count = n;
+                state.plan = p.clone();
+                *guard = Some(state);
+                Ok(n)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// A dynamic session, with the sublayer the filters go in.
+    fn open_session() -> Result<State, String> {
         let mut name = wide(NAME);
         unsafe {
             let mut engine: HANDLE = 0;
@@ -1050,50 +1106,51 @@ mod wfp {
             if rc != 0 || engine == 0 {
                 return Err(format!("the firewall engine refused the session (0x{rc:08x})"));
             }
-            let result = (|| -> Result<usize, String> {
-                let mut sl: FWPM_SUBLAYER0 = std::mem::zeroed();
-                sl.subLayerKey = SUBLAYER;
-                sl.displayData.name = name.as_mut_ptr();
-                sl.weight = 0x8000;
-                let rc = FwpmSubLayerAdd0(engine, &sl, std::ptr::null_mut());
-                // already there from an earlier arm in this same process is the
-                // only case that can happen, and it is not an error
-                if rc != 0 && rc != FWP_E_ALREADY_EXISTS {
-                    return Err(format!("the firewall refused the sublayer (0x{rc:08x})"));
-                }
-                // exactly what the plan says, filter for filter: the count the
-                // log reports is this list's length, so the two cannot drift
-                let filters = filters_for(p);
-                for f in &filters {
-                    let mut keep = Vec::new();
-                    let mut conds = wfp_conds(&f.conds, &mut keep);
-                    let layer = match (f.transport, f.v6) {
-                        (false, false) => FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-                        (false, true) => FWPM_LAYER_ALE_AUTH_CONNECT_V6,
-                        (true, false) => FWPM_LAYER_OUTBOUND_TRANSPORT_V4,
-                        (true, true) => FWPM_LAYER_OUTBOUND_TRANSPORT_V6,
-                    };
-                    let action = if f.permit { FWP_ACTION_PERMIT } else { FWP_ACTION_BLOCK };
-                    add(engine, layer, action, f.weight, &mut conds, &keep, f.name)?;
-                }
-                Ok(filters.len())
-            })();
-            match result {
-                Ok(n) => {
-                    *guard = Some(State {
-                        engine,
-                        count: n,
-                        plan: p.clone(),
-                    });
-                    Ok(n)
-                }
-                Err(e) => {
-                    // closing a dynamic session takes every filter with it
-                    FwpmEngineClose0(engine);
-                    Err(e)
-                }
+            let mut sl: FWPM_SUBLAYER0 = std::mem::zeroed();
+            sl.subLayerKey = SUBLAYER;
+            sl.displayData.name = name.as_mut_ptr();
+            sl.weight = 0x8000;
+            let rc = FwpmSubLayerAdd0(engine, &sl, std::ptr::null_mut());
+            // already there from an earlier arm in this same process is the only
+            // case that can happen, and it is not an error
+            if rc != 0 && rc != FWP_E_ALREADY_EXISTS {
+                FwpmEngineClose0(engine);
+                return Err(format!("the firewall refused the sublayer (0x{rc:08x})"));
+            }
+            Ok(State {
+                engine,
+                count: 0,
+                plan: Plan {
+                    server: None,
+                    core: None,
+                    doh: None,
+                    dns: Vec::new(),
+                    permits: Vec::new(),
+                },
+            })
+        }
+    }
+
+    /// Every filter the plan asks for, added to a session that is already open.
+    /// The count it returns is the number of filters this list holds, so the log
+    /// line and the firewall cannot drift.
+    fn add_filters(engine: HANDLE, p: &Plan) -> Result<usize, String> {
+        let filters = filters_for(p);
+        for f in &filters {
+            let mut keep = Vec::new();
+            let mut conds = wfp_conds(&f.conds, &mut keep);
+            let layer = match (f.transport, f.v6) {
+                (false, false) => FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+                (false, true) => FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+                (true, false) => FWPM_LAYER_OUTBOUND_TRANSPORT_V4,
+                (true, true) => FWPM_LAYER_OUTBOUND_TRANSPORT_V6,
+            };
+            let action = if f.permit { FWP_ACTION_PERMIT } else { FWP_ACTION_BLOCK };
+            unsafe {
+                add(engine, layer, action, f.weight, &mut conds, &keep, f.name)?;
             }
         }
+        Ok(filters.len())
     }
 
     /// Close the session. Everything it added goes with it, which is the whole
@@ -1151,6 +1208,160 @@ mod wfp {
                 0
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod rearm_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// A firewall that behaves like the dynamic sessions do: a filter lives
+    /// while the session that added it is open, and closing the session takes
+    /// every one of its filters with it.
+    #[derive(Default)]
+    struct Fake {
+        live: Vec<String>,
+        /// the smallest number of filters that were live at any point
+        least: Option<usize>,
+        fail_after: Option<usize>,
+    }
+
+    struct Session {
+        name: String,
+    }
+
+    impl Fake {
+        fn note(&mut self) {
+            let n = self.live.len();
+            self.least = Some(self.least.map_or(n, |m| m.min(n)));
+        }
+    }
+
+    fn open(fake: Rc<RefCell<Fake>>, name: &str) -> Session {
+        let s = Session { name: name.to_string() };
+        fake.borrow_mut().note();
+        s
+    }
+
+    fn add(fake: Rc<RefCell<Fake>>, s: &Session, plan: &[&str]) -> Result<usize, String> {
+        for (i, f) in plan.iter().enumerate() {
+            if let Some(n) = fake.borrow().fail_after {
+                if i == n {
+                    return Err("the firewall refused a filter".to_string());
+                }
+            }
+            fake.borrow_mut().live.push(format!("{}:{}", s.name, f));
+            fake.borrow_mut().note();
+        }
+        Ok(plan.len())
+    }
+
+    fn close(fake: Rc<RefCell<Fake>>, s: Session) {
+        let prefix = format!("{}:", s.name);
+        fake.borrow_mut().live.retain(|f| !f.starts_with(&prefix));
+        fake.borrow_mut().note();
+    }
+
+    /// The failure the ordering exists for: the second arm fails partway. The
+    /// old plan has to be exactly what is still in force - not half of the new
+    /// one, and not nothing.
+    #[test]
+    fn a_rearm_that_fails_leaves_the_previous_permits_exactly_in_force() {
+        let fake = Rc::new(RefCell::new(Fake::default()));
+        let old_plan = ["server", "dns", "block"];
+        let old = {
+            let s = open(fake.clone(), "old");
+            add(fake.clone(), &s, &old_plan).expect("the first arm");
+            s
+        };
+        assert_eq!(fake.borrow().live.len(), old_plan.len());
+
+        fake.borrow_mut().fail_after = Some(1);
+        let new_plan = ["server2", "dns2", "block"];
+        let r = arm_replacing(
+            Some(old),
+            || Ok(open(fake.clone(), "new")),
+            |s| add(fake.clone(), s, &new_plan),
+            |s| close(fake.clone(), s),
+        );
+        assert!(r.is_err(), "a failed add was reported as an arm");
+
+        let live = fake.borrow().live.clone();
+        assert_eq!(
+            live,
+            vec!["old:server", "old:dns", "old:block"],
+            "the old plan is not exactly what is in force after a failed re-arm"
+        );
+    }
+
+    /// And on success the new plan replaces the old one with nothing left over.
+    #[test]
+    fn a_rearm_that_works_leaves_only_the_new_plan() {
+        let fake = Rc::new(RefCell::new(Fake::default()));
+        let old = {
+            let s = open(fake.clone(), "old");
+            add(fake.clone(), &s, &["server", "dns", "block"]).expect("the first arm");
+            s
+        };
+        let (new, n) = arm_replacing(
+            Some(old),
+            || Ok(open(fake.clone(), "new")),
+            |s| add(fake.clone(), s, &["server2", "dns2", "block"]),
+            |s| close(fake.clone(), s),
+        )
+        .expect("the re-arm");
+        assert_eq!(n, 3);
+        assert_eq!(new.name, "new");
+        assert_eq!(
+            fake.borrow().live,
+            vec!["new:server2", "new:dns2", "new:block"],
+            "the old plan's filters survived the re-arm"
+        );
+    }
+
+    /// The window the ordering exists to close: at no point is the firewall
+    /// permitting nothing. The old session is closed only after the last filter
+    /// of the new one is in.
+    #[test]
+    fn no_moment_of_the_rearm_permits_nothing() {
+        let fake = Rc::new(RefCell::new(Fake::default()));
+        let old = {
+            let s = open(fake.clone(), "old");
+            add(fake.clone(), &s, &["server", "dns", "block"]).expect("the first arm");
+            s
+        };
+        // the minimum is measured from here: before the re-arm the session was
+        // already armed, and what this case is about is the re-arm itself
+        let live_now = fake.borrow().live.len();
+        fake.borrow_mut().least = Some(live_now);
+        arm_replacing(
+            Some(old),
+            || Ok(open(fake.clone(), "new")),
+            |s| add(fake.clone(), s, &["server2", "dns2", "block"]),
+            |s| close(fake.clone(), s),
+        )
+        .expect("the re-arm");
+        assert!(
+            fake.borrow().least.unwrap_or(0) > 0,
+            "the re-arm passed through a moment with nothing permitted"
+        );
+    }
+
+    /// The first arm has no old session, and the same function has to work.
+    #[test]
+    fn the_first_arm_has_nothing_to_close() {
+        let fake = Rc::new(RefCell::new(Fake::default()));
+        let (_s, n) = arm_replacing(
+            None,
+            || Ok(open(fake.clone(), "only")),
+            |s| add(fake.clone(), s, &["server", "dns"]),
+            |s| close(fake.clone(), s),
+        )
+        .expect("the first arm");
+        assert_eq!(n, 2);
+        assert_eq!(fake.borrow().live.len(), 2);
     }
 }
 

@@ -2426,6 +2426,45 @@ impl App {
         });
     }
 
+    /// Re-arm after the machine moved to another network.
+    ///
+    /// The permits name the resolvers this machine was using when the session
+    /// started. A move to a network with a different resolver leaves that
+    /// address out of the plan, and names stop resolving until a manual
+    /// reconnect - "connected but nothing resolves", which is the failure shape
+    /// he has no patience left for.
+    ///
+    /// The arming itself is all-or-nothing in `killswitch::arm`: the new session
+    /// is fully added before the old one is closed, so a refusal here leaves the
+    /// previous permits exactly in force - which is why the counts are restored
+    /// rather than zeroed.
+    pub(crate) fn rearm_kill_switch(&mut self, srv: &Server) {
+        let before = self.ks_filters;
+        let Some(o) = arm_kill_switch_for(&self.st, srv, self.core_path.as_deref(), None) else {
+            return;
+        };
+        use v2rayrust::killswitch::Outcome;
+        match o {
+            Outcome::Armed(n) => {
+                self.ks_filters = n;
+                self.ks_reduced = v2rayrust::killswitch::last_was_one_layer();
+                let _ = std::fs::write(store::data_dir().join("killswitch-active"), b"1");
+                self.log(format!(
+                    "the network changed, so the switch's permits were rebuilt for this network: {n} filters, with this machine's own resolvers named in them."
+                ));
+            }
+            Outcome::Refused(why) => {
+                // nothing was taken away: the old plan is still in force
+                self.ks_filters = before;
+                self.notice = Some(v2rayrust::killswitch::failure_sentence(&why));
+                self.log(
+                    "warning: the network changed and the switch could not be rebuilt for it, so the previous permits are still in force. Names may not resolve until you reconnect.",
+                );
+            }
+            Outcome::NoAddress => {}
+        }
+    }
+
     pub(crate) fn arm_kill_switch(&mut self, srv: &Server) {
         let Some(o) = arm_kill_switch_for(&self.st, srv, self.core_path.as_deref(), None) else {
             return;
@@ -2969,6 +3008,18 @@ impl App {
                     _ => "the network changed",
                 };
                 self.log(format!("{what}, so the tunnel is being checked again."));
+                // A different network can hand out a different resolver, and the
+                // switch's plan names the ones this machine had when it armed.
+                // The permits are rebuilt before the tunnel is checked, because
+                // a check that cannot resolve its own name proves nothing.
+                if matches!(change, v2rayrust::resume::Change::NetworkChanged)
+                    && self.st.kill_switch
+                    && self.ks_filters > 0
+                {
+                    if let Some(srv) = self.st.current().cloned() {
+                        self.rearm_kill_switch(&srv);
+                    }
+                }
                 // only a session that believes it is connected has a green to
                 // defend; the decision and its case are in flow::recheck_after_wake
                 if v2rayrust::flow::recheck_after_wake(self.state.phase) {
