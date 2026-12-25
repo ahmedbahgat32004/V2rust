@@ -117,8 +117,7 @@ pub fn build_redacted(
             d.asked_for(), d.opened, d.timeouts, d.refused, d.plaintext, d.aborted, d.opens_since_timeout, d.max_opens_since_timeout
         ));
     } else {
-        out.push_str(&format!(
-            "dials asked for: not counted at this log level\n\
+        out.push_str(            "dials asked for: not counted at this log level\n\
              dials opened: not counted at this log level\n\
              timed out: not counted at this log level\n\
              refused: not counted at this log level\n\
@@ -128,7 +127,7 @@ pub fn build_redacted(
              the detailed log is off, so the core prints no per-dial lines and there is \
              nothing to count. These are not zeros: they are absent. Turn the detailed \
              log on, reconnect, and a bundle will carry the numbers.\n"
-        ));
+        );
     }
     out.push_str(&format!(
         "frames drawn while minimised: {}\n",
@@ -314,7 +313,7 @@ mod dials_block_tests {
     use super::*;
 
     fn bundle(detailed: &str) -> String {
-        let owned = vec![
+        let owned = [
             ("App".to_string(), "V2RayRust test".to_string()),
             ("detailed log".to_string(), detailed.to_string()),
         ];
