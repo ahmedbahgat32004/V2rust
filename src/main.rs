@@ -357,7 +357,7 @@ struct App {
     /// What the last handshake probe found, written by its thread and read by the
     /// next frame: a failure here is the tunnel being up and carrying nothing,
     /// which is the amber state and not a green one.
-    hs_result: Arc<std::sync::Mutex<Option<Result<(), String>>>>,
+    hs_result: Arc<std::sync::Mutex<Option<v2rayrust::probe::WsOutcome>>>,
     /// how long the log was when the last check ran: only a refusal that
     /// arrived after that point is a new reason to check again
     handshake_probe_len: usize,

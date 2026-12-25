@@ -1958,10 +1958,21 @@ impl App {
         // state, not a green one.
         let slot = self.hs_result.clone();
         std::thread::spawn(move || {
-            let res = v2rayrust::probe::ws_probe(&srv, insecure).map(|_| ());
+            // The outcome, not a string: "there is no upgrade to check" and
+            // "the check failed" are different facts, and treating the first as
+            // the second told him his tunnel was suspect after a wake on a tcp
+            // server, in a sentence that contradicted itself.
+            let res = v2rayrust::probe::ws_probe_outcome(&srv, insecure);
             let line = match &res {
-                Ok(()) => "handshake check: the server answered the upgrade".to_string(),
-                Err(e) => format!("handshake check could not be made: {e}"),
+                v2rayrust::probe::WsOutcome::Answered(_) => {
+                    "handshake check: the server answered the upgrade".to_string()
+                }
+                v2rayrust::probe::WsOutcome::NotApplicable(why) => {
+                    format!("handshake check: nothing to verify here - {why}")
+                }
+                v2rayrust::probe::WsOutcome::Failed(e) => {
+                    format!("handshake check could not be made: {e}")
+                }
             };
             if let Ok(mut g) = slot.lock() {
                 *g = Some(res);
@@ -3534,22 +3545,23 @@ impl App {
         // getting through it, which the card shows in amber instead of green.
         let found = self.hs_result.lock().ok().and_then(|mut g| g.take());
         if let Some(res) = found {
-            match res {
-                Ok(()) => {
-                    if self.tunnel_bad.is_some() {
-                        self.tunnel_bad = None;
-                        self.log("the tunnel is carrying traffic again: the server answered the upgrade.");
-                    }
-                }
-                Err(e) => {
-                    if self.tunnel_bad.is_none() {
-                        self.log(format!(
-                            "warning: the tunnel is up but the server did not answer the upgrade, so nothing may be getting through it - {e}"
-                        ));
-                    }
-                    self.tunnel_bad = Some(e);
-                }
+            use v2rayrust::probe::{mark_after, WsOutcome};
+            let before = self.tunnel_bad.clone();
+            let why = match &res {
+                WsOutcome::Failed(e) => e.clone(),
+                _ => String::new(),
+            };
+            let after = mark_after(res.verdict(), before.clone(), why);
+            match (&before, &after) {
+                (Some(_), None) => self.log(
+                    "the tunnel is carrying traffic again: the server answered the upgrade.",
+                ),
+                (None, Some(e)) => self.log(format!(
+                    "warning: the tunnel is up but the server did not answer the upgrade, so nothing may be getting through it - {e}"
+                )),
+                _ => {}
             }
+            self.tunnel_bad = after;
         }
         // A handshake the front refused is not fatal, and the core's line
         // carries only the code. One probe turns it into the address the

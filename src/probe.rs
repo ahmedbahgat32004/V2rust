@@ -139,6 +139,77 @@ pub fn via_socks(socks_port: u16, host: &str) -> Result<u32, String> {
     Ok(t0.elapsed().as_millis() as u32)
 }
 
+
+#[cfg(test)]
+mod verdict_tests {
+    use super::*;
+
+    fn server(network: &str) -> crate::link::Server {
+        let mut s = crate::link::Server {
+            protocol: "trojan".into(),
+            address: "127.0.0.1".into(),
+            port: 9,
+            password: "x".into(),
+            security: "tls".into(),
+            network: network.into(),
+            ..Default::default()
+        };
+        s.normalize();
+        s
+    }
+
+    /// The false alarm his bundle caught: after a wake, a tcp server was told
+    /// "the tunnel is up but the server did not answer the upgrade, so nothing
+    /// may be getting through it" - about a check that does not apply to it,
+    /// while the public address check a second later went through the tunnel.
+    ///
+    /// There is no upgrade to ask for on a tcp server, so the honest verdict is
+    /// that nothing was verified, never that the tunnel is suspect.
+    #[test]
+    fn a_tcp_server_is_not_suspect_because_a_check_does_not_apply() {
+        for network in ["tcp", "grpc", "h2"] {
+            let v = ws_probe_outcome(&server(network), false).verdict();
+            assert_eq!(
+                v,
+                Verdict::Unknown,
+                "a {network} server was called {:?} by a check that does not apply to it",
+                v
+            );
+        }
+    }
+
+    /// And the mark itself: proof clears it, a failure sets it, and "nothing to
+    /// ask" leaves it exactly as it was - neither setting an amber nor clearing
+    /// one an earlier failure set.
+    #[test]
+    fn nothing_to_check_leaves_the_tunnel_mark_alone() {
+        let amber = Some("the earlier failure".to_string());
+        assert_eq!(
+            mark_after(Verdict::Unknown, amber.clone(), String::new()),
+            amber,
+            "a check that does not apply cleared an amber that an earlier failure set"
+        );
+        assert_eq!(
+            mark_after(Verdict::Unknown, None, String::new()),
+            None,
+            "a check that does not apply set an amber"
+        );
+        assert_eq!(mark_after(Verdict::Carrying, amber.clone(), String::new()), None);
+        assert_eq!(
+            mark_after(Verdict::Suspect, None, "boom".to_string()),
+            Some("boom".to_string())
+        );
+    }
+
+    /// A check that runs and fails is still a suspicion: the amber state has to
+    /// keep working, or this fix would have removed the warning entirely.
+    #[test]
+    fn a_websocket_probe_that_fails_is_still_suspect() {
+        // nothing listens on port 9 of the loopback, so the probe runs and fails
+        let v = ws_probe_outcome(&server("ws"), false).verdict();
+        assert_eq!(v, Verdict::Suspect, "a failed probe no longer marks the tunnel");
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,12 +656,80 @@ pub fn order_answers(addrs: Vec<std::net::IpAddr>) -> Vec<std::net::IpAddr> {
 /// headers the core sends, and reads only the response head. It is a read: it
 /// opens one connection, asks, and closes.
 pub fn ws_probe(srv: &crate::link::Server, insecure_allowed: bool) -> Result<WsAnswer, String> {
+    match ws_probe_outcome(srv, insecure_allowed) {
+        WsOutcome::Answered(a) => Ok(a),
+        WsOutcome::NotApplicable(why) | WsOutcome::Failed(why) => Err(why),
+    }
+}
+
+/// What a WebSocket probe can answer: an upgrade to read, no upgrade to ask for,
+/// or a failure.
+///
+/// The distinction is the whole point. A server on the tcp transport has no
+/// upgrade to check, and a caller that treats "nothing to check" as "the check
+/// failed" tells the user his tunnel may be carrying nothing when the truth is
+/// that nothing was verified - which is what happened on the wake path, in a
+/// sentence that contradicted itself.
+/// What a probe's outcome says about the tunnel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// The server answered the upgrade: the tunnel is carrying.
+    Carrying,
+    /// The check ran and failed: the tunnel may be up with nothing passing.
+    Suspect,
+    /// There was nothing to ask, so nothing was proved either way. This is not
+    /// a suspicion and must never be shown as one.
+    Unknown,
+}
+
+pub enum WsOutcome {
+    Answered(WsAnswer),
+    /// This server has no WebSocket upgrade: there is nothing to verify here.
+    NotApplicable(String),
+    /// The probe ran and did not get what it needed.
+    Failed(String),
+}
+
+impl WsOutcome {
+    /// The tunnel state this outcome supports, and nothing more.
+    pub fn verdict(&self) -> Verdict {
+        match self {
+            WsOutcome::Answered(_) => Verdict::Carrying,
+            WsOutcome::Failed(_) => Verdict::Suspect,
+            WsOutcome::NotApplicable(_) => Verdict::Unknown,
+        }
+    }
+}
+
+/// The tunnel mark after a probe's verdict: cleared by proof, set by a failure,
+/// and untouched when there was nothing to ask.
+///
+/// This is the rule the false alarm broke. "Nothing to check" is not evidence
+/// in either direction: it must not set the amber, and it must not clear an
+/// amber an earlier failure set.
+pub fn mark_after(verdict: Verdict, current: Option<String>, why: String) -> Option<String> {
+    match verdict {
+        Verdict::Carrying => None,
+        Verdict::Suspect => Some(why),
+        Verdict::Unknown => current,
+    }
+}
+
+pub fn ws_probe_outcome(srv: &crate::link::Server, insecure_allowed: bool) -> WsOutcome {
     if !matches!(srv.network.as_str(), "ws" | "") {
-        return Err(format!(
+        return WsOutcome::NotApplicable(format!(
             "this server uses the {} transport, so there is no WebSocket upgrade to check",
             srv.network
         ));
     }
+    match ws_probe_answer(srv, insecure_allowed) {
+        Ok(a) => WsOutcome::Answered(a),
+        Err(e) => WsOutcome::Failed(e),
+    }
+}
+
+/// The probe itself, with the transport already known to be one it can ask.
+fn ws_probe_answer(srv: &crate::link::Server, insecure_allowed: bool) -> Result<WsAnswer, String> {
     let (pinned, _how) = crate::vpn::pin_dial(srv)?;
     // the probe sends the server's own path, which is part of its credential, so
     // it only goes over a connection the user has agreed to trust
@@ -653,6 +792,7 @@ pub fn ws_probe(srv: &crate::link::Server, insecure_allowed: bool) -> Result<WsA
     }
     Ok(parse_ws_answer(&String::from_utf8_lossy(&buf), ms))
 }
+
 
 /// The TLS handshake on its own, for the pre-flight: one connection, one
 /// handshake, closed. The certificate is not enforced here - the tunnel's own

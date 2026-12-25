@@ -175,7 +175,26 @@ fn nothing_reports_the_tunnel_up_on_the_adapter_alone() {
 fn a_probe_that_fails_reaches_the_card() {
     let src = read("src/session.rs");
     let at = src.find("let found = self.hs_result").expect("the probe's answer is never read");
-    let body = &src[at..(at + 900).min(src.len())];
-    assert!(body.contains("self.tunnel_bad = Some(e)"), "a failed probe does not mark the tunnel bad");
-    assert!(body.contains("self.tunnel_bad = None"), "a good probe never clears the mark");
+    let body = &src[at..(at + 1_600).min(src.len())];
+    // The state the card draws comes from the verdict now, not from the shape of
+    // the answer: "nothing to check" is its own case and must not mark the
+    // tunnel. What the verdict means is proved in `probe::verdict_tests`; this
+    // holds the wiring.
+    assert!(body.contains("res.verdict()"), "the frame no longer asks the probe's verdict");
+    assert!(
+        body.contains("mark_after("),
+        "the card's state is decided in the frame again instead of by probe::mark_after, where the case for nothing-to-check lives"
+    );
+    assert!(
+        body.contains("self.tunnel_bad = after;"),
+        "the frame no longer applies the mark the probe's verdict decided"
+    );
+    assert!(
+        body.contains("nothing may be getting through it"),
+        "a failed probe says nothing on screen"
+    );
+    assert!(
+        body.contains("carrying traffic again"),
+        "a good probe never clears the mark"
+    );
 }

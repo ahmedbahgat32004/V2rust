@@ -95,21 +95,41 @@ pub fn build_redacted(
     }
     // the trojan question, as numbers, before the log it was counted from
     let d = crate::dials::stats();
+    // With the detailed log off the core prints no per-dial lines, so these
+    // counters have nothing to count and every one of them is zero. A zero in
+    // this block reads as a fact - "nothing was dialled" - and the caveat three
+    // lines below it is not where anyone looks. So when nothing was counted,
+    // the number itself says so.
+    let counted = head
+        .iter()
+        .any(|(k, v)| *k == "detailed log" && v == "true");
     out.push_str("\n---- outbound dials (this session) ----\n");
-    out.push_str(&format!(
-        "dials asked for: {}\ndials opened: {}\ntimed out: {}\nrefused: {}\n\
-         answered in plain text where TLS was expected: {} (the dial opened and the \
-         server answered without TLS: the server's front, not this app)\n\
-         aborted by this machine: {} (a local abort: something here cut the \
-         connection, which is not the same failure as a server that never answered)\n\
-         opens since the last timeout: {} (most between two timeouts: {})\n\
-         a dial that never opened is still counted as asked for: the core does not \
-         log a close at this level, so no number here claims to be in flight\n\
-         read this with the log level in mind: a dial that opens is logged at info, \
-         so with the detailed log off, \"dials asked for: 0\" means only that no \
-         failing dial was printed - it is not evidence that nothing was dialled\n",
-        d.asked_for(), d.opened, d.timeouts, d.refused, d.plaintext, d.aborted, d.opens_since_timeout, d.max_opens_since_timeout
-    ));
+    if counted {
+        out.push_str(&format!(
+            "dials asked for: {}\ndials opened: {}\ntimed out: {}\nrefused: {}\n\
+             answered in plain text where TLS was expected: {} (the dial opened and the \
+             server answered without TLS: the server's front, not this app)\n\
+             aborted by this machine: {} (a local abort: something here cut the \
+             connection, which is not the same failure as a server that never answered)\n\
+             opens since the last timeout: {} (most between two timeouts: {})\n\
+             a dial that never opened is still counted as asked for: the core does not \
+             log a close at this level, so no number here claims to be in flight\n",
+            d.asked_for(), d.opened, d.timeouts, d.refused, d.plaintext, d.aborted, d.opens_since_timeout, d.max_opens_since_timeout
+        ));
+    } else {
+        out.push_str(&format!(
+            "dials asked for: not counted at this log level\n\
+             dials opened: not counted at this log level\n\
+             timed out: not counted at this log level\n\
+             refused: not counted at this log level\n\
+             answered in plain text where TLS was expected: not counted at this log level\n\
+             aborted by this machine: not counted at this log level\n\
+             opens since the last timeout: not counted at this log level\n\
+             the detailed log is off, so the core prints no per-dial lines and there is \
+             nothing to count. These are not zeros: they are absent. Turn the detailed \
+             log on, reconnect, and a bundle will carry the numbers.\n"
+        ));
+    }
     out.push_str(&format!(
         "frames drawn while minimised: {}\n",
         crate::frames::hidden_frames()
@@ -286,5 +306,46 @@ mod tests {
         assert!(out.contains("line 499"));
         assert!(!out.contains("line 299\n"), "the bundle carries 200 lines, not all of them");
         assert!(out.contains("\"uuid\": \"***\""));
+    }
+}
+
+#[cfg(test)]
+mod dials_block_tests {
+    use super::*;
+
+    fn bundle(detailed: &str) -> String {
+        let owned = vec![
+            ("App".to_string(), "V2RayRust test".to_string()),
+            ("detailed log".to_string(), detailed.to_string()),
+        ];
+        let head: Vec<(&str, String)> = owned.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+        build(&head, &[], "", "", &serde_json::json!({}))
+    }
+
+    /// His bundle carried "dials asked for: 0" with the caveat three lines below
+    /// it, and a zero in a diagnostics file reads as a fact. When the log level
+    /// means nothing was counted, the number says so in place of the zero.
+    #[test]
+    fn a_count_nothing_counted_says_so_instead_of_zero() {
+        let off = bundle("false");
+        assert!(
+            off.contains("dials asked for: not counted at this log level"),
+            "with the detailed log off the bundle still prints a number"
+        );
+        assert!(
+            !off.contains("dials asked for: 0"),
+            "a zero is still printed where nothing was counted"
+        );
+    }
+
+    /// And with the log on, the numbers are the numbers.
+    #[test]
+    fn a_count_with_the_log_on_is_a_number() {
+        let on = bundle("true");
+        assert!(on.contains("dials asked for: "), "the numbers are gone");
+        assert!(
+            !on.contains("dials asked for: not counted"),
+            "a counted bundle claims nothing was counted"
+        );
     }
 }
