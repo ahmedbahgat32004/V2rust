@@ -964,23 +964,37 @@ mod tests {
     /// that arrived at the right microsecond could carry the id it wanted.
     ///
     /// A sixteen-bit id collides by chance - 500 draws over 65,536 expect about
-    /// two - so the assertion is a floor far below what a real generator gives
-    /// and far above what a clock or a constant would.
+    /// two - so this counts and compares against a line, instead of asserting
+    /// zero. It asserted zero until 1.236's windows run drew one and failed on
+    /// nothing: a real generator hits "differs by two" about 0.008 times in 500
+    /// draws, and the defect this guards hit it in almost every pair, so the line
+    /// sits where chance cannot reach and the defect cannot miss.
     #[test]
     fn query_ids_are_not_predictable_from_the_clock_or_the_type() {
         let mut seen = std::collections::HashSet::new();
         let mut last = next_query_id();
-        let mut differing_by_two = 0;
+        let mut off_by_two = 0;
+        let mut repeated = 0;
         for _ in 0..500 {
             let id = next_query_id();
-            assert_ne!(id, last, "the same id twice in a row: {id}");
+            if id == last {
+                repeated += 1;
+            }
             if id ^ last == 2 {
-                differing_by_two += 1;
+                off_by_two += 1;
             }
             seen.insert(id);
             last = id;
         }
-        assert_eq!(differing_by_two, 0, "ids differing by the record type came back");
+        assert!(
+            off_by_two <= 2,
+            "{off_by_two} of 499 consecutive ids differed by exactly the record type's two: the id \
+             is the clock's low bits xored with the type again"
+        );
+        assert!(
+            repeated <= 2,
+            "{repeated} of 499 consecutive ids were the same one: that is a constant, not a draw"
+        );
         assert!(
             seen.len() > 480,
             "only {} distinct ids in 500 draws, which is a clock or a constant, not a generator",
