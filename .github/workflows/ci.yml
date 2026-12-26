@@ -87,11 +87,12 @@ jobs:
       - name: clippy (baseline 45, may only go down)
         shell: pwsh
         run: |
-          # 47 is the count on the commit that pinned it. It was 52 while the
-          # window code did not compile in this step: the four errors below
-          # stopped the build before the last five findings were printed, and a
-          # count taken from a build that stopped early is not a count.
-          $baseline = 47
+          # 45 is the count on the commit that pinned it, after 1.238's row
+          # rewrite removed two. It was 52 while the window code did not compile
+          # in this step: the four errors below stopped the build before the last
+          # five findings were printed, and a count taken from a build that
+          # stopped early is not a count.
+          $baseline = 45
           # Warning mode, not -D warnings: with warnings denied the compiler
           # stops at the first error and the count collapses to 1, so a run that
           # added a lint looked like a run with almost none. The count has to be
