@@ -35,8 +35,6 @@ impl App {
     /// The rows a batch delete would remove: the live row is left out while a
     /// tunnel is up, so a batch delete can never pull the floor out.
 
-    /// The rows a batch delete would remove: the live row is left out while a
-    /// tunnel is up, so a batch delete can never pull the floor out.
     pub(crate) fn ms_delete_list(&self) -> Vec<usize> {
         let live = if self.state.phase == Phase::Idle {
             None
@@ -595,10 +593,6 @@ impl App {
     /// state reads before the number does, and a word replaces the number when
     /// there is no time to show.
 
-    /// The ping test button, above the connect button: the same disc, the same
-    /// green, one press one test. The ring carries the answer's colour so the
-    /// state reads before the number does, and a word replaces the number when
-    /// there is no time to show.
     pub(crate) fn server_card(&mut self, ui: &mut egui::Ui, idx: usize, name: &str, addr: &str, proto: &str) {
         let p = self.pal;
         let w = ui.available_width();

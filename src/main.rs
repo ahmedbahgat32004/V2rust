@@ -220,7 +220,6 @@ struct App {
     colour_view: usize,
     colour_group: usize,
     to_copy: Option<String>,
-    dns_custom: String,
     /// The two DNS addresses he typed for the server's own name, as they are in
     /// the fields: saved to the settings when Save is pressed, and never written
     /// from a half-typed address.
@@ -349,6 +348,8 @@ struct App {
     real_next: Option<Instant>,
     /// when the post-connect reading is next due, and how many have been tried
     ip_due: Option<Instant>,
+    /// Said once per session when the address reading goes to its slow cadence.
+    ip_retry_logged: bool,
     ip_tries: u8,
     /// Sleep, resume and the network moving under a live tunnel, noticed
     /// between frames: the app's own state does not change when the machine

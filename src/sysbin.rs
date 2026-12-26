@@ -35,6 +35,22 @@ pub fn exe(name: &str) -> String {
     path(&name).to_string_lossy().to_string()
 }
 
+/// A tool that lives in the Windows root rather than in System32.
+///
+/// `explorer.exe` is the one this app needs: it is at `%SystemRoot%\explorer.exe`,
+/// and the full-path rule that hardened the other three tools pointed it at
+/// System32, where it does not exist - so "Open folder" spawned nothing and the
+/// error was thrown away. A tool that is not in System32 needs its own door.
+pub fn root_exe(name: &str) -> String {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+    let name = if name.to_ascii_lowercase().ends_with(".exe") {
+        name.to_string()
+    } else {
+        format!("{name}.exe")
+    };
+    PathBuf::from(root).join(name).to_string_lossy().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -46,8 +62,21 @@ mod tests {
         assert!(p.starts_with("C:\\Windows") || p.contains(":\\"), "{p}");
         assert_eq!(exe("reg.exe"), path("reg.exe").to_string_lossy());
         // no bare name survives: a path always has a separator in it
-        for name in ["powershell", "schtasks", "reg", "explorer"] {
+        for name in ["powershell", "schtasks", "reg"] {
             assert!(exe(name).contains('\\'), "{name} was not resolved to a path");
         }
+    }
+
+    /// explorer.exe is not in System32, and naming it there is what made "Open
+    /// folder" do nothing at all: the spawn failed and the answer was dropped.
+    #[test]
+    fn explorer_is_named_where_it_actually_is() {
+        let p = root_exe("explorer");
+        assert!(p.ends_with("explorer.exe"), "{p}");
+        assert!(
+            !p.contains("System32"),
+            "explorer.exe named under System32, where it does not exist: {p}"
+        );
+        assert_eq!(root_exe("explorer.exe"), p);
     }
 }

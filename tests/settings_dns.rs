@@ -1,0 +1,150 @@
+//! One DNS setting, and the two things that stopped working around it.
+//!
+//! His three reports on the Settings page came to two rules: a DNS choice must
+//! govern both lookups it names, and a control must never be drawn where it
+//! cannot be seen or pressed. These guards are the doors on both.
+
+use std::fs;
+use std::path::Path;
+
+fn source(name: &str) -> String {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+    fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// The server's own name is resolved by the same choice the tunnel uses. Every
+/// site used to build its own `ServerDns` from the two fields, which is how a
+/// page could say Cloudflare and resolve the name through 8.8.8.8.
+#[test]
+fn the_server_name_lookup_comes_from_the_one_dns_choice() {
+    for f in [
+        "src/session.rs",
+        "src/ui/settings.rs",
+        "src/vpn.rs",
+        "src/ui/resolver.rs",
+    ] {
+        let s = source(f);
+        for bad in [
+            "ServerDns::new(&st.dns_primary",
+            "ServerDns::new(&self.st.dns_primary",
+            "ServerDns::new(&w.st.dns_primary",
+        ] {
+            assert!(
+                !s.contains(bad),
+                "{f} builds the server-name DNS from the fields by hand ({bad}): the resolver \
+                 choice has to decide both lookups"
+            );
+        }
+    }
+    let d = source("src/dns.rs");
+    assert!(
+        d.contains("pub fn server_name_dns("),
+        "the one decision is gone"
+    );
+}
+
+/// The two fields exist only for Custom. With System, Google or Cloudflare the
+/// page shows what is in force and nothing to type.
+#[test]
+fn the_two_fields_are_drawn_only_for_custom() {
+    let s = source("src/ui/settings.rs");
+    let custom_at = s
+        .find("if active == 3 {")
+        .expect("the custom branch is gone from the DNS section");
+    let other_at = s
+        .find("The server's own name is resolved with this choice too")
+        .expect("the line that says what is in force is gone");
+    assert!(custom_at < other_at, "the two branches are in the wrong order");
+    let mut seen = 0;
+    let mut at = 0;
+    while let Some(i) = s[at..].find("Self::dns_field(") {
+        let i = at + i;
+        assert!(
+            i > custom_at && i < other_at,
+            "a DNS field is drawn outside the Custom branch: a choice with nothing to type shows \
+             two boxes"
+        );
+        seen += 1;
+        at = i + 1;
+    }
+    // the row has two shapes - side by side and stacked - and each draws both
+    assert_eq!(seen, 4, "the custom branch does not draw both fields in both shapes");
+    assert_eq!(s.matches("\"Primary DNS\"").count(), 2);
+    assert_eq!(s.matches("\"Secondary DNS\"").count(), 2);
+}
+
+/// "Open folder" names explorer.exe where it is. It used to name it under
+/// System32, where it does not exist, and the failed spawn was thrown away - so
+/// the button did nothing at all, silently.
+#[test]
+fn the_open_folder_button_names_explorer_where_it_is() {
+    let s = source("src/ui/log.rs");
+    assert!(
+        s.contains("open_data_folder()"),
+        "the Log page does not open the data folder through the one path"
+    );
+    assert!(
+        !s.contains("exe(\"explorer\")"),
+        "the Log page names explorer.exe under System32 again"
+    );
+    let a = source("src/session.rs");
+    assert!(
+        a.contains("sysbin::root_exe(\"explorer\")"),
+        "the data folder is not opened with the explorer that exists"
+    );
+    assert!(
+        a.contains("self.notice = Some(line)"),
+        "a folder that cannot be opened fails silently again"
+    );
+}
+
+/// The address next to Home is drawn whenever there is one: the glyph always,
+/// the words when the row has room. A narrow window used to drop it entirely.
+#[test]
+fn the_address_is_drawn_whenever_there_is_one() {
+    let s = source("src/ui/mod.rs");
+    let at = s
+        .find("if let Some((ip, country, cc)) = self.pub_ip.clone() {")
+        .expect("the address block is gone from the top bar");
+    let rest = &s[at..];
+    let end = rest.find("} else if self.state.phase == Phase::Connected").expect("no end");
+    let block = &rest[..end];
+    let glyph = block.find("NF_GLOBE").expect("the globe is gone");
+    let words = block.find("if let Some(shown) = shown {").expect("the words are gone");
+    assert!(
+        glyph < words,
+        "the address is only drawn when the words fit, so a narrow window shows nothing"
+    );
+    assert!(
+        block.contains(".on_hover_text(tip.clone())"),
+        "the glyph carries no address when the words do not fit"
+    );
+}
+
+/// A description wraps instead of running off the edge.
+///
+/// The row painted its label and its description with `layout_no_wrap`, at a
+/// fixed position, whatever width the row had. At his 4K and 200% the Kill
+/// switch description was cut mid-word at the frame edge. Every row on the page
+/// goes through `row()`, so the wrap is fixed once, there.
+#[test]
+fn a_description_wraps_instead_of_clipping() {
+    let s = source("src/ui/settings.rs");
+    let at = s.find("    pub(crate) fn row(").expect("row() is gone");
+    let rest = &s[at..];
+    let end = rest.find("    /// The Save button").expect("row() has no end");
+    let body = &rest[..end];
+    assert!(
+        !body.contains("layout_no_wrap"),
+        "a settings row paints its words without a wrap width again: at a narrow window they run \
+         past the frame edge"
+    );
+    assert!(
+        body.contains("v2rayrust::layout::row_shape("),
+        "the row does not ask whether its label fits beside its control"
+    );
+    assert!(
+        body.contains("v2rayrust::layout::words_width("),
+        "the row does not give its words a width to wrap into"
+    );
+}

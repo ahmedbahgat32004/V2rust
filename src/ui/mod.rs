@@ -399,7 +399,6 @@ impl App {
 
     /// The same mark the Apps page uses for a row with no executable behind it.
 
-    /// The same mark the Apps page uses for a row with no executable behind it.
     pub(crate) fn paint_letter_tile(&self, ui: &egui::Ui, rect: egui::Rect, name: &str) {
         let p = self.pal;
         let tiles = [p.accent, p.mauve, p.sky, p.green, p.peach, p.teal];
@@ -634,9 +633,6 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
     /// Sized to fit the space left of the button, and it shortens rather than
     /// ever colliding with it.
 
-    /// The running totals, in one rounded shape beside the connect button.
-    /// Sized to fit the space left of the button, and it shortens rather than
-    /// ever colliding with it.
     pub(crate) fn draw_top(&mut self, ui: &mut egui::Ui) {
         let p = self.pal;
         ui.horizontal_centered(|ui| {
@@ -671,32 +667,35 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
                     cands.push(format!("{ip}  \u{b7}  {cc}"));
                 }
                 cands.push(ip.clone());
-                let shown = cands
-                    .into_iter()
-                    .find(|c| tw(c) <= room - 24.0);
+                let shown = cands.into_iter().find(|c| tw(c) <= room - 24.0);
+                let tip = Self::tip(
+                    ui,
+                    &v2rayrust::lang::trf_plain(
+                        "The address the world sees while you are connected: {}{}. This is your server's address, not this PC's: the request leaves through the tunnel over IPv4 and your server makes the last hop with its own address. The IPv6 switch covers traffic from this PC, not the server's own outbound. Read through the tunnel just now, not from your config.",
+                        &[
+                            &ip,
+                            &(if country.is_empty() {
+                                String::new()
+                            } else {
+                                // the country, in brackets, only when the reading has one
+                                format!("{}{}{}", " (", country, ")")
+                            }),
+                        ],
+                    ),
+                );
+                // The glyph is drawn whenever there is an address, and the words
+                // follow it when the row has room for them. A narrow window used
+                // to drop the address silently - the one thing he asked for in
+                // the first week - so the reading now always has somewhere to be
+                // read, even when the words do not fit.
+                let globe = ui
+                    .label(RichText::new(NF_GLOBE).font(nf_font(12.0)).color(p.muted))
+                    .on_hover_text(tip.clone());
+                let _ = globe;
                 if let Some(shown) = shown {
-                    ui.label(
-                        RichText::new(NF_GLOBE)
-                            .font(nf_font(12.0))
-                            .color(p.muted),
-                    );
                     ui.add_space(4.0);
                     ui.label(RichText::new(shown).font(ipfont).color(p.muted))
-                        .on_hover_text(Self::tip(
-                            ui,
-                            &v2rayrust::lang::trf_plain(
-                                "The address the world sees while you are connected: {}{}. This is your server's address, not this PC's: the request leaves through the tunnel over IPv4 and your server makes the last hop with its own address. The IPv6 switch covers traffic from this PC, not the server's own outbound. Read through the tunnel just now, not from your config.",
-                                &[
-                                    &ip,
-                                    &(if country.is_empty() {
-                                        String::new()
-                                    } else {
-                                        // the country, in brackets, only when the reading has one
-                                        format!("{}{}{}", " (", country, ")")
-                                    }),
-                                ],
-                            ),
-                        ));
+                        .on_hover_text(tip);
                     ui.add_space(8.0);
                 }
             } else if self.state.phase == Phase::Connected && self.ip_note.is_none() {

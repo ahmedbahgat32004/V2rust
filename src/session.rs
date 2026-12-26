@@ -82,7 +82,13 @@ pub(crate) fn arm_kill_switch_for(
         .into_iter()
         .collect();
     // and the two he typed, when they are set: the core's own lookups go there
-    for a in v2rayrust::dns::ServerDns::new(&st.dns_primary, &st.dns_secondary).addrs() {
+    for a in v2rayrust::dns::server_name_dns(
+        &v2rayrust::dns::Resolver::from_stored(&st.dns),
+        &st.dns_primary,
+        &st.dns_secondary,
+    )
+    .addrs()
+    {
         if let Ok(ip) = a.parse::<std::net::IpAddr>() {
             if !dns.contains(&ip) {
                 dns.push(ip);
@@ -239,7 +245,11 @@ pub(crate) fn prepare_config(
             h3: st.dns_h3,
             fakeip: st.dns_fakeip,
             doh_ip,
-            server_dns: v2rayrust::dns::ServerDns::new(&st.dns_primary, &st.dns_secondary),
+            server_dns: v2rayrust::dns::server_name_dns(
+                &v2rayrust::dns::Resolver::from_stored(&st.dns),
+                &st.dns_primary,
+                &st.dns_secondary,
+            ),
             doh_failed: doh_fell_back,
         };
         let built = match mode {
@@ -664,7 +674,11 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
     });
     let cap_first = Duration::from_millis(w.lookup_cap_ms.unwrap_or(1500));
     let cap_second = Duration::from_millis(w.lookup_cap_ms.unwrap_or(4000));
-    let server_dns = v2rayrust::dns::ServerDns::new(&w.st.dns_primary, &w.st.dns_secondary);
+    let server_dns = v2rayrust::dns::server_name_dns(
+        &v2rayrust::dns::Resolver::from_stored(&w.st.dns),
+        &w.st.dns_primary,
+        &w.st.dns_secondary,
+    );
     let mut pinned = if server_dns.is_set() {
         vpn::pin_dial_via(&w.srv, &server_dns, cap_first)
     } else {
@@ -1187,7 +1201,6 @@ impl App {
             colour_view: 0,
             colour_group: 0,
             to_copy: None,
-            dns_custom: String::new(),
             dns_primary: dns_primary_init.clone(),
             dns_secondary: dns_secondary_init.clone(),
             dns_pair_error: None,
@@ -1262,6 +1275,7 @@ impl App {
             rx_real: None,
             real_next: None,
             ip_due: None,
+            ip_retry_logged: false,
             resume: v2rayrust::resume::Watch::new(),
             ip_tries: 0,
             ping_at: None,
@@ -1437,8 +1451,6 @@ impl App {
     /// Everything that can go wrong before the core is started. Nothing has
     /// touched the network at this point.
 
-    /// Everything that can go wrong before the core is started. Nothing has
-    /// touched the network at this point.
     pub(crate) fn fail_connect(&mut self, msg: String) {
         self.log(format!("error: {msg}"));
         self.last_error = Some(msg);
@@ -1939,19 +1951,6 @@ impl App {
     /// the answer, so the log reads "sent to https://... by cloudflare"
     /// instead of only the code.
 
-    /// Schedule the exit-address reading. It is never taken at the instant the
-    /// tunnel reports itself up: the machine's old route can still be in place
-    /// for a moment, and a reading taken then is the user's own address, which
-    /// is exactly what must never be shown as the exit.
-    /// One real upgrade to the server, logged with the status, where it points
-    /// and who answered.
-    ///
-    /// The core reports a refused handshake as "unexpected HTTP response
-    /// status: 308" and says nothing else, which leaves out the two facts that
-    /// decide the diagnosis: the address the request was sent to and the server
-    /// that answered it. This sends the same request the core sends and logs
-    /// the answer, so the log reads "sent to https://... by cloudflare"
-    /// instead of only the code.
     pub(crate) fn start_handshake_probe(&mut self) {
         let srv = match self.st.current().cloned() {
             Some(s) => s,
@@ -2058,10 +2057,6 @@ impl App {
     /// The duration is only said when the detailed log is on, because it is a
     /// number for diagnosing, not for using.
 
-    /// Undo the tunnel, timed. The routes go first in this process, so a
-    /// rollback does not wait on a PowerShell start; the rest follows detached.
-    /// The duration is only said when the detailed log is on, because it is a
-    /// number for diagnosing, not for using.
     pub(crate) fn cleanup_tunnel(&mut self) {
         let (removed, ms) = tunnel_cleanup();
         if self.st.detailed_log {
@@ -2277,7 +2272,11 @@ impl App {
             h3: self.st.dns_h3,
             fakeip: self.st.dns_fakeip,
             doh_ip: None,
-            server_dns: v2rayrust::dns::ServerDns::new(&self.st.dns_primary, &self.st.dns_secondary),
+            server_dns: v2rayrust::dns::server_name_dns(
+                &v2rayrust::dns::Resolver::from_stored(&self.st.dns),
+                &self.st.dns_primary,
+                &self.st.dns_secondary,
+            ),
             doh_failed: false,
         };
         let mut cfg = match self.mode {
@@ -2565,8 +2564,6 @@ impl App {
     /// Take the filters off. Called on every way a session can end, and again
     /// when the switch itself is turned off.
 
-    /// Take the filters off. Called on every way a session can end, and again
-    /// when the switch itself is turned off.
     pub(crate) fn disarm_kill_switch(&mut self) {
         self.ks_filters = 0;
         self.ks_reduced = false;
@@ -2578,6 +2575,31 @@ impl App {
             }
             Err(e) => {
                 self.log(format!("warning: the kill switch filters could not be removed: {e}"))
+            }
+        }
+    }
+
+    /// Open the folder the data is in, and say why when it cannot be opened.
+    ///
+    /// The button used to spawn `explorer.exe` from System32, where it does not
+    /// exist, and drop the error: a click that did nothing at all. The folder is
+    /// the app's own data directory - the one the log is written to - and it is
+    /// always reachable by the user who is running this, whatever directory the
+    /// program itself was installed into.
+    pub(crate) fn open_data_folder(&mut self) {
+        let dir = store::data_dir();
+        match std::process::Command::new(v2rayrust::sysbin::root_exe("explorer"))
+            .arg(&dir)
+            .spawn()
+        {
+            Ok(_) => self.log(format!("opened the data folder: {}", dir.display())),
+            Err(e) => {
+                let line = format!(
+                    "the data folder could not be opened: {e}. It is at {}",
+                    dir.display()
+                );
+                self.log(format!("warning: {line}"));
+                self.notice = Some(line);
             }
         }
     }
@@ -2610,9 +2632,6 @@ impl App {
     /// the click that ends it: the core is killed, the proxy and the routes go
     /// back, and the retry timer is cleared so nothing fires five seconds later.
 
-    /// Stop an attempt that is still coming up. The click that started it is
-    /// the click that ends it: the core is killed, the proxy and the routes go
-    /// back, and the retry timer is cleared so nothing fires five seconds later.
     pub(crate) fn cancel_connect(&mut self) {
         if self.state.phase != Phase::Connecting {
             return;
@@ -2870,7 +2889,11 @@ impl App {
             self.log("warning: no server is selected, so there is nothing to check.");
             return;
         };
-        let pair = v2rayrust::dns::ServerDns::new(&self.st.dns_primary, &self.st.dns_secondary);
+        let pair = v2rayrust::dns::server_name_dns(
+            &v2rayrust::dns::Resolver::from_stored(&self.st.dns),
+            &self.st.dns_primary,
+            &self.st.dns_secondary,
+        );
         let resolver = v2rayrust::dns::Resolver::from_stored(&self.st.dns);
         // the upgrade probe sends the server's own path, so whether it may skip the
         // certificate is decided here, before the thread that runs it
@@ -3205,10 +3228,25 @@ impl App {
                 if Instant::now() >= due {
                     if self.ip_tries < 3 {
                         self.ip_tries += 1;
-                        self.ip_due = Some(Instant::now() + Duration::from_secs(5));
+                        self.ip_due = v2rayrust::flow::ip_next_try(u32::from(self.ip_tries) - 1)
+                            .map(|d| Instant::now() + d);
                         self.ip_fetch();
                     } else {
-                        self.ip_due = None;
+                        // Three quick tries is not the end of the reading. A
+                        // tunnel that was slow to take traffic at the start used
+                        // to leave the window without an address for the whole
+                        // session, which is the one thing he asked for in the
+                        // first week: it asks again on a slow cadence instead,
+                        // and says so once.
+                        self.ip_tries = 3;
+                        self.ip_due = v2rayrust::flow::ip_next_try(u32::from(self.ip_tries))
+                            .map(|d| Instant::now() + d);
+                        if !self.ip_retry_logged {
+                            self.ip_retry_logged = true;
+                            self.log(
+                                "the address the world sees has not come back yet; asking again every minute until it does.",
+                            );
+                        }
                     }
                 }
                 if let Some(ctx) = &self.ctx {

@@ -111,9 +111,6 @@ impl App {
     /// describe it, and the servers it carries. Nothing is fetched unless the
     /// user added this address or asked for it now.
 
-    /// Download one subscription in the background: the body, the headers that
-    /// describe it, and the servers it carries. Nothing is fetched unless the
-    /// user added this address or asked for it now.
     pub(crate) fn start_sub_fetch(&mut self, url: String) {
         let url = url.trim().to_string();
         if let Err(e) = v2rayrust::sub::check_subscription_url(&url) {
@@ -146,8 +143,6 @@ impl App {
     /// What a successful fetch changes: the subscription's own record, then the
     /// servers, merged so a hand edit is never undone.
 
-    /// What a successful fetch changes: the subscription's own record, then the
-    /// servers, merged so a hand edit is never undone.
     pub(crate) fn apply_sub_fetch(&mut self, f: SubFetch) {
         let now = unix_now();
         let host = v2rayrust::subprofile::host_of(&f.url);
@@ -287,8 +282,6 @@ impl App {
     /// The share link of the server being edited, as a QR code on screen. The
     /// pixels are made here and never written to a file.
 
-    /// The share link of the server being edited, as a QR code on screen. The
-    /// pixels are made here and never written to a file.
     pub(crate) fn open_qr(&mut self, ctx: &egui::Context) {
         let Some(srv) = self.st.servers.get(self.edit_idx) else {
             return;

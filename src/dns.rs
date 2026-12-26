@@ -497,6 +497,28 @@ pub struct ServerDns {
     pub secondary: String,
 }
 
+/// The addresses that resolve the server's own name, from the one DNS setting.
+///
+/// The resolver choice governs both lookups now: what the tunnel asks, and the
+/// one that has to happen before the tunnel exists. He read the old pair as one
+/// setting and was right to - two controls that both say "DNS" and disagree is
+/// a page that cannot be understood.
+///
+/// - System: the machine's own resolver, which is what an empty pair has always
+///   meant. The two fields are not in play at all.
+/// - Google and Cloudflare: their own plain addresses, because this lookup
+///   happens before there is a tunnel to carry DoH. The tunnel's own DNS for
+///   both is DoH, as it was.
+/// - Custom: exactly the two fields, in the order they were typed.
+pub fn server_name_dns(r: &Resolver, primary: &str, secondary: &str) -> ServerDns {
+    match r {
+        Resolver::System | Resolver::Automatic => ServerDns::new("", ""),
+        Resolver::Google => ServerDns::new("8.8.8.8", "8.8.4.4"),
+        Resolver::Cloudflare => ServerDns::new("1.1.1.1", "1.0.0.1"),
+        Resolver::Custom(_) => ServerDns::new(primary, secondary),
+    }
+}
+
 impl ServerDns {
     pub fn new(primary: &str, secondary: &str) -> ServerDns {
         ServerDns {
@@ -1408,6 +1430,37 @@ mod tests {
         );
         assert!(super::ServerDns::new("", "").summary().contains("Not set"));
         assert_eq!(super::ServerDns::new("8.8.8.8", "1.1.1.1").summary(), "8.8.8.8 then 1.1.1.1");
+    }
+    /// One setting, both lookups. Before this, the resolver decided the tunnel's
+    /// DNS and the two fields decided the server's name, so a page could read
+    /// "Cloudflare" while 8.8.8.8 resolved the server.
+    #[test]
+    fn the_resolver_choice_also_decides_how_the_server_name_is_resolved() {
+        let sys = server_name_dns(&Resolver::System, "8.8.8.8", "8.8.4.4");
+        assert!(!sys.is_set(), "System must leave the machine's own resolver alone");
+        assert!(sys.addrs().is_empty());
+        // the old "auto" value reads as System
+        assert!(!server_name_dns(&Resolver::Automatic, "8.8.8.8", "").is_set());
+
+        assert_eq!(
+            server_name_dns(&Resolver::Google, "", "").addrs(),
+            vec!["8.8.8.8".to_string(), "8.8.4.4".to_string()]
+        );
+        assert_eq!(
+            server_name_dns(&Resolver::Cloudflare, "", "").addrs(),
+            vec!["1.1.1.1".to_string(), "1.0.0.1".to_string()]
+        );
+        // Custom is exactly the two fields, in his order
+        assert_eq!(
+            server_name_dns(&Resolver::Custom("1.1.1.1".into()), "9.9.9.9", "1.0.0.1").addrs(),
+            vec!["9.9.9.9".to_string(), "1.0.0.1".to_string()]
+        );
+        // and the fields are not consulted for a named choice, whatever is left
+        // in them from before
+        assert_eq!(
+            server_name_dns(&Resolver::Google, "9.9.9.9", "1.0.0.1").addrs(),
+            vec!["8.8.8.8".to_string(), "8.8.4.4".to_string()]
+        );
     }
 }
 

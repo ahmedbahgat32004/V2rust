@@ -177,6 +177,13 @@ pub fn ks_shown(intent: bool, pending: bool) -> bool {
     intent && !pending
 }
 
+/// How long to wait before asking again for the address the world sees. `tries`
+/// is how many quick tries this session has spent; there is no `None`, because
+/// a reading that stops asking is a window that never shows an address.
+pub fn ip_next_try(tries: u32) -> Option<std::time::Duration> {
+    Some(std::time::Duration::from_secs(if tries < 3 { 5 } else { 60 }))
+}
+
 /// Whether a network move needs the switch's permits rebuilt.
 ///
 /// The plan names the resolvers this machine had when it armed, so a move to a
@@ -391,5 +398,20 @@ mod tests {
         assert_eq!(on_kill_switch_toggle(true, true, false), KsToggle::SaveForConnect);
         // and the setting says off, so the row says off
         assert!(!ks_shown(false, false));
+    }
+
+    /// The address reading does not give up: three quick tries after the tunnel
+    /// comes up, then one a minute for as long as the session lasts.
+    ///
+    /// It used to stop after three. A tunnel that was slow to take traffic in
+    /// the first fifteen seconds then left the window with no address at all for
+    /// the rest of the session - the one reading he asked for in the first week.
+    #[test]
+    fn the_address_reading_keeps_asking() {
+        assert_eq!(ip_next_try(0), Some(std::time::Duration::from_secs(5)));
+        assert_eq!(ip_next_try(2), Some(std::time::Duration::from_secs(5)));
+        // the fourth try and every one after it waits a minute, and never stops
+        assert_eq!(ip_next_try(3), Some(std::time::Duration::from_secs(60)));
+        assert_eq!(ip_next_try(400), Some(std::time::Duration::from_secs(60)));
     }
 }

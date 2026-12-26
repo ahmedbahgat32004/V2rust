@@ -15,11 +15,9 @@ impl App {
         self.pub_ip = None;
         self.ip_note = None;
         self.ip_tries = 0;
+        self.ip_retry_logged = false;
         self.ip_due = Some(Instant::now() + Duration::from_secs(3));
     }
-
-    /// Learn the address this machine has with no tunnel up, so a reading that
-    /// comes back unchanged can be recognised as one that never left.
 
     /// Learn the address this machine has with no tunnel up, so a reading that
     /// comes back unchanged can be recognised as one that never left.
@@ -46,11 +44,6 @@ impl App {
             let _ = tx.send(r);
         });
     }
-
-    /// Ask an outside service what address the world sees. The request goes
-    /// through the tunnel: over the TUN in VPN mode, through the core's HTTP
-    /// port in proxy mode. It is never the address of the config hostname,
-    /// which for this setup is a CDN edge and not the server.
 
     /// Ask an outside service what address the world sees. The request goes
     /// through the tunnel: over the TUN in VPN mode, through the core's HTTP

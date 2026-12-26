@@ -163,44 +163,92 @@ impl App {
         if !Self::row_on(&q, label, hint, tip) {
             return false;
         }
-        let h = if hint.is_some() { 56.0 } else { 46.0 };
-        let w = ui.available_width();
+        // A row is drawn to the width it has, not the width it would like: at
+        // his 4K and 200% the window is narrow in logical points, and a
+        // description painted on one unwrapped line ran off the edge mid-word.
+        // The words wrap, and a row that cannot fit them beside its control puts
+        // the control underneath.
+        let available = ui.available_width();
+        let shape = v2rayrust::layout::row_shape(available, control_w);
+        let words_w = v2rayrust::layout::words_width(available, control_w);
+        let label_font = FontId::proportional(px(13.5));
+        let label_galley = ui.painter().layout(
+            v2rayrust::lang::tr_any_shaped(label).to_string(),
+            label_font,
+            p.text,
+            words_w,
+        );
+        let hint_galley = hint.map(|hs| {
+            ui.painter().layout(
+                v2rayrust::lang::tr_any_shaped(hs).to_string(),
+                FontId::proportional(px(10.5)),
+                p.muted,
+                words_w,
+            )
+        });
+        let label_h = label_galley.size().y;
+        let hint_h = hint_galley.as_ref().map(|g| g.size().y + 3.0).unwrap_or(0.0);
+        let text_h = label_h + hint_h;
+        let h = match shape {
+            v2rayrust::layout::Shape::Side => (text_h + 20.0).max(46.0),
+            v2rayrust::layout::Shape::Stacked => text_h + 26.0 + 18.0,
+        };
+        let w = available;
         let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
         let rtl = Self::lead_right();
-        // the control's own rect, on the trailing edge and centred in the row
-        let cr = egui::Rect::from_min_size(
-            egui::pos2(
-                if rtl { rect.left() } else { rect.right() - control_w },
-                rect.center().y - 13.0,
+        // the control's own rect: on the trailing edge of a side-by-side row, and
+        // on its own line under the words when the row stacks
+        let cr = match shape {
+            v2rayrust::layout::Shape::Side => egui::Rect::from_min_size(
+                egui::pos2(
+                    if rtl { rect.left() } else { rect.right() - control_w },
+                    rect.center().y - 13.0,
+                ),
+                egui::vec2(control_w, 26.0),
             ),
-            egui::vec2(control_w, 26.0),
-        );
-        let words = v2rayrust::lang::tr_any_shaped(label);
-        let font = FontId::proportional(px(13.5));
-        let tw = ui
-            .painter()
-            .layout_no_wrap(words.to_string(), font.clone(), p.text)
-            .size()
-            .x;
+            v2rayrust::layout::Shape::Stacked => egui::Rect::from_min_size(
+                egui::pos2(
+                    if rtl {
+                        rect.right() - control_w.min(rect.width())
+                    } else {
+                        rect.left()
+                    },
+                    rect.top() + text_h + 8.0,
+                ),
+                egui::vec2(control_w.min(rect.width()), 26.0),
+            ),
+        };
         let (x, anchor) = if rtl {
             (rect.right(), Align2::RIGHT_TOP)
         } else {
             (rect.left(), Align2::LEFT_TOP)
         };
-        let ty = if hint.is_some() { rect.top() + 11.0 } else { rect.top() + 16.0 };
-        ui.painter()
-            .text(egui::pos2(x, ty), anchor, words.as_ref(), font, p.text);
-        if let Some(hs) = hint {
-            ui.painter().text(
-                egui::pos2(x, rect.top() + 30.0),
-                anchor,
-                v2rayrust::lang::tr_any_shaped(hs).as_ref(),
-                FontId::proportional(px(10.5)),
-                p.muted,
-            );
+        let ty = match shape {
+            v2rayrust::layout::Shape::Side => {
+                if hint.is_some() {
+                    rect.top() + 11.0
+                } else {
+                    rect.top() + (rect.height() - label_h) / 2.0
+                }
+            }
+            v2rayrust::layout::Shape::Stacked => rect.top() + 4.0,
+        };
+        let _ = anchor;
+        // the galley is laid out already: painting it at the row's own leading
+        // edge is what makes it wrap inside the row instead of past it
+        let lx = if rtl {
+            rect.right() - label_galley.size().x
+        } else {
+            rect.left()
+        };
+        ui.painter().galley(egui::pos2(lx, ty), label_galley.clone(), p.text);
+        if let Some(g) = &hint_galley {
+            let hx = if rtl { rect.right() - g.size().x } else { rect.left() };
+            ui.painter().galley(egui::pos2(hx, ty + label_h + 3.0), g.clone(), p.muted);
         }
         // the mark: the long explanation, one hover away, so it is kept rather
         // than deleted and it costs the page no line
+        let tw = label_galley.size().x;
         let cx = if rtl { x - tw - 12.0 } else { x + tw + 12.0 };
         let centre = egui::pos2(cx, ty + 7.0);
         let mark = ui.interact(
@@ -227,6 +275,36 @@ impl App {
                 .layout(egui::Layout::left_to_right(Align::Center)),
         );
         control(&mut child, cr)
+    }
+
+    /// One labelled DNS field. A function and not a closure: the two fields
+    /// borrow the app's own strings, and a closure that did both could not.
+    fn dns_field(
+        ui: &mut egui::Ui,
+        p: &Pal,
+        label: &'static str,
+        buf: &mut String,
+        hint: &'static str,
+        narrow: bool,
+    ) {
+        ui.label(RichText::new(t(label)).size(px(11.5)).color(p.muted));
+        ui.add(
+            egui::TextEdit::singleline(buf)
+                .desired_width(if narrow { 200.0 } else { 150.0 })
+                .hint_text(t(hint))
+                .font(TextStyle::Monospace),
+        );
+    }
+
+    /// The Save button the DNS fields carry, in the one shape the page uses.
+    fn save_button(ui: &mut egui::Ui, p: &Pal) -> bool {
+        ui.add(
+            egui::Button::new(RichText::new(t("Save")).size(px(11.5)).color(p.on_accent))
+                .fill(p.accent)
+                .rounding(Rounding::same(7.0))
+                .min_size(egui::vec2(64.0, 26.0)),
+        )
+        .clicked()
     }
 
     /// A row that turns one setting on or off.
@@ -1256,11 +1334,14 @@ impl App {
                                 1 => "google".into(),
                                 2 => "cloudflare".into(),
                                 _ => {
-                                    let v = if self.dns_custom.trim().is_empty() {
+                                    // the fields are the custom value now: what
+                                    // he typed last time, or a sane start
+                                    let v = if self.dns_primary.trim().is_empty() {
                                         "1.1.1.1".to_string()
                                     } else {
-                                        self.dns_custom.trim().to_string()
+                                        self.dns_primary.trim().to_string()
                                     };
+                                    self.dns_primary = v.clone();
                                     format!("custom:{v}")
                                 }
                             };
@@ -1281,111 +1362,82 @@ impl App {
                                 p.warn,
                             );
                         }
+                        // One setting, as he asked for it. Custom is the only
+                        // choice that has fields, and those fields are then both
+                        // what the tunnel asks and what resolves the server's
+                        // name - the same two addresses, said once.
                         if active == 3 {
-                            Self::field_row(ui, 44.0, |ui, _| {
-                                let field = ui.add(
-                                    egui::TextEdit::singleline(&mut self.dns_custom)
-                                        .desired_width(300.0)
-                                        .hint_text(t("1.1.1.1 or https://dns.google/dns-query"))
-                                        .font(TextStyle::Monospace),
-                                );
-                                let _ = field;
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new(t("Save")).size(px(11.5)).color(p.on_accent),
-                                        )
-                                        .fill(p.accent)
-                                        .rounding(Rounding::same(7.0))
-                                        .min_size(egui::vec2(64.0, 26.0)),
-                                    )
-                                    .clicked()
-                                {
-                                    match v2rayrust::dns::validate_input(&self.dns_custom) {
-                                        Ok(v) => {
-                                            self.dns_custom = v.clone();
-                                            self.st.dns = format!("custom:{v}");
-                                            self.dns_error = None;
-                                            dirty = true;
-                                        }
-                                        Err(e) => self.dns_error = Some(e),
-                                    }
-                                }
-                                if let Some(e) = &self.dns_error {
-                                    ui.label(RichText::new(e.clone()).size(px(11.0)).color(p.err));
-                                }
-                            });
-                        }
-                        Self::hairline(ui, &p);
-                        // The server's own name is the one lookup that has to
-                        // happen before the tunnel exists, so it is the one that
-                        // goes to whatever this network hands out. These two are
-                        // his answer to that: asked in his order, and named in
-                        // the log so he can see which one answered. Empty means
-                        // not set, and then nothing about the lookup changes.
-                        Self::field_row(ui, 62.0, |ui, _| {
-                            ui.vertical(|ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(t("Primary DNS for the server's name"))
-                                            .size(px(11.5))
-                                            .color(p.muted),
-                                    );
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.dns_primary)
-                                            .desired_width(150.0)
-                                            .hint_text(t("8.8.8.8"))
-                                            .font(TextStyle::Monospace),
-                                    );
-                                    ui.label(
-                                        RichText::new(t("Secondary DNS for the server's name"))
-                                            .size(px(11.5))
-                                            .color(p.muted),
-                                    );
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.dns_secondary)
-                                            .desired_width(150.0)
-                                            .hint_text(t("1.1.1.1"))
-                                            .font(TextStyle::Monospace),
-                                    );
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new(t("Save"))
-                                                    .size(px(11.5))
-                                                    .color(p.on_accent),
-                                            )
-                                            .fill(p.accent)
-                                            .rounding(Rounding::same(7.0))
-                                            .min_size(egui::vec2(64.0, 26.0)),
-                                        )
-                                        .clicked()
-                                    {
-                                        let a = v2rayrust::dns::validate_server_addr(&self.dns_primary);
-                                        let b = v2rayrust::dns::validate_server_addr(&self.dns_secondary);
-                                        match (a, b) {
-                                            (Ok(a), Ok(b)) => {
-                                                self.dns_primary = a.clone();
-                                                self.dns_secondary = b.clone();
-                                                self.st.dns_primary = a;
-                                                self.st.dns_secondary = b;
-                                                self.dns_pair_error = None;
-                                                dirty = true;
-                                            }
-                                            (Err(e), _) | (_, Err(e)) => self.dns_pair_error = Some(e),
-                                        }
-                                    }
+                            let narrow = v2rayrust::layout::row_shape(
+                                ui.available_width(),
+                                420.0,
+                            ) == v2rayrust::layout::Shape::Stacked;
+                            let mut save = false;
+                            if narrow {
+                                Self::field_row(ui, 96.0, |ui, _| {
+                                    ui.vertical(|ui| {
+                                        ui.horizontal(|ui| {
+                                            Self::dns_field(ui, &p, "Primary DNS", &mut self.dns_primary, "1.1.1.1", narrow);
+                                        });
+                                        ui.horizontal(|ui| {
+                                            Self::dns_field(ui, &p, "Secondary DNS", &mut self.dns_secondary, "1.0.0.1", narrow);
+                                            save = Self::save_button(ui, &p);
+                                        });
+                                    });
                                 });
-                                ui.label(
-                                    RichText::new(t("Empty means the machine's own resolver is used for the server's name."))
-                                        .size(px(10.5))
-                                        .color(p.muted),
-                                );
-                                if let Some(e) = &self.dns_pair_error {
-                                    ui.label(RichText::new(e.clone()).size(px(11.0)).color(p.err));
+                            } else {
+                                Self::field_row(ui, 44.0, |ui, _| {
+                                    ui.horizontal(|ui| {
+                                        Self::dns_field(ui, &p, "Primary DNS", &mut self.dns_primary, "1.1.1.1", narrow);
+                                        Self::dns_field(ui, &p, "Secondary DNS", &mut self.dns_secondary, "1.0.0.1", narrow);
+                                        save = Self::save_button(ui, &p);
+                                    });
+                                });
+                            }
+                            if save {
+                                let a = v2rayrust::dns::validate_input(&self.dns_primary);
+                                let b = v2rayrust::dns::validate_server_addr(&self.dns_secondary);
+                                match (a, b) {
+                                    (Ok(a), Ok(b)) => {
+                                        // the tunnel asks the primary, and the
+                                        // server's name is resolved through both
+                                        self.dns_primary = a.clone();
+                                        self.dns_secondary = b.clone();
+                                        self.st.dns = format!("custom:{a}");
+                                        self.st.dns_primary = a;
+                                        self.st.dns_secondary = b;
+                                        self.dns_error = None;
+                                        self.dns_pair_error = None;
+                                        dirty = true;
+                                    }
+                                    (Err(e), _) | (_, Err(e)) => self.dns_error = Some(e),
                                 }
-                            });
-                        });
+                            }
+                            if let Some(e) = &self.dns_error {
+                                ui.label(RichText::new(e.clone()).size(px(11.0)).color(p.err));
+                            }
+                        } else {
+                            // Nothing to type: the choice already says what
+                            // resolves the server's name, and the page says it
+                            // back so he can see it rather than trust the row.
+                            let name_dns = v2rayrust::dns::server_name_dns(
+                                &r,
+                                &self.st.dns_primary,
+                                &self.st.dns_secondary,
+                            );
+                            Self::paragraph(
+                                ui,
+                                &v2rayrust::lang::trf_plain(
+                                    "The server's own name is resolved with this choice too: {}.",
+                                    &[&if name_dns.is_set() {
+                                        name_dns.summary()
+                                    } else {
+                                        v2rayrust::lang::tr("this machine's own resolver").to_string()
+                                    }],
+                                ),
+                                10.5,
+                                p.muted,
+                            );
+                        }
                         Self::hairline(ui, &p);
                         let udp = self.st.dns_proto == "udp";
                         let mut udp_now = udp;
@@ -1910,8 +1962,6 @@ impl App {
     /// Drop the servers this run could not read, so the file can be written
     /// again. The copy taken before this build is still on disk.
 
-    /// Drop the servers this run could not read, so the file can be written
-    /// again. The copy taken before this build is still on disk.
     pub(crate) fn forget_unreadable_servers(&mut self) {
         let bad = self.st.bad_servers.clone();
         self.st.servers.retain(|s| !bad.contains(&s.name));
@@ -1932,9 +1982,6 @@ impl App {
     /// pure function, so a refusal is never a guess: the line in the log says
     /// exactly why nothing was dialled.
 
-    /// The "connect on launch" switch. The decision and its reason come from a
-    /// pure function, so a refusal is never a guess: the line in the log says
-    /// exactly why nothing was dialled.
     pub(crate) fn connect_on_launch(&mut self) {
         use v2rayrust::autostart::{self, OnLaunch};
         match autostart::on_launch(
@@ -1954,8 +2001,6 @@ impl App {
     /// Put the "start with Windows" switch into effect, or take it away. The
     /// exact words of a failure go to the log; the window gets a sentence.
 
-    /// Put the "start with Windows" switch into effect, or take it away. The
-    /// exact words of a failure go to the log; the window gets a sentence.
     pub(crate) fn apply_autostart(&mut self) {
         let exe = v2rayrust::autostart::this_exe();
         let vpn = self.mode == Mode::Vpn;
@@ -2009,9 +2054,16 @@ impl App {
             ("allow quic", self.st.allow_quic.to_string()),
             ("detailed log", self.st.detailed_log.to_string()),
             ("dns", self.st.dns.clone()),
+            // one choice, both lookups: the tunnel's DNS is `dns` above, and this
+            // is what resolves the server's own name, from the same choice
             (
                 "dns for the server's name",
-                v2rayrust::dns::ServerDns::new(&self.st.dns_primary, &self.st.dns_secondary).summary(),
+                v2rayrust::dns::server_name_dns(
+                    &v2rayrust::dns::Resolver::from_stored(&self.st.dns),
+                    &self.st.dns_primary,
+                    &self.st.dns_secondary,
+                )
+                .summary(),
             ),
             // which resolver addresses the switch let out, so a bundle answers
             // "was DNS permitted" without a guess

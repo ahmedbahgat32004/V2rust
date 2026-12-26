@@ -95,6 +95,7 @@ pub mod startup;
 pub mod stats;
 pub mod status;
 pub mod flow;
+pub mod layout;
 pub mod sentences;
 pub mod session_state;
 pub mod teardown;

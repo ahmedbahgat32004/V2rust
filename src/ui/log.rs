@@ -5,7 +5,6 @@ use crate::ui::page_scroll;
 use eframe::egui;
 use egui::{Align2, FontFamily, FontId, RichText, Rounding, Stroke};
 use v2rayrust::logrows::{build_rows, Ink};
-use v2rayrust::store::{self};
 
 impl App {
 
@@ -22,9 +21,12 @@ impl App {
                     )
                     .clicked()
                 {
-                    let _ = std::process::Command::new(v2rayrust::sysbin::exe("explorer"))
-                        .arg(store::data_dir())
-                        .spawn();
+                    // The data folder, not the program's: they are different
+                    // directories (the installer puts the program in Program
+                    // Files), and the tool is named by its real path because
+                    // explorer.exe is not in System32 - naming it there spawned
+                    // nothing and the failure was thrown away.
+                    self.open_data_folder();
                 }
                 if ui
                     .add(

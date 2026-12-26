@@ -391,3 +391,4 @@ fonts  |  a frame-request site name in the diagnostics, never drawn: the attribu
 kill switch DNS  |  a key in the diagnostics bundle, never drawn: the file names which resolver addresses the switch permitted
 kill switch turned on  |  an app log line, the site's own name for the slow-frame record: the log is the diagnostic record and stays English
 kill switch turned off  |  an app log line, the site's own name for the slow-frame record: the log is the diagnostic record and stays English
+custom:{a}  |  a stored value prefix, not a label: the custom: form of a DNS choice
