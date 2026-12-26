@@ -184,6 +184,16 @@ pub fn ip_next_try(tries: u32) -> Option<std::time::Duration> {
     Some(std::time::Duration::from_secs(if tries < 3 { 5 } else { 60 }))
 }
 
+/// Whether a stored DNS pair is being ignored because the choice is a named one.
+///
+/// The merge made the resolver one setting, and a named choice means the two
+/// fields are not consulted - which is what he asked for, and also a change for
+/// anyone who had typed a pair as a workaround on a network that blocks one
+/// resolver. That deserves a sentence once, not silence: Custom keeps the pair.
+pub fn pair_is_now_unused(named_choice: bool, primary: &str, secondary: &str) -> bool {
+    named_choice && !(primary.trim().is_empty() && secondary.trim().is_empty())
+}
+
 /// Whether a network move needs the switch's permits rebuilt.
 ///
 /// The plan names the resolvers this machine had when it armed, so a move to a
@@ -413,5 +423,17 @@ mod tests {
         // the fourth try and every one after it waits a minute, and never stops
         assert_eq!(ip_next_try(3), Some(std::time::Duration::from_secs(60)));
         assert_eq!(ip_next_try(400), Some(std::time::Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn a_stored_pair_under_a_named_choice_is_said_out_loud() {
+        // his screen: cloudflare with 8.8.8.8 typed underneath
+        assert!(pair_is_now_unused(true, "8.8.8.8", ""));
+        assert!(pair_is_now_unused(true, "", "1.0.0.1"));
+        // nothing typed: nothing to say
+        assert!(!pair_is_now_unused(true, "", ""));
+        assert!(!pair_is_now_unused(true, "   ", "  "));
+        // Custom is the choice that keeps it, so it is not unused there
+        assert!(!pair_is_now_unused(false, "8.8.8.8", "1.0.0.1"));
     }
 }

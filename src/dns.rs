@@ -519,6 +519,26 @@ pub fn server_name_dns(r: &Resolver, primary: &str, secondary: &str) -> ServerDn
     }
 }
 
+/// The resolvers the server's own name is tried through, in order.
+///
+/// The first entry is the one the choice names; the second is the machine's own,
+/// and it is there because a network that answers one resolver and not another
+/// is the ordinary case, not the exception. Without it, a named choice became
+/// "cannot resolve the server's name" on a network that blocks that resolver -
+/// a build that fixed four things and broke connecting.
+///
+/// The kill switch permits every address this list can ask, so what is asked and
+/// what is let out are the same list and cannot disagree.
+pub fn name_lookups(r: &Resolver, primary: &str, secondary: &str) -> Vec<ServerDns> {
+    let named = server_name_dns(r, primary, secondary);
+    if named.is_set() {
+        // the machine's own resolver last: `is_set` false is what asks it
+        vec![named, ServerDns::new("", "")]
+    } else {
+        vec![named]
+    }
+}
+
 impl ServerDns {
     pub fn new(primary: &str, secondary: &str) -> ServerDns {
         ServerDns {
@@ -1431,6 +1451,27 @@ mod tests {
         assert!(super::ServerDns::new("", "").summary().contains("Not set"));
         assert_eq!(super::ServerDns::new("8.8.8.8", "1.1.1.1").summary(), "8.8.8.8 then 1.1.1.1");
     }
+    /// A named choice is tried first and the machine's own resolver after it: a
+    /// network that blocks 1.1.1.1 must not become "cannot resolve the server's
+    /// name", and the machine's resolver is the one that network clearly answers.
+    #[test]
+    fn the_name_is_tried_through_the_choice_and_then_this_machine() {
+        let l = name_lookups(&Resolver::Cloudflare, "8.8.8.8", "");
+        assert_eq!(l.len(), 2, "no fallback: a blocked resolver would refuse the connect");
+        assert_eq!(l[0].addrs(), vec!["1.1.1.1".to_string(), "1.0.0.1".to_string()]);
+        assert!(!l[1].is_set(), "the fallback must be this machine's own resolver");
+
+        // Custom: his two fields, then the machine's own
+        let c = name_lookups(&Resolver::Custom("1.1.1.1".into()), "9.9.9.9", "1.0.0.1");
+        assert_eq!(c[0].addrs(), vec!["9.9.9.9".to_string(), "1.0.0.1".to_string()]);
+        assert!(!c[1].is_set());
+
+        // System asks the machine and nothing else: there is nothing to fall back to
+        let s = name_lookups(&Resolver::System, "8.8.8.8", "8.8.4.4");
+        assert_eq!(s.len(), 1);
+        assert!(!s[0].is_set());
+    }
+
     /// One setting, both lookups. Before this, the resolver decided the tunnel's
     /// DNS and the two fields decided the server's name, so a page could read
     /// "Cloudflare" while 8.8.8.8 resolved the server.

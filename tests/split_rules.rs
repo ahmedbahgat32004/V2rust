@@ -1821,8 +1821,17 @@ fn a_name_that_cannot_be_resolved_is_refused_with_the_sentence_about_it() {
 fn a_slow_lookup_gets_a_second_try_before_the_refusal() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(root.join("src").join("session.rs")).expect("session.rs");
-    let retry = "vpn::pin_dial_within(&w.srv, cap_second)";
+    // the retry is the same ask with the longer cap, and after it the machine's
+    // own resolver gets the question: both have to be here
+    let retry = "let mut retry = ask(&lookups[0], cap_second);";
     let retry_at = text.find(retry).expect("the second, longer lookup is gone from bring_up");
+    let fallback_at = text
+        .find("for fallback in lookups.iter().skip(1)")
+        .expect("the fallback to this machine's resolver is gone from bring_up");
+    assert!(
+        fallback_at > retry_at,
+        "the fallback has to come after the chosen resolver's second try"
+    );
     let decision_at = text
         .find("match lookup_why {")
         .expect("the decision on the lookup is gone from bring_up");
@@ -1932,13 +1941,17 @@ fn the_server_and_the_resolver_are_looked_up_at_once() {
         .find("let dns_thread = std::thread::spawn(")
         .expect("the DNS host lookup is not started before the server's");
     let server = text
-        .find("vpn::pin_dial_within(&w.srv, cap_first)")
+        .find("let mut pinned = ask(&lookups[0], cap_first);")
         .expect("the server's lookup is gone");
-    // and the same lookup, through the DNS addresses from Settings when he set
-    // them: one call site, chosen once, before anything is dialled
+    // and the same lookup, through the list the DNS choice builds: one call
+    // site for both shapes, chosen once, before anything is dialled
     assert!(
-        text.contains("vpn::pin_dial_via(&w.srv, &server_dns, cap_first)"),
-        "the server's lookup no longer goes through the DNS he typed in Settings"
+        text.contains("vpn::pin_dial_via(&w.srv, d, cap)"),
+        "the server's lookup no longer goes through the DNS the choice names"
+    );
+    assert!(
+        text.contains("let lookups = v2rayrust::dns::name_lookups("),
+        "the list the lookup walks is not built from the one DNS choice"
     );
     assert!(
         dns_start < server,

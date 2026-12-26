@@ -148,3 +148,32 @@ fn a_description_wraps_instead_of_clipping() {
         "the row does not give its words a width to wrap into"
     );
 }
+
+/// What the switch permits and what the dial asks are the same list.
+///
+/// The permits name every address the server's name can be asked through, and
+/// the dial walks the same list: a named choice first, the machine's own after
+/// it. If the two were built separately, a fallback could ask an address the
+/// switch had not let out - a name that resolves into a blocked dial.
+#[test]
+fn the_permits_and_the_dial_read_one_list() {
+    let s = source("src/session.rs");
+    let permits = s
+        .find("fn arm_kill_switch_for(")
+        .expect("the arming function is gone");
+    let rest = &s[permits..];
+    let end = rest.find("\n}\n").expect("no end");
+    assert!(
+        rest[..end].contains("v2rayrust::dns::name_lookups("),
+        "the permits are built from something other than the list the dial walks"
+    );
+    assert!(
+        s.contains("let lookups = v2rayrust::dns::name_lookups("),
+        "the dial does not walk the list"
+    );
+    // and the fallback is a real step, not a comment
+    assert!(
+        s.contains("for fallback in lookups.iter().skip(1)"),
+        "the dial retries the same resolver instead of falling back to this machine's"
+    );
+}

@@ -82,12 +82,15 @@ pub(crate) fn arm_kill_switch_for(
         .into_iter()
         .collect();
     // and the two he typed, when they are set: the core's own lookups go there
-    for a in v2rayrust::dns::server_name_dns(
+    // every address the server's name can be asked through, from the same list
+    // the dial walks: what is permitted and what is asked cannot disagree
+    for a in v2rayrust::dns::name_lookups(
         &v2rayrust::dns::Resolver::from_stored(&st.dns),
         &st.dns_primary,
         &st.dns_secondary,
     )
-    .addrs()
+    .iter()
+    .flat_map(|d| d.addrs())
     {
         if let Ok(ip) = a.parse::<std::net::IpAddr>() {
             if !dns.contains(&ip) {
@@ -674,32 +677,56 @@ pub(crate) fn bring_up(w: BringUp) -> Brought {
     });
     let cap_first = Duration::from_millis(w.lookup_cap_ms.unwrap_or(1500));
     let cap_second = Duration::from_millis(w.lookup_cap_ms.unwrap_or(4000));
-    let server_dns = v2rayrust::dns::server_name_dns(
+    // The choice's own resolver first, then the machine's own: a network that
+    // blocks the chosen one must not become "cannot resolve the server's name",
+    // which is what a named choice alone would have meant on his machine.
+    let lookups = v2rayrust::dns::name_lookups(
         &v2rayrust::dns::Resolver::from_stored(&w.st.dns),
         &w.st.dns_primary,
         &w.st.dns_secondary,
     );
-    let mut pinned = if server_dns.is_set() {
-        vpn::pin_dial_via(&w.srv, &server_dns, cap_first)
-    } else {
-        vpn::pin_dial_within(&w.srv, cap_first)
+    let ask = |d: &v2rayrust::dns::ServerDns, cap: Duration| {
+        if d.is_set() {
+            vpn::pin_dial_via(&w.srv, d, cap)
+        } else {
+            vpn::pin_dial_within(&w.srv, cap)
+        }
     };
+    let mut pinned = ask(&lookups[0], cap_first);
+    let mut fell_back = false;
     if pinned.why.is_some() {
         // A slow resolver is not a broken one. One more try with a longer cap,
         // because an address is what keeps the server out of the tunnel's own
         // routes: a name in the config means `server_cidr` is None, no
         // `route_exclude_address` is written, the tunnel's routes cover the
         // server, and the core's dial to it goes into the tunnel it is opening.
-        let retry = if server_dns.is_set() {
-            vpn::pin_dial_via(&w.srv, &server_dns, cap_second)
-        } else {
-            vpn::pin_dial_within(&w.srv, cap_second)
-        };
+        let mut retry = ask(&lookups[0], cap_second);
+        // and if the chosen resolver still has not answered, the machine's own
+        // gets the question: this network clearly answers it
+        for fallback in lookups.iter().skip(1) {
+            if retry.why.is_none() {
+                break;
+            }
+            retry = ask(fallback, cap_second);
+            if retry.why.is_none() {
+                fell_back = true;
+            }
+        }
         if retry.why.is_none() {
-            log_to(
-                &w.logs,
-                format!("warning: the first lookup gave up; a second one answered. {}", retry.note),
-            );
+            if fell_back {
+                log_to(
+                    &w.logs,
+                    format!(
+                        "warning: the resolver this choice names did not answer for the server's own name, so this machine's own resolver was asked and answered. {}",
+                        retry.note
+                    ),
+                );
+            } else {
+                log_to(
+                    &w.logs,
+                    format!("warning: the first lookup gave up; a second one answered. {}", retry.note),
+                );
+            }
         } else {
             // the last attempt's line, not the first one's: the first said it
             // gave up after 1500 ms while the attempt that actually decided had
@@ -1276,6 +1303,7 @@ impl App {
             real_next: None,
             ip_due: None,
             ip_retry_logged: false,
+            dns_pair_said: false,
             resume: v2rayrust::resume::Watch::new(),
             ip_tries: 0,
             ping_at: None,
@@ -3202,6 +3230,26 @@ impl App {
                         }
                     }
                 }
+            }
+        }
+        // One sentence, once per launch: a pair typed under a named DNS choice
+        // is not used any more, and silence about it would be a setting that
+        // changed meaning without saying so.
+        if !self.dns_pair_said {
+            self.dns_pair_said = true;
+            let named = !matches!(
+                v2rayrust::dns::Resolver::from_stored(&self.st.dns),
+                v2rayrust::dns::Resolver::Custom(_)
+            );
+            if v2rayrust::flow::pair_is_now_unused(
+                named,
+                &self.st.dns_primary,
+                &self.st.dns_secondary,
+            ) {
+                let line = "the two DNS addresses you typed are no longer used while the resolver is                             System, Google or Cloudflare: that choice now resolves the server's own                             name too. Choose Custom to use them again."
+                    .to_string();
+                self.log(format!("note: {line}"));
+                self.notice = Some(line);
             }
         }
         // the address this machine has with no tunnel up, learned while idle -

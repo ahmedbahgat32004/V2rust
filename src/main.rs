@@ -350,6 +350,8 @@ struct App {
     ip_due: Option<Instant>,
     /// Said once per session when the address reading goes to its slow cadence.
     ip_retry_logged: bool,
+    /// Said once per launch: a stored DNS pair is not used under a named choice.
+    dns_pair_said: bool,
     ip_tries: u8,
     /// Sleep, resume and the network moving under a live tunnel, noticed
     /// between frames: the app's own state does not change when the machine
