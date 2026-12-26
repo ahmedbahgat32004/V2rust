@@ -194,6 +194,11 @@ struct App {
     rx_bringup: Option<std::sync::mpsc::Receiver<session::Brought>>,
     /// The switch's rebuild for a new network, answered by a worker.
     rx_rearm: Option<std::sync::mpsc::Receiver<Option<v2rayrust::killswitch::Outcome>>>,
+    /// What that worker is arming for: a network move, or the switch's own click.
+    rearm_kind: session::RearmKind,
+    /// A click turned the switch on and its arm is on a worker: the row reads
+    /// off until the filters are actually in the firewall.
+    ks_pending_on: bool,
     /// Set when the click that started a bring-up is cancelled, so the worker
     /// puts down anything it has started instead of leaving it behind.
     bringup_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,

@@ -49,6 +49,14 @@ pub(crate) fn insecure_for(st: &store::AppState, _key: &str) -> bool {
     st.allow_insecure
 }
 
+/// Why the switch is being armed on a worker: a network move rebuilt the plan,
+/// or a click turned the switch on while a connection is up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RearmKind {
+    Moved,
+    Toggled,
+}
+
 /// Arm the kill switch for a connection that is about to dial.
 ///
 /// Free, and taking everything it needs, so the bring-up can call it from the
@@ -1121,6 +1129,8 @@ impl App {
             fonts_applied,
             rx_bringup: None,
             rx_rearm: None,
+            rearm_kind: RearmKind::Moved,
+            ks_pending_on: false,
             release: v2rayrust::releasechan::Answers::new(),
             bringup_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             mode,
@@ -2446,7 +2456,7 @@ impl App {
     /// the network move. 1.234 ran it here and froze the window for that second;
     /// the frame now only hands it off and the answer lands in a later one, the
     /// same way the connect arm's does.
-    pub(crate) fn start_rearm(&mut self, srv: &Server) {
+    pub(crate) fn start_rearm(&mut self, srv: &Server, kind: RearmKind) {
         if self.rx_rearm.is_some() {
             // one rebuild at a time: a second move while one is running is
             // answered by the plan that one leaves in force
@@ -2457,6 +2467,7 @@ impl App {
         let core = self.core_path.clone();
         let (tx, rx) = channel();
         self.rx_rearm = Some(rx);
+        self.rearm_kind = kind;
         std::thread::spawn(move || {
             let _ = tx.send(arm_kill_switch_for(&st, &srv, core.as_deref(), None));
         });
@@ -2468,9 +2479,15 @@ impl App {
             return;
         };
         match rx.try_recv() {
-            Ok(o) => self.apply_rearm(o),
+            Ok(o) => match self.rearm_kind {
+                RearmKind::Moved => self.apply_rearm(o),
+                RearmKind::Toggled => self.apply_toggle_arm(o),
+            },
             Err(std::sync::mpsc::TryRecvError::Empty) => self.rx_rearm = Some(rx),
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.apply_rearm(None),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => match self.rearm_kind {
+                RearmKind::Moved => self.apply_rearm(None),
+                RearmKind::Toggled => self.apply_toggle_arm(None),
+            },
         }
     }
 
@@ -2501,27 +2518,47 @@ impl App {
         }
     }
 
-    pub(crate) fn arm_kill_switch(&mut self, srv: &Server) {
-        let Some(o) = arm_kill_switch_for(&self.st, srv, self.core_path.as_deref(), None) else {
-            return;
-        };
+    /// Apply the answer to a click that turned the switch on while connected.
+    ///
+    /// The click already drew the row; this is what it may say. Only an Armed
+    /// answer leaves the switch reading on: a Refused or an address that cannot
+    /// be permitted turns it back off, because a switch that says on while
+    /// nothing is in the firewall is the worse lie - the state line would
+    /// promise protection this machine does not have.
+    pub(crate) fn apply_toggle_arm(&mut self, answer: Option<v2rayrust::killswitch::Outcome>) {
+        self.ks_pending_on = false;
+        use v2rayrust::ksstate::Answer;
         use v2rayrust::killswitch::Outcome;
-        self.log(v2rayrust::killswitch::arm_line(&o));
-        if matches!(o, Outcome::Armed(_)) && v2rayrust::killswitch::last_was_one_layer() {
-            self.log(v2rayrust::killswitch::one_layer_line());
-        }
-        match o {
-            Outcome::Armed(n) => {
-                self.ks_filters = n;
-                self.ks_reduced = v2rayrust::killswitch::last_was_one_layer();
-                let _ = std::fs::write(store::data_dir().join("killswitch-active"), b"1");
+        let (answer, count) = match answer {
+            Some(o) => {
+                self.log(v2rayrust::killswitch::arm_line(&o));
+                match &o {
+                    Outcome::Armed(n) => (Answer::Armed, Some(*n)),
+                    Outcome::Refused(why) => {
+                        self.notice = Some(v2rayrust::killswitch::failure_sentence(why));
+                        (Answer::Refused, None)
+                    }
+                    Outcome::NoAddress => (Answer::NoAddress, None),
+                }
             }
-            Outcome::Refused(why) => {
-                self.ks_filters = 0;
-                self.ks_reduced = false;
-                self.notice = Some(v2rayrust::killswitch::failure_sentence(&why));
+            // nothing was asked of Windows, or the worker went away: nothing is
+            // in the firewall, so the switch does not read on
+            None => (Answer::Refused, None),
+        };
+        if v2rayrust::ksstate::setting_after_answer(answer) {
+            self.ks_filters = count.unwrap_or(0);
+            self.ks_reduced = v2rayrust::killswitch::last_was_one_layer();
+            if self.ks_reduced {
+                self.log(v2rayrust::killswitch::one_layer_line());
             }
-            Outcome::NoAddress => {}
+            let _ = std::fs::write(store::data_dir().join("killswitch-active"), b"1");
+        } else {
+            self.st.kill_switch = false;
+            self.ks_filters = 0;
+            self.ks_reduced = false;
+            self.log(
+                "the kill switch was turned back off: it could not be armed for this connection.",
+            );
         }
     }
 
@@ -3056,7 +3093,8 @@ impl App {
                     if let Some(srv) = self.st.current().cloned() {
                         // hand-off only: the rebuild opens a firewall session and
                         // adds every filter, and doing that here froze the window
-                        self.start_rearm(&srv);
+                        v2rayrust::gaps::note("network changed");
+                        self.start_rearm(&srv, RearmKind::Moved);
                     }
                 }
                 // only a session that believes it is connected has a green to

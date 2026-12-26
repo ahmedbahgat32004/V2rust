@@ -1048,7 +1048,9 @@ impl App {
                 // whatever the mode says. `ks_in_force` is the count the arming
                 // plan returned, not a live query, so this costs nothing per frame.
                 let ks_chip = match v2rayrust::ksstate::chip(
-                    self.st.kill_switch,
+                    // while an arm is on a worker the switch reads off, and the
+                    // chip must not promise more than the row does
+                    v2rayrust::flow::ks_shown(self.st.kill_switch, self.ks_pending_on),
                     self.ks_in_force(),
                     self.ks_reduced,
                     self.mode == Mode::Vpn,
@@ -1070,14 +1072,21 @@ impl App {
                     chips.push(("insecure allowed", ChipTone::Warn));
                 }
                 Self::group(ui, &p, "Connection", &chips, |ui| {
-                    let was_kill = self.st.kill_switch;
+                    // The row reads off until an arm's filters are actually in
+                    // the firewall: a switch that says on while nothing is armed
+                    // is worse than the freeze it used to cost.
+                    let was_kill = v2rayrust::flow::ks_shown(
+                        self.st.kill_switch,
+                        self.ks_pending_on,
+                    );
+                    let mut shown = was_kill;
                     dirty |= Self::toggle_row(
                         ui,
                         &p,
                         "Kill switch",
                         Some("Block traffic if the tunnel drops. A crash of this app drops the block with it, so a crash leaves the machine unprotected."),
                         "Off is the normal setting. With it on, a tunnel that drops takes the machine offline instead of letting traffic out unguarded. What still gets out is only what the tunnel needs: its connection to your server, and name lookups to the DNS servers this PC is set to use - permitted by address, because Windows cannot tell the filter which program sent a packet. Local housekeeping stays allowed too, and none of it leaves the local network: loopback, the link-local ranges, DHCP on ports 67 and 68, and mDNS on 5353. The block belongs to this program: close the app and it is gone.",
-                        &mut self.st.kill_switch,
+                        &mut shown,
                     );
                     if self.st.kill_switch && self.ks_reduced {
                         ui.label(
@@ -1088,17 +1097,41 @@ impl App {
                             .color(p.warn),
                         );
                     }
-                    if self.st.kill_switch != was_kill {
-                        if self.st.kill_switch {
-                            if self.state.phase != Phase::Idle {
-                                if let Some(srv) = self.st.current().cloned() {
-                                    self.arm_kill_switch(&srv);
+                    if shown != was_kill {
+                        use v2rayrust::flow::KsToggle;
+                        match v2rayrust::flow::on_kill_switch_toggle(
+                            shown,
+                            self.state.phase == Phase::Idle,
+                            self.ks_pending_on,
+                        ) {
+                            KsToggle::ArmOnWorker => {
+                                v2rayrust::gaps::note("kill switch turned on");
+                                self.st.kill_switch = true;
+                                match self.st.current().cloned() {
+                                    Some(srv) => {
+                                        // the arm opens a firewall session and
+                                        // adds every filter: a worker, never this
+                                        // frame
+                                        self.ks_pending_on = true;
+                                        self.start_rearm(&srv, crate::session::RearmKind::Toggled);
+                                    }
+                                    // no server to arm for: the connect will
+                                    None => self.ks_pending_on = false,
                                 }
                             }
-                        } else {
-                            // the switch takes the filters off at once, not at
-                            // the next connect
-                            self.disarm_kill_switch();
+                            KsToggle::SaveForConnect => {
+                                self.st.kill_switch = true;
+                            }
+                            KsToggle::Disarm => {
+                                v2rayrust::gaps::note("kill switch turned off");
+                                self.st.kill_switch = false;
+                                self.ks_pending_on = false;
+                                // the switch takes the filters off at once, not
+                                // at the next connect; deleting them is cheap
+                                // enough to do in this frame
+                                self.disarm_kill_switch();
+                            }
+                            KsToggle::Ignore => {}
                         }
                     }
                     Self::hairline(ui, &p);

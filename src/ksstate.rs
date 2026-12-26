@@ -42,6 +42,27 @@ pub fn chip(setting_on: bool, in_force: bool, reduced: bool, vpn: bool) -> Chip 
     }
 }
 
+/// The answer an arm attempt came back with, as the switch's setting must read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// The filters are in the firewall.
+    Armed,
+    /// Windows refused; nothing was put in.
+    Refused,
+    /// The server's address is not one this app can permit, so nothing can be.
+    NoAddress,
+}
+
+/// What the switch's setting becomes when an arm's answer lands.
+///
+/// The setting is what the toggle draws, so it may only say on when the filters
+/// are actually in the firewall. Every other answer turns it back off: a switch
+/// that reads on while nothing is armed is worse than the freeze it replaced,
+/// because the state line would promise protection the machine does not have.
+pub fn setting_after_answer(a: Answer) -> bool {
+    a == Answer::Armed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,5 +82,13 @@ mod tests {
         assert_eq!(chip(true, true, false, true), Chip::Armed);
         assert_eq!(chip(true, true, true, true), Chip::NewOnly, "reduced is smaller than armed");
         assert_eq!(chip(true, true, false, false), Chip::VpnOnly);
+    }
+
+    #[test]
+    fn only_an_armed_answer_leaves_the_switch_reading_on() {
+        assert!(setting_after_answer(Answer::Armed));
+        // the click said on, the arm said no: the row must go back to off
+        assert!(!setting_after_answer(Answer::Refused));
+        assert!(!setting_after_answer(Answer::NoAddress));
     }
 }

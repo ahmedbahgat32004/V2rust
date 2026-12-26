@@ -141,6 +141,42 @@ pub fn on_up_answer(cancel_seen: bool) -> UpAnswer {
 /// Whether a wake - the machine slept, or the network moved under a live tunnel
 /// - means the tunnel has to be checked again.
 ///
+/// What a click on the kill switch row does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KsToggle {
+    /// An arm is already on a worker: the click is not a second one.
+    Ignore,
+    /// Turn it on for the connection that is up. The arm goes to a worker.
+    ArmOnWorker,
+    /// Nothing to arm now; the connect that follows arms it.
+    SaveForConnect,
+    /// Take the filters off now. Deleting filters is cheap enough to do here.
+    Disarm,
+}
+
+/// The click's decision. Turning the switch on while connected used to run the
+/// whole arm inside the frame that drew the click - the same second 1.235 moved
+/// off the frame for the network move - so that case now hands off to a worker.
+pub fn on_kill_switch_toggle(clicked_on: bool, idle: bool, pending: bool) -> KsToggle {
+    if pending {
+        return KsToggle::Ignore;
+    }
+    if !clicked_on {
+        return KsToggle::Disarm;
+    }
+    if idle {
+        KsToggle::SaveForConnect
+    } else {
+        KsToggle::ArmOnWorker
+    }
+}
+
+/// What the row draws. The setting can already say on while its arm is on a
+/// worker; the row may not, because nothing is in the firewall yet.
+pub fn ks_shown(intent: bool, pending: bool) -> bool {
+    intent && !pending
+}
+
 /// Whether a network move needs the switch's permits rebuilt.
 ///
 /// The plan names the resolvers this machine had when it armed, so a move to a
@@ -331,5 +367,29 @@ mod tests {
         assert!(!rearm_on_network_move(true, false, 12));
         // armed but with nothing in the firewall: no plan either
         assert!(!rearm_on_network_move(true, true, 0));
+    }
+
+    #[test]
+    fn the_switch_reads_on_only_after_the_arm_lands() {
+        // the click: on, connected, nothing in flight -> a worker arms it
+        assert_eq!(on_kill_switch_toggle(true, false, false), KsToggle::ArmOnWorker);
+        // while that arm runs the row reads off, and a second click is not a
+        // second arm
+        assert!(!ks_shown(true, true));
+        assert_eq!(on_kill_switch_toggle(true, false, true), KsToggle::Ignore);
+        assert_eq!(on_kill_switch_toggle(false, false, true), KsToggle::Ignore);
+        // the answer landed: the row reads on
+        assert!(ks_shown(true, false));
+    }
+
+    #[test]
+    fn the_switch_off_and_the_switch_idle_do_not_arm_anything_now() {
+        // off takes the filters off at once
+        assert_eq!(on_kill_switch_toggle(false, false, false), KsToggle::Disarm);
+        assert_eq!(on_kill_switch_toggle(false, true, false), KsToggle::Disarm);
+        // on while idle: there is no connection to arm for, the connect will
+        assert_eq!(on_kill_switch_toggle(true, true, false), KsToggle::SaveForConnect);
+        // and the setting says off, so the row says off
+        assert!(!ks_shown(false, false));
     }
 }
