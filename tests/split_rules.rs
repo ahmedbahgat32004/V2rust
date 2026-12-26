@@ -1888,7 +1888,12 @@ fn a_certificate_mismatch_is_explained_with_both_names() {
 #[test]
 fn the_core_is_started_from_the_file_that_was_checked() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let text = std::fs::read_to_string(root.join("src").join("core_proc.rs")).expect("core_proc.rs");
+    // one shape of line ending: the Windows runner checks out with CRLF, and a
+    // search for "\n}\n" that misses quietly falls back to the whole file -
+    // a gate that is weaker on one runner than the other
+    let text = std::fs::read_to_string(root.join("src").join("core_proc.rs"))
+        .expect("core_proc.rs")
+        .replace("\r\n", "\n");
     let check = text
         .find("let (size, digest) = verified_core(core)?;")
         .expect("start no longer takes its digest from the pinned check");

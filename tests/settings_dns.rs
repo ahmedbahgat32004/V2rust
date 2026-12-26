@@ -157,7 +157,9 @@ fn a_description_wraps_instead_of_clipping() {
 /// switch had not let out - a name that resolves into a blocked dial.
 #[test]
 fn the_permits_and_the_dial_read_one_list() {
-    let s = source("src/session.rs");
+    // the Windows runner checks out with CRLF, so a search that spans a line
+    // ending has to be made against one shape of line ending
+    let s = source("src/session.rs").replace("\r\n", "\n");
     let permits = s
         .find("fn arm_kill_switch_for(")
         .expect("the arming function is gone");
