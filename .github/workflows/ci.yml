@@ -84,7 +84,7 @@ jobs:
       # summary so anyone can read it without the job log, all but two of them
       # empty_line_after_doc_comments in the window code. The count may only go
       # down, and a run that adds a lint fails this step.
-      - name: clippy (baseline 47, may only go down)
+      - name: clippy (baseline 45, may only go down)
         shell: pwsh
         run: |
           # 47 is the count on the commit that pinned it. It was 52 while the
