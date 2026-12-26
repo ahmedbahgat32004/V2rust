@@ -725,41 +725,83 @@ pub fn flag_after_arm(result: &Result<usize, String>, had_old: bool) -> Option<b
     }
 }
 
-/// Replace one armed plan with another, in an order that cannot leave the
-/// machine unguarded.
+/// One firewall, and the filter ids this app holds in it.
 ///
-/// The rule this exists for: a re-arm must never close the old session before
-/// the new one is fully added. Closing first is what the first version did, and
-/// a single failed filter add then left *nothing* in force - fail-open on the
-/// path that exists to fail closed. Here the new session is opened and every
-/// filter added first, and the old one is closed only after the last add
-/// succeeded. During the overlap both plans are live, which is the union: no
-/// connection that either plan permits is blocked, and the packet layer's
-/// unconditional blocks are in both.
+/// The handle and the ids live together because they are one thing: the filters
+/// are only ours while the engine that holds them is open, and a state that
+/// remembers a count without the handle is a state that can say "armed" about a
+/// firewall it can no longer reach.
+pub struct Held<S, I> {
+    pub fw: S,
+    pub ids: I,
+}
+
+/// Put a new plan's filters in a firewall that already holds the old plan's, in
+/// an order that cannot leave the machine unguarded.
 ///
-/// The three steps are passed in rather than done here, because opening a
-/// firewall session is Windows work and this is the part that can be proved.
-pub fn arm_replacing<S>(
-    old: Option<S>,
-    open: impl FnOnce() -> Result<S, String>,
-    add: impl Fn(&S) -> Result<usize, String>,
-    close: impl Fn(S),
-) -> Result<(S, usize), String> {
-    let new = open()?;
-    match add(&new) {
-        Ok(n) => {
-            if let Some(o) = old {
-                close(o);
-            }
-            Ok((new, n))
+/// 1.234 opened a second session for the new plan and closed the old one. That
+/// is the shape this replaces, and it was wrong in a way nothing here could see:
+/// every filter goes in one fixed sublayer, the second session's add answered
+/// FWP_E_ALREADY_EXISTS and was tolerated, so the sublayer stayed owned by the
+/// old session - and closing a dynamic session deletes what it added, sublayer
+/// and filters together. The new plan's filters went with it, the count and the
+/// plan stayed, and the row read armed over a firewall with nothing in it.
+///
+/// So there is one engine for the process lifetime. Its new filters are added,
+/// they are checked to be really in, and only then do the old ids go. A failure
+/// anywhere before that leaves the old ids exactly in force and the handle held,
+/// because `held` is borrowed, not taken.
+pub fn swap_plan<S, I>(
+    held: &mut Held<S, I>,
+    add: impl Fn(&S) -> Result<I, String>,
+    present: impl Fn(&S, &I) -> Result<bool, String>,
+    remove: impl Fn(&S, &I),
+) -> Result<(), String> {
+    // the old ids are untouched by this, whatever it does
+    let new = add(&held.fw)?;
+    match present(&held.fw, &new) {
+        Ok(true) => {}
+        Ok(false) => {
+            // the firewall did not keep what it said it took: take the rest of
+            // this attempt out and leave the previous plan exactly as it was
+            remove(&held.fw, &new);
+            return Err(
+                "the firewall accepted the new filters but is not holding them, so the previous plan was left in force"
+                    .to_string(),
+            );
         }
         Err(e) => {
-            // the old session was never touched, so it is still exactly in
-            // force; the new one goes, filters and all
-            close(new);
-            Err(e)
+            remove(&held.fw, &new);
+            return Err(e);
         }
     }
+    // every new filter is in the firewall: only now do the old ones go
+    remove(&held.fw, &held.ids);
+    held.ids = new;
+    Ok(())
+}
+
+/// Add every item, and on a failure part-way take out the ones this attempt
+/// added. A half-applied plan left in the firewall is a machine blocked by
+/// accident, which is the one thing this module exists to avoid.
+pub fn add_all<T>(
+    items: &[T],
+    mut add_one: impl FnMut(&T) -> Result<u64, String>,
+    remove: impl Fn(u64),
+) -> Result<Vec<u64>, String> {
+    let mut ids = Vec::with_capacity(items.len());
+    for it in items {
+        match add_one(it) {
+            Ok(id) => ids.push(id),
+            Err(e) => {
+                for id in &ids {
+                    remove(*id);
+                }
+                return Err(e);
+            }
+        }
+    }
+    Ok(ids)
 }
 
 /// Whether arming has to replace what is already there. A second session can be
@@ -906,7 +948,9 @@ mod wfp {
 
     struct State {
         engine: HANDLE,
-        count: usize,
+        /// The ids of the filters this plan put in the engine, in the order they
+        /// were added. The count the log reports is this length.
+        ids: Vec<u64>,
         plan: Plan,
     }
     unsafe impl Send for State {}
@@ -1073,7 +1117,7 @@ mod wfp {
         conds: &mut [FWPM_FILTER_CONDITION0],
         _keep: &[Keep],
         label: &str,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         // A filter with no display name is refused outright: FWP_E_NULL_DISPLAY_NAME,
         // 0x80320023, which is what every arm of the switch returned until this
         // was set. The name is also what makes the filters readable in
@@ -1101,56 +1145,102 @@ mod wfp {
                 }
             ));
         }
-        Ok(())
+        Ok(id)
     }
 
-    /// Open the dynamic session and add the whole plan. On any error the engine
-    /// is closed, which removes whatever was added, so a half-applied plan
-    /// cannot survive.
+    /// Arm the plan in the one engine this process holds for its lifetime.
+    ///
+    /// The first arm opens the engine and the sublayer. Every later one adds the
+    /// new plan's filters to the same engine and deletes the old ids only after
+    /// the last add succeeded and every new id was read back. There is never a
+    /// second session, so there is no sublayer-ownership question and no close
+    /// that can take the new filters with it.
     pub fn arm(p: &Plan) -> Result<usize, String> {
         may_arm(p)?;
         let mut guard = STATE.lock().map_err(|_| "kill switch state".to_string())?;
-        if let Some(s) = guard.as_ref() {
-            if !arm_replaces(&s.plan, p) {
-                return Ok(s.count);
-            }
-        }
-        // The old session is taken out of the state but NOT closed: it stays in
-        // force until every filter of the new plan is in. Closing it first - what
-        // this did until now - meant one failed add left nothing armed at all,
-        // which is fail-open on the path that exists to fail closed. The order
-        // itself is `arm_replacing`, and its three cases run without Windows.
-        let old = guard.take();
-        let had_old = old.is_some();
-        let opened = arm_replacing(
-            old,
-            open_session,
-            |state| add_filters(state.engine, p),
-            |state| unsafe {
-                FwpmEngineClose0(state.engine);
-            },
-        );
-        match opened {
-            Ok((mut state, n)) => {
-                state.count = n;
-                state.plan = p.clone();
-                *guard = Some(state);
-                if let Some(on) = flag_after_arm(&Ok(n), had_old) {
-                    ARMED.set(on);
+        match guard.as_mut() {
+            Some(s) => {
+                if !arm_replaces(&s.plan, p) {
+                    return Ok(s.ids.len());
                 }
-                Ok(n)
-            }
-            Err(e) => {
-                if let Some(on) = flag_after_arm(&Err(e.clone()), had_old) {
-                    ARMED.set(on);
+                let had_old = !s.ids.is_empty();
+                let mut held = Held {
+                    fw: s.engine,
+                    ids: std::mem::take(&mut s.ids),
+                };
+                let done = swap_plan(
+                    &mut held,
+                    |engine| add_plan(*engine, p),
+                    |engine, ids| all_present(*engine, ids),
+                    |engine, ids| remove_ids(*engine, ids),
+                );
+                match done {
+                    Ok(()) => {
+                        s.ids = held.ids;
+                        s.plan = p.clone();
+                        ARMED.set(true);
+                        Ok(s.ids.len())
+                    }
+                    Err(e) => {
+                        // the handle was never let go and the old ids were never
+                        // touched: they go back exactly where they were
+                        s.ids = held.ids;
+                        // and before the row keeps saying armed, the old plan is
+                        // read back: a switch may only claim what is provably in
+                        if all_present(s.engine, &s.ids).unwrap_or(false) {
+                            if let Some(on) = flag_after_arm(&Err(e.clone()), had_old) {
+                                ARMED.set(on);
+                            }
+                            Err(e)
+                        } else {
+                            ARMED.set(false);
+                            Err(format!(
+                                "{e}; and the filters that were in force before are not in the firewall either, so the switch is off"
+                            ))
+                        }
+                    }
                 }
-                Err(e)
+            }
+            None => {
+                let engine = open_engine()?;
+                let mut held = Held {
+                    fw: engine,
+                    ids: Vec::new(),
+                };
+                let done = swap_plan(
+                    &mut held,
+                    |engine| add_plan(*engine, p),
+                    |engine, ids| all_present(*engine, ids),
+                    |engine, ids| remove_ids(*engine, ids),
+                );
+                match done {
+                    Ok(()) => {
+                        let n = held.ids.len();
+                        *guard = Some(State {
+                            engine,
+                            ids: held.ids,
+                            plan: p.clone(),
+                        });
+                        ARMED.set(true);
+                        Ok(n)
+                    }
+                    Err(e) => {
+                        // nothing else is in this engine, so closing it takes
+                        // whatever this attempt added
+                        unsafe {
+                            FwpmEngineClose0(engine);
+                        }
+                        ARMED.set(false);
+                        Err(e)
+                    }
+                }
             }
         }
     }
 
-    /// A dynamic session, with the sublayer the filters go in.
-    fn open_session() -> Result<State, String> {
+    /// The dynamic session and the sublayer the filters go in. Opened once per
+    /// process, closed once, and never while it holds filters.
+    fn open_engine() -> Result<HANDLE, String> {
         let mut name = wide(NAME);
         unsafe {
             let mut engine: HANDLE = 0;
@@ -1173,46 +1263,67 @@ mod wfp {
             sl.displayData.name = name.as_mut_ptr();
             sl.weight = 0x8000;
             let rc = FwpmSubLayerAdd0(engine, &sl, std::ptr::null_mut());
-            // already there from an earlier arm in this same process is the only
-            // case that can happen, and it is not an error
+            // already there is only possible if something else left it behind,
+            // and it is ours either way
             if rc != 0 && rc != FWP_E_ALREADY_EXISTS {
                 FwpmEngineClose0(engine);
                 return Err(format!("the firewall refused the sublayer (0x{rc:08x})"));
             }
-            Ok(State {
-                engine,
-                count: 0,
-                plan: Plan {
-                    server: None,
-                    core: None,
-                    doh: None,
-                    dns: Vec::new(),
-                    permits: Vec::new(),
-                },
-            })
+            Ok(engine)
         }
     }
 
-    /// Every filter the plan asks for, added to a session that is already open.
-    /// The count it returns is the number of filters this list holds, so the log
-    /// line and the firewall cannot drift.
-    fn add_filters(engine: HANDLE, p: &Plan) -> Result<usize, String> {
+    /// Every filter the plan asks for, added to the engine. The ids come back so
+    /// they can be read back and, later, deleted one by one; a failure part-way
+    /// takes out what this attempt added.
+    fn add_plan(engine: HANDLE, p: &Plan) -> Result<Vec<u64>, String> {
         let filters = filters_for(p);
-        for f in &filters {
-            let mut keep = Vec::new();
-            let mut conds = wfp_conds(&f.conds, &mut keep);
-            let layer = match (f.transport, f.v6) {
-                (false, false) => FWPM_LAYER_ALE_AUTH_CONNECT_V4,
-                (false, true) => FWPM_LAYER_ALE_AUTH_CONNECT_V6,
-                (true, false) => FWPM_LAYER_OUTBOUND_TRANSPORT_V4,
-                (true, true) => FWPM_LAYER_OUTBOUND_TRANSPORT_V6,
-            };
-            let action = if f.permit { FWP_ACTION_PERMIT } else { FWP_ACTION_BLOCK };
+        add_all(
+            &filters,
+            |f| {
+                let mut keep = Vec::new();
+                let mut conds = wfp_conds(&f.conds, &mut keep);
+                let layer = match (f.transport, f.v6) {
+                    (false, false) => FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+                    (false, true) => FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+                    (true, false) => FWPM_LAYER_OUTBOUND_TRANSPORT_V4,
+                    (true, true) => FWPM_LAYER_OUTBOUND_TRANSPORT_V6,
+                };
+                let action = if f.permit { FWP_ACTION_PERMIT } else { FWP_ACTION_BLOCK };
+                unsafe { add(engine, layer, action, f.weight, &mut conds, &keep, f.name) }
+            },
+            |id| unsafe {
+                FwpmFilterDeleteById0(engine, id);
+            },
+        )
+    }
+
+    fn remove_ids(engine: HANDLE, ids: &[u64]) {
+        for id in ids {
             unsafe {
-                add(engine, layer, action, f.weight, &mut conds, &keep, f.name)?;
+                FwpmFilterDeleteById0(engine, *id);
             }
         }
-        Ok(filters.len())
+    }
+
+    /// Whether every one of these ids is really in the firewall. This is the
+    /// proof the row rests on: an add that answered zero is a claim, and 1.234
+    /// showed how far a claim can be from what the firewall holds.
+    fn all_present(engine: HANDLE, ids: &[u64]) -> Result<bool, String> {
+        for id in ids {
+            let mut f: *mut FWPM_FILTER0 = std::ptr::null_mut();
+            let rc = unsafe { FwpmFilterGetById0(engine, *id, &mut f) };
+            if rc != 0 {
+                return Ok(false);
+            }
+            if !f.is_null() {
+                let mut p: *mut std::ffi::c_void = f as *mut std::ffi::c_void;
+                unsafe {
+                    FwpmFreeMemory0(&mut p);
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// Close the session. Everything it added goes with it, which is the whole
@@ -1221,10 +1332,11 @@ mod wfp {
         let mut guard = STATE.lock().map_err(|_| "kill switch state".to_string())?;
         ARMED.set(false);
         if let Some(s) = guard.take() {
+            let n = s.ids.len();
             unsafe {
                 FwpmEngineClose0(s.engine);
             }
-            Ok(s.count)
+            Ok(n)
         } else {
             Ok(0)
         }
@@ -1279,156 +1391,299 @@ mod wfp {
 }
 
 #[cfg(test)]
-mod rearm_tests {
+mod swap_tests {
     use super::*;
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    /// A firewall that behaves like the dynamic sessions do: a filter lives
-    /// while the session that added it is open, and closing the session takes
-    /// every one of its filters with it.
+    /// A firewall with the property that broke 1.234: a filter lives in the
+    /// session that added it, closing a session deletes everything it added, and
+    /// the sublayer is one object with one owner - so closing the session that
+    /// added the sublayer takes the sublayer and every filter in it, whoever put
+    /// them there.
     #[derive(Default)]
-    struct Fake {
-        live: Vec<String>,
-        /// the smallest number of filters that were live at any point
-        least: Option<usize>,
+    struct Fw {
+        next: u32,
+        /// session id -> the filters it added, by id and name
+        sessions: Vec<(u32, Vec<(u64, String)>)>,
+        sublayer_owner: Option<u32>,
+        /// the number of adds to accept before answering an error
         fail_after: Option<usize>,
+        adds: usize,
+        /// the ids the engine handed back, by name
+        ids: Vec<(u64, String)>,
+        next_id: u64,
     }
 
-    struct Session {
-        name: String,
-    }
-
-    impl Fake {
-        fn note(&mut self) {
-            let n = self.live.len();
-            self.least = Some(self.least.map_or(n, |m| m.min(n)));
+    impl Fw {
+        fn open(&mut self) -> u32 {
+            self.next += 1;
+            let id = self.next;
+            self.sessions.push((id, Vec::new()));
+            if self.sublayer_owner.is_none() {
+                self.sublayer_owner = Some(id);
+            }
+            id
         }
-    }
 
-    fn open(fake: Rc<RefCell<Fake>>, name: &str) -> Session {
-        let s = Session { name: name.to_string() };
-        fake.borrow_mut().note();
-        s
-    }
-
-    fn add(fake: Rc<RefCell<Fake>>, s: &Session, plan: &[&str]) -> Result<usize, String> {
-        for (i, f) in plan.iter().enumerate() {
-            if let Some(n) = fake.borrow().fail_after {
-                if i == n {
+        fn add(&mut self, session: u32, name: &str) -> Result<u64, String> {
+            if let Some(n) = self.fail_after {
+                if self.adds >= n {
                     return Err("the firewall refused a filter".to_string());
                 }
             }
-            fake.borrow_mut().live.push(format!("{}:{}", s.name, f));
-            fake.borrow_mut().note();
+            self.adds += 1;
+            self.next_id += 1;
+            let id = self.next_id;
+            if let Some((_, v)) = self.sessions.iter_mut().find(|(s, _)| *s == session) {
+                v.push((id, name.to_string()));
+            }
+            self.ids.push((id, name.to_string()));
+            Ok(id)
         }
-        Ok(plan.len())
+
+        fn remove(&mut self, id: u64) {
+            // by id, never by name: two plans can hold a filter of the same name
+            for (_, v) in self.sessions.iter_mut() {
+                v.retain(|(i, _)| *i != id);
+            }
+            self.ids.retain(|(i, _)| *i != id);
+        }
+
+        fn close(&mut self, session: u32) {
+            self.sessions.retain(|(s, _)| *s != session);
+            if self.sublayer_owner == Some(session) {
+                // the sublayer goes, and everything in it goes with it
+                self.sublayer_owner = None;
+                for (_, v) in self.sessions.iter_mut() {
+                    v.clear();
+                }
+            }
+        }
+
+        /// What the machine is actually enforcing right now.
+        fn enforcing(&self) -> Vec<String> {
+            if self.sublayer_owner.is_none() {
+                return Vec::new();
+            }
+            let mut out: Vec<String> = self
+                .sessions
+                .iter()
+                .flat_map(|(_, v)| v.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>())
+                .collect();
+            out.sort();
+            out
+        }
     }
 
-    fn close(fake: Rc<RefCell<Fake>>, s: Session) {
-        let prefix = format!("{}:", s.name);
-        fake.borrow_mut().live.retain(|f| !f.starts_with(&prefix));
-        fake.borrow_mut().note();
+    fn fw() -> Rc<RefCell<Fw>> {
+        Rc::new(RefCell::new(Fw::default()))
     }
 
-    /// The failure the ordering exists for: the second arm fails partway. The
-    /// old plan has to be exactly what is still in force - not half of the new
-    /// one, and not nothing.
+    fn two() -> Vec<&'static str> {
+        vec!["permit the tunnel", "block the rest"]
+    }
+
+    fn three() -> Vec<&'static str> {
+        vec!["permit the tunnel", "permit the new resolver", "block the rest"]
+    }
+
+    /// The defect Reviewer B named, in a firewall that has the property: a second
+    /// session cannot own the sublayer that is already there, and closing the
+    /// first one deletes the filters the second one just added. This is the shape
+    /// 1.234 shipped, and this case is why the one-engine shape exists.
     #[test]
-    fn a_rearm_that_fails_leaves_the_previous_permits_exactly_in_force() {
-        let fake = Rc::new(RefCell::new(Fake::default()));
-        let old_plan = ["server", "dns", "block"];
-        let old = {
-            let s = open(fake.clone(), "old");
-            add(fake.clone(), &s, &old_plan).expect("the first arm");
-            s
-        };
-        assert_eq!(fake.borrow().live.len(), old_plan.len());
-
-        fake.borrow_mut().fail_after = Some(1);
-        let new_plan = ["server2", "dns2", "block"];
-        let r = arm_replacing(
-            Some(old),
-            || Ok(open(fake.clone(), "new")),
-            |s| add(fake.clone(), s, &new_plan),
-            |s| close(fake.clone(), s),
-        );
-        assert!(r.is_err(), "a failed add was reported as an arm");
-
-        let live = fake.borrow().live.clone();
-        assert_eq!(
-            live,
-            vec!["old:server", "old:dns", "old:block"],
-            "the old plan is not exactly what is in force after a failed re-arm"
-        );
-    }
-
-    /// And on success the new plan replaces the old one with nothing left over.
-    #[test]
-    fn a_rearm_that_works_leaves_only_the_new_plan() {
-        let fake = Rc::new(RefCell::new(Fake::default()));
-        let old = {
-            let s = open(fake.clone(), "old");
-            add(fake.clone(), &s, &["server", "dns", "block"]).expect("the first arm");
-            s
-        };
-        let (new, n) = arm_replacing(
-            Some(old),
-            || Ok(open(fake.clone(), "new")),
-            |s| add(fake.clone(), s, &["server2", "dns2", "block"]),
-            |s| close(fake.clone(), s),
-        )
-        .expect("the re-arm");
-        assert_eq!(n, 3);
-        assert_eq!(new.name, "new");
-        assert_eq!(
-            fake.borrow().live,
-            vec!["new:server2", "new:dns2", "new:block"],
-            "the old plan's filters survived the re-arm"
-        );
-    }
-
-    /// The window the ordering exists to close: at no point is the firewall
-    /// permitting nothing. The old session is closed only after the last filter
-    /// of the new one is in.
-    #[test]
-    fn no_moment_of_the_rearm_permits_nothing() {
-        let fake = Rc::new(RefCell::new(Fake::default()));
-        let old = {
-            let s = open(fake.clone(), "old");
-            add(fake.clone(), &s, &["server", "dns", "block"]).expect("the first arm");
-            s
-        };
-        // the minimum is measured from here: before the re-arm the session was
-        // already armed, and what this case is about is the re-arm itself
-        let live_now = fake.borrow().live.len();
-        fake.borrow_mut().least = Some(live_now);
-        arm_replacing(
-            Some(old),
-            || Ok(open(fake.clone(), "new")),
-            |s| add(fake.clone(), s, &["server2", "dns2", "block"]),
-            |s| close(fake.clone(), s),
-        )
-        .expect("the re-arm");
+    fn two_sessions_under_one_sublayer_lose_every_filter() {
+        let f = fw();
+        let s1 = f.borrow_mut().open();
+        for n in two() {
+            f.borrow_mut().add(s1, n).unwrap();
+        }
+        // the second arm: its own session, the same sublayer, the add tolerated
+        let s2 = f.borrow_mut().open();
+        for n in three() {
+            f.borrow_mut().add(s2, n).unwrap();
+        }
+        assert_eq!(f.borrow().enforcing().len(), 5, "both plans are in for a moment");
+        // and then the old session is closed, as arm_replacing did
+        f.borrow_mut().close(s1);
         assert!(
-            fake.borrow().least.unwrap_or(0) > 0,
-            "the re-arm passed through a moment with nothing permitted"
+            f.borrow().enforcing().is_empty(),
+            "the fake firewall lost the property this test exists for"
         );
     }
 
-    /// The first arm has no old session, and the same function has to work.
+    /// The same re-arm through the one-engine swap: the new plan is in, the old
+    /// ids are gone, one session was ever opened, and no close can take them.
     #[test]
-    fn the_first_arm_has_nothing_to_close() {
-        let fake = Rc::new(RefCell::new(Fake::default()));
-        let (_s, n) = arm_replacing(
-            None,
-            || Ok(open(fake.clone(), "only")),
-            |s| add(fake.clone(), s, &["server", "dns"]),
-            |s| close(fake.clone(), s),
+    fn a_re_arm_leaves_the_new_plan_enforcing_in_one_engine() {
+        let f = fw();
+        let engine = f.borrow_mut().open();
+        let mut held = Held { fw: engine, ids: Vec::new() };
+        let old = two();
+        swap_plan(
+            &mut held,
+            |e| {
+                add_all(
+                    &old,
+                    |name| f.borrow_mut().add(*e, name),
+                    |id| f.borrow_mut().remove(id),
+                )
+            },
+            |_, _| Ok(true),
+            |_, ids| {
+                for id in ids {
+                    f.borrow_mut().remove(*id);
+                }
+            },
         )
         .expect("the first arm");
-        assert_eq!(n, 2);
-        assert_eq!(fake.borrow().live.len(), 2);
+        assert_eq!(held.ids.len(), 2);
+
+        let new = three();
+        swap_plan(
+            &mut held,
+            |e| {
+                add_all(
+                    &new,
+                    |name| f.borrow_mut().add(*e, name),
+                    |id| f.borrow_mut().remove(id),
+                )
+            },
+            |_, ids| Ok(!ids.is_empty()),
+            |_, ids| {
+                for id in ids {
+                    f.borrow_mut().remove(*id);
+                }
+            },
+        )
+        .expect("the re-arm");
+        assert_eq!(held.ids.len(), 3);
+        let mut want = three();
+        want.sort();
+        assert_eq!(f.borrow().enforcing(), want, "the new plan is what is enforcing");
+        assert_eq!(f.borrow().sessions.len(), 1, "a second session was opened");
+    }
+
+    /// A re-arm whose add fails leaves the previous plan exactly in force, and
+    /// the handle is still held: nothing was closed and nothing was taken out.
+    #[test]
+    fn a_failed_re_arm_leaves_the_old_plan_enforcing_and_the_handle_held() {
+        let f = fw();
+        let engine = f.borrow_mut().open();
+        let old = two();
+        let mut held = Held { fw: engine, ids: Vec::new() };
+        swap_plan(
+            &mut held,
+            |e| {
+                add_all(
+                    &old,
+                    |name| f.borrow_mut().add(*e, name),
+                    |id| f.borrow_mut().remove(id),
+                )
+            },
+            |_, _| Ok(true),
+            |_, ids| {
+                for id in ids {
+                    f.borrow_mut().remove(*id);
+                }
+            },
+        )
+        .expect("the first arm");
+        let before = f.borrow().enforcing();
+
+        f.borrow_mut().fail_after = Some(0);
+        let new = three();
+        let r = swap_plan(
+            &mut held,
+            |e| {
+                add_all(
+                    &new,
+                    |name| f.borrow_mut().add(*e, name),
+                    |id| f.borrow_mut().remove(id),
+                )
+            },
+            |_, _| Ok(true),
+            |_, ids| {
+                for id in ids {
+                    f.borrow_mut().remove(*id);
+                }
+            },
+        );
+        assert!(r.is_err(), "a refused add must not be reported as armed");
+        assert_eq!(f.borrow().enforcing(), before, "the old plan is still in force");
+        assert_eq!(held.ids.len(), 2, "the ids of the plan in force are still held");
+        assert!(f.borrow().sublayer_owner.is_some(), "the sublayer was closed");
+    }
+
+    /// A plan that half adds takes its own half out: the machine is never left
+    /// blocked by a plan nobody finished.
+    #[test]
+    fn a_half_added_plan_removes_what_it_added() {
+        let f = fw();
+        let s = f.borrow_mut().open();
+        f.borrow_mut().fail_after = Some(2);
+        let items = three();
+        let r = add_all(
+            &items,
+            |name| f.borrow_mut().add(s, name),
+            |id| f.borrow_mut().remove(id),
+        );
+        assert!(r.is_err());
+        assert!(
+            f.borrow().enforcing().is_empty(),
+            "a plan that failed part-way left filters behind"
+        );
+    }
+
+    /// If the firewall takes the new filters and is not holding them, the old
+    /// plan stays and the answer is an error: the row goes off rather than on.
+    #[test]
+    fn a_swap_the_firewall_did_not_keep_never_removes_the_old_plan() {
+        let f = fw();
+        let engine = f.borrow_mut().open();
+        let old = two();
+        let mut held = Held { fw: engine, ids: Vec::new() };
+        swap_plan(
+            &mut held,
+            |e| {
+                add_all(
+                    &old,
+                    |name| f.borrow_mut().add(*e, name),
+                    |id| f.borrow_mut().remove(id),
+                )
+            },
+            |_, _| Ok(true),
+            |_, ids| {
+                for id in ids {
+                    f.borrow_mut().remove(*id);
+                }
+            },
+        )
+        .expect("the first arm");
+        let before = f.borrow().enforcing();
+
+        let new = three();
+        let r = swap_plan(
+            &mut held,
+            |e| {
+                add_all(
+                    &new,
+                    |name| f.borrow_mut().add(*e, name),
+                    |id| f.borrow_mut().remove(id),
+                )
+            },
+            // the firewall answered zero to every add and is holding none of them
+            |_, _| Ok(false),
+            |_, ids| {
+                for id in ids {
+                    f.borrow_mut().remove(*id);
+                }
+            },
+        );
+        assert!(r.is_err(), "a swap the firewall did not keep was reported as armed");
+        assert_eq!(f.borrow().enforcing(), before, "the old plan must still be in force");
+        assert_eq!(held.ids.len(), 2);
     }
 }
 

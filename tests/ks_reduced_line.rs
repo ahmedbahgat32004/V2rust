@@ -98,3 +98,53 @@ fn both_strings_are_translated() {
         );
     }
 }
+
+/// The switch holds one engine for the life of the process.
+///
+/// 1.234 opened a second session for the new plan and closed the old one, and a
+/// dynamic session's close deletes what it added - sublayer and filters together.
+/// The new plan's filters died with the old session, the count and the plan
+/// stayed, and the row read armed over a firewall with nothing in it. The shape
+/// that cannot do that is one engine: a re-arm adds to it, and nothing is closed
+/// while it holds filters.
+#[test]
+fn the_switch_opens_one_engine_and_never_closes_it_to_re_arm() {
+    let s = source("src/killswitch.rs");
+    let at = s
+        .find("    pub fn arm(p: &Plan) -> Result<usize, String> {")
+        .expect("arm is gone from the source");
+    let rest = &s[at..];
+    let body = &rest[..rest.find("\n    /// The dynamic session and the sublayer").expect("arm has no end")];
+    let held = body
+        .find("Some(s) => {")
+        .expect("the re-arm branch is gone");
+    let fresh = body.find("None => {").expect("the first-arm branch is gone");
+    assert!(held < fresh);
+    let rearm = &body[held..fresh];
+    assert!(
+        !rearm.contains("open_engine("),
+        "the re-arm opens a second firewall session again: a second session cannot own a sublayer \
+         that already exists, and closing the first one then takes the new filters with it"
+    );
+    assert!(
+        !rearm.contains("FwpmEngineClose0"),
+        "the re-arm closes the engine it is adding to"
+    );
+    assert!(
+        rearm.contains("swap_plan("),
+        "the re-arm does not go through the one-engine swap"
+    );
+    // and the swap reads the new ids back before the old ones go
+    let sw = s.find("pub fn swap_plan<S, I>(").expect("swap_plan is gone");
+    let swrest = &s[sw..];
+    let swbody = &swrest[..swrest.find("pub fn add_all<T>(").expect("swap_plan has no end")];
+    let present = swbody.find("present(&held.fw, &new)").expect("the read-back is gone");
+    let remove_old = swbody
+        .find("remove(&held.fw, &held.ids);")
+        .expect("the removal of the old plan is gone");
+    assert!(
+        present < remove_old,
+        "the old plan is removed before the new ids are read back: a swap the firewall did not \
+         keep would leave nothing in force"
+    );
+}
