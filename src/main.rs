@@ -192,6 +192,8 @@ struct App {
     /// The bring-up's answer channel: the worker sends once, the window polls.
     /// Nothing on the click path waits for it.
     rx_bringup: Option<std::sync::mpsc::Receiver<session::Brought>>,
+    /// The switch's rebuild for a new network, answered by a worker.
+    rx_rearm: Option<std::sync::mpsc::Receiver<Option<v2rayrust::killswitch::Outcome>>>,
     /// Set when the click that started a bring-up is cancelled, so the worker
     /// puts down anything it has started instead of leaving it behind.
     bringup_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,

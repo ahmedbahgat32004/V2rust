@@ -1120,6 +1120,7 @@ impl App {
             font_families,
             fonts_applied,
             rx_bringup: None,
+            rx_rearm: None,
             release: v2rayrust::releasechan::Answers::new(),
             bringup_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             mode,
@@ -2438,9 +2439,44 @@ impl App {
     /// is fully added before the old one is closed, so a refusal here leaves the
     /// previous permits exactly in force - which is why the counts are restored
     /// rather than zeroed.
-    pub(crate) fn rearm_kill_switch(&mut self, srv: &Server) {
+    /// Hand the switch's rebuild for a new network to a worker.
+    ///
+    /// Opening a firewall session and adding every filter of the plan takes about
+    /// a second on his machine, and this is called from the frame that noticed
+    /// the network move. 1.234 ran it here and froze the window for that second;
+    /// the frame now only hands it off and the answer lands in a later one, the
+    /// same way the connect arm's does.
+    pub(crate) fn start_rearm(&mut self, srv: &Server) {
+        if self.rx_rearm.is_some() {
+            // one rebuild at a time: a second move while one is running is
+            // answered by the plan that one leaves in force
+            return;
+        }
+        let st = self.st.clone();
+        let srv = srv.clone();
+        let core = self.core_path.clone();
+        let (tx, rx) = channel();
+        self.rx_rearm = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(arm_kill_switch_for(&st, &srv, core.as_deref(), None));
+        });
+    }
+
+    /// Apply what the rebuild answered. Called from the frame, never blocking.
+    pub(crate) fn tick_rearm(&mut self) {
+        let Some(rx) = self.rx_rearm.take() else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(o) => self.apply_rearm(o),
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.rx_rearm = Some(rx),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.apply_rearm(None),
+        }
+    }
+
+    pub(crate) fn apply_rearm(&mut self, answer: Option<v2rayrust::killswitch::Outcome>) {
         let before = self.ks_filters;
-        let Some(o) = arm_kill_switch_for(&self.st, srv, self.core_path.as_deref(), None) else {
+        let Some(o) = answer else {
             return;
         };
         use v2rayrust::killswitch::Outcome;
@@ -3012,12 +3048,15 @@ impl App {
                 // switch's plan names the ones this machine had when it armed.
                 // The permits are rebuilt before the tunnel is checked, because
                 // a check that cannot resolve its own name proves nothing.
-                if matches!(change, v2rayrust::resume::Change::NetworkChanged)
-                    && self.st.kill_switch
-                    && self.ks_filters > 0
-                {
+                if v2rayrust::flow::rearm_on_network_move(
+                    matches!(change, v2rayrust::resume::Change::NetworkChanged),
+                    self.st.kill_switch,
+                    self.ks_filters,
+                ) {
                     if let Some(srv) = self.st.current().cloned() {
-                        self.rearm_kill_switch(&srv);
+                        // hand-off only: the rebuild opens a firewall session and
+                        // adds every filter, and doing that here froze the window
+                        self.start_rearm(&srv);
                     }
                 }
                 // only a session that believes it is connected has a green to

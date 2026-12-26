@@ -141,6 +141,18 @@ pub fn on_up_answer(cancel_seen: bool) -> UpAnswer {
 /// Whether a wake - the machine slept, or the network moved under a live tunnel
 /// - means the tunnel has to be checked again.
 ///
+/// Whether a network move needs the switch's permits rebuilt.
+///
+/// The plan names the resolvers this machine had when it armed, so a move to a
+/// network that hands out a different one leaves names failing until the plan is
+/// rebuilt. The rebuild opens a firewall session and adds every filter - about a
+/// second on his machine - so this only decides that it is owed; the frame hands
+/// it to a worker and the answer lands in a later one. 1.234 ran it on the frame
+/// and froze the window for that second.
+pub fn rearm_on_network_move(is_network_change: bool, kill_switch: bool, filters: usize) -> bool {
+    is_network_change && kill_switch && filters > 0
+}
+
 /// Only a session that believes it is connected has a green to defend: the
 /// judge's item 4 was a machine that slept, woke, and kept its green over a
 /// tunnel that carried nothing. Connecting is already being checked by the
@@ -307,5 +319,17 @@ mod tests {
         }
         assert_eq!(waits, vec![5, 30, 120, 120, 120, 120, 120, 120, 120, 120]);
         assert_eq!(waits.len(), MAX_ATTEMPTS as usize);
+    }
+
+    #[test]
+    fn a_network_move_with_the_switch_armed_owes_a_rebuild() {
+        // the move that started this: the new network hands out another resolver
+        assert!(rearm_on_network_move(true, true, 12));
+        // a wake is not a move: the plan's resolvers are still the machine's
+        assert!(!rearm_on_network_move(false, true, 12));
+        // the switch is off, so there is no plan to rebuild
+        assert!(!rearm_on_network_move(true, false, 12));
+        // armed but with nothing in the firewall: no plan either
+        assert!(!rearm_on_network_move(true, true, 0));
     }
 }

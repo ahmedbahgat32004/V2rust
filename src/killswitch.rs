@@ -674,6 +674,57 @@ pub fn one_layer_line() -> String {
     .to_string()
 }
 
+/// Whether the filters are in force, answered without the lock an arming holds.
+///
+/// The window asks this every frame. `is_armed` used to take the same mutex that
+/// `arm` holds for its whole duration - opening the engine, adding every filter -
+/// so a frame that arrived during an arm waited for it, which is a second of a
+/// frozen window on the one path that runs while he is moving networks.
+///
+/// The answer comes from this flag instead: written by the thread that arms, read
+/// without a lock. It must never say "not armed" while the filters are in force,
+/// because the switch's own state line would then lie - so a failed re-arm keeps
+/// it true, since the previous session is still exactly what is in the firewall.
+#[derive(Debug, Default)]
+pub struct ArmedFlag {
+    on: std::sync::atomic::AtomicBool,
+}
+
+impl ArmedFlag {
+    pub const fn new() -> Self {
+        Self {
+            on: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Called by the arming thread only, after the firewall has answered.
+    pub fn set(&self, on: bool) {
+        self.on.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The last answer the arming thread gave. Never blocks.
+    pub fn armed(&self) -> bool {
+        self.on.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// What the frame's answer becomes after an arm attempt.
+///
+/// `Ok` means the filters are in: true. A failure with no previous session means
+/// nothing is in the firewall, so the answer is false - that is the first arm
+/// failing, and saying "armed" there would be the lie in the other direction.
+/// A failure with a previous session means that session is still exactly what is
+/// in force (`arm_replacing` never closes it before the new plan is complete), so
+/// the answer is left alone: it stays true, and the switch's state line keeps
+/// telling the truth while the old permits are the ones working.
+pub fn flag_after_arm(result: &Result<usize, String>, had_old: bool) -> Option<bool> {
+    match result {
+        Ok(_) => Some(true),
+        Err(_) if had_old => None,
+        Err(_) => Some(false),
+    }
+}
+
 /// Replace one armed plan with another, in an order that cannot leave the
 /// machine unguarded.
 ///
@@ -861,6 +912,8 @@ mod wfp {
     unsafe impl Send for State {}
 
     static STATE: Mutex<Option<State>> = Mutex::new(None);
+    /// The frame's answer, written only by the thread that arms.
+    static ARMED: ArmedFlag = ArmedFlag::new();
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -1068,6 +1121,7 @@ mod wfp {
         // which is fail-open on the path that exists to fail closed. The order
         // itself is `arm_replacing`, and its three cases run without Windows.
         let old = guard.take();
+        let had_old = old.is_some();
         let opened = arm_replacing(
             old,
             open_session,
@@ -1081,9 +1135,17 @@ mod wfp {
                 state.count = n;
                 state.plan = p.clone();
                 *guard = Some(state);
+                if let Some(on) = flag_after_arm(&Ok(n), had_old) {
+                    ARMED.set(on);
+                }
                 Ok(n)
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                if let Some(on) = flag_after_arm(&Err(e.clone()), had_old) {
+                    ARMED.set(on);
+                }
+                Err(e)
+            }
         }
     }
 
@@ -1157,6 +1219,7 @@ mod wfp {
     /// safety story of this module: there is nothing left to clean up later.
     pub fn disarm() -> Result<usize, String> {
         let mut guard = STATE.lock().map_err(|_| "kill switch state".to_string())?;
+        ARMED.set(false);
         if let Some(s) = guard.take() {
             unsafe {
                 FwpmEngineClose0(s.engine);
@@ -1168,7 +1231,11 @@ mod wfp {
     }
 
     pub fn is_armed() -> bool {
-        STATE.lock().map(|g| g.is_some()).unwrap_or(false)
+        // No lock: the window asks this every frame, and the lock is held for the
+        // whole of an arm. ARMED is written by the arming thread after the
+        // firewall answered, and a failed re-arm leaves it true because the
+        // previous session is still exactly what is in force.
+        ARMED.armed()
     }
 
     /// Defensive sweep at start: a dynamic session cannot outlive its process, and
@@ -1905,6 +1972,49 @@ mod tests {
         assert!(arm_line(&o).contains("12 filter(s)"));
         assert!(arm_line(&o).starts_with("Kill switch on"));
     }
+    #[test]
+    fn a_failed_rebuild_never_tells_the_frame_the_switch_is_off() {
+        // armed: the filters are in
+        assert_eq!(flag_after_arm(&Ok(3), false), Some(true));
+        // the first arm failed: nothing is in the firewall, so the frame is told
+        assert_eq!(flag_after_arm(&Err("no engine".to_string()), false), Some(false));
+        // a rebuild failed with the old plan in force: the answer must not move
+        assert_eq!(flag_after_arm(&Err("no engine".to_string()), true), None);
+    }
+
+    #[test]
+    fn the_frame_asking_during_an_arm_gets_the_last_answer_at_once() {
+        // The arm holds its lock for its whole duration - engine, every filter -
+        // and the frame asks on every frame. 1.234 answered from under that lock,
+        // so the frame waited for the arm: about a second of a frozen window.
+        let flag = std::sync::Arc::new(ArmedFlag::new());
+        flag.set(true);
+        let busy = std::sync::Arc::new(std::sync::Mutex::new(()));
+        let held = busy.lock().unwrap();
+        let f = flag.clone();
+        let b = busy.clone();
+        let arm = std::thread::spawn(move || {
+            let _g = b.lock().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            f.set(true);
+        });
+        // let the arming thread take the lock before the frame asks
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let at = std::time::Instant::now();
+        let said = flag.armed();
+        let took = at.elapsed();
+        assert!(
+            said,
+            "the frame was told the switch was off while its filters were in force"
+        );
+        assert!(
+            took < std::time::Duration::from_millis(50),
+            "the frame waited {took:?} on an arm that was in progress"
+        );
+        drop(held);
+        arm.join().unwrap();
+    }
+
 }
 
 /// The arm's cost, measured on the machine that runs it.

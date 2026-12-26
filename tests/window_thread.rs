@@ -59,3 +59,48 @@ fn a_failure_releases_on_a_worker_and_the_window_only_says_so() {
         );
     }
 }
+
+#[test]
+fn a_network_move_does_not_arm_on_the_frame_thread() {
+    let s = session();
+    assert!(
+        !s.contains("self.rearm_kill_switch("),
+        "the network move arms the switch on the frame thread again: opening the session and \
+         adding every filter takes about a second there, and that is the 1.234 freeze"
+    );
+    let start = method(&s, "pub(crate) fn start_rearm");
+    assert!(
+        start.contains("std::thread::spawn("),
+        "start_rearm does not hand the rebuild to a worker"
+    );
+    let apply = method(&s, "pub(crate) fn apply_rearm");
+    assert!(
+        !apply.contains("arm_kill_switch_for("),
+        "apply_rearm arms inside the frame: it must only apply an answer a worker sent"
+    );
+    let tick = method(&s, "pub(crate) fn tick_rearm");
+    assert!(
+        tick.contains("try_recv()"),
+        "tick_rearm does not read the worker without waiting"
+    );
+}
+
+#[test]
+fn the_frame_asking_whether_the_switch_is_armed_takes_no_lock() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/killswitch.rs");
+    let k = fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let at = k
+        .find("    pub fn is_armed() -> bool {")
+        .expect("is_armed is gone from the source");
+    let rest = &k[at..];
+    let body = &rest[..rest.find("\n    }").expect("unterminated is_armed")];
+    assert!(
+        !body.contains("STATE.lock()"),
+        "is_armed takes the lock arm() holds for its whole duration: a frame that asks during an \
+         arm then waits for it, which is the freeze 1.235 removes"
+    );
+    assert!(
+        body.contains("ARMED.armed()"),
+        "is_armed no longer reads the flag the arming thread writes"
+    );
+}

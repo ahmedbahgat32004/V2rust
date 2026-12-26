@@ -1087,6 +1087,9 @@ impl eframe::App for App {
                 }
             }
         }
+        // The switch's rebuild for a new network: the frame that noticed the
+        // move only handed it to a worker, and this is where its answer lands.
+        self.tick_rearm();
         // A stop answering from its own thread: the click already drew Idle and
         // started the disc's stop burst, so this only says what the teardown did
         // and puts the window's own flags back in step.
