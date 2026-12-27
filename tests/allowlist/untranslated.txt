@@ -397,3 +397,6 @@ profile {name} deleted; {moved} server(s) moved to Unfiled  |  an app log line: 
 {name} moved to {}  |  an app log line: the log is the diagnostic record and stays English
 https://api.ipify.org  |  a URL, not a word: the IPv4-only service the address read falls back to
 https://ipv4.icanhazip.com  |  a URL, not a word: the IPv4-only service the address read falls back to
+exit address  |  a diagnostics header key: the bundle's field names are the diagnostic record and stay English
+{ip} ({})  |  an address and its family, no words of its own: the family is IPv4 or IPv6
+(not read yet)  |  a diagnostics header value, English like the rest of the header

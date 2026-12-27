@@ -2054,6 +2054,18 @@ impl App {
             ("allow quic", self.st.allow_quic.to_string()),
             ("detailed log", self.st.detailed_log.to_string()),
             ("dns", self.st.dns.clone()),
+            // the address the world sees, with its family named: a bundle has to
+            // answer "was that IPv4 or IPv6" without a screenshot of a website
+            (
+                "exit address",
+                match &self.pub_ip {
+                    Some((ip, _, _)) => format!(
+                        "{ip} ({})",
+                        if ip.contains(':') { "IPv6" } else { "IPv4" }
+                    ),
+                    None => "(not read yet)".to_string(),
+                },
+            ),
             // one choice, both lookups: the tunnel's DNS is `dns` above, and this
             // is what resolves the server's own name, from the same choice
             (
