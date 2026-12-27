@@ -60,13 +60,14 @@ impl App {
         };
         let (tx, rx) = channel();
         self.rx_ip = Some(rx);
+        let ipv6 = self.st.ipv6;
         std::thread::spawn(move || {
             let ask = |url: &str| -> Result<(String, String, String), String> {
                 let body = match &proxy {
                     Some(p) => v2rayrust::net::fetch_text_via(url, p),
                     None => v2rayrust::net::fetch_text_direct(url),
                 }?;
-                parse_ip_json(&body).ok_or_else(|| trf("unexpected answer from {}", &[&url]))
+                parse_ip_body(&body).ok_or_else(|| trf("unexpected answer from {}", &[&url]))
             };
             // One answer carries the address and the country together, so the
             // two can never disagree about which machine this is. ipinfo.io
@@ -74,6 +75,12 @@ impl App {
             // the server's IPv4 rather than an IPv6 address that looks like the
             // IPv6 switch failed. Measured against 146.59.32.32 (OVH Warsaw) it
             // says PL, where api.country.is said FR.
+            // With IPv6 off, every endpoint asked has to be one with no IPv6
+            // address at all, so the answer cannot come back as an IPv6 even
+            // from a fallback. The first choice already is one; the fallbacks
+            // used to be dual-stack, which is how a reading could still say
+            // IPv6 on a build whose setting said off.
+            let v4_only = !ipv6;
             let r = ask("https://ipinfo.io/json")
                 .map(|(ip, _, cc)| {
                     // the country's *name* is the only gap left, and it is
@@ -87,8 +94,20 @@ impl App {
                         .unwrap_or_default();
                     (ip, name, cc)
                 })
-                .or_else(|_| ask("https://ipwho.is/"))
-                .or_else(|_| ask("https://api.country.is/"));
+                .or_else(|_| {
+                    if v4_only {
+                        ask("https://api.ipify.org")
+                    } else {
+                        ask("https://ipwho.is/")
+                    }
+                })
+                .or_else(|_| {
+                    if v4_only {
+                        ask("https://ipv4.icanhazip.com")
+                    } else {
+                        ask("https://api.country.is/")
+                    }
+                });
             let _ = tx.send(r);
         });
     }
@@ -229,6 +248,17 @@ impl App {
 
 /// Pull the address, country and country code out of the little JSON these
 /// services answer with, without pulling a JSON parser into the binary.
+/// A body that is nothing but an address, which is how the IPv4-only services
+/// answer: no JSON, no country, and the address is the whole reply.
+pub(crate) fn parse_ip_body(body: &str) -> Option<(String, String, String)> {
+    let t = body.trim();
+    let word = t.split_whitespace().next().unwrap_or("");
+    if word.parse::<std::net::IpAddr>().is_ok() {
+        return Some((word.to_string(), String::new(), String::new()));
+    }
+    parse_ip_json(body)
+}
+
 pub(crate) fn parse_ip_json(body: &str) -> Option<(String, String, String)> {
     let get = |key: &str| -> Option<String> {
         let k = format!("\"{key}\"");
@@ -261,6 +291,24 @@ pub(crate) fn parse_ip_json(body: &str) -> Option<(String, String, String)> {
 mod tests {
     use super::*;
 
+
+    /// A body that is only an address is the whole answer of the IPv4-only
+    /// services, and they are what the read falls back to when IPv6 is off:
+    /// no endpoint it asks has an IPv6 address, so the answer cannot be one.
+    #[test]
+    pub(crate) fn a_bare_address_is_an_answer() {
+        let (ip, country, cc) = parse_ip_body("  146.59.32.32\n").expect("parsed");
+        assert_eq!(ip, "146.59.32.32");
+        assert!(country.is_empty() && cc.is_empty());
+        // and a v6 body is read as one, so the caller can see the family
+        let (ip6, _, _) = parse_ip_body("2a05:d018:1234::1\n").expect("parsed");
+        assert!(ip6.contains(':'));
+        // JSON still goes through the JSON reader
+        let (ip3, _, cc3) = parse_ip_body(r#"{"ip":"146.59.32.32","country":"PL"}"#).expect("parsed");
+        assert_eq!(ip3, "146.59.32.32");
+        assert_eq!(cc3, "PL");
+        assert!(parse_ip_body("not an address").is_none());
+    }
 
     #[test]
     pub(crate) fn reads_the_public_address_answer() {

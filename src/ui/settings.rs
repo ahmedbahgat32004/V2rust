@@ -1235,8 +1235,8 @@ impl App {
                         ui,
                         &p,
                         "IPv6 through the tunnel",
-                        Some("Off blocks IPv6 outright. On carries it through the server."),
-                        "Off is the safe setting: with it off, no IPv6 traffic leaves this machine on a path the server does not carry. On means IPv6 addresses travel inside the connection to the server, which is fine for a server that only has IPv4, and slower than IPv4. Turn it on only if something you use needs IPv6. Either way it takes effect on the next connection.",
+                        Some("Off refuses IPv6 inside the tunnel. On carries it through the server."),
+                        "Off is the safe setting: with it off, no IPv6 traffic leaves this machine on a path the server does not carry. Names are answered with no IPv6 address at all, and any IPv6 traffic that reaches the tunnel is refused rather than sent - so the machine's IPv6 cannot go round the tunnel either. On means IPv6 addresses travel inside the connection to the server, which is fine for a server that only has IPv4, and slower than IPv4. Turn it on only if something you use needs IPv6. Either way it takes effect on the next connection. The address next to Home is read over IPv4 when this is off, so it is the IPv4 the tunnel uses; a dual-stack site can still show the server's own IPv6, because that is the server's outbound, not this machine's.",
                         &mut self.st.ipv6,
                     );
                     if self.st.ipv6 != was_ipv6 && self.state.phase != Phase::Idle {

@@ -98,6 +98,10 @@ const ALLOWED: &[&str] = &[
     "country.is",
     "ipwho.is",
     "ipinfo.io",
+    // the IPv4-only services the public-address read falls back to when IPv6
+    // is off: a host with no AAAA record is what makes the answer IPv4
+    "icanhazip.com",
+    "ipify.org",
     // vendors whose names appear in comments about the platform
     "microsoft.com",
     "windows.com",
