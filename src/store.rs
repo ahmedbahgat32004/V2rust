@@ -193,6 +193,15 @@ pub struct AppState {
     pub servers: Vec<Server>,
     #[serde(default)]
     pub selected: usize,
+    /// The server profiles, in the order they were made. Empty on a file written
+    /// before profiles existed, which is also a file where every server is in
+    /// `Unfiled`: the two are the same state, so an old file needs no migration.
+    #[serde(default)]
+    pub profiles: Vec<String>,
+    /// Which profile the list is showing: `None` is All. Stored, so the list he
+    /// comes back to is the list he left.
+    #[serde(default)]
+    pub list_profile: Option<String>,
     /// The server list's order: name | latency | last_used | manual. `manual` is
     /// the order the rows were dragged into, and it is the order they are
     /// stored in, so a drag survives a restart.
@@ -521,6 +530,8 @@ impl Default for AppState {
         Self {
             servers: Vec::new(),
             selected: 0,
+            profiles: Vec::new(),
+            list_profile: None,
             list_sort: def_sort(),
             auto_sort_ping: false,
             last_used: std::collections::BTreeMap::new(),
@@ -671,6 +682,18 @@ impl AppState {
                     unseal_servers(&mut st);
                     st.adopt_raw_last_used();
                     st.scrub_last_used();
+                    // A server whose profile is not in the list - a hand-edited
+                    // file, or one from a build with more profiles - gets its
+                    // profile back rather than disappearing behind a selector
+                    // that has no name for it.
+                    crate::profiles::adopt_orphans(&mut st.profiles, &st.servers);
+                    // and a selected profile that no longer exists is All, so a
+                    // deleted profile cannot leave the list empty on next launch
+                    if let Some(p) = &st.list_profile {
+                        if !st.profiles.iter().any(|x| x == p) {
+                            st.list_profile = None;
+                        }
+                    }
                     st
                 }
                 Err(_) => {

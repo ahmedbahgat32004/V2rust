@@ -79,6 +79,12 @@ pub struct Server {
     /// is stable across refreshes of the same subscription.
     #[serde(default)]
     pub sub_key: String,
+    /// The profile this server is in, by name. Empty is `Unfiled`, which is
+    /// where every server in a file written before profiles existed lands: a
+    /// field the old file does not have reads as empty, so nothing is lost and
+    /// nothing has to be migrated.
+    #[serde(default)]
+    pub profile: String,
 }
 
 /// Whether a protocol is TLS by its own definition, so a server of it saved

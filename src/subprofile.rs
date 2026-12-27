@@ -281,8 +281,13 @@ pub fn merge_subscription(
                     continue;
                 }
                 let sub_key = old.sub_key.clone();
+                // the profile is his, not the link's: a refresh replaces what
+                // the subscription says, and a server that jumped back to
+                // Unfiled on every refresh would be a group that undoes itself
+                let profile = old.profile.clone();
                 *old = srv;
                 old.sub_key = sub_key;
+                old.profile = profile;
                 rep.updated += 1;
             }
             None => {
@@ -571,5 +576,31 @@ mod due_tests {
         assert!(!warn_once(today, today, true), "already warned today");
         assert!(warn_once(today - 1, today, true), "yesterday does not count");
         assert!(!warn_once(today - 1, today, false), "nothing to warn about");
+    }
+
+    /// A refresh replaces what the subscription says. The profile is not the
+    /// subscription's to say: a server that fell back to Unfiled on every
+    /// refresh would be a group that undoes itself while he watches.
+    #[test]
+    fn a_refresh_keeps_the_profile_he_put_a_server_in() {
+        let mut existing = vec![Server {
+            name: "old".to_string(),
+            sub_id: Some("s1".to_string()),
+            sub_key: "k".to_string(),
+            raw: "vless://x".to_string(),
+            profile: "Work".to_string(),
+            ..Default::default()
+        }];
+        let mut fresh = Server {
+            name: "new".to_string(),
+            raw: "vless://x".to_string(),
+            ..Default::default()
+        };
+        fresh.sub_key = server_sub_key(&fresh);
+        existing[0].sub_key = fresh.sub_key.clone();
+        let rep = merge_subscription(&mut existing, "s1", vec![fresh]);
+        assert_eq!(rep.updated, 1);
+        assert_eq!(existing[0].name, "new", "the refresh did not update the record");
+        assert_eq!(existing[0].profile, "Work", "the refresh moved the server to Unfiled");
     }
 }

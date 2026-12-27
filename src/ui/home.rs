@@ -467,6 +467,8 @@ impl App {
         // reading every row.
         let bar_extra = {
             let before = ui.available_height();
+            // the profiles, above the search: which servers the list is showing
+            self.draw_profile_bar(ui);
             self.draw_list_bar(ui);
             self.draw_ping_offer(ui);
             before - ui.available_height()
@@ -610,6 +612,65 @@ impl App {
         // Where the row was drawn, so a drag can be dropped on the row under the
         // pointer instead of on a row height that could drift from the drawing.
         self.row_rects.push((idx, rect));
+        // The row's own menu: the profile it is in, and one press to move it.
+        // It lives on the row because that is where the server is; a control on
+        // the page for it would have to ask which row first.
+        if !locked {
+            let names: Vec<(String, String)> = std::iter::once((
+                String::new(),
+                v2rayrust::profiles::unfiled_label().to_string(),
+            ))
+            .chain(
+                self.st
+                    .profiles
+                    .iter()
+                    .map(|p| (p.clone(), p.clone())),
+            )
+            .collect();
+            let now = self
+                .st
+                .servers
+                .get(idx)
+                .map(|s| s.profile.clone())
+                .unwrap_or_default();
+            let mut to: Option<String> = None;
+            resp.context_menu(|ui| {
+                ui.label(
+                    RichText::new(trf(
+                        "Profile: {}",
+                        &[&v2rayrust::profiles::label(&now) as &dyn std::fmt::Display],
+                    ))
+                    .size(px(11.0))
+                    .color(p.muted),
+                );
+                for (name, label) in &names {
+                    let on = *name == now;
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(format!(
+                                    "{}{}",
+                                    if on { "\u{2713} " } else { "" },
+                                    label
+                                ))
+                                .size(px(11.5)),
+                            )
+                            .fill(if on { p.accent } else { p.card })
+                            .rounding(Rounding::same(6.0)),
+                        )
+                        .clicked()
+                    {
+                        if !on {
+                            to = Some(name.clone());
+                        }
+                        ui.close_menu();
+                    }
+                }
+            });
+            if let Some(to) = to {
+                self.move_server_to(idx, &to);
+            }
+        }
         // A row can be dragged to a new place in the list. A locked row cannot:
         // while the tunnel is up the other rows are inert, and moving the row
         // the tunnel is using is not something a drag should be able to do.

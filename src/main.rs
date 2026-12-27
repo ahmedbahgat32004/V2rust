@@ -352,6 +352,13 @@ struct App {
     ip_retry_logged: bool,
     /// Said once per launch: a stored DNS pair is not used under a named choice.
     dns_pair_said: bool,
+    /// The profile editor on the list page: a new name being typed, a rename in
+    /// progress, the name waiting for a delete to be confirmed, and the last
+    /// refusal to show beside them.
+    prof_new: Option<String>,
+    prof_rename: Option<(String, String)>,
+    prof_confirm_delete: Option<String>,
+    prof_error: Option<String>,
     ip_tries: u8,
     /// Sleep, resume and the network moving under a live tunnel, noticed
     /// between frames: the app's own state does not change when the machine

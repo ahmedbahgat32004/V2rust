@@ -9,8 +9,8 @@
 
 use crate::*;
 use eframe::egui;
-use crate::ui::{t, tr};
-use egui::{RichText, Rounding};
+use crate::ui::{t, tr, trf};
+use egui::{Align2, FontId, RichText, Rounding};
 use v2rayrust::design::servers::{self, Row};
 
 impl App {
@@ -85,6 +85,27 @@ impl App {
         let rows: Vec<(usize, Row)> = self.server_rows();
         let flat: Vec<Row> = rows.into_iter().map(|(_, r)| r).collect();
         let mut kept = servers::filter_index(&flat, &self.search);
+        // the profile the selector is on: All, one profile, or Unfiled. The
+        // server carrying his traffic is always in the answer - a row that
+        // vanishes while it is the connected one is how a list stops being
+        // trusted - and it is drawn first, under its own heading, so the page
+        // can say where it is.
+        let connected = if matches!(self.state.phase, Phase::Connected | Phase::Connecting) {
+            Some(self.st.selected)
+        } else {
+            None
+        };
+        let chosen = self.st.list_profile.as_deref();
+        let outside = v2rayrust::profiles::is_outside(
+            &self.st.servers,
+            chosen,
+            connected,
+            self.st.selected,
+        );
+        if chosen.is_some() {
+            let allow = v2rayrust::profiles::visible(&self.st.servers, chosen, connected);
+            kept.retain(|i| allow.contains(i));
+        }
         // A row in the air holds the list still: numbers landing during a drag
         // would move the row out from under his cursor, and a list that
         // reorders itself mid-drag is a list he cannot use.
@@ -97,14 +118,283 @@ impl App {
         // the drawn rows changed, so what each of them cost to draw is no longer
         // the same list of rows
         self.row_h.borrow_mut().clear();
-        let out: std::sync::Arc<Vec<(Option<String>, Vec<usize>)>> = std::sync::Arc::new(
-            servers::group_index(&flat, &kept)
-                .into_iter()
-                .map(|(head, idxs)| (Some(head), idxs))
-                .collect(),
-        );
+        let mut groups: Vec<(Option<String>, Vec<usize>)> = servers::group_index(&flat, &kept)
+            .into_iter()
+            .map(|(head, idxs)| (Some(head), idxs))
+            .collect();
+        if outside {
+            // its own heading, first: it is the row his traffic is on, and it is
+            // not in the profile he is looking at
+            // the profile it is actually in, not the one being looked at: the
+            // line has to say where the row is, not where it is not
+            let where_ = v2rayrust::profiles::label(
+                self.st
+                    .servers
+                    .get(self.st.selected)
+                    .map(|s| s.profile.as_str())
+                    .unwrap_or(""),
+            )
+            .to_string();
+            let head = trf("Connected · in {}", &[&where_ as &dyn std::fmt::Display]);
+            groups.retain(|(_, v)| !v.contains(&self.st.selected));
+            groups.insert(0, (Some(head), vec![self.st.selected]));
+        }
+        let out: std::sync::Arc<Vec<(Option<String>, Vec<usize>)>> =
+            std::sync::Arc::new(groups);
         *self.order_cache.borrow_mut() = Some((key, out.clone()));
         out
+    }
+
+    /// The profile selector, above the list bar: All, then each profile with
+    /// how many servers it holds, then Unfiled when anything is in it.
+    ///
+    /// The chips wrap rather than run off the edge, which is the rule every row
+    /// on the Settings page follows since 1.238. The controls beside them make,
+    /// rename and delete a profile; deleting one moves its servers to Unfiled
+    /// and deletes none, and says so before it does it.
+    pub(crate) fn draw_profile_bar(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        let counts = v2rayrust::profiles::counts(&self.st.servers, &self.st.profiles);
+        let unfiled = counts.last().copied().unwrap_or(0);
+        // what the chips say, in the order they are drawn
+        let mut labels: Vec<String> = vec![format!("{} {}", tr("All"), self.st.servers.len())];
+        for (i, name) in self.st.profiles.iter().enumerate() {
+            labels.push(format!("{} {}", name, counts[i]));
+        }
+        if unfiled > 0 {
+            labels.push(format!("{} {}", tr(v2rayrust::profiles::unfiled_label()), unfiled));
+        }
+        // which chip is on: 0 is All, 1..=n are the profiles, the last is Unfiled
+        let active = match &self.st.list_profile {
+            None => 0,
+            Some(name) if name.is_empty() => self.st.profiles.len() + 1,
+            Some(name) => self
+                .st
+                .profiles
+                .iter()
+                .position(|x| x == name)
+                .map(|i| i + 1)
+                .unwrap_or(0),
+        };
+        let refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+        let mut pick = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            pick = Self::tabs_wrapped(ui, &refs, active, 22.0);
+        });
+        if let Some(i) = pick {
+            self.st.list_profile = match i {
+                0 => None,
+                i if i == self.st.profiles.len() + 1 => Some(String::new()),
+                i => self.st.profiles.get(i - 1).cloned(),
+            };
+            self.save();
+        }
+        // the controls: make one, and rename or delete the one being shown
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if Self::small_button(ui, &p, tr("New profile")) {
+                self.prof_new = Some(String::new());
+                self.prof_error = None;
+            }
+            if let Some(name) = self.shown_profile() {
+                if Self::small_button(ui, &p, tr("Rename")) {
+                    self.prof_rename = Some((name.clone(), name.clone()));
+                    self.prof_error = None;
+                }
+                if Self::small_button(ui, &p, tr("Delete")) {
+                    self.prof_confirm_delete = Some(name.clone());
+                }
+            }
+        });
+        // the editors, one line each, only while they are open
+        if let Some(mut buf) = self.prof_new.take() {
+            let mut keep = true;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(tr("Name")).size(px(11.0)).color(p.muted));
+                ui.add(
+                    egui::TextEdit::singleline(&mut buf)
+                        .desired_width(160.0)
+                        .hint_text(tr("Work"))
+                        .font(egui::TextStyle::Monospace),
+                );
+                if Self::small_button(ui, &p, tr("Save")) {
+                    match v2rayrust::profiles::add(&mut self.st.profiles, &buf) {
+                        Ok(name) => {
+                            self.st.list_profile = Some(name);
+                            self.prof_error = None;
+                            self.save();
+                            keep = false;
+                        }
+                        Err(e) => self.prof_error = Some(e),
+                    }
+                }
+                if Self::small_button(ui, &p, tr("Cancel")) {
+                    self.prof_error = None;
+                    keep = false;
+                }
+            });
+            if keep {
+                self.prof_new = Some(buf);
+            }
+        }
+        if let Some((from, mut buf)) = self.prof_rename.take() {
+            let mut keep = true;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(tr("Name")).size(px(11.0)).color(p.muted));
+                ui.add(
+                    egui::TextEdit::singleline(&mut buf)
+                        .desired_width(160.0)
+                        .font(egui::TextStyle::Monospace),
+                );
+                if Self::small_button(ui, &p, tr("Save")) {
+                    let from2 = from.clone();
+                    let to = buf.clone();
+                    match v2rayrust::profiles::rename(
+                        &mut self.st.profiles,
+                        &mut self.st.servers,
+                        &from2,
+                        &to,
+                    ) {
+                        Ok(()) => {
+                            let now = to.trim().to_string();
+                            self.st.list_profile = Some(now);
+                            self.prof_error = None;
+                            self.save();
+                            keep = false;
+                        }
+                        Err(e) => self.prof_error = Some(e),
+                    }
+                }
+                if Self::small_button(ui, &p, tr("Cancel")) {
+                    self.prof_error = None;
+                    keep = false;
+                }
+            });
+            if keep {
+                self.prof_rename = Some((from, buf));
+            }
+        }
+        if let Some(name) = self.prof_confirm_delete.clone() {
+            let held = self.st.servers.iter().filter(|s| s.profile == name).count();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(trf(
+                        "Delete {}? Its {} servers move to Unfiled.",
+                        &[&name as &dyn std::fmt::Display, &held as &dyn std::fmt::Display],
+                    ))
+                    .size(px(11.0))
+                    .color(p.warn),
+                );
+                if Self::small_button(ui, &p, tr("Delete")) {
+                    let moved =
+                        v2rayrust::profiles::delete(&mut self.st.profiles, &mut self.st.servers, &name);
+                    // the selector cannot stay on a profile that is gone
+                    if self.st.list_profile.as_deref() == Some(name.as_str()) {
+                        self.st.list_profile = None;
+                    }
+                    self.prof_confirm_delete = None;
+                    self.log(format!(
+                        "profile {name} deleted; {moved} server(s) moved to Unfiled"
+                    ));
+                    self.save();
+                }
+                if Self::small_button(ui, &p, tr("Cancel")) {
+                    self.prof_confirm_delete = None;
+                }
+            });
+        }
+        if let Some(e) = &self.prof_error {
+            ui.label(RichText::new(e.clone()).size(px(11.0)).color(p.err));
+        }
+        ui.add_space(4.0);
+    }
+
+    /// The profile the selector is on, when it is one and not All or Unfiled.
+    fn shown_profile(&self) -> Option<String> {
+        self.st
+            .list_profile
+            .clone()
+            .filter(|p| !p.is_empty() && self.st.profiles.iter().any(|x| x == p))
+    }
+
+    /// Move one server into a profile, from its own row.
+    pub(crate) fn move_server_to(&mut self, idx: usize, to: &str) {
+        match v2rayrust::profiles::move_server(&self.st.profiles, &mut self.st.servers, idx, to) {
+            Ok(()) => {
+                let name = self
+                    .st
+                    .servers
+                    .get(idx)
+                    .map(|s| s.name.clone())
+                    .unwrap_or_default();
+                self.log(format!(
+                    "{name} moved to {}",
+                    v2rayrust::profiles::label(to)
+                ));
+                self.save();
+            }
+            Err(e) => {
+                self.log(format!("warning: {e}"));
+                self.notice = Some(e);
+            }
+        }
+    }
+
+    /// The chips as wide as their own words, wrapping to the next line rather
+    /// than running past the edge. `tabs` draws them on one line.
+    fn tabs_wrapped(
+        ui: &mut egui::Ui,
+        labels: &[&str],
+        active: usize,
+        h: f32,
+    ) -> Option<usize> {
+        let p = ui
+            .ctx()
+            .memory(|m| m.data.get_temp::<Pal>(egui::Id::new("pal")))
+            .unwrap_or_else(Pal::dark);
+        let mut clicked = None;
+        for (i, lab) in labels.iter().enumerate() {
+            let word = v2rayrust::lang::tr_any_shaped(lab);
+            let tw = ui
+                .painter()
+                .layout_no_wrap(word.to_string(), FontId::proportional(px(10.5)), p.text)
+                .size()
+                .x;
+            let (r, resp) = ui.allocate_exact_size(egui::vec2(tw + 22.0, h), egui::Sense::click());
+            let sel = i == active;
+            let fill = if sel {
+                p.accent
+            } else if resp.hovered() {
+                p.card_hi
+            } else {
+                p.card
+            };
+            ui.painter().rect_filled(r, Rounding::same(6.0), fill);
+            ui.painter().text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                word,
+                FontId::proportional(px(10.5)),
+                if sel { p.on_accent } else { p.muted },
+            );
+            if resp.clicked() {
+                clicked = Some(i);
+            }
+        }
+        clicked
+    }
+
+    /// A small text button, the shape the list's own controls use.
+    fn small_button(ui: &mut egui::Ui, p: &Pal, label: &str) -> bool {
+        ui.add(
+            egui::Button::new(RichText::new(label).size(px(10.0)).color(p.muted))
+                .fill(p.card_hi)
+                .rounding(Rounding::same(6.0))
+                .min_size(egui::vec2(0.0, 22.0)),
+        )
+        .clicked()
     }
 
     /// The search box and the sort control, above the list.
@@ -180,6 +470,11 @@ impl App {
         self.drag_srv.is_some().hash(&mut h);
         self.search.hash(&mut h);
         self.st.selected.hash(&mut h);
+        self.st.list_profile.hash(&mut h);
+        self.st.profiles.hash(&mut h);
+        // whether a tunnel is up decides whether the connected row is forced
+        // into a profile it is not in
+        matches!(self.state.phase, Phase::Connected | Phase::Connecting).hash(&mut h);
         self.st.servers.len().hash(&mut h);
         for s in &self.st.servers {
             s.name.hash(&mut h);
@@ -194,6 +489,7 @@ impl App {
             s.network.hash(&mut h);
             s.security.hash(&mut h);
             s.sub_id.hash(&mut h);
+            s.profile.hash(&mut h);
             // the "last used" date is part of the order: a connect has to move
             // the row, and nothing else in this list changes when it does
             self.st.last_used_at(&s.key()).unwrap_or(0).hash(&mut h);
