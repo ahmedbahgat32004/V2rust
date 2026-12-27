@@ -179,3 +179,78 @@ fn the_permits_and_the_dial_read_one_list() {
         "the dial retries the same resolver instead of falling back to this machine's"
     );
 }
+
+/// The line a byte offset falls on, so a gate that fails says where to look.
+fn line_of(s: &str, at: usize) -> usize {
+    s[..at].matches('\n').count() + 1
+}
+
+/// The country beside the exit address is asked about the address that was
+/// read, not by a second "where am I" question, so the two cannot disagree.
+#[test]
+fn the_country_is_asked_about_the_address_that_was_read() {
+    let s = source("src/ui/resolver.rs");
+    let at = s
+        .find("pub(crate) fn ip_fetch(")
+        .expect("ip_fetch is gone from the resolver page");
+    let end = s[at..]
+        .find("\n    /// Start the per-app sampler")
+        .map(|e| at + e)
+        .unwrap_or(s.len());
+    let body = &s[at..end];
+    let read = body.find("let read = ask(").unwrap_or_else(|| {
+        panic!(
+            "src/ui/resolver.rs:{} - the address read is not one statement, so the order of the \
+             two answers cannot be checked",
+            line_of(&s, at)
+        )
+    });
+    let country = body.find("country_url(&ip)").unwrap_or_else(|| {
+        panic!(
+            "src/ui/resolver.rs:{} - the country is not asked about the address that was read",
+            line_of(&s, at)
+        )
+    });
+    assert!(
+        read < country,
+        "src/ui/resolver.rs:{} - the country is asked for before the address is read, so the \
+         name can be about a different machine than the number on screen",
+        line_of(&s, at + country)
+    );
+    assert!(
+        body.contains("(ip, String::new(), cc, Some(reason))"),
+        "src/ui/resolver.rs:{} - a country that could not be read still leaves a name behind",
+        line_of(&s, at)
+    );
+    // the address on screen stays the first read's: the country answer can fill
+    // a missing code, never the number
+    assert!(
+        body.contains("Ok((name, cc2)) =>"),
+        "src/ui/resolver.rs:{} - the country answer is not read as a name and a code",
+        line_of(&s, at)
+    );
+    // and the failure is in the log, so a bundle says which of the two was missing
+    let sess = source("src/session.rs");
+    assert!(
+        sess.contains("the country for {ip} could not be read - {reason}"),
+        "src/session.rs - a country that could not be read is not in the log"
+    );
+    // the IPv6 rule from 1.241 still holds: with the switch off, every endpoint
+    // the address can come from has no IPv6 address at all
+    for host in ["https://api.ipify.org", "https://ipv4.icanhazip.com"] {
+        let i = body.find(host).unwrap_or_else(|| {
+            panic!(
+                "src/ui/resolver.rs:{} - {host} is no longer one of the IPv4-only reads",
+                line_of(&s, at)
+            )
+        });
+        let before = &body[..i];
+        let guard = before.rfind("if v4_only {").unwrap_or(0);
+        assert!(
+            i - guard < 200,
+            "src/ui/resolver.rs:{} - {host} is asked without the IPv6-off guard, so the answer \
+             can come back as an IPv6 on a build whose setting says off",
+            line_of(&s, at + i)
+        );
+    }
+}

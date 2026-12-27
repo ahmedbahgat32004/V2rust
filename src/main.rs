@@ -428,7 +428,7 @@ struct App {
     tunnel_bad: Option<String>,
     /// why the address could not be read, when it could not
     ip_note: Option<String>,
-    rx_ip: Option<Receiver<Result<(String, String, String), String>>>,
+    rx_ip: Option<Receiver<Result<(String, String, String, Option<String>), String>>>,
     /// the window was maximised when it was last closed
     restore_max: bool,
     /// where the window was last seen, kept up to date as it moves

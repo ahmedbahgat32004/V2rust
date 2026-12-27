@@ -3328,7 +3328,7 @@ impl App {
             if let Ok(res) = rx.try_recv() {
                 self.rx_ip = None;
                 match res {
-                    Ok((ip, _country, _cc)) if Some(&ip) == self.real_ip.as_ref() => {
+                    Ok((ip, _country, _cc, _)) if Some(&ip) == self.real_ip.as_ref() => {
                         // the answer is this machine's own address, so this
                         // reading did not go through the tunnel: it is not the
                         // exit and it is never shown as one
@@ -3344,7 +3344,14 @@ impl App {
                             self.ip_due = None;
                         }
                     }
-                    Ok((ip, country, cc)) => {
+                    Ok((ip, country, cc, country_err)) => {
+                        if let Some(reason) = &country_err {
+                            // the address is shown and the country is not: the
+                            // bundle has to say which of the two was missing
+                            self.log(format!(
+                                "warning: the country for {ip} could not be read - {reason}"
+                            ));
+                        }
                         let where_ = if country.is_empty() {
                             String::new()
                         } else {

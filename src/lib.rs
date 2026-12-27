@@ -41,6 +41,7 @@ pub mod dns;
 pub mod preflight;
 pub mod icons;
 pub mod instance;
+pub mod ipread;
 pub mod killswitch;
 pub mod lang;
 pub mod link;

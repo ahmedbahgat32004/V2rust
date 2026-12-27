@@ -8,6 +8,7 @@ use egui::{FontId, RichText, TextStyle};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 use v2rayrust::vpn::Mode;
+use v2rayrust::ipread::{country_for, country_url, parse_ip_body, parse_ip_json};
 
 impl App {
 
@@ -62,38 +63,23 @@ impl App {
         self.rx_ip = Some(rx);
         let ipv6 = self.st.ipv6;
         std::thread::spawn(move || {
-            let ask = |url: &str| -> Result<(String, String, String), String> {
-                let body = match &proxy {
+            let get = |url: &str| -> Result<String, String> {
+                match &proxy {
                     Some(p) => v2rayrust::net::fetch_text_via(url, p),
                     None => v2rayrust::net::fetch_text_direct(url),
-                }?;
+                }
+            };
+            let ask = |url: &str| -> Result<(String, String, String), String> {
+                let body = get(url)?;
                 parse_ip_body(&body).ok_or_else(|| trf("unexpected answer from {}", &[&url]))
             };
-            // One answer carries the address and the country together, so the
-            // two can never disagree about which machine this is. ipinfo.io
-            // publishes no IPv6 address at all, which also means the reading is
-            // the server's IPv4 rather than an IPv6 address that looks like the
-            // IPv6 switch failed. Measured against 146.59.32.32 (OVH Warsaw) it
-            // says PL, where api.country.is said FR.
             // With IPv6 off, every endpoint asked has to be one with no IPv6
             // address at all, so the answer cannot come back as an IPv6 even
             // from a fallback. The first choice already is one; the fallbacks
             // used to be dual-stack, which is how a reading could still say
             // IPv6 on a build whose setting said off.
             let v4_only = !ipv6;
-            let r = ask("https://ipinfo.io/json")
-                .map(|(ip, _, cc)| {
-                    // the country's *name* is the only gap left, and it is
-                    // filled from a second answer about the same address, and
-                    // only when that answer agrees with the code: a name can
-                    // never override what the first answer said
-                    let name = ask(&format!("https://ipwho.is/{ip}"))
-                        .ok()
-                        .filter(|(_, _, cc2)| !cc2.is_empty() && cc2.eq_ignore_ascii_case(&cc))
-                        .map(|(_, name, _)| name)
-                        .unwrap_or_default();
-                    (ip, name, cc)
-                })
+            let read = ask("https://ipinfo.io/json")
                 .or_else(|_| {
                     if v4_only {
                         ask("https://api.ipify.org")
@@ -108,7 +94,24 @@ impl App {
                         ask("https://api.country.is/")
                     }
                 });
-            let _ = tx.send(r);
+            // The address is the reading. The country is asked for by that
+            // address, never by a second "where am I" question, so the name
+            // beside the number is always about the number on screen. When the
+            // country cannot be read, nothing is shown and the reason goes to
+            // the log: a guess beside an address is worse than a blank.
+            let out = read.map(|(ip, name, cc)| {
+                if !name.is_empty() {
+                    return (ip, name, cc, None);
+                }
+                match get(&country_url(&ip)).and_then(|body| country_for(&ip, &cc, &body)) {
+                    Ok((name, cc2)) => {
+                        let cc = if cc.is_empty() { cc2 } else { cc };
+                        (ip, name, cc, None)
+                    }
+                    Err(reason) => (ip, String::new(), cc, Some(reason)),
+                }
+            });
+            let _ = tx.send(out);
         });
     }
 
@@ -242,103 +245,6 @@ impl App {
                 }
             }
         }
-    }
-
-}
-
-/// Pull the address, country and country code out of the little JSON these
-/// services answer with, without pulling a JSON parser into the binary.
-/// A body that is nothing but an address, which is how the IPv4-only services
-/// answer: no JSON, no country, and the address is the whole reply.
-pub(crate) fn parse_ip_body(body: &str) -> Option<(String, String, String)> {
-    let t = body.trim();
-    let word = t.split_whitespace().next().unwrap_or("");
-    if word.parse::<std::net::IpAddr>().is_ok() {
-        return Some((word.to_string(), String::new(), String::new()));
-    }
-    parse_ip_json(body)
-}
-
-pub(crate) fn parse_ip_json(body: &str) -> Option<(String, String, String)> {
-    let get = |key: &str| -> Option<String> {
-        let k = format!("\"{key}\"");
-        let i = body.find(&k)? + k.len();
-        let rest = &body[i..];
-        let c = rest.find(':')? + 1;
-        let rest = rest[c..].trim_start();
-        let rest = rest.strip_prefix('"')?;
-        let end = rest.find('"')?;
-        Some(rest[..end].to_string())
-    };
-    let ip = get("ip")?;
-    if ip.is_empty() || (!ip.contains('.') && !ip.contains(':')) {
-        return None;
-    }
-    // services disagree on the keys, and some put the two letter code in
-    // "country" instead of a name
-    let mut cc = get("cc")
-        .or_else(|| get("country_code"))
-        .unwrap_or_default();
-    let mut country = get("country").unwrap_or_default();
-    if cc.is_empty() && country.len() == 2 && country.chars().all(|c| c.is_ascii_uppercase()) {
-        cc = country.clone();
-        country.clear();
-    }
-    Some((ip, country, cc))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-
-    /// A body that is only an address is the whole answer of the IPv4-only
-    /// services, and they are what the read falls back to when IPv6 is off:
-    /// no endpoint it asks has an IPv6 address, so the answer cannot be one.
-    #[test]
-    pub(crate) fn a_bare_address_is_an_answer() {
-        let (ip, country, cc) = parse_ip_body("  146.59.32.32\n").expect("parsed");
-        assert_eq!(ip, "146.59.32.32");
-        assert!(country.is_empty() && cc.is_empty());
-        // and a v6 body is read as one, so the caller can see the family
-        let (ip6, _, _) = parse_ip_body("2a05:d018:1234::1\n").expect("parsed");
-        assert!(ip6.contains(':'));
-        // JSON still goes through the JSON reader
-        let (ip3, _, cc3) = parse_ip_body(r#"{"ip":"146.59.32.32","country":"PL"}"#).expect("parsed");
-        assert_eq!(ip3, "146.59.32.32");
-        assert_eq!(cc3, "PL");
-        assert!(parse_ip_body("not an address").is_none());
-    }
-
-    #[test]
-    pub(crate) fn reads_the_public_address_answer() {
-        // ipwho.is: full country name plus a code
-        let (ip, country, cc) = parse_ip_json(
-            r#"{"ip":"146.59.32.32","success":true,"country":"Germany","country_code":"DE"}"#,
-        )
-        .expect("parsed");
-        assert_eq!(ip, "146.59.32.32");
-        assert_eq!(country, "Germany");
-        assert_eq!(cc, "DE");
-        // api.country.is: the code sits in "country"
-        let (ip2, c2, cc2) = parse_ip_json(r#"{"ip":"146.59.32.32","country":"DE"}"#).expect("parsed");
-        assert_eq!(ip2, "146.59.32.32");
-        assert!(c2.is_empty());
-        assert_eq!(cc2, "DE");
-        // ipify: address only
-        let (ip3, c3, cc3) = parse_ip_json(r#"{"ip":"1.2.3.4"}"#).expect("parsed");
-        assert_eq!(ip3, "1.2.3.4");
-        assert!(c3.is_empty() && cc3.is_empty());
-        // ipinfo.io: the code sits in "country", with a city and a region beside
-        // it, and no country name at all
-        let (ip4, c4, cc4) = parse_ip_json(
-            r#"{"ip":"146.59.32.32","city":"Warsaw","region":"Mazovia","country":"PL"}"#,
-        )
-        .expect("parsed");
-        assert_eq!(ip4, "146.59.32.32");
-        assert!(c4.is_empty());
-        assert_eq!(cc4, "PL");
-        assert!(parse_ip_json(r#"{"error":"nope"}"#).is_none());
     }
 
 }
