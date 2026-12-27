@@ -363,6 +363,7 @@ name  |  a stored sort key, not a word on the screen
 latency  |  a stored sort key, not a word on the screen
 last_used  |  a stored sort key, not a word on the screen
 MANUAL  |  a stored sort key, not a word on the screen
+added  |  a stored sort key, not a word on the screen
 Kill switch: off  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence (src/ui/risk.rs says so)
 Kill switch: armed · {armed_filters} filters  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence
 Kill switch: on, not in force  |  nothing draws this strip any more: the chips it built were replaced by the card's own sentence
@@ -395,6 +396,7 @@ custom:{a}  |  a stored value prefix, not a label: the custom: form of a DNS cho
 \u{2713}   |  a check mark: a glyph, not a word
 profile {name} deleted; {moved} server(s) moved to Unfiled  |  an app log line: the log is the diagnostic record and stays English
 {name} moved to {}  |  an app log line: the log is the diagnostic record and stays English
+{moved} server(s) moved to {}  |  an app log line: the log is the diagnostic record and stays English
 https://api.ipify.org  |  a URL, not a word: the IPv4-only service the address read falls back to
 https://ipv4.icanhazip.com  |  a URL, not a word: the IPv4-only service the address read falls back to
 exit address  |  a diagnostics header key: the bundle's field names are the diagnostic record and stay English

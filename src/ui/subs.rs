@@ -81,6 +81,15 @@ impl App {
             return;
         }
         let n = list.len();
+        // A server added while a profile is on screen belongs to that profile.
+        // Unfiled is for what arrives without him looking at it - a subscription
+        // refresh - and for the All view.
+        v2rayrust::profiles::stamp_new(
+            &mut list,
+            &self.st.profiles,
+            self.st.list_profile.as_deref(),
+            store::now_secs(),
+        );
         self.st.servers.extend(list);
         self.st.selected = self.st.servers.len() - n;
         self.save();

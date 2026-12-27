@@ -59,6 +59,7 @@ impl App {
                         // when this server last carried a connection; a server
                         // that never has stays at 0 and sorts last
                         last_used: self.st.last_used_at(&s.key()).unwrap_or(0),
+                        added: s.added,
                     },
                 )
             })
@@ -319,27 +320,28 @@ impl App {
             .filter(|p| !p.is_empty() && self.st.profiles.iter().any(|x| x == p))
     }
 
-    /// Move one server into a profile, from its own row.
+    /// Move servers into a profile, from the row they were clicked on: the whole
+    /// selection when that row is in it, and that row alone when it is not.
     pub(crate) fn move_server_to(&mut self, idx: usize, to: &str) {
-        match v2rayrust::profiles::move_server(&self.st.profiles, &mut self.st.servers, idx, to) {
-            Ok(()) => {
-                let name = self
-                    .st
-                    .servers
-                    .get(idx)
-                    .map(|s| s.name.clone())
-                    .unwrap_or_default();
-                self.log(format!(
-                    "{name} moved to {}",
-                    v2rayrust::profiles::label(to)
-                ));
-                self.save();
-            }
-            Err(e) => {
-                self.log(format!("warning: {e}"));
-                self.notice = Some(e);
+        let mut rows =
+            v2rayrust::profiles::rows_for_menu(&self.sel.picked_rows(), idx);
+        rows.sort_unstable();
+        let mut moved = 0;
+        for r in rows {
+            match v2rayrust::profiles::move_server(&self.st.profiles, &mut self.st.servers, r, to) {
+                Ok(()) => moved += 1,
+                Err(e) => {
+                    self.log(format!("warning: {e}"));
+                    self.notice = Some(e);
+                    return;
+                }
             }
         }
+        self.log(format!(
+            "{moved} server(s) moved to {}",
+            v2rayrust::profiles::label(to)
+        ));
+        self.save();
     }
 
     /// The chips as wide as their own words, wrapping to the next line rather
@@ -490,6 +492,7 @@ impl App {
             s.security.hash(&mut h);
             s.sub_id.hash(&mut h);
             s.profile.hash(&mut h);
+            s.added.hash(&mut h);
             // the "last used" date is part of the order: a connect has to move
             // the row, and nothing else in this list changes when it does
             self.st.last_used_at(&s.key()).unwrap_or(0).hash(&mut h);
@@ -540,9 +543,12 @@ pub(crate) fn draw_list_bar(
     {
         use v2rayrust::design::servers::SortBy;
         let mut pressed: Option<SortBy> = None;
-        ui.horizontal(|ui| {
+        // the search box, then the orders: five of them now, and at his window
+        // width five buttons and a box do not fit on one line
+        let orders_w = 5.0 * 78.0 + 40.0;
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let w = (ui.available_width() - 250.0).max(120.0);
+            let w = (ui.available_width() - orders_w).max(120.0);
             let boxed = ui.add_sized(
                 [w, 24.0],
                 egui::TextEdit::singleline(search)
@@ -559,6 +565,7 @@ pub(crate) fn draw_list_bar(
                 ("Name", SortBy::Name),
                 ("Ping", SortBy::Latency),
                 ("Last used", SortBy::LastUsed),
+                ("Date added", SortBy::Added),
                 ("Yours", SortBy::Manual),
             ] {
                 let on = *sort_by == by;
@@ -577,6 +584,7 @@ pub(crate) fn draw_list_bar(
                         SortBy::Name => "Order the list by name.",
                         SortBy::Latency => "Fastest measured first. A server that was never tested comes after the measured ones, and one whose test failed comes last.",
                         SortBy::LastUsed => "The server you connected to most recently first. A server that has never carried a connection comes last.",
+                        SortBy::Added => "The server you added most recently first: a server you add now is at the top, and the order is kept in the file so it is the same after a restart.",
                         SortBy::Manual => "The order you dragged the rows into. A drag switches to it, because it is the only order where the list on screen is the list that is stored.",
                     }));
                 spots.push((

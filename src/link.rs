@@ -79,6 +79,12 @@ pub struct Server {
     /// is stable across refreshes of the same subscription.
     #[serde(default)]
     pub sub_key: String,
+    /// When this record entered the list, in seconds since the epoch. Written
+    /// once, when it is added; a subscription refresh keeps the date it had.
+    /// Zero on a file written before this existed, which sorts it with the
+    /// oldest - the truth for a record that has been there all along.
+    #[serde(default)]
+    pub added: u64,
     /// The profile this server is in, by name. Empty is `Unfiled`, which is
     /// where every server in a file written before profiles existed lands: a
     /// field the old file does not have reads as empty, so nothing is lost and

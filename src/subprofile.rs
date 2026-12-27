@@ -269,6 +269,9 @@ pub fn merge_subscription(
     for mut srv in incoming {
         srv.sub_id = Some(sub_id.to_string());
         srv.sub_key = server_sub_key(&srv);
+        // a record that arrives from outside the list has no profile of its own:
+        // it lands in Unfiled, and the date it arrived is when it was added
+        srv.added = crate::store::now_secs();
         seen.push(srv.sub_key.clone());
         match existing
             .iter_mut()
@@ -285,9 +288,12 @@ pub fn merge_subscription(
                 // the subscription says, and a server that jumped back to
                 // Unfiled on every refresh would be a group that undoes itself
                 let profile = old.profile.clone();
+                let added = old.added;
                 *old = srv;
                 old.sub_key = sub_key;
                 old.profile = profile;
+                // the date it entered the list is his, not the subscription's
+                old.added = added;
                 rep.updated += 1;
             }
             None => {

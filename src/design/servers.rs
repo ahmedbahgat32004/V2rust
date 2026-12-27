@@ -22,6 +22,8 @@ pub struct Row {
     pub failed: bool,
     /// this is the server a session is using, or would use
     pub using: bool,
+    /// when this record was added, for the "date added" order
+    pub added: u64,
     /// when the server was last connected, in seconds since the epoch
     pub last_used: u64,
 }
@@ -47,6 +49,9 @@ pub enum SortBy {
     Name,
     Latency,
     LastUsed,
+    /// The newest server first: the one he just added is at the top of the list
+    /// he is looking at, which is what he asked for by name.
+    Added,
     Manual,
 }
 
@@ -88,6 +93,7 @@ pub fn sort_key(by: SortBy) -> &'static str {
         SortBy::Name => "name",
         SortBy::Latency => "latency",
         SortBy::LastUsed => "last_used",
+        SortBy::Added => "added",
         SortBy::Manual => "manual",
     }
 }
@@ -98,6 +104,7 @@ pub fn sort_from(word: &str) -> SortBy {
     match word.trim() {
         "latency" => SortBy::Latency,
         "last_used" => SortBy::LastUsed,
+        "added" => SortBy::Added,
         "manual" => SortBy::Manual,
         _ => SortBy::Name,
     }
@@ -150,6 +157,9 @@ pub fn cmp(a: &Row, b: &Row, by: SortBy) -> std::cmp::Ordering {
             .last_used
             .cmp(&a.last_used)
             .then_with(|| a.name.cmp(&b.name)),
+        // newest first, and the name breaks a tie so two records added in the
+        // same second do not swap places between frames
+        SortBy::Added => b.added.cmp(&a.added).then_with(|| a.name.cmp(&b.name)),
         // the order it was given in, which is the order the rows were dragged
         // into and the order the state file holds
         SortBy::Manual => Ordering::Equal,
@@ -236,6 +246,7 @@ mod tests {
             failed: false,
             using: false,
             last_used: 0,
+            added: 0,
         }
     }
 
@@ -372,6 +383,43 @@ mod tests {
         assert_eq!(names, vec!["My home", "Berlin-02", "Paris-03", "Amsterdam-01"]);
     }
 
+    /// The date-added order: what he added last is at the top, and the name on
+    /// the order is the one the file stores, so it comes back after a restart.
+    #[test]
+    fn sorting_by_date_added_puts_the_newest_addition_first() {
+        let mut rows = vec![
+            row("first", "a.example.com", "vless", None),
+            row("second", "b.example.com", "vless", None),
+            row("third", "c.example.com", "vless", None),
+        ];
+        for (i, r) in rows.iter_mut().enumerate() {
+            r.added = 100 * (i as u64 + 1);
+        }
+        rows[0].added = 900; // the first row of the file was added last
+        sort(&mut rows, SortBy::Added);
+        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["first", "third", "second"]);
+        // two records stamped in the same second keep a stable order by name
+        for r in rows.iter_mut() {
+            r.added = 7;
+        }
+        sort(&mut rows, SortBy::Added);
+        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["first", "second", "third"]);
+        // and the order has a name in the file that reads back as itself
+        assert_eq!(sort_key(SortBy::Added), "added");
+        assert_eq!(sort_from("added"), SortBy::Added);
+        for by in [
+            SortBy::Manual,
+            SortBy::Name,
+            SortBy::Latency,
+            SortBy::LastUsed,
+            SortBy::Added,
+        ] {
+            assert_eq!(sort_from(sort_key(by)), by);
+        }
+    }
+
     #[test]
     fn grouping_keeps_the_subscription_together_and_the_manual_rows_last() {
         let groups = group(&fixed());
@@ -459,6 +507,7 @@ mod cost {
                 failed: i % 7 == 0,
                 using: i == 0,
                 last_used: i as u64,
+                added: i as u64,
             })
             .collect()
     }

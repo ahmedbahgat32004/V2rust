@@ -138,6 +138,45 @@ pub fn adopt_orphans(profiles: &mut Vec<String>, servers: &[crate::link::Server]
     }
 }
 
+/// The profile a server added from the list belongs to: the one on screen, and
+/// Unfiled when the list is showing All.
+///
+/// Unfiled is for what arrives without him looking at it - a subscription
+/// refresh - not for what he just pasted while standing in a group.
+pub fn for_new(profiles: &[String], selected: Option<&str>) -> String {
+    match selected {
+        Some(n) if !n.trim().is_empty() && profiles.iter().any(|p| p == n) => n.to_string(),
+        _ => UNFILED.to_string(),
+    }
+}
+
+/// Stamp a batch that is being added: the profile it belongs to and the moment
+/// it arrived, which is what the date-added order sorts on.
+pub fn stamp_new(
+    servers: &mut [crate::link::Server],
+    profiles: &[String],
+    selected: Option<&str>,
+    now: u64,
+) {
+    let profile = for_new(profiles, selected);
+    for s in servers.iter_mut() {
+        s.added = now;
+        if s.profile.trim().is_empty() {
+            s.profile = profile.clone();
+        }
+    }
+}
+
+/// The rows a menu action on `clicked` applies to: the whole selection when the
+/// clicked row is inside it, and that row alone when it is not.
+pub fn rows_for_menu(picked: &[usize], clicked: usize) -> Vec<usize> {
+    if picked.contains(&clicked) && !picked.is_empty() {
+        picked.to_vec()
+    } else {
+        vec![clicked]
+    }
+}
+
 /// The rows a selected profile shows: `None` is All.
 ///
 /// The server carrying his traffic is always in the answer, even when it is
@@ -326,5 +365,38 @@ mod tests {
         let ps = vec!["Work".to_string(), "Home".to_string()];
         let ss = vec![srv("a", "Work"), srv("b", "Home"), srv("c", ""), srv("d", "Work")];
         assert_eq!(counts(&ss, &ps), vec![2, 1, 1]);
+    }
+
+    #[test]
+    fn a_server_added_in_a_profile_lands_in_it_and_an_old_one_lands_in_unfiled() {
+        let known: Vec<String> = vec!["Work".into(), "Home".into()];
+        let mut ss = vec![srv("a", ""), srv("b", "")];
+        stamp_new(&mut ss, &known, Some("Work"), 1_700_000_000);
+        assert!(ss.iter().all(|s| s.profile == "Work"));
+        assert!(ss.iter().all(|s| s.added == 1_700_000_000));
+        // the All view files what he adds in Unfiled, which is the empty name
+        let mut more = vec![srv("c", "")];
+        stamp_new(&mut more, &known, None, 1_700_000_100);
+        assert_eq!(more[0].profile, UNFILED);
+        assert_eq!(for_new(&known, None), UNFILED);
+        assert_eq!(for_new(&known, Some("Home")), "Home");
+        // a name the file does not have is not a profile: Unfiled, not a group
+        // nothing on the bar can show
+        assert_eq!(for_new(&known, Some("Gone")), UNFILED);
+        assert_eq!(for_new(&known, Some("  ")), UNFILED);
+        // and a record that already carries a profile keeps it
+        let mut kept = vec![srv("d", "Home")];
+        stamp_new(&mut kept, &known, Some("Work"), 1);
+        assert_eq!(kept[0].profile, "Home");
+    }
+
+    #[test]
+    fn a_menu_action_takes_the_selection_or_the_one_row_it_was_opened_on() {
+        // right-click inside a selection: the whole selection moves
+        assert_eq!(rows_for_menu(&[2, 5, 7], 5), vec![2, 5, 7]);
+        // right-click outside it: only that row
+        assert_eq!(rows_for_menu(&[2, 5], 9), vec![9]);
+        // nothing picked at all
+        assert_eq!(rows_for_menu(&[], 3), vec![3]);
     }
 }

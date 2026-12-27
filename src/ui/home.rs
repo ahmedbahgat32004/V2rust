@@ -633,13 +633,25 @@ impl App {
                 .get(idx)
                 .map(|s| s.profile.clone())
                 .unwrap_or_default();
+            let moving = if self.ms_picked(idx) {
+                self.sel.picked_rows().len().max(1)
+            } else {
+                1
+            };
             let mut to: Option<String> = None;
             resp.context_menu(|ui| {
                 ui.label(
-                    RichText::new(trf(
-                        "Profile: {}",
-                        &[&v2rayrust::profiles::label(&now) as &dyn std::fmt::Display],
-                    ))
+                    RichText::new(if moving > 1 {
+                        trf(
+                            "Move {} servers to a profile",
+                            &[&moving as &dyn std::fmt::Display],
+                        )
+                    } else {
+                        trf(
+                            "Profile: {}",
+                            &[&v2rayrust::profiles::label(&now) as &dyn std::fmt::Display],
+                        )
+                    })
                     .size(px(11.0))
                     .color(p.muted),
                 );
@@ -797,6 +809,18 @@ impl App {
         if locked {
             resp.clone()
                 .on_hover_text(t("Disconnect first to switch servers."));
+        }
+        // A right-click inside the selection keeps it, so the menu can act on
+        // all of it; a right-click on a row outside it selects that row first,
+        // which is what every list does.
+        if resp.secondary_clicked() && !locked {
+            self.row_hit = true;
+            if !self.ms_picked(idx) {
+                let mut active = self.st.selected;
+                self.sel.click(&mut active, idx, false, false);
+                self.st.selected = active;
+                self.save();
+            }
         }
         if resp.clicked() && !locked {
             self.row_hit = true;
