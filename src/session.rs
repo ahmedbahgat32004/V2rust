@@ -3345,6 +3345,17 @@ impl App {
                         }
                     }
                     Ok((ip, country, cc, country_err)) => {
+                        // a reading that came back with a code and no name gets
+                        // the name this build knows for that code: the row says
+                        // "Germany", not "DE", and the code stays for the row
+                        // that has no room for a word
+                        let country = if country.is_empty() {
+                            v2rayrust::ipread::country_name(&cc)
+                                .unwrap_or("")
+                                .to_string()
+                        } else {
+                            country
+                        };
                         if let Some(reason) = &country_err {
                             // the address is shown and the country is not: the
                             // bundle has to say which of the two was missing

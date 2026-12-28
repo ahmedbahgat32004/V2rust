@@ -254,3 +254,103 @@ fn the_country_is_asked_about_the_address_that_was_read() {
         );
     }
 }
+
+/// The Home row says the country's name, falls to the code when the row cannot
+/// fit the name, and never asks a second question for the name.
+#[test]
+fn the_home_line_says_the_country_name_then_the_code() {
+    let s = source("src/ui/mod.rs");
+    let at = s
+        .find("let mut cands: Vec<String> = Vec::new();")
+        .expect("the address line no longer builds candidates");
+    let end = s[at..]
+        .find("cands.push(ip.clone());")
+        .map(|e| at + e + "cands.push(ip.clone());".len())
+        .unwrap_or(s.len());
+    let body = &s[at..end];
+    let label = body
+        .find("v2rayrust::ipread::country_label(&country, &cc)")
+        .unwrap_or_else(|| {
+            panic!(
+                "src/ui/mod.rs:{} - the row does not draw the country's name, so a reading \
+                 with a code shows the code",
+                line_of(&s, at)
+            )
+        });
+    let code = body.find("to_ascii_uppercase()").unwrap_or_else(|| {
+        panic!(
+            "src/ui/mod.rs:{} - the row has no code to fall back to when the name does not fit",
+            line_of(&s, at)
+        )
+    });
+    assert!(
+        label < code,
+        "src/ui/mod.rs:{} - the code is offered before the name, so the row shows DE where it \
+         could show Germany",
+        line_of(&s, at + code)
+    );
+    // the address is the last thing offered: a row too narrow for either word
+    // still shows where the traffic leaves
+    assert!(
+        body.contains("cands.push(ip.clone());"),
+        "src/ui/mod.rs:{} - the address is not the last candidate",
+        line_of(&s, at)
+    );
+    // a reading that carried only a code gets its name from the table this
+    // build already has, not from a second request
+    let sess = source("src/session.rs");
+    assert!(
+        sess.contains("v2rayrust::ipread::country_name(&cc)"),
+        "src/session.rs - a reading with a code and no name is stored with no name"
+    );
+    let ipread = source("src/ipread.rs");
+    for call in ["fetch_text", "fetch_text_direct", "fetch_text_via"] {
+        assert!(
+            !ipread.contains(call),
+            "src/ipread.rs - the name is fetched ({call}) instead of read from the table"
+        );
+    }
+}
+
+/// The card's sentence and the Home row say the country from the one reading,
+/// in the same order: the name, then the code, then nothing but the address.
+#[test]
+fn the_card_and_the_home_row_say_the_country_from_the_one_reading() {
+    let card = source("src/ui/card.rs");
+    assert!(
+        card.contains("Some((ip, country, cc)) => ("),
+        "src/ui/card.rs - the card does not take the country's name from the reading"
+    );
+    assert!(
+        card.contains("exit_country,"),
+        "src/ui/card.rs - the name is read and then dropped instead of reaching the sentence"
+    );
+    let st = source("src/design/state.rs");
+    let at = st
+        .find("let exit = match (&f.exit_ip, &f.exit_country, &f.exit_cc)")
+        .unwrap_or_else(|| {
+            panic!(
+                "src/design/state.rs - the exit sentence does not consider the country's name, \
+                 so the card says a code where the Home row says a country"
+            )
+        });
+    let body = &st[at..(at + 500).min(st.len())];
+    let name = body.find("(name)").unwrap_or_else(|| {
+        panic!(
+            "src/design/state.rs:{} - the sentence never uses the country's name",
+            line_of(&st, at)
+        )
+    });
+    let code = body.find("(cc)").unwrap_or_else(|| {
+        panic!(
+            "src/design/state.rs:{} - the sentence has no code to fall back to",
+            line_of(&st, at)
+        )
+    });
+    assert!(
+        name < code,
+        "src/design/state.rs:{} - the code is used before the name, so the card says DE where \
+         the Home row says Germany",
+        line_of(&st, at)
+    );
+}

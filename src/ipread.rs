@@ -40,6 +40,211 @@ pub fn country_for(ip: &str, expect_cc: &str, answer: &str) -> Result<(String, S
 /// Pull the address, country and country code out of the little JSON these
 /// services answer with, without pulling a JSON parser into the binary.
 /// A body that is nothing but an address, which is how the IPv4-only services
+/// The name of a country from its two-letter code, when the answer carried only
+/// a code. A code that is not here is not guessed at: the row shows the code
+/// itself, which is right, rather than a name that might be wrong.
+pub fn country_name(cc: &str) -> Option<&'static str> {
+    let up = cc.trim().to_ascii_uppercase();
+    TABLE_NAMES
+        .iter()
+        .find(|(c, _)| *c == up)
+        .map(|(_, n)| *n)
+}
+
+/// The country as the row draws it: the name, and the code when the answer
+/// carried only a code this build has no name for. A row with room for neither
+/// shows nothing rather than a name about a different place.
+pub fn country_label(name: &str, cc: &str) -> Option<String> {
+    let name = if name.trim().is_empty() {
+        country_name(cc).unwrap_or("").to_string()
+    } else {
+        name.trim().to_string()
+    };
+    if !name.is_empty() {
+        return Some(name);
+    }
+    if !cc.trim().is_empty() {
+        return Some(cc.trim().to_ascii_uppercase());
+    }
+    None
+}
+
+/// The codes with a name here. Kept sorted by code, so a lookup is a scan of a
+/// list that reads in one order and a duplicate cannot hide.
+const TABLE_NAMES: &[(&str, &str)] = &[
+    ("AD", "Andorra"),
+    ("AE", "United Arab Emirates"),
+    ("AF", "Afghanistan"),
+    ("AG", "Antigua and Barbuda"),
+    ("AL", "Albania"),
+    ("AM", "Armenia"),
+    ("AO", "Angola"),
+    ("AR", "Argentina"),
+    ("AT", "Austria"),
+    ("AU", "Australia"),
+    ("AZ", "Azerbaijan"),
+    ("BA", "Bosnia and Herzegovina"),
+    ("BB", "Barbados"),
+    ("BD", "Bangladesh"),
+    ("BE", "Belgium"),
+    ("BF", "Burkina Faso"),
+    ("BG", "Bulgaria"),
+    ("BH", "Bahrain"),
+    ("BJ", "Benin"),
+    ("BN", "Brunei"),
+    ("BO", "Bolivia"),
+    ("BR", "Brazil"),
+    ("BS", "Bahamas"),
+    ("BW", "Botswana"),
+    ("BY", "Belarus"),
+    ("BZ", "Belize"),
+    ("CA", "Canada"),
+    ("CD", "DR Congo"),
+    ("CG", "Congo"),
+    ("CH", "Switzerland"),
+    ("CI", "Côte d'Ivoire"),
+    ("CL", "Chile"),
+    ("CM", "Cameroon"),
+    ("CN", "China"),
+    ("CO", "Colombia"),
+    ("CR", "Costa Rica"),
+    ("CU", "Cuba"),
+    ("CV", "Cabo Verde"),
+    ("CY", "Cyprus"),
+    ("CZ", "Czechia"),
+    ("DE", "Germany"),
+    ("DJ", "Djibouti"),
+    ("DK", "Denmark"),
+    ("DO", "Dominican Republic"),
+    ("DZ", "Algeria"),
+    ("EC", "Ecuador"),
+    ("EE", "Estonia"),
+    ("EG", "Egypt"),
+    ("ER", "Eritrea"),
+    ("ES", "Spain"),
+    ("ET", "Ethiopia"),
+    ("FI", "Finland"),
+    ("FJ", "Fiji"),
+    ("FR", "France"),
+    ("GA", "Gabon"),
+    ("GB", "United Kingdom"),
+    ("GE", "Georgia"),
+    ("GH", "Ghana"),
+    ("GM", "Gambia"),
+    ("GN", "Guinea"),
+    ("GR", "Greece"),
+    ("GT", "Guatemala"),
+    ("GU", "Guam"),
+    ("HK", "Hong Kong"),
+    ("HN", "Honduras"),
+    ("HR", "Croatia"),
+    ("HT", "Haiti"),
+    ("HU", "Hungary"),
+    ("ID", "Indonesia"),
+    ("IE", "Ireland"),
+    ("IL", "Israel"),
+    ("IN", "India"),
+    ("IQ", "Iraq"),
+    ("IR", "Iran"),
+    ("IS", "Iceland"),
+    ("IT", "Italy"),
+    ("JM", "Jamaica"),
+    ("JO", "Jordan"),
+    ("JP", "Japan"),
+    ("KE", "Kenya"),
+    ("KG", "Kyrgyzstan"),
+    ("KH", "Cambodia"),
+    ("KR", "South Korea"),
+    ("KW", "Kuwait"),
+    ("KZ", "Kazakhstan"),
+    ("LA", "Laos"),
+    ("LB", "Lebanon"),
+    ("LK", "Sri Lanka"),
+    ("LR", "Liberia"),
+    ("LS", "Lesotho"),
+    ("LT", "Lithuania"),
+    ("LU", "Luxembourg"),
+    ("LV", "Latvia"),
+    ("LY", "Libya"),
+    ("MA", "Morocco"),
+    ("MC", "Monaco"),
+    ("MD", "Moldova"),
+    ("ME", "Montenegro"),
+    ("MG", "Madagascar"),
+    ("MK", "North Macedonia"),
+    ("ML", "Mali"),
+    ("MM", "Myanmar"),
+    ("MN", "Mongolia"),
+    ("MO", "Macao"),
+    ("MT", "Malta"),
+    ("MU", "Mauritius"),
+    ("MV", "Maldives"),
+    ("MW", "Malawi"),
+    ("MX", "Mexico"),
+    ("MY", "Malaysia"),
+    ("MZ", "Mozambique"),
+    ("NA", "Namibia"),
+    ("NE", "Niger"),
+    ("NG", "Nigeria"),
+    ("NI", "Nicaragua"),
+    ("NL", "Netherlands"),
+    ("NO", "Norway"),
+    ("NP", "Nepal"),
+    ("NZ", "New Zealand"),
+    ("OM", "Oman"),
+    ("PA", "Panama"),
+    ("PE", "Peru"),
+    ("PH", "Philippines"),
+    ("PK", "Pakistan"),
+    ("PL", "Poland"),
+    ("PR", "Puerto Rico"),
+    ("PS", "Palestine"),
+    ("PT", "Portugal"),
+    ("PY", "Paraguay"),
+    ("QA", "Qatar"),
+    ("RO", "Romania"),
+    ("RS", "Serbia"),
+    ("RU", "Russia"),
+    ("RW", "Rwanda"),
+    ("SA", "Saudi Arabia"),
+    ("SC", "Seychelles"),
+    ("SD", "Sudan"),
+    ("SE", "Sweden"),
+    ("SG", "Singapore"),
+    ("SI", "Slovenia"),
+    ("SK", "Slovakia"),
+    ("SL", "Sierra Leone"),
+    ("SM", "San Marino"),
+    ("SN", "Senegal"),
+    ("SO", "Somalia"),
+    ("SS", "South Sudan"),
+    ("SV", "El Salvador"),
+    ("SY", "Syria"),
+    ("SZ", "Eswatini"),
+    ("TD", "Chad"),
+    ("TG", "Togo"),
+    ("TH", "Thailand"),
+    ("TJ", "Tajikistan"),
+    ("TM", "Turkmenistan"),
+    ("TN", "Tunisia"),
+    ("TR", "Türkiye"),
+    ("TT", "Trinidad and Tobago"),
+    ("TW", "Taiwan"),
+    ("TZ", "Tanzania"),
+    ("UA", "Ukraine"),
+    ("UG", "Uganda"),
+    ("US", "United States"),
+    ("UY", "Uruguay"),
+    ("UZ", "Uzbekistan"),
+    ("VE", "Venezuela"),
+    ("VN", "Vietnam"),
+    ("XK", "Kosovo"),
+    ("YE", "Yemen"),
+    ("ZA", "South Africa"),
+    ("ZM", "Zambia"),
+    ("ZW", "Zimbabwe"),
+];
+
 /// answer: no JSON, no country, and the address is the whole reply.
 pub fn parse_ip_body(body: &str) -> Option<(String, String, String)> {
     let t = body.trim();
@@ -102,6 +307,44 @@ mod tests {
 
     /// The country is asked about the address that was read, so a name can
     /// never be about a different machine than the number on screen.
+    /// The row says the country's name, falls back to the code when the answer
+    /// carried only a code and there is no name for it, and says nothing rather
+    /// than a name about a different place.
+    #[test]
+    pub(crate) fn the_row_says_the_country_name_then_the_code() {
+        // the name from the answer wins: it is the service's own name for the code
+        assert_eq!(country_label("Germany", "DE").unwrap(), "Germany");
+        // only a code, and a name for it: the local table fills the name in
+        assert_eq!(country_label("", "DE").unwrap(), "Germany");
+        assert_eq!(country_label("", "ie").unwrap(), "Ireland");
+        // a code with no name here: the code itself, never a guess
+        assert_eq!(country_label("", "QQ").unwrap(), "QQ");
+        assert!(country_name("QQ").is_none());
+        // nothing at all: nothing drawn
+        assert!(country_label("", "").is_none());
+        assert!(country_label("   ", "  ").is_none());
+    }
+
+    /// The table is the fallback, so it has to be one name per code, in one
+    /// order, with the codes the row is most likely to see already there.
+    #[test]
+    pub(crate) fn the_name_table_is_sorted_and_has_no_duplicates() {
+        for w in TABLE_NAMES.windows(2) {
+            assert!(w[0].0 < w[1].0, "out of order: {:?} then {:?}", w[0].0, w[1].0);
+        }
+        for (code, name) in TABLE_NAMES {
+            assert_eq!(code.len(), 2, "{code} is not a two-letter code");
+            assert!(
+                code.chars().all(|c| c.is_ascii_uppercase()),
+                "{code} is not upper case"
+            );
+            assert!(!name.trim().is_empty(), "{code} has no name");
+        }
+        for code in ["DE", "FR", "GB", "IE", "ES", "IT", "NL", "PL", "US", "EG", "SA", "AE", "TR", "RU"] {
+            assert!(country_name(code).is_some(), "{code} is missing from the names");
+        }
+    }
+
     #[test]
     pub(crate) fn the_country_is_asked_about_the_address_that_was_read() {
         assert_eq!(country_url("51.24.252.205"), "https://ipwho.is/51.24.252.205");

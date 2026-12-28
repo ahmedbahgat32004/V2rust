@@ -84,6 +84,9 @@ pub struct Flags {
     pub connecting_secs: u64,
     pub latency_ms: Option<u32>,
     pub exit_ip: Option<String>,
+    /// the country's name, from the same reading as the code: the row that
+    /// shows the address says the name, and the code only when there is no name
+    pub exit_country: Option<String>,
     pub exit_cc: Option<String>,
     /// the switch is on in the state file
     pub kill_switch_on: bool,
@@ -196,9 +199,13 @@ pub fn status(f: &Flags) -> Status {
     match f.phase {
         Some(Phase::Connected) => {
             // never a blank where an address belongs: an unknown exit is said
-            let exit = match (&f.exit_ip, &f.exit_cc) {
-                (Some(ip), Some(cc)) if !cc.is_empty() => format!("{ip} ({cc})"),
-                (Some(ip), _) => ip.clone(),
+            // the name when the reading has one, the code when it has only a
+            // code, and the address alone when it has neither: the same order
+            // the Home row uses, from the same reading
+            let exit = match (&f.exit_ip, &f.exit_country, &f.exit_cc) {
+                (Some(ip), Some(name), _) if !name.is_empty() => format!("{ip} ({name})"),
+                (Some(ip), _, Some(cc)) if !cc.is_empty() => format!("{ip} ({cc})"),
+                (Some(ip), _, _) => ip.clone(),
                 _ => crate::lang::trf_plain("IP unknown", &[]),
             };
             let ms = match f.latency_ms {
@@ -253,6 +260,26 @@ mod tests {
             exit_cc: Some("DE".into()),
             ..Flags::default()
         }
+    }
+
+    /// The card says the country's name when the reading has one, the code when
+    /// it has only a code, and the address alone when it has neither: the same
+    /// order and the same reading as the Home row.
+    #[test]
+    fn the_exit_says_the_countrys_name_then_the_code() {
+        let mut f = connected();
+        f.exit_country = Some("Germany".into());
+        assert!(status(&f).text.contains("(Germany)"), "{}", status(&f).text);
+        // only a code: the code, which is right and is not a guess
+        f.exit_country = None;
+        assert!(status(&f).text.contains("(DE)"), "{}", status(&f).text);
+        // an empty name is not a name
+        f.exit_country = Some(String::new());
+        assert!(status(&f).text.contains("(DE)"), "{}", status(&f).text);
+        // neither: the address alone, never a blank where the address belongs
+        f.exit_cc = None;
+        assert!(status(&f).text.contains("185.244.10.7"), "{}", status(&f).text);
+        assert!(!status(&f).text.contains("()"), "{}", status(&f).text);
     }
 
     #[test]

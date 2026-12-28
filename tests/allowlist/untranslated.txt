@@ -46,6 +46,8 @@ The save failed, so the file was put back from {}.  |  an app log line: the log 
 warning: the save failed and the backup could not be put back: {e2}  |  an app log line: the log is the diagnostic record and stays English
 {ip}  \u{b7}  {country}  |  an address and a country, no words of its own
 {ip}  \u{b7}  {cc}  |  an address and a country code, no words of its own
+{ip}  \u{b7}  {label}  |  an address and the country label, no words of its own
+{ip}  \u{b7}  {}  |  an address and a country code, no words of its own
  ({country})  |  a country in brackets, no words of its own
 Waited {} ms for the network before connecting.  |  an app log line: the log is the diagnostic record and stays English
 The network was not ready: {e}. Connecting anyway.  |  an app log line: the log is the diagnostic record and stays English
@@ -357,6 +359,7 @@ the Apps page  |  a name in the slow-body line, written to the log and never dra
 the Settings page  |  a name in the slow-body line, written to the log and never drawn as a sentence
 name:{}  |  a stored key and a value, no words: the per-app row's own id
 {ip} ({cc})  |  an address and a country code, no words of its own
+{ip} ({name})  |  an address and a country name, no words of its own
 {head_s}…{t}  |  a clipped row of a name and its provider line, no words of its own
 {head_s}…  |  a clipped name, no words of its own
 name  |  a stored sort key, not a word on the screen

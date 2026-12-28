@@ -26,9 +26,16 @@ impl App {
             .connect_started
             .map(|t| t.elapsed().as_secs())
             .unwrap_or(0);
-        let (exit_ip, exit_cc) = match &self.pub_ip {
-            Some((ip, _country, cc)) => (Some(ip.clone()), Some(cc.clone())),
-            None => (None, None),
+        // the country's name and code both come from the one reading, so the
+        // card and the Home row cannot say different things about the same
+        // address
+        let (exit_ip, exit_country, exit_cc) = match &self.pub_ip {
+            Some((ip, country, cc)) => (
+                Some(ip.clone()),
+                Some(country.clone()).filter(|c| !c.is_empty()),
+                Some(cc.clone()),
+            ),
+            None => (None, None, None),
         };
         // the number the row for the connected server is showing, which is the
         // one the test mark wrote: there is no second, older copy of it
@@ -50,6 +57,7 @@ impl App {
             connecting_secs,
             latency_ms,
             exit_ip,
+            exit_country,
             exit_cc,
             kill_switch_on: self.st.kill_switch,
             kill_switch_in_force: self.ks_in_force(),

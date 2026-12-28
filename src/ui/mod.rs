@@ -660,11 +660,17 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             };
             if let Some((ip, country, cc)) = self.pub_ip.clone() {
                 let mut cands: Vec<String> = Vec::new();
-                if !country.is_empty() {
-                    cands.push(format!("{ip}  \u{b7}  {country}"));
+                // the flag and the name of the country, then the code alone
+                // when the row cannot fit the name, then the address by itself:
+                // a name is never shortened into a different place
+                if let Some(label) = v2rayrust::ipread::country_label(&country, &cc) {
+                    cands.push(format!("{ip}  \u{b7}  {label}"));
                 }
-                if !cc.is_empty() {
-                    cands.push(format!("{ip}  \u{b7}  {cc}"));
+                if !cc.trim().is_empty() {
+                    cands.push(format!(
+                        "{ip}  \u{b7}  {}",
+                        cc.trim().to_ascii_uppercase()
+                    ));
                 }
                 cands.push(ip.clone());
                 let shown = cands.into_iter().find(|c| tw(c) <= room - 24.0);
