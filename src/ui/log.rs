@@ -4,7 +4,7 @@ use crate::*;
 use crate::ui::page_scroll;
 use eframe::egui;
 use egui::{Align2, FontFamily, FontId, RichText, Rounding, Stroke};
-use v2rayrust::logrows::{build_rows, Ink};
+use v2rayrust::logrows::Ink;
 
 impl App {
 
@@ -136,36 +136,21 @@ impl App {
                 .memory_mut(|mem| mem.data.insert_temp(egui::Id::new("log_level"), level));
         }
         ui.add_space(4.0);
-        // What the page draws, computed once per change of the log instead of
-        // once per frame: the level test, the search, the run of repeated lines,
-        // the timestamp split, the colour and the shaped text. Every one of those
-        // used to run for every line on every frame, which is work that grows
-        // with a log that only grows.
-        let (n_lines, last) = self
-            .logs
-            .lock()
-            .map(|g| (g.len(), g.back().cloned().unwrap_or_default()))
-            .unwrap_or((0, String::new()));
-        let key = {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            n_lines.hash(&mut h);
-            last.hash(&mut h);
-            log_level.hash(&mut h);
-            log_search.hash(&mut h);
-            h.finish()
+        // What the page draws, worked out as the log grows instead of once per
+        // frame and instead of once per change of the whole window: the level
+        // test, the search, the run of repeated lines, the timestamp split, the
+        // colour and the shaped text are done for the lines that are new, and
+        // for the one run a line leaving the front can change. With the detailed
+        // log on, the window is at its cap and a line both arrives and leaves on
+        // every push; the work is now that line, not the 2000 rows around it.
+        let rows = {
+            let guard = self.logs.lock();
+            let mut built = self.log_rows.borrow_mut();
+            match guard.as_ref() {
+                Ok(g) => built.sync(&g.lines, g.pushed, log_level, &log_search),
+                Err(_) => built.rows(),
+            }
         };
-        // The build runs with the cache free: the first version matched on the
-        // borrow and wrote the rebuilt rows from inside the same match, so the
-        // cell was still borrowed and the write panicked on the main thread.
-        let rows = self.log_rows.get(key, || {
-            let lines: Vec<String> = self
-                .logs
-                .lock()
-                .map(|g| g.iter().cloned().collect())
-                .unwrap_or_default();
-            build_rows(&lines, log_level, &log_search)
-        });
         page_scroll(ui, "scroll-log-lines", true, None, |ui| {
                 let mut spots: Vec<(&'static str, egui::Rect)> = Vec::new();
                 let new_open = draw_log_rows(ui, &p, rows.as_slice(), &open, &mut spots);

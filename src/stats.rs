@@ -50,6 +50,52 @@ pub fn totals(port: u16, secret: &str) -> Result<Totals, String> {
     Ok(parse(&body)?.totals)
 }
 
+/// Has this core said its stats endpoint is up?
+///
+/// sing-box prints a line when the restful api starts listening, and that line is
+/// the only fact anyone has about when the endpoint is ready. The first fetch
+/// after a connection waits for it - once - instead of timing out against a
+/// listener that is still starting. That is the whole reason the first reading
+/// used to cost a timeout and a second attempt on every connection: nothing was
+/// waiting for the one piece of evidence the core itself prints.
+static LISTENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A new core is about to start: nothing is known about its endpoint yet.
+pub fn reset_listening() {
+    LISTENING.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Note a line from the core. Only the one that says the endpoint is listening
+/// counts, and it is matched on the core's own words rather than on a guess.
+pub fn note_line(line: &str) {
+    let low = line.to_ascii_lowercase();
+    if low.contains("restful api") && low.contains("listen") {
+        LISTENING.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+pub fn listening() -> bool {
+    LISTENING.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Wait for the core to say the endpoint is up, up to `budget`.
+///
+/// `false` is not a failure: it means the line did not come, and the caller asks
+/// the endpoint anyway. It exists so that the wait is paid here, once, against a
+/// fact, instead of every reading paying for a timeout.
+pub fn wait_listening(budget: Duration) -> bool {
+    let end = std::time::Instant::now() + budget;
+    loop {
+        if listening() {
+            return true;
+        }
+        if std::time::Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Ask the core a few times before believing it is unreachable.
 ///
 /// The core prints "restful api listening" and this probe can land in the same
@@ -228,6 +274,31 @@ mod tests {
     /// Copied byte for byte from a running core (1.14.8, clash api on), with a
     /// real connection in it. Note `sourcePort` is a JSON string there.
     const REAL: &str = r#"{"connections":[{"chains":["direct"],"download":935,"id":"a864a82c-6b0e-4f0e-9a8f-3a1d0c2b7e51","metadata":{"destinationIP":"172.66.147.243","destinationPort":"80","dnsMode":"normal","host":"","network":"tcp","processPath":"","sourceIP":"127.0.0.1","sourcePort":"60308","type":"socks/socks-in"},"rule":"final","rulePayload":"","start":"2026-12-10T02:32:27.737260819+02:00","upload":75}],"downloadTotal":935,"memory":2727936,"uploadTotal":75}"#;
+
+    /// The first fetch after a connection waits for the core's own line about its
+    /// endpoint, and that wait is a fact rather than a clock: the line sets it,
+    /// and nothing else does.
+    #[test]
+    fn the_endpoint_is_ready_when_the_core_says_so() {
+        reset_listening();
+        assert!(!listening());
+        // a line that is not the core's says nothing about the endpoint
+        note_line("12:00:00 connected to ams1.example.net");
+        note_line("12:00:01 warning: the resolver answered slowly");
+        assert!(!listening(), "a line about something else marked the endpoint ready");
+        // the wait gives up rather than hanging, and says it gave up
+        assert!(
+            !wait_listening(Duration::from_millis(40)),
+            "the wait did not give up on a core that never said it was listening"
+        );
+        // the core's own line is the one that counts
+        note_line("12:00:02 restful api: listening on 127.0.0.1:9090");
+        assert!(listening());
+        assert!(wait_listening(Duration::from_millis(40)));
+        // and a new core starts knowing nothing
+        reset_listening();
+        assert!(!listening());
+    }
 
     #[test]
     fn reads_the_payload_a_real_core_sends() {

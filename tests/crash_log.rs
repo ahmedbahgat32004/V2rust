@@ -5,7 +5,6 @@
 //! checked before `%APPDATA%`, so running the tests on a real machine cannot
 //! overwrite the crash log the user is about to send.
 
-use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 #[test]
@@ -20,7 +19,7 @@ fn a_panic_leaves_a_readable_file_and_ends_the_run() {
     v2rayrust::crash::init();
     assert!(v2rayrust::crash::previous_run_was_clean());
 
-    let logs: v2rayrust::crash::Logs = Arc::new(Mutex::new(VecDeque::new()));
+    let logs: v2rayrust::crash::Logs = Arc::new(Mutex::new(v2rayrust::LogLines::default()));
     logs.lock().unwrap().push_back("a line before the fault".to_string());
     v2rayrust::crash::attach_logs(logs);
 

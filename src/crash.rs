@@ -13,7 +13,6 @@
 //! So a file that ends in `==== start` with no exit line is a run that died, and
 //! the block above it is why. The file is kept small enough to send as one file.
 
-use std::collections::VecDeque;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,7 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// both endings, and neither may be followed by the other.
 static ENDED: AtomicBool = AtomicBool::new(false);
 
-pub type Logs = Arc<Mutex<VecDeque<String>>>;
+pub type Logs = Arc<Mutex<crate::LogLines>>;
 
 static LOGS: OnceLock<Logs> = OnceLock::new();
 static PREV_CLEAN: OnceLock<bool> = OnceLock::new();

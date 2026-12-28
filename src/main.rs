@@ -394,7 +394,7 @@ struct App {
     checked_cfg: Option<String>,
     /// the log page's rows, built once per change of the log instead of once
     /// per frame, and the fingerprint of the log they were built from
-    log_rows: v2rayrust::refcache::RefCache<v2rayrust::logrows::LogRow>,
+    log_rows: std::cell::RefCell<v2rayrust::logrows::RowBuilder>,
     /// the wall clock between our frame ending and the next one starting, added
     /// up over the frames that came close together: the tessellation, the driver
     /// and the present, which is everything the frame costs that is not ours

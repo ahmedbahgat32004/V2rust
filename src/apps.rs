@@ -270,13 +270,14 @@ pub(crate) fn sample(
     st: &mut State,
 ) -> (Snapshot, Vec<(u32, String, u64, u64)>) {
     let now = Instant::now();
-    // One lost race is not a failure. The core prints "restful api listening"
-    // and this probe can land in the same second, which is exactly what the
-    // owner's 1.108 log shows: the retrying startup probe answered on its second
-    // attempt at 21:06:24 while this single attempt timed out, and the sampler
-    // turned that into a warning line on screen in the same second. It asks
-    // twice before it counts anything.
-    let body = match fetch(port, secret).or_else(|_| fetch(port, secret)) {
+    // One reading, one request. The race with a core that is still starting is
+    // paid once, on the connection, by waiting for the core's own "restful api
+    // listening" line - so a reading that fails here is a real failure and not a
+    // lost race, and asking twice would only buy a second timeout on every
+    // refresh. The owner's 1.108 log is what the wait replaced: the retrying
+    // startup probe answered on its second attempt at 21:06:24 while this single
+    // attempt timed out.
+    let body = match fetch(port, secret) {
         Ok(b) => {
             st.failures = 0;
             b

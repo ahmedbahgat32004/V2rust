@@ -1331,7 +1331,7 @@ impl App {
             frame_after_n: 0,
             last_frame_end: None,
             last_frame_start: None,
-            log_rows: v2rayrust::refcache::RefCache::new(),
+            log_rows: std::cell::RefCell::new(v2rayrust::logrows::RowBuilder::new()),
             tick_ms,
             tunnel_bad: None,
             ip_note: None,

@@ -1,6 +1,5 @@
 //! Starting, watching and stopping the bundled sing-box core on Windows.
 
-use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -13,7 +12,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub type Logs = crate::Logs;
 
 pub fn new_logs() -> Logs {
-    Arc::new(Mutex::new(VecDeque::new()))
+    Arc::new(Mutex::new(crate::LogLines::default()))
 }
 
 /// Keep what the log holds as a file, then empty it.
@@ -47,11 +46,15 @@ pub fn push(logs: &Logs, line: impl Into<String>) {
     // a certificate the core refused is a fact about the server, and it belongs
     // on the card rather than in a log line nobody reads
     crate::cert::note_line(&line);
+    crate::stats::note_line(&line);
     if let Ok(mut g) = logs.lock() {
         if g.len() > 2000 {
             g.pop_front();
         }
         g.push_back(line);
+        // the count is what tells a reader whether a line arrived or one arrived
+        // and one left, which the length cannot say once the queue is at its cap
+        g.pushed += 1;
     }
 }
 
@@ -323,6 +326,9 @@ pub fn start(core: &Path, config: &Path, logs: Logs, insecure_ciphers: bool) -> 
             &digest[..16]
         ),
     );
+    // a new core knows nothing yet: the wait for its stats endpoint starts from
+    // "it has not said anything"
+    crate::stats::reset_listening();
     let mut cmd = Command::new(core);
     cmd.arg("run")
         .arg("--disable-color")

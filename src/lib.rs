@@ -7,7 +7,35 @@
 
 /// The log every thread writes to: one queue, shared, so a line from a
 /// background thread lands in the same order the window shows.
-pub type Logs = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>;
+///
+/// It carries a count of every line ever pushed, because a queue that is capped
+/// at 2000 cannot tell its reader whether a line arrived or a line arrived and
+/// one left: the length is the same either way, and so is the last line when two
+/// lines read alike. With the count, a reader that has already worked out the
+/// rows knows exactly which lines are new and how many left the front, and pays
+/// for those alone. Everything that used to reach into the queue still does:
+/// this derefs to the deque it holds.
+#[derive(Default)]
+pub struct LogLines {
+    pub lines: std::collections::VecDeque<String>,
+    /// how many lines have been pushed since the process started
+    pub pushed: u64,
+}
+
+impl std::ops::Deref for LogLines {
+    type Target = std::collections::VecDeque<String>;
+    fn deref(&self) -> &Self::Target {
+        &self.lines
+    }
+}
+
+impl std::ops::DerefMut for LogLines {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.lines
+    }
+}
+
+pub type Logs = std::sync::Arc<std::sync::Mutex<LogLines>>;
 
 pub mod accounting;
 pub mod anim;

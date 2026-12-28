@@ -45,16 +45,22 @@ impl App {
     pub(crate) fn verify_stats(&mut self, port: u16, secret: String) {
         let logs = self.logs.clone();
         std::thread::spawn(move || {
-            // Four attempts, a third of a second apart: the core prints
-            // "restful api listening" and this probe can land in the same
-            // second, and one attempt cannot tell a race apart from a blocked
-            // connection. Each attempt is its own line.
-            let (result, attempts) = v2rayrust::stats::fetch_with_retries(
-                port,
-                &secret,
-                4,
-                std::time::Duration::from_millis(350),
-            );
+            // The wait for the core's endpoint is paid here, once per session,
+            // against the core's own line: "restful api listening". When that
+            // line has arrived, one fetch is the whole story. When it has not -
+            // a core that words it differently, or one that never got there -
+            // the old retries are the fallback, and each attempt is its own line.
+            let ready = v2rayrust::stats::wait_listening(std::time::Duration::from_secs(5));
+            let (result, attempts) = if ready {
+                (v2rayrust::stats::fetch(port, &secret), Vec::new())
+            } else {
+                v2rayrust::stats::fetch_with_retries(
+                    port,
+                    &secret,
+                    4,
+                    std::time::Duration::from_millis(350),
+                )
+            };
             for a in attempts {
                 core_proc::push(&logs, format!("{} {}", clock(), a));
             }
