@@ -36,14 +36,8 @@ use v2rayrust::theme::{lerp, tint, Pal};
 use v2rayrust::vpn::Mode;
 
 
-/// The tone of a section chip: a role, so a chip never invents a colour.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ChipTone {
-    Neutral,
-    Ok,
-    Warn,
-    Err,
-}
+
+pub(crate) use v2rayrust::page::settings::ChipTone;
 
 impl App {
     /// Remember where the window is, so a relaunch opens where it was left.
@@ -827,34 +821,11 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
     /// themselves: the switch lives in the state file, and the pages read it
     /// from the frame's memory rather than taking it as another argument.
 
-    /// An on/off pill in the palette's own terms: `ok` when it is on, the card
-    /// surface when it is off, and the word inside it either way, so the state
-    /// is readable without relying on the colour. Painted into a rect the
-    /// caller already owns, so a row keeps its layout when the look changes.
-    pub(crate) fn pill(
-        ui: &mut egui::Ui,
-        rect: egui::Rect,
-        p: &Pal,
-        on: bool,
-        id: egui::Id,
-    ) -> bool {
-        let (fill, ink, edge) = if on {
-            (tint(p.ok, p.bg, 0.30), p.ok, p.ok)
-        } else {
-            (p.card_hi, p.muted, p.border)
-        };
-        let resp = ui.interact(rect, id, egui::Sense::click());
-        ui.painter()
-            .rect(rect, Rounding::same(8.0), fill, Stroke::new(1.0_f32, edge));
-        ui.painter().text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            if on { "on" } else { "off" },
-            FontId::proportional(px(9.5)),
-            ink,
-        );
-        resp.clicked()
+    /// A small chip that summarises a section, drawn by the library.
+    pub(crate) fn chip(ui: &mut egui::Ui, p: &Pal, text: &str, tone: ChipTone) {
+        v2rayrust::page::settings::chip(ui, p, text, tone);
     }
+
 
     /// A tooltip, wrapped the right way round.
     ///
@@ -894,25 +865,6 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
         ui.label(RichText::new(shaped).size(px(size)).color(colour));
     }
 
-    /// A small chip that summarises a section, so its state is readable while
-    /// the section is closed. The tone is a role, not a colour: a chip that
-    /// carries a state gets ok/warn/err, and one that carries a count gets the
-    /// neutral surface.
-    pub(crate) fn chip(ui: &mut egui::Ui, p: &Pal, text: &str, tone: ChipTone) {
-        let (fill, ink) = match tone {
-            ChipTone::Neutral => (p.card_hi, p.muted),
-            ChipTone::Ok => (tint(p.ok, p.bg, 0.22), p.ok),
-            ChipTone::Warn => (tint(p.warn, p.bg, 0.22), p.warn),
-            ChipTone::Err => (tint(p.err, p.bg, 0.22), p.err),
-        };
-        egui::Frame::none()
-            .fill(fill)
-            .rounding(Rounding::same(4.0))
-            .inner_margin(egui::Margin::symmetric(5.0, 1.5))
-            .show(ui, |ui| {
-                ui.label(RichText::new(v2rayrust::lang::tr_any_shaped(text)).size(px(9.5)).color(ink));
-            });
-    }
 
     /// A segmented control, drawn by the library so that its widget ids are
     /// scoped to `salt`. The salt is the row: a control drawn inside a repeated
@@ -926,27 +878,7 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
         w: f32,
         h: f32,
     ) -> Option<usize> {
-        let p = ui
-            .ctx()
-            .memory(|m| m.data.get_temp::<Pal>(egui::Id::new("pal")))
-            .unwrap_or_else(Pal::dark);
-        let pal = v2rayrust::design::seg::SegPal {
-            track: p.card_hi,
-            fill: p.accent,
-            on: p.on_accent,
-            ink: p.muted,
-        };
-        // The first choice sits at the leading edge, which is the right in
-        // Arabic. The library draws left to right, so the list is handed to it
-        // reversed and the answer is turned back: the choice a press lands on
-        // is the one under the pointer, not the one its index happens to be.
-        if Self::lead_right() {
-            let n = labels.len();
-            let rev: Vec<&str> = labels.iter().rev().copied().collect();
-            return v2rayrust::design::seg::segmented(ui, salt, &rev, n - 1 - active, w, h, &pal)
-                .map(|i| n - 1 - i);
-        }
-        v2rayrust::design::seg::segmented(ui, salt, labels, active, w, h, &pal)
+        v2rayrust::page::settings::segmented(ui, salt, labels, active, w, h)
     }
 
     /// A row of small tabs, each as wide as its own word, left aligned: it

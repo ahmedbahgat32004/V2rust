@@ -183,7 +183,7 @@ pub fn scroll<R>(
             let top = pos.y - g - strip.top();
             offset = crate::scrollbar::offset_for_thumb_top(strip.height(), view, content_h, top);
             out.state.offset.y = offset;
-            out.state.clone().store(ui.ctx(), out.id);
+            out.state.store(ui.ctx(), out.id);
             crate::wakes::want("scrollbar", crate::wakes::Cadence::F16);
             if let Some(t) = crate::scrollbar::thumb(strip.height(), view, content_h, offset) {
                 thumb = t;
@@ -203,6 +203,8 @@ pub fn scroll<R>(
 }
 
 /// The Log page, drawn from what its host can answer.
+pub mod settings;
+
 pub mod log {
     use super::{lead_row, px, scroll, tip, trailing_layout};
     use crate::lang::tr;

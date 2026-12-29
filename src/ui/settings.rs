@@ -3,7 +3,7 @@
 use crate::*;
 use crate::ui::{tr, trf};
 use eframe::egui;
-use egui::{Align, Align2, FontId, RichText, Rounding, Stroke, TextStyle};
+use egui::{Align2, FontId, RichText, Rounding, Stroke, TextStyle};
 use std::path::PathBuf;
 use v2rayrust::core_proc::{self};
 use v2rayrust::store::{self};
@@ -16,84 +16,20 @@ impl App {
     /// the section's own state next to it, so a closed section still says what
     /// is in force. Off, it is the plain small caps line the page has always
     /// had, unchanged.
-    pub(crate) fn section(
-        ui: &mut egui::Ui,
-        p: &Pal,
-        title: &str,
-        chips: &[(&str, ChipTone)],
-    ) {
-        // The heading starts at the leading edge: on the right in Arabic, the
-        // way the rows below it do. A heading pinned to the left in a right to
-        // left page reads as a label on the wrong side of its own card.
-        Self::lead_row(ui, 22.0, |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            Self::neon_chip(ui, p, title);
-            for (t, tone) in chips {
-                Self::chip(ui, p, t, *tone);
-            }
-        });
-    }
-
     /// A section's heading: the one place the window uses this purple.
     ///
     /// Lit rather than painted: a bright edge on a deep fill, and a wider dim
     /// stroke outside it for the glow. The colour is a palette role (`neon`), so
     /// the light theme gets the same purple at a strength that reads on white
     /// instead of a second colour that happens to look similar.
-    pub(crate) fn neon_chip(ui: &mut egui::Ui, p: &Pal, text: &str) {
-        let neon = p.neon;
-        egui::Frame::none()
-            .fill(v2rayrust::theme::tint(neon, p.bg, 0.28))
-            .stroke(Stroke::new(1.0_f32, neon.gamma_multiply(0.60)))
-            .rounding(Rounding::same(5.0))
-            .inner_margin(egui::Margin::symmetric(8.0, 3.0))
-            .show(ui, |ui| {
-                let r = ui.label(
-                    RichText::new(v2rayrust::lang::tr_any_shaped(text))
-                        .size(px(11.5))
-                        .strong()
-                        .color(neon),
-                );
-                // the glow: dim, wide, and outside the chip, so the edge stays
-                // the brightest thing in the row
-                ui.painter().rect_stroke(
-                    r.rect.expand(3.0),
-                    Rounding::same(7.0),
-                    Stroke::new(3.0_f32, neon.gamma_multiply(0.16)),
-                );
-            });
-    }
-
     /// Does this text answer the search? See `v2rayrust::settings_search`.
-    pub(crate) fn settings_hit(q: &str, text: &str) -> bool {
-        v2rayrust::settings_search::hit(q, text)
-    }
-
     /// Whether a section has anything to show for the current search.
-    pub(crate) fn section_on(q: &str, name: &str) -> bool {
-        v2rayrust::settings_search::section_on(q, name)
-    }
 
     // ---------------------------------------------------------------------
     // The page's shapes: one card per group, one line per setting.
     // ---------------------------------------------------------------------
 
     /// A line across the card: the seam under a heading, and between rows.
-    pub(crate) fn hairline(ui: &mut egui::Ui, p: &Pal) {
-        let w = ui.available_width();
-        let (r, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), egui::Sense::hover());
-        ui.painter().rect_filled(r, Rounding::same(0.5), p.border);
-    }
-
-    /// The direction the words read in, for the blocks that place widgets
-    /// rather than paint them: Arabic starts at the right edge.
-    pub(crate) fn lead_layout() -> egui::Layout {
-        match v2rayrust::lang::get() {
-            v2rayrust::lang::Lang::Arabic => egui::Layout::right_to_left(Align::Center),
-            v2rayrust::lang::Lang::English => egui::Layout::left_to_right(Align::Center),
-        }
-    }
-
     /// One line laid out in the reading direction, with a height of its own.
     /// `with_layout` claims every pixel left on the page, which would push the
     /// rest of the card off the bottom: this asks for exactly one line.
@@ -105,306 +41,26 @@ impl App {
     /// separated by a hairline instead of by a card each. The heading starts at
     /// the leading edge and carries the group's own state, so a glance at the
     /// top of the card answers what is in force without reading a row.
-    pub(crate) fn group<R>(
-        ui: &mut egui::Ui,
-        p: &Pal,
-        title: &str,
-        chips: &[(&str, ChipTone)],
-        body: impl FnOnce(&mut egui::Ui) -> R,
-    ) -> R {
-        let mut out: Option<R> = None;
-        egui::Frame::none()
-            .fill(p.card)
-            .stroke(Stroke::new(1.0_f32, p.border))
-            .rounding(Rounding::same(12.0))
-            .inner_margin(egui::Margin::symmetric(18.0, 14.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                Self::section(ui, p, title, chips);
-                ui.add_space(11.0);
-                Self::hairline(ui, p);
-                ui.add_space(3.0);
-                out = Some(body(ui));
-            });
-        out.expect("a group always draws its body")
-    }
-
     /// Whether this row answers the page's search, in either language: the
     /// words it was written with and the words the table has for them.
-    pub(crate) fn row_on(q: &str, label: &str, hint: Option<&str>, tip: &str) -> bool {
-        let hint = hint.unwrap_or("");
-        let other = format!(
-            "{} {} {}",
-            v2rayrust::lang::ar(label),
-            v2rayrust::lang::ar(hint),
-            v2rayrust::lang::ar(tip)
-        );
-        Self::settings_hit(q, &format!("{label} {hint} {tip} {other}"))
-    }
-
     /// One setting: its words at the leading edge, its control at the trailing
     /// one, and the explanation behind the mark beside the words rather than in
     /// a paragraph under them. Returns whether the control changed anything.
-    pub(crate) fn row(
-        ui: &mut egui::Ui,
-        p: &Pal,
-        label: &str,
-        hint: Option<&str>,
-        tip: &str,
-        control_w: f32,
-        control: impl FnOnce(&mut egui::Ui, egui::Rect) -> bool,
-    ) -> bool {
-        let q: String = ui
-            .data(|d| d.get_temp(egui::Id::new("settings_query")))
-            .unwrap_or_default();
-        if !Self::row_on(&q, label, hint, tip) {
-            return false;
-        }
-        // A row is drawn to the width it has, not the width it would like: at
-        // his 4K and 200% the window is narrow in logical points, and a
-        // description painted on one unwrapped line ran off the edge mid-word.
-        // The words wrap, and a row that cannot fit them beside its control puts
-        // the control underneath.
-        let available = ui.available_width();
-        let shape = v2rayrust::layout::row_shape(available, control_w);
-        let words_w = v2rayrust::layout::words_width(available, control_w);
-        let label_font = FontId::proportional(px(13.5));
-        let label_galley = ui.painter().layout(
-            v2rayrust::lang::tr_any_shaped(label).to_string(),
-            label_font,
-            p.text,
-            words_w,
-        );
-        let hint_galley = hint.map(|hs| {
-            ui.painter().layout(
-                v2rayrust::lang::tr_any_shaped(hs).to_string(),
-                FontId::proportional(px(10.5)),
-                p.muted,
-                words_w,
-            )
-        });
-        let label_h = label_galley.size().y;
-        let hint_h = hint_galley.as_ref().map(|g| g.size().y + 3.0).unwrap_or(0.0);
-        let text_h = label_h + hint_h;
-        let h = match shape {
-            v2rayrust::layout::Shape::Side => (text_h + 20.0).max(46.0),
-            v2rayrust::layout::Shape::Stacked => text_h + 26.0 + 18.0,
-        };
-        let w = available;
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
-        let rtl = Self::lead_right();
-        // the control's own rect: on the trailing edge of a side-by-side row, and
-        // on its own line under the words when the row stacks
-        let cr = match shape {
-            v2rayrust::layout::Shape::Side => egui::Rect::from_min_size(
-                egui::pos2(
-                    if rtl { rect.left() } else { rect.right() - control_w },
-                    rect.center().y - 13.0,
-                ),
-                egui::vec2(control_w, 26.0),
-            ),
-            v2rayrust::layout::Shape::Stacked => egui::Rect::from_min_size(
-                egui::pos2(
-                    if rtl {
-                        rect.right() - control_w.min(rect.width())
-                    } else {
-                        rect.left()
-                    },
-                    rect.top() + text_h + 8.0,
-                ),
-                egui::vec2(control_w.min(rect.width()), 26.0),
-            ),
-        };
-        let (x, anchor) = if rtl {
-            (rect.right(), Align2::RIGHT_TOP)
-        } else {
-            (rect.left(), Align2::LEFT_TOP)
-        };
-        let ty = match shape {
-            v2rayrust::layout::Shape::Side => {
-                if hint.is_some() {
-                    rect.top() + 11.0
-                } else {
-                    rect.top() + (rect.height() - label_h) / 2.0
-                }
-            }
-            v2rayrust::layout::Shape::Stacked => rect.top() + 4.0,
-        };
-        let _ = anchor;
-        // the galley is laid out already: painting it at the row's own leading
-        // edge is what makes it wrap inside the row instead of past it
-        let lx = if rtl {
-            rect.right() - label_galley.size().x
-        } else {
-            rect.left()
-        };
-        ui.painter().galley(egui::pos2(lx, ty), label_galley.clone(), p.text);
-        if let Some(g) = &hint_galley {
-            let hx = if rtl { rect.right() - g.size().x } else { rect.left() };
-            ui.painter().galley(egui::pos2(hx, ty + label_h + 3.0), g.clone(), p.muted);
-        }
-        // the mark: the long explanation, one hover away, so it is kept rather
-        // than deleted and it costs the page no line
-        let tw = label_galley.size().x;
-        let cx = if rtl { x - tw - 12.0 } else { x + tw + 12.0 };
-        let centre = egui::pos2(cx, ty + 7.0);
-        let mark = ui.interact(
-            egui::Rect::from_center_size(centre, egui::vec2(16.0, 16.0)),
-            ui.id().with(("info", label)),
-            egui::Sense::hover(),
-        );
-        ui.painter()
-            .circle_stroke(centre, 5.5, Stroke::new(1.0_f32, p.overlay0));
-        ui.painter().text(
-            centre,
-            Align2::CENTER_CENTER,
-            "i",
-            FontId::proportional(px(8.5)),
-            p.muted,
-        );
-        mark.on_hover_text(Self::tip(ui, tip));
-        // `new_child` and not `allocate_new_ui`: the latter advances the page's
-        // cursor to the child's own rect, which is shorter than the row and
-        // lands inside it, so every row overlapped the one after it.
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(cr)
-                .layout(egui::Layout::left_to_right(Align::Center)),
-        );
-        control(&mut child, cr)
-    }
-
     /// One labelled DNS field. A function and not a closure: the two fields
     /// borrow the app's own strings, and a closure that did both could not.
-    fn dns_field(
-        ui: &mut egui::Ui,
-        p: &Pal,
-        label: &'static str,
-        buf: &mut String,
-        hint: &'static str,
-        narrow: bool,
-    ) {
-        ui.label(RichText::new(t(label)).size(px(11.5)).color(p.muted));
-        ui.add(
-            egui::TextEdit::singleline(buf)
-                .desired_width(if narrow { 200.0 } else { 150.0 })
-                .hint_text(t(hint))
-                .font(TextStyle::Monospace),
-        );
-    }
-
     /// The Save button the DNS fields carry, in the one shape the page uses.
-    fn save_button(ui: &mut egui::Ui, p: &Pal) -> bool {
-        ui.add(
-            egui::Button::new(RichText::new(t("Save")).size(px(11.5)).color(p.on_accent))
-                .fill(p.accent)
-                .rounding(Rounding::same(7.0))
-                .min_size(egui::vec2(64.0, 26.0)),
-        )
-        .clicked()
-    }
-
     /// A row that turns one setting on or off.
-    pub(crate) fn toggle_row(
-        ui: &mut egui::Ui,
-        p: &Pal,
-        label: &str,
-        hint: Option<&str>,
-        tip: &str,
-        v: &mut bool,
-    ) -> bool {
-        let id = ui.id().with(("pill", label));
-        let mut now = *v;
-        let changed = Self::row(ui, p, label, hint, tip, 44.0, |ui, cr| {
-            let pill = egui::Rect::from_center_size(cr.center(), egui::vec2(40.0, 20.0));
-            if Self::pill(ui, pill, p, now, id) {
-                now = !now;
-                true
-            } else {
-                false
-            }
-        });
-        if changed {
-            *v = now;
-        }
-        changed
-    }
-
     /// A row whose control is a choice of a few words: the language, the theme,
     /// the resolver, how often the per-app numbers are read.
     // One argument per thing the row draws, deliberately: a struct here would be
     // one more place to forget a field when a setting gains a part, and every
     // caller would carry it for the two rows that use it.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn choice_row(
-        ui: &mut egui::Ui,
-        p: &Pal,
-        label: &str,
-        tip: &str,
-        salt: &str,
-        labels: &[&str],
-        active: usize,
-        w: f32,
-    ) -> Option<usize> {
-        let mut pick = None;
-        Self::row(ui, p, label, None, tip, w + 10.0, |ui, cr| {
-            let track = egui::Rect::from_center_size(cr.center(), egui::vec2(w, 26.0));
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(track));
-            pick = Self::segmented(&mut child, salt, labels, active, w, 26.0);
-            false
-        });
-        pick
-    }
 
     /// A field under the row it belongs to: no words of its own, so it reads as
     /// part of the setting above it rather than as another setting.
-    pub(crate) fn field_row<R>(
-        ui: &mut egui::Ui,
-        h: f32,
-        add: impl FnOnce(&mut egui::Ui, egui::Rect) -> R,
-    ) -> R {
-        let w = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(rect.shrink2(egui::vec2(0.0, 5.0)))
-                .layout(Self::lead_layout()),
-        );
-        add(&mut child, rect)
-    }
-
     /// A line of fact: what something is, and what it says right now. No
     /// control, no switch, and no mark: nothing here can be changed.
-    pub(crate) fn fact_row(ui: &mut egui::Ui, p: &Pal, label: &str, value: &str) {
-        let w = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::hover());
-        let rtl = Self::lead_right();
-        let (x, anchor) = if rtl {
-            (rect.right(), Align2::RIGHT_CENTER)
-        } else {
-            (rect.left(), Align2::LEFT_CENTER)
-        };
-        ui.painter().text(
-            egui::pos2(x, rect.center().y),
-            anchor,
-            v2rayrust::lang::tr_any_shaped(label).as_ref(),
-            FontId::proportional(px(11.5)),
-            p.muted,
-        );
-        let (vx, vanchor) = if rtl {
-            (rect.left(), Align2::LEFT_CENTER)
-        } else {
-            (rect.right(), Align2::RIGHT_CENTER)
-        };
-        ui.painter().text(
-            egui::pos2(vx, rect.center().y),
-            vanchor,
-            value,
-            FontId::monospace(px(11.5)),
-            p.text,
-        );
-    }
-
     /// The page's search: a field that reads as part of the page rather than a
     /// hole cut in it, at the leading edge.
     pub(crate) fn settings_search(&mut self, ui: &mut egui::Ui, p: &Pal) {
@@ -526,13 +182,13 @@ impl App {
         // rows of tabs, because 48 rows and four screens in one column is a
         // wall, not an editor.
         self.colour_preview(ui, p);
-        Self::hairline(ui, p);
+        v2rayrust::page::settings::hairline(ui, p);
         // One way back for the whole set, and it says how many colours are his.
         let changed = self.st.theme_overrides.len();
         if changed > 0 {
             let hint = v2rayrust::lang::trf("{} set by you", &[&changed]);
             let mut go = false;
-            Self::row(
+            v2rayrust::page::settings::row(
                 ui,
                 p,
                 "Reset all",
@@ -592,7 +248,7 @@ impl App {
             if group_index != self.colour_group {
                 continue;
             }
-            Self::hairline(ui, p);
+            v2rayrust::page::settings::hairline(ui, p);
             ui.add_space(6.0);
             Self::lead_row(ui, 0.0, |ui| {
                 ui.label(
@@ -695,7 +351,7 @@ impl App {
         // page so the set is complete, and they are read-only because they are
         // not a choice: each one is a role at a fraction of itself, or one role
         // laid over another, and it moves when the role it comes from moves.
-        Self::hairline(ui, p);
+        v2rayrust::page::settings::hairline(ui, p);
         ui.add_space(6.0);
         Self::lead_row(ui, 0.0, |ui| {
             ui.label(
@@ -705,14 +361,14 @@ impl App {
                     .color(p.muted),
             );
         });
-        for (name, made) in Self::derived_colours(p) {
+        for (name, made) in v2rayrust::page::settings::derived_colours(p) {
             let hex = v2rayrust::theme::hex_of(made);
             let hint = format!(
                 "{hex}  ·  {follows}",
                 follows =
                     v2rayrust::lang::tr("follows the colours above, not a setting of its own")
             );
-            Self::row(ui, p, name, Some(&hint), "", 168.0, |ui, cr| {
+            v2rayrust::page::settings::row(ui, p, name, Some(&hint), "", 168.0, |ui, cr| {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
                 child.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
@@ -736,16 +392,6 @@ impl App {
     /// fill and a chip's fill are the role laid over the card, a pressed button
     /// is the accent laid over the page, a section's rule is the heading purple
     /// at 60%, and the bloom's outermost ring is the bloom at 10%.
-    fn derived_colours(p: &Pal) -> [(&'static str, egui::Color32); 5] {
-        [
-            ("the disc's fill", v2rayrust::theme::tint(p.state_up, p.card, 0.12)),
-            ("a chip's fill", v2rayrust::theme::tint(p.ping_good, p.card, 0.16)),
-            ("a pressed button", v2rayrust::theme::tint(p.accent, p.bg, 0.30)),
-            ("a section's rule", p.neon.gamma_multiply(0.60)),
-            ("the bloom's edge", p.bloom.gamma_multiply(0.10)),
-        ]
-    }
-
     /// The preview: the same pieces the colours land on, drawn with the palette
     /// as it stands this frame, so changing a colour changes this in the same
     /// frame. It is a specimen of the real thing, not a picture of it: every
@@ -1076,9 +722,9 @@ impl App {
         spots.push((v2rayrust::preview::role::BORDER, rect));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         child.set_clip_rect(rect);
-        Self::group(&mut child, p, "General", &[], |ui| {
+        v2rayrust::page::settings::group(&mut child, p, "General", &[], |ui| {
             let names: Vec<&str> = Pal::NAMES.iter().map(|(_, l)| *l).collect();
-            let _ = Self::choice_row(
+            let _ = v2rayrust::page::settings::choice_row(
                 ui,
                 p,
                 "Theme",
@@ -1088,8 +734,8 @@ impl App {
                 0,
                 340.0,
             );
-            Self::hairline(ui, p);
-            let _ = Self::choice_row(
+            v2rayrust::page::settings::hairline(ui, p);
+            let _ = v2rayrust::page::settings::choice_row(
                 ui,
                 p,
                 "Per-app refresh",
@@ -1117,7 +763,7 @@ impl App {
             ui.add_space(18.0);
 
             // ---- Interface: the three things he changes without thinking.
-            if Self::section_on(&q, "Connection") {
+            if v2rayrust::page::settings::section_on(&q, "Connection") {
                 // The chip reads the same predicate the rest of the window reads:
                 // a setting that is on with nothing in the firewall is not green,
                 // whatever the mode says. `ks_in_force` is the count the arming
@@ -1146,7 +792,7 @@ impl App {
                 if insecure {
                     chips.push(("insecure allowed", ChipTone::Warn));
                 }
-                Self::group(ui, &p, "Connection", &chips, |ui| {
+                v2rayrust::page::settings::group(ui, &p, "Connection", &chips, |ui| {
                     // The row reads off until an arm's filters are actually in
                     // the firewall: a switch that says on while nothing is armed
                     // is worse than the freeze it used to cost.
@@ -1155,7 +801,7 @@ impl App {
                         self.ks_pending_on,
                     );
                     let mut shown = was_kill;
-                    dirty |= Self::toggle_row(
+                    dirty |= v2rayrust::page::settings::toggle_row(
                         ui,
                         &p,
                         "Kill switch",
@@ -1209,9 +855,9 @@ impl App {
                             KsToggle::Ignore => {}
                         }
                     }
-                    Self::hairline(ui, &p);
+                    v2rayrust::page::settings::hairline(ui, &p);
                     let was_fail_closed = self.st.fail_closed;
-                    dirty |= Self::toggle_row(
+                    dirty |= v2rayrust::page::settings::toggle_row(
                         ui,
                         &p,
                         "Fail closed",
@@ -1226,9 +872,9 @@ impl App {
                             "Fail closed is off: the filters come off with the tunnel, as before."
                         });
                     }
-                    Self::hairline(ui, &p);
+                    v2rayrust::page::settings::hairline(ui, &p);
                     let was_ipv6 = self.st.ipv6;
-                    dirty |= Self::toggle_row(
+                    dirty |= v2rayrust::page::settings::toggle_row(
                         ui,
                         &p,
                         "IPv6 through the tunnel",
@@ -1239,9 +885,9 @@ impl App {
                     if self.st.ipv6 != was_ipv6 && self.state.phase != Phase::Idle {
                         self.log("The IPv6 setting takes effect on the next connection.");
                     }
-                    Self::hairline(ui, &p);
+                    v2rayrust::page::settings::hairline(ui, &p);
                     let was_quic = self.st.allow_quic;
-                    dirty |= Self::toggle_row(
+                    dirty |= v2rayrust::page::settings::toggle_row(
                         ui,
                         &p,
                         "Allow QUIC (UDP 443)",
@@ -1252,8 +898,8 @@ impl App {
                     if self.st.allow_quic != was_quic && self.state.phase != Phase::Idle {
                         self.log("The QUIC setting takes effect on the next connection.");
                     }
-                    Self::hairline(ui, &p);
-                    dirty |= Self::toggle_row(
+                    v2rayrust::page::settings::hairline(ui, &p);
+                    dirty |= v2rayrust::page::settings::toggle_row(
                         ui,
                         &p,
                         "Bypass the local network",
@@ -1261,9 +907,9 @@ impl App {
                         "Send the local network straight out instead of through the tunnel.",
                         &mut self.st.bypass_lan,
                     );
-                    Self::hairline(ui, &p);
+                    v2rayrust::page::settings::hairline(ui, &p);
                     let was_insecure = self.st.allow_insecure;
-                    dirty |= Self::toggle_row(
+                    dirty |= v2rayrust::page::settings::toggle_row(
                         ui,
                         &p,
                         "Allow Insecure (TLS)",
@@ -1284,8 +930,8 @@ impl App {
                         self.st.insecure_confirmed = false;
                         dirty = true;
                     }
-                    Self::hairline(ui, &p);
-                    dirty |= Self::toggle_row(
+                    v2rayrust::page::settings::hairline(ui, &p);
+                    dirty |= v2rayrust::page::settings::toggle_row(
                         ui,
                         &p,
                         "Allow Insecure Ciphers (TLS)",
@@ -1297,7 +943,7 @@ impl App {
                 ui.add_space(18.0);
             }
 
-            if Self::section_on(&q, "DNS") {
+            if v2rayrust::page::settings::section_on(&q, "DNS") {
                 let r = v2rayrust::dns::Resolver::from_stored(&self.st.dns);
                 let (active, name) = match r {
                     // Automatic is Cloudflare's DoH, and a file written before the
@@ -1310,13 +956,13 @@ impl App {
                     v2rayrust::dns::Resolver::Cloudflare => (2, "Cloudflare"),
                     v2rayrust::dns::Resolver::Custom(_) => (3, "Custom"),
                 };
-                Self::group(
+                v2rayrust::page::settings::group(
                     ui,
                     &p,
                     "DNS",
                     &[(name, ChipTone::Neutral)],
                     |ui| {
-                        if let Some(i) = Self::choice_row(
+                        if let Some(i) = v2rayrust::page::settings::choice_row(
                             ui,
                             &p,
                             "Resolver",
@@ -1370,23 +1016,23 @@ impl App {
                             ) == v2rayrust::layout::Shape::Stacked;
                             let mut save = false;
                             if narrow {
-                                Self::field_row(ui, 96.0, |ui, _| {
+                                v2rayrust::page::settings::field_row(ui, 96.0, |ui, _| {
                                     ui.vertical(|ui| {
                                         ui.horizontal(|ui| {
-                                            Self::dns_field(ui, &p, "Primary DNS", &mut self.dns_primary, "1.1.1.1", narrow);
+                                            v2rayrust::page::settings::dns_field(ui, &p, "Primary DNS", &mut self.dns_primary, "1.1.1.1", narrow);
                                         });
                                         ui.horizontal(|ui| {
-                                            Self::dns_field(ui, &p, "Secondary DNS", &mut self.dns_secondary, "1.0.0.1", narrow);
-                                            save = Self::save_button(ui, &p);
+                                            v2rayrust::page::settings::dns_field(ui, &p, "Secondary DNS", &mut self.dns_secondary, "1.0.0.1", narrow);
+                                            save = v2rayrust::page::settings::save_button(ui, &p);
                                         });
                                     });
                                 });
                             } else {
-                                Self::field_row(ui, 44.0, |ui, _| {
+                                v2rayrust::page::settings::field_row(ui, 44.0, |ui, _| {
                                     ui.horizontal(|ui| {
-                                        Self::dns_field(ui, &p, "Primary DNS", &mut self.dns_primary, "1.1.1.1", narrow);
-                                        Self::dns_field(ui, &p, "Secondary DNS", &mut self.dns_secondary, "1.0.0.1", narrow);
-                                        save = Self::save_button(ui, &p);
+                                        v2rayrust::page::settings::dns_field(ui, &p, "Primary DNS", &mut self.dns_primary, "1.1.1.1", narrow);
+                                        v2rayrust::page::settings::dns_field(ui, &p, "Secondary DNS", &mut self.dns_secondary, "1.0.0.1", narrow);
+                                        save = v2rayrust::page::settings::save_button(ui, &p);
                                     });
                                 });
                             }
@@ -1435,10 +1081,10 @@ impl App {
                                 p.muted,
                             );
                         }
-                        Self::hairline(ui, &p);
+                        v2rayrust::page::settings::hairline(ui, &p);
                         let udp = self.st.dns_proto == "udp";
                         let mut udp_now = udp;
-                        if Self::toggle_row(
+                        if v2rayrust::page::settings::toggle_row(
                             ui,
                             &p,
                             "Plain DNS over UDP",
@@ -1450,8 +1096,8 @@ impl App {
                                 if udp_now { "udp".to_string() } else { "tcp".to_string() };
                             dirty = true;
                         }
-                        Self::hairline(ui, &p);
-                        dirty |= Self::toggle_row(
+                        v2rayrust::page::settings::hairline(ui, &p);
+                        dirty |= v2rayrust::page::settings::toggle_row(
                             ui,
                             &p,
                             "DNS over HTTP/3",
@@ -1459,8 +1105,8 @@ impl App {
                             "Use HTTP/3 for an https resolver. Ignored for a plain address.",
                             &mut self.st.dns_h3,
                         );
-                        Self::hairline(ui, &p);
-                        dirty |= Self::toggle_row(
+                        v2rayrust::page::settings::hairline(ui, &p);
+                        dirty |= v2rayrust::page::settings::toggle_row(
                             ui,
                             &p,
                             "Fake IP for names",
@@ -1468,9 +1114,9 @@ impl App {
                             "Answer names with a placeholder address so the tunnel carries the name itself.",
                             &mut self.st.dns_fakeip,
                         );
-                        Self::hairline(ui, &p);
+                        v2rayrust::page::settings::hairline(ui, &p);
                         let was_ads = self.st.block_ads;
-                        dirty |= Self::toggle_row(
+                        dirty |= v2rayrust::page::settings::toggle_row(
                             ui,
                             &p,
                             "Block known ad domains",
@@ -1478,7 +1124,7 @@ impl App {
                             "Reject the domains in a rule set you paste below. Nothing is shipped with the app.",
                             &mut self.st.block_ads,
                         );
-                        Self::field_row(ui, 40.0, |ui, _| {
+                        v2rayrust::page::settings::field_row(ui, 40.0, |ui, _| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.st.ads_url)
                                     .desired_width(ui.available_width() - 8.0)
@@ -1505,8 +1151,8 @@ impl App {
                         }
                         // the lookup: a thing you do when a DNS setting is not
                         // behaving, so it lives here, under the settings
-                        Self::hairline(ui, &p);
-                        let go = Self::row(
+                        v2rayrust::page::settings::hairline(ui, &p);
+                        let go = v2rayrust::page::settings::row(
                             ui,
                             &p,
                             "Look up a name",
@@ -1537,13 +1183,13 @@ impl App {
                 ui.add_space(18.0);
             }
 
-            if Self::section_on(&q, "Appearance") {
-                Self::group(ui, &p, "Appearance", &[], |ui| {
+            if v2rayrust::page::settings::section_on(&q, "Appearance") {
+                v2rayrust::page::settings::group(ui, &p, "Appearance", &[], |ui| {
                     let cur = Pal::index_of(&self.st.theme);
                     // the labels come from the one list the palette keeps, so a
                     // theme added there is offered here without a second edit
                     let names: Vec<&str> = Pal::NAMES.iter().map(|(_, l)| *l).collect();
-                    if let Some(i) = Self::choice_row(
+                    if let Some(i) = v2rayrust::page::settings::choice_row(
                         ui,
                         &p,
                         "Theme",
@@ -1555,7 +1201,7 @@ impl App {
                     ) {
                         self.set_theme(Pal::NAMES[i].0);
                     }
-                    Self::hairline(ui, &p);
+                    v2rayrust::page::settings::hairline(ui, &p);
                     // ---- The type: the size every string is drawn at, and the
                     // face the Latin half of it is drawn in. The size is one
                     // number the font set carries, so a label, a number and a log
@@ -1563,7 +1209,7 @@ impl App {
                     // Latin, because the Arabic forms stay on the bundled face.
                     let size_labels = [t("Small"), t("Normal"), t("Large"), t("Largest")];
                     let cur = v2rayrust::fonts::scale_index(self.st.font_scale);
-                    if let Some(i) = Self::choice_row(
+                    if let Some(i) = v2rayrust::page::settings::choice_row(
                         ui,
                         &p,
                         "Text size",
@@ -1575,7 +1221,7 @@ impl App {
                     ) {
                         self.set_font_scale(v2rayrust::fonts::SCALES[i]);
                     }
-                    Self::hairline(ui, &p);
+                    v2rayrust::page::settings::hairline(ui, &p);
                     // Only the faces this machine passed the Arabic gate for are
                     // in this row: a face without the letter forms this window
                     // draws would turn every Arabic word into empty boxes, so it
@@ -1592,7 +1238,7 @@ impl App {
                         .iter()
                         .position(|(id, _)| *id == self.st.font_family)
                         .unwrap_or(0);
-                    if let Some(i) = Self::choice_row(
+                    if let Some(i) = v2rayrust::page::settings::choice_row(
                         ui,
                         &p,
                         "Font",
@@ -1607,12 +1253,12 @@ impl App {
                             self.set_font_family(&id);
                         }
                     }
-                    Self::hairline(ui, &p);
+                    v2rayrust::page::settings::hairline(ui, &p);
                     let cur = match self.st.lang {
                         v2rayrust::lang::Lang::Arabic => 0,
                         v2rayrust::lang::Lang::English => 1,
                     };
-                    if let Some(i) = Self::choice_row(
+                    if let Some(i) = v2rayrust::page::settings::choice_row(
                         ui,
                         &p,
                         "Language",
@@ -1628,15 +1274,15 @@ impl App {
                             v2rayrust::lang::Lang::English
                         });
                     }
-                    Self::hairline(ui, &p);
+                    v2rayrust::page::settings::hairline(ui, &p);
                     
-                    Self::hairline(ui, &p);
+                    v2rayrust::page::settings::hairline(ui, &p);
                     let cur = match self.st.traffic_period_ms {
                         500 => 0,
                         2000 => 2,
                         _ => 1,
                     };
-                    if let Some(i) = Self::choice_row(
+                    if let Some(i) = v2rayrust::page::settings::choice_row(
                         ui,
                         &p,
                         "Per-app refresh",
@@ -1658,12 +1304,12 @@ impl App {
                             self.log("Per-app refresh changed. It takes effect on the next connection.");
                         }
                     }
-                    Self::hairline(ui, &p);
+                    v2rayrust::page::settings::hairline(ui, &p);
     let mut go = false;
                         let hint = v2rayrust::lang::tr(
                             "Every colour the window draws with, in its own window.",
                         );
-                        Self::row(ui, &p, "Colour editor", Some(hint), "", 200.0, |ui, cr| {
+                        v2rayrust::page::settings::row(ui, &p, "Colour editor", Some(hint), "", 200.0, |ui, cr| {
                             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
                             go = child
                                 .button(RichText::new(v2rayrust::lang::tr("Open")).size(px(12.0)))
@@ -1677,9 +1323,9 @@ impl App {
                 ui.add_space(18.0);
             }
 
-            if Self::section_on(&q, "Servers") {
-                Self::group(ui, &p, "Servers", &[], |ui| {
-                    dirty |= Self::toggle_row(
+            if v2rayrust::page::settings::section_on(&q, "Servers") {
+                v2rayrust::page::settings::group(ui, &p, "Servers", &[], |ui| {
+                    dirty |= v2rayrust::page::settings::toggle_row(
                         ui,
                         &p,
                         "Update subscriptions automatically",
@@ -1687,15 +1333,15 @@ impl App {
                         "With this off, a subscription is downloaded only when you press Refresh in the Subscriptions window. Nothing is ever downloaded from an address you did not add.",
                         &mut self.st.auto_update_subs,
                     );
-                    Self::hairline(ui, &p);
+                    v2rayrust::page::settings::hairline(ui, &p);
                     // Whether the list sorts itself when a ping pass finishes.
                     // Off by default: a list that moves on its own is the kind
                     // of thing people either want or hate, and it is his list.
                     // The one switch here that exists for a measurement rather
                     // than for a preference. Off by default: it makes every
                     // connection wait longer, and it is not a fix.
-                    Self::hairline(ui, &p);
-                    dirty |= Self::toggle_row(
+                    v2rayrust::page::settings::hairline(ui, &p);
+                    dirty |= v2rayrust::page::settings::toggle_row(
                         ui,
                         &p,
                         "Wait 10 seconds for a server that does not answer",
@@ -1703,8 +1349,8 @@ impl App {
                         "The core gives up on a connection after 6 seconds. This waits 10 instead. It is a measurement, not a fix: a run with it on and a run with it off is how a queue at the server is told apart from a hard limit there.",
                         &mut self.st.dial_timeout_10s,
                     );
-                    Self::hairline(ui, &p);
-                    dirty |= Self::toggle_row(
+                    v2rayrust::page::settings::hairline(ui, &p);
+                    dirty |= v2rayrust::page::settings::toggle_row(
                         ui,
                         &p,
                         "Sort the list by ping after a ping pass",
@@ -1716,15 +1362,15 @@ impl App {
                 ui.add_space(18.0);
             }
 
-            if Self::section_on(&q, "Startup") {
+            if v2rayrust::page::settings::section_on(&q, "Startup") {
                 let mode_chip = if self.mode == Mode::Vpn {
                     "VPN mode only"
                 } else {
                     "proxy mode"
                 };
-                Self::group(ui, &p, "Startup", &[(mode_chip, ChipTone::Neutral)], |ui| {
+                v2rayrust::page::settings::group(ui, &p, "Startup", &[(mode_chip, ChipTone::Neutral)], |ui| {
                     let was_start = self.st.start_with_windows;
-                    dirty |= Self::toggle_row(
+                    dirty |= v2rayrust::page::settings::toggle_row(
                         ui,
                         &p,
                         "Start with Windows",
@@ -1752,8 +1398,8 @@ impl App {
                     Self::lead_row(ui, 18.0, |ui| {
                         Self::paragraph(ui, &note, 10.5, p.muted);
                     });
-                    Self::hairline(ui, &p);
-                    dirty |= Self::toggle_row(
+                    v2rayrust::page::settings::hairline(ui, &p);
+                    dirty |= v2rayrust::page::settings::toggle_row(
                         ui,
                         &p,
                         "Connect on launch",
@@ -1765,15 +1411,15 @@ impl App {
                 ui.add_space(18.0);
             }
 
-            if Self::section_on(&q, "Diagnostics") {
+            if v2rayrust::page::settings::section_on(&q, "Diagnostics") {
                 let log_chip = if self.st.detailed_log {
                     ("verbose · two lines per connection", ChipTone::Warn)
                 } else {
                     ("errors only", ChipTone::Neutral)
                 };
-                Self::group(ui, &p, "Diagnostics", &[log_chip], |ui| {
+                v2rayrust::page::settings::group(ui, &p, "Diagnostics", &[log_chip], |ui| {
                     let was_detailed = self.st.detailed_log;
-                    dirty |= Self::toggle_row(
+                    dirty |= v2rayrust::page::settings::toggle_row(
                         ui,
                         &p,
                         "Detailed log (troubleshooting)",
@@ -1784,8 +1430,8 @@ impl App {
                     if self.st.detailed_log != was_detailed && self.state.phase != Phase::Idle {
                         self.log("The log setting takes effect on the next connection.");
                     }
-                    Self::hairline(ui, &p);
-                    let restore = Self::row(
+                    v2rayrust::page::settings::hairline(ui, &p);
+                    let restore = v2rayrust::page::settings::row(
                         ui,
                         &p,
                         "Restore network",
@@ -1809,8 +1455,8 @@ impl App {
                     if restore {
                         self.restore_network();
                     }
-                    Self::hairline(ui, &p);
-                    let check = Self::row(
+                    v2rayrust::page::settings::hairline(ui, &p);
+                    let check = v2rayrust::page::settings::row(
                         ui,
                         &p,
                         "Check the core",
@@ -1834,10 +1480,10 @@ impl App {
                     }
                     if let Some(v) = &self.core_version {
                         let line = trf("this folder: {}", &[&v.trim()]);
-                        Self::fact_row(ui, &p, "", &line);
+                        v2rayrust::page::settings::fact_row(ui, &p, "", &line);
                     }
-                    Self::hairline(ui, &p);
-                    let update = Self::row(
+                    v2rayrust::page::settings::hairline(ui, &p);
+                    let update = v2rayrust::page::settings::row(
                         ui,
                         &p,
                         "Update the core",
@@ -1877,16 +1523,16 @@ impl App {
                                     &format!("{:.1}", *total as f64 / 1_000_000.0),
                                 ],
                             );
-                            Self::fact_row(ui, &p, "", &line);
+                            v2rayrust::page::settings::fact_row(ui, &p, "", &line);
                         }
                         (_, Some(m)) => {
                             let line = v2rayrust::lang::tr_any_shaped(m).to_string();
-                            Self::fact_row(ui, &p, "", &line);
+                            v2rayrust::page::settings::fact_row(ui, &p, "", &line);
                         }
                         _ => {}
                     }
-                    Self::hairline(ui, &p);
-                    let rules = Self::row(
+                    v2rayrust::page::settings::hairline(ui, &p);
+                    let rules = v2rayrust::page::settings::row(
                         ui,
                         &p,
                         "Check the rule set for updates",
@@ -1918,9 +1564,9 @@ impl App {
                     }
                     if let Some(m) = &self.ruleset_msg {
                         let line = m.clone();
-                        Self::fact_row(ui, &p, "", &line);
+                        v2rayrust::page::settings::fact_row(ui, &p, "", &line);
                     }
-                    Self::hairline(ui, &p);
+                    v2rayrust::page::settings::hairline(ui, &p);
                     let core = match &self.core_version {
                         Some(v) => format!("sing-box {v}"),
                         None => "sing-box".to_string(),
@@ -1932,7 +1578,7 @@ impl App {
                         ("Data folder", store::data_dir().display().to_string()),
                         ("Self-test", "V2RayRust.exe --selftest".to_string()),
                     ] {
-                        Self::fact_row(ui, &p, k, &v);
+                        v2rayrust::page::settings::fact_row(ui, &p, k, &v);
                     }
                 });
                 ui.add_space(18.0);
@@ -1958,7 +1604,6 @@ impl App {
 
     /// Drop the servers this run could not read, so the file can be written
     /// again. The copy taken before this build is still on disk.
-
     pub(crate) fn forget_unreadable_servers(&mut self) {
         let bad = self.st.bad_servers.clone();
         self.st.servers.retain(|s| !bad.contains(&s.name));
@@ -1978,7 +1623,6 @@ impl App {
     /// The "connect on launch" switch. The decision and its reason come from a
     /// pure function, so a refusal is never a guess: the line in the log says
     /// exactly why nothing was dialled.
-
     pub(crate) fn connect_on_launch(&mut self) {
         use v2rayrust::autostart::{self, OnLaunch};
         match autostart::on_launch(
@@ -1997,7 +1641,6 @@ impl App {
 
     /// Put the "start with Windows" switch into effect, or take it away. The
     /// exact words of a failure go to the log; the window gets a sentence.
-
     pub(crate) fn apply_autostart(&mut self) {
         let exe = v2rayrust::autostart::this_exe();
         let vpn = self.mode == Mode::Vpn;

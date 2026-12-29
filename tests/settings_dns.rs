@@ -57,7 +57,7 @@ fn the_two_fields_are_drawn_only_for_custom() {
     assert!(custom_at < other_at, "the two branches are in the wrong order");
     let mut seen = 0;
     let mut at = 0;
-    while let Some(i) = s[at..].find("Self::dns_field(") {
+    while let Some(i) = s[at..].find("settings::dns_field(") {
         let i = at + i;
         assert!(
             i > custom_at && i < other_at,
@@ -135,10 +135,12 @@ fn the_address_is_drawn_whenever_there_is_one() {
 /// goes through `row()`, so the wrap is fixed once, there.
 #[test]
 fn a_description_wraps_instead_of_clipping() {
-    let s = source("src/ui/settings.rs");
-    let at = s.find("    pub(crate) fn row(").expect("row() is gone");
+    // the row lives in the library now, so it can be drawn offscreen: the gate
+    // reads it where it is rather than where it used to be
+    let s = source("src/page/settings.rs");
+    let at = s.find("pub fn row(").expect("row() is gone");
     let rest = &s[at..];
-    let end = rest.find("    /// The Save button").expect("row() has no end");
+    let end = rest.find("pub fn dns_field(").expect("row() has no end");
     let body = &rest[..end];
     assert!(
         !body.contains("layout_no_wrap"),
@@ -146,11 +148,11 @@ fn a_description_wraps_instead_of_clipping() {
          past the frame edge"
     );
     assert!(
-        body.contains("v2rayrust::layout::row_shape("),
+        body.contains("layout::row_shape("),
         "the row does not ask whether its label fits beside its control"
     );
     assert!(
-        body.contains("v2rayrust::layout::words_width("),
+        body.contains("layout::words_width("),
         "the row does not give its words a width to wrap into"
     );
 }

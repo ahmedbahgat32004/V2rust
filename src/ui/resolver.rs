@@ -174,7 +174,7 @@ impl App {
         // The name, under the row that names it. Enter does what the row's
         // button does, because a field that only answers a mouse is a field
         // that gets typed into twice.
-        Self::field_row(ui, 40.0, |ui, _| {
+        v2rayrust::page::settings::field_row(ui, 40.0, |ui, _| {
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.resolver_input)
                     .desired_width(320.0)
