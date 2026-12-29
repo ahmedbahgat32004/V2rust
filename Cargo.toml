@@ -35,6 +35,11 @@ required-features = ["gui"]
 # by name for that reason: `cargo test --tests` alone would skip it, and a test
 # that is skipped everywhere is not a test.
 [[test]]
+name = "settings_rows"
+required-features = ["pages"]
+path = "tests/settings_rows.rs"
+
+[[test]]
 name = "log_page"
 required-features = ["pages"]
 

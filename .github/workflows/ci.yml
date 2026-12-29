@@ -443,6 +443,7 @@ jobs:
       # target whose required feature is off, and a test skipped everywhere is
       # not a test. No adapter means no picture: the step prints that and passes.
       - run: cargo test --test log_page --features pages -- --nocapture
+      - run: cargo test --test settings_rows --features pages -- --nocapture
 
   # The declared minimum, actually run. A rust-version that CI never uses is the
   # same lie as no rust-version at all.

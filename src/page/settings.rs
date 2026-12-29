@@ -406,10 +406,14 @@ pub fn pill(
         let resp = ui.interact(rect, id, egui::Sense::click());
         ui.painter()
             .rect(rect, Rounding::same(8.0), fill, Stroke::new(1.0_f32, edge));
+        // The word is translated and shaped like every other word on the page:
+        // it was drawn as the raw literal, so every toggle in the Arabic window
+        // said "on" and "off" in English while the table had the Arabic for
+        // both. Painted, not laid out, so it has to be shaped here.
         ui.painter().text(
             rect.center(),
             Align2::CENTER_CENTER,
-            if on { "on" } else { "off" },
+            crate::lang::tr_any_shaped(if on { "on" } else { "off" }).as_ref(),
             FontId::proportional(px(9.5)),
             ink,
         );

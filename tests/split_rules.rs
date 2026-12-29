@@ -2245,3 +2245,24 @@ fn a_trailing_group_is_not_inside_a_horizontal_row() {
         bad.join("\n")
     );
 }
+
+/// The toggle pill's word is a word on the page, so it goes through the table.
+///
+/// It was painted as the raw literal, and the table has had the Arabic for both
+/// "on" and "off" for months: every toggle in the Arabic window said the English
+/// word inside an otherwise Arabic row. The render is what found it, so the
+/// check is here rather than in a picture nobody takes twice.
+#[test]
+fn the_toggle_pill_speaks_the_page_language() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let s = std::fs::read_to_string(root.join("src").join("page").join("settings.rs"))
+        .expect("src/page/settings.rs");
+    let at = s.find("pub fn pill(").expect("pill() is gone");
+    let end = s[at..].find("pub fn segmented(").expect("pill() has no end");
+    let body = &s[at..at + end];
+    assert!(
+        body.contains("tr_any_shaped("),
+        "src/page/settings.rs - the pill paints its word without the table, so a toggle in the \
+         Arabic window says \"on\" and \"off\" in English"
+    );
+}
