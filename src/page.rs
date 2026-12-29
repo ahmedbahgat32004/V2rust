@@ -26,6 +26,38 @@ pub fn lead_right() -> bool {
     matches!(crate::lang::get(), crate::lang::Lang::Arabic)
 }
 
+/// The layout a row starts from: its leading edge in this language.
+///
+/// Arabic leads from the right, so the label goes there and the trailing group
+/// that follows it packs from the left - the two ends of the row, which is what
+/// the rail's rule asks for. English is unchanged: this is the layout
+/// `ui.horizontal` already used, so a row that swaps to it draws the same pixels
+/// in English and only moves in Arabic.
+pub fn lead_layout() -> egui::Layout {
+    match crate::lang::get() {
+        crate::lang::Lang::Arabic => egui::Layout::right_to_left(egui::Align::Center),
+        crate::lang::Lang::English => egui::Layout::left_to_right(egui::Align::Center),
+    }
+}
+
+/// One row that starts at the leading edge and is as tall as `h` - `0.0` for a
+/// row that is as tall as what is in it.
+///
+/// `with_layout` on its own claims every pixel left on the page, which would
+/// push the rest of the page off the bottom: this asks for one row.
+pub fn lead_row(ui: &mut egui::Ui, h: f32, add: impl FnOnce(&mut egui::Ui)) {
+    // English already reads this way and `ui.horizontal` is the row that draws
+    // it; sending it through the allocation below moves the title by a pixel
+    // for nothing. Arabic has no horizontal equivalent, so it takes the row
+    // that asks for its own width and reads from the right.
+    if !lead_right() && h == 0.0 {
+        ui.horizontal(|ui| add(ui));
+        return;
+    }
+    let w = ui.available_width();
+    ui.allocate_ui_with_layout(egui::vec2(w, h), lead_layout(), |ui| add(ui));
+}
+
 /// The layout for a row that fills from the trailing edge.
 pub fn trailing_layout() -> egui::Layout {
     match crate::lang::get() {
@@ -172,7 +204,7 @@ pub fn scroll<R>(
 
 /// The Log page, drawn from what its host can answer.
 pub mod log {
-    use super::{px, scroll, tip, trailing_layout};
+    use super::{lead_row, px, scroll, tip, trailing_layout};
     use crate::lang::tr;
     use crate::logrows::{Ink, LogRow};
     use crate::theme::Pal;
@@ -203,7 +235,9 @@ pub mod log {
     pub fn draw_log_page<H: LogHost>(host: &mut H, ui: &mut egui::Ui) {
 
         let p = host.pal();
-        ui.horizontal(|ui| {
+        // The row leads from this language's edge: the title at the right in
+        // Arabic, and the buttons at the other end of the same row.
+        lead_row(ui, 0.0, |ui| {
             ui.label(RichText::new(tr("Log")).size(px(12.0)).strong().color(p.text));
             ui.with_layout(trailing_layout(), |ui| {
                 if ui

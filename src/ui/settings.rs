@@ -98,10 +98,7 @@ impl App {
     /// `with_layout` claims every pixel left on the page, which would push the
     /// rest of the card off the bottom: this asks for exactly one line.
     pub(crate) fn lead_row(ui: &mut egui::Ui, h: f32, add: impl FnOnce(&mut egui::Ui)) {
-        let w = ui.available_width();
-        ui.allocate_ui_with_layout(egui::vec2(w, h), Self::lead_layout(), |ui| {
-            add(ui);
-        });
+        v2rayrust::page::lead_row(ui, h, add);
     }
 
     /// One group of settings: a card with its heading inside it, and its rows

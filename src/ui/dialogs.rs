@@ -200,7 +200,7 @@ impl App {
                         let mut act: Option<(u8, String)> = None;
                         for sub in &self.st.subs {
                             let line = v2rayrust::subprofile::quota_summary(&sub.profile());
-                            ui.horizontal(|ui| {
+                            Self::lead_row(ui, 0.0, |ui| {
                                 if sub.last_error.is_some() {
                                     let (dot, _) = ui
                                         .allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());

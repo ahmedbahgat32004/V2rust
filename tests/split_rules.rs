@@ -2187,3 +2187,55 @@ fn every_dialog_title_is_asked_for_in_his_language() {
         raw.len()
     );
 }
+
+/// A row that has a trailing group has to put it at the trailing edge.
+///
+/// `ui.horizontal` always starts at the left, so a trailing group inside one
+/// packs straight after the label: in Arabic that puts the title and the
+/// controls against the same edge and leaves the other end of the row empty.
+/// The row has to start from `lead_row`, which reads from this language's edge.
+#[test]
+fn a_trailing_group_is_not_inside_a_horizontal_row() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files = [
+        "src/page.rs",
+        "src/ui/apps.rs",
+        "src/ui/home.rs",
+        "src/ui/card.rs",
+        "src/ui/dialogs.rs",
+        "src/ui/settings.rs",
+        "src/ui/mod.rs",
+        "src/ui/resolver.rs",
+    ];
+    let mut bad = Vec::new();
+    for f in files {
+        let src = std::fs::read_to_string(root.join(f)).expect(f);
+        let lines: Vec<&str> = src.lines().collect();
+        for (i, l) in lines.iter().enumerate() {
+            if !l.contains("ui.horizontal(") {
+                continue;
+            }
+            let indent = l.len() - l.trim_start().len();
+            for (j, m) in lines.iter().enumerate().skip(i + 1) {
+                let here = m.len() - m.trim_start().len();
+                if !m.trim().is_empty() && here <= indent {
+                    break;
+                }
+                if m.contains("trailing_layout()") {
+                    bad.push(format!(
+                        "{}:{} - the trailing group is inside the row that starts at line {}",
+                        f,
+                        j + 1,
+                        i + 1
+                    ));
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "these rows pack the trailing group after the label instead of at the trailing edge:\n{}",
+        bad.join("\n")
+    );
+}

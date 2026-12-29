@@ -107,7 +107,7 @@ impl App {
                 );
             });
             for exe in &ignored {
-                ui.horizontal(|ui| {
+                Self::lead_row(ui, 0.0, |ui| {
                     ui.label(
                         RichText::new(exe)
                             .size(px(10.5))
@@ -199,7 +199,7 @@ impl App {
                 (None, true) => tr("Not running. The rule is still in the config; set it back to Proxy to remove it.").to_string(),
                 (None, false) => trf("{} has no program file behind it, so it cannot be a rule.", &[&name]),
             };
-            ui.horizontal(|ui| {
+            Self::lead_row(ui, 0.0, |ui| {
                 // The rule column and the counter are the row's trailing width,
                 // and they come out of the line first: what is left is the name
                 // column. Taking them out afterwards is what let a long path on

@@ -90,7 +90,7 @@ impl App {
                 .inner_margin(egui::Margin::symmetric(14.0, 10.0));
             frame.show(ui, |ui| {
                 ui.set_width(w - 28.0);
-                ui.horizontal(|ui| {
+                Self::lead_row(ui, 0.0, |ui| {
                     ui.label(
                         RichText::new("\u{26a0}")
                             .size(px(13.0))
@@ -140,7 +140,7 @@ impl App {
             });
             ui.add_space(10.0);
         }
-        ui.horizontal(|ui| {
+        Self::lead_row(ui, 0.0, |ui| {
             // the subscription behind the selected server, as it describes
             // itself: nothing here is invented, and an empty line is not shown
             if let Some(sub) = self
@@ -231,7 +231,7 @@ impl App {
                     .stroke(Stroke::new(1.0_f32, tint(p.err, p.border, 0.5)))
                     .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        Self::lead_row(ui, 0.0, |ui| {
                             ui.vertical(|ui| {
                                 ui.label(
                                     RichText::new(v2rayrust::lang::tr_any_shaped(&e).to_string())
