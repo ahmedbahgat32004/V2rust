@@ -2355,3 +2355,27 @@ fn choosing_the_language_that_is_already_saved_still_applies_it() {
          the wrong language cannot be corrected from the row"
     );
 }
+
+/// A startup switch that fails says why, under the row.
+///
+/// The registration failed, the switch flipped back to off, and the row said
+/// "Off. Nothing is added to Windows" - which is what it says when nothing went
+/// wrong. A toggle that reverses itself in silence is the worst shape of
+/// failure: he cannot tell a broken app from his own mistake.
+#[test]
+fn a_startup_switch_that_fails_says_why() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let s = std::fs::read_to_string(root.join("src").join("ui").join("settings.rs"))
+        .expect("src/ui/settings.rs");
+    let at = s.find("fn apply_autostart(").expect("apply_autostart is gone");
+    let body: String = s[at..].lines().take(30).collect::<Vec<_>>().join("\n");
+    assert!(
+        body.contains("self.autostart_error = Some(e)"),
+        "src/ui/settings.rs - a failed startup registration keeps the tool's words nowhere but \
+         the log, so the row cannot say what happened"
+    );
+    assert!(
+        s.contains("if let Some(e) = self.autostart_error.clone()"),
+        "src/ui/settings.rs - the failure is never drawn under the switch"
+    );
+}

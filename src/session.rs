@@ -1232,6 +1232,7 @@ impl App {
             dns_secondary: dns_secondary_init.clone(),
             dns_pair_error: None,
             dns_error: None,
+            autostart_error: None,
             rx_preflight: None,
             preflight_steps: Vec::new(),
             preflight_at: None,

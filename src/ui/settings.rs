@@ -1371,6 +1371,12 @@ impl App {
                     };
                     // what was registered is a sentence, not a value: it sits
                     // under the switch at the size of a hint
+                    if let Some(e) = self.autostart_error.clone() {
+                        // the tool's own words, under the switch, where he looked
+                        Self::lead_row(ui, 18.0, |ui| {
+                            Self::paragraph(ui, &e, 10.5, p.err);
+                        });
+                    }
                     Self::lead_row(ui, 18.0, |ui| {
                         Self::paragraph(ui, &note, 10.5, p.muted);
                     });
@@ -1622,11 +1628,17 @@ impl App {
         let vpn = self.mode == Mode::Vpn;
         let wanted = self.st.start_with_windows;
         match v2rayrust::autostart::set(wanted, vpn, self.elevated, &exe) {
-            Ok(line) => self.log(line),
+            Ok(line) => {
+                self.autostart_error = None;
+                self.log(line);
+            }
             Err(e) => {
-                // the switch must never read "on" while nothing is set up
+                // the switch must never read "on" while nothing is set up, and it
+                // must say why: a toggle that flips back in silence is a failure
+                // he cannot tell apart from his own mistake
                 self.log(format!("warning: start with Windows: {e}"));
                 self.notice = Some(v2rayrust::autostart::problem_sentence(wanted));
+                self.autostart_error = Some(e);
                 self.st.start_with_windows = !wanted;
             }
         }

@@ -227,6 +227,9 @@ struct App {
     dns_secondary: String,
     dns_pair_error: Option<String>,
     dns_error: Option<String>,
+    /// The tool's own words when the startup entry could not be written, kept so
+    /// the row can say them instead of only the log.
+    autostart_error: Option<String>,
     /// The pre-flight: one result per frame, so the window draws each layer as
     /// it lands instead of freezing while five requests are made.
     rx_preflight: Option<Receiver<v2rayrust::preflight::Step>>,
