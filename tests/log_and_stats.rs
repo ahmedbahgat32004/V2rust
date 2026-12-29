@@ -110,3 +110,74 @@ fn the_first_stats_fetch_waits_for_the_core_and_no_refresh_does() {
         "src/apps.rs - every reading still asks twice, so every refresh can pay two timeouts"
     );
 }
+
+/// The traffic snapshot reaches the two pages that stay open as a pointer, not
+/// as a copy: the sampler publishes a whole reading behind an `Arc`, and a page
+/// that is drawing takes the reference.
+#[test]
+fn the_traffic_snapshot_reaches_the_pages_as_a_pointer() {
+    let m = source("src/main.rs");
+    assert!(
+        m.contains("traffic: Arc<Mutex<Arc<apps::Snapshot>>>,"),
+        "src/main.rs - the snapshot is not held behind an Arc, so every page that draws it \
+         copies every row"
+    );
+    let a = source("src/ui/apps.rs");
+    assert!(
+        !a.contains("g.session.clone()"),
+        "src/ui/apps.rs - the Apps page still copies the session rows on every frame"
+    );
+    assert!(
+        a.contains("v2rayrust::design::apps::rows(&self.st.split, &snap.session)"),
+        "src/ui/apps.rs - the rows are built from a copy instead of the reading itself"
+    );
+    let t = source("src/ui/traffic.rs");
+    assert!(
+        t.contains("Arc::new(apps::Snapshot::default())"),
+        "src/ui/traffic.rs - a reset still writes a snapshot that is not behind an Arc"
+    );
+    let s = source("src/session.rs");
+    assert!(
+        s.contains("*g = Arc::new(snap);"),
+        "src/session.rs - the sampler hands over a snapshot that is not behind an Arc"
+    );
+}
+
+/// The diagnostics bundle is gathered while the window draws and written off it.
+/// The core version probe starts a process and waits for it, and this button is
+/// pressed when something has already gone wrong.
+#[test]
+fn the_diagnostics_bundle_is_written_off_the_frame() {
+    let l = source("src/ui/log.rs");
+    let at = l.find("self.diagnostics_job(").unwrap_or_else(|| {
+        panic!(
+            "src/ui/log.rs - the Save diagnostics click does not gather a job, so the bundle is \
+             still built on the frame"
+        )
+    });
+    let body = &l[at..(at + 800).min(l.len())];
+    assert!(
+        body.contains("v2rayrust::cpuprof::spawn_named(\"diagnostics\""),
+        "src/ui/log.rs:{} - the bundle is written on the window's thread",
+        line_of(&l, at)
+    );
+    assert!(
+        !l.contains("self.save_diagnostics("),
+        "src/ui/log.rs - the click still calls the synchronous bundle"
+    );
+    let s = source("src/ui/settings.rs");
+    let w = s
+        .find("pub(crate) fn write(self) -> Result<PathBuf, String>")
+        .unwrap_or_else(|| {
+            panic!(
+                "src/ui/settings.rs - the bundle has no write of its own, so nothing separates \
+                 the gather from the work"
+            )
+        });
+    let wbody = &s[w..(w + 1500).min(s.len())];
+    assert!(
+        wbody.contains("core_proc::core_version"),
+        "src/ui/settings.rs:{} - the core version probe is not inside the write",
+        line_of(&s, w)
+    );
+}

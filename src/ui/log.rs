@@ -5,6 +5,8 @@ use crate::ui::page_scroll;
 use eframe::egui;
 use egui::{Align2, FontFamily, FontId, RichText, Rounding, Stroke};
 use v2rayrust::logrows::Ink;
+use v2rayrust::core_proc::{self};
+use crate::ui::clock;
 
 impl App {
 
@@ -78,10 +80,20 @@ impl App {
                     )
                     .clicked()
                 {
-                    match self.save_diagnostics(ui.ctx()) {
-                        Ok(path) => self.log(format!("Diagnostics saved to {}", path.display())),
-                        Err(e) => self.log(format!("warning: could not save the diagnostics: {e}")),
-                    }
+                    // gathered here, written there: the bundle probes the core
+                    // for its version, which is a process started and waited on,
+                    // and this button is pressed when something has gone wrong
+                    let job = self.diagnostics_job(ui.ctx().pixels_per_point());
+                    let logs = self.logs.clone();
+                    v2rayrust::cpuprof::spawn_named("diagnostics", move || {
+                        let line = match job.write() {
+                            Ok(path) => {
+                                format!("Diagnostics saved to {}", path.display())
+                            }
+                            Err(e) => format!("warning: could not save the diagnostics: {e}"),
+                        };
+                        core_proc::push(&logs, format!("{} {}", clock(), line));
+                    });
                 }
             });
         });

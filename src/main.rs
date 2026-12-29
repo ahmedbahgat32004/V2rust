@@ -275,7 +275,7 @@ struct App {
     last_poll: Instant,
     tray: Option<tray::Tray>,
     /// live per-app numbers, published by the sampler thread
-    traffic: Arc<Mutex<apps::Snapshot>>,
+    traffic: Arc<Mutex<Arc<apps::Snapshot>>>,
     traffic_stop: Option<Arc<AtomicBool>>,
     /// the stats port and secret for this attempt, started only once the core
     /// is actually up: polling a port the core has not opened yet is what wrote

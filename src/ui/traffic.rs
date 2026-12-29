@@ -24,7 +24,7 @@ impl App {
         self.period = Period::Week;
         self.rollup = None;
         if let Ok(mut g) = self.traffic.lock() {
-            *g = apps::Snapshot::default();
+            *g = std::sync::Arc::new(apps::Snapshot::default());
         }
     }
 

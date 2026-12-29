@@ -1267,7 +1267,7 @@ impl App {
             last_counters: None,
             last_poll: Instant::now(),
             tray: None,
-            traffic: Arc::new(Mutex::new(apps::Snapshot::default())),
+            traffic: Arc::new(Mutex::new(Arc::new(apps::Snapshot::default()))),
             traffic_stop: None,
             stats_pending: None,
             traffic_visible: Arc::new(AtomicBool::new(false)),
@@ -2026,7 +2026,7 @@ impl App {
     pub(crate) fn start_traffic(&mut self, port: u16, secret: String) {
         self.stop_traffic();
         if let Ok(mut g) = self.traffic.lock() {
-            *g = apps::Snapshot::default();
+            *g = Arc::new(apps::Snapshot::default());
         }
         let shared = self.traffic.clone();
         let logs = self.logs.clone();
@@ -2064,7 +2064,10 @@ impl App {
                 }
                 let snap = runner.tick();
                 if let Ok(mut g) = shared.lock() {
-                    *g = snap;
+                    // the reading replaces what the pages read, and it is
+                    // handed over behind an Arc: a page that is drawing takes
+                    // the pointer, not a copy of every row in it
+                    *g = Arc::new(snap);
                 }
                 // one frame per reading, and only while the page is on screen:
                 // the panel is not redrawn for numbers nobody is looking at

@@ -2016,123 +2016,156 @@ impl App {
         }
     }
 
-    /// Per-app traffic: what is moving right now, what this session used, and
-    /// the stored day/week/month totals with a small chart. Numbers come from
-    /// the core's own connection counters; anything not measured is left out
-    /// rather than shown as a zero.
+}
 
-    /// One file the user can send to someone: what this run is, what it logged,
-    /// how the last run ended, and the config it built with every credential
-    /// replaced. Written next to the state file so it is where the other files
-    /// the user may need already are.
-    pub(crate) fn save_diagnostics(&self, ctx: &egui::Context) -> Result<PathBuf, String> {
-        let core = self
-            .core_path
-            .as_ref()
-            .and_then(|p| core_proc::core_version(p))
-            .unwrap_or_else(|| "(no core next to the exe)".to_string());
-        let log: Vec<String> =
-            self.logs.lock().map(|g| g.iter().cloned().collect()).unwrap_or_default();
-        let dir = store::data_dir();
-        let crash = std::fs::read_to_string(v2rayrust::crash::path()).unwrap_or_default();
-        let previous = std::fs::read_to_string(dir.join("log-previous.txt")).unwrap_or_default();
-        let config: serde_json::Value = v2rayrust::lockdir::last_config(&dir)
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or(serde_json::Value::Null);
-        let mut head: Vec<(&str, String)> = vec![
-            ("app", format!("V2RayRust {}", env!("CARGO_PKG_VERSION"))),
-            ("core", core),
-            ("mode", self.mode.label().to_string()),
-            ("administrator", self.elevated.to_string()),
-            ("dpi awareness", "per-monitor v2 (app.manifest)".to_string()),
-            ("display scale", format!("{:.2}", ctx.pixels_per_point())),
-            ("os", std::env::consts::OS.to_string()),
-            ("socks port", self.st.socks_port.to_string()),
-            ("http port", self.st.http_port.to_string()),
-            ("ipv6", self.st.ipv6.to_string()),
-            ("allow quic", self.st.allow_quic.to_string()),
-            ("detailed log", self.st.detailed_log.to_string()),
-            ("dns", self.st.dns.clone()),
-            // the address the world sees, with its family named: a bundle has to
-            // answer "was that IPv4 or IPv6" without a screenshot of a website
-            (
-                "exit address",
-                match &self.pub_ip {
-                    Some((ip, _, _)) => format!(
-                        "{ip} ({})",
-                        if ip.contains(':') { "IPv6" } else { "IPv4" }
-                    ),
-                    None => "(not read yet)".to_string(),
-                },
-            ),
-            // one choice, both lookups: the tunnel's DNS is `dns` above, and this
-            // is what resolves the server's own name, from the same choice
-            (
-                "dns for the server's name",
-                v2rayrust::dns::server_name_dns(
-                    &v2rayrust::dns::Resolver::from_stored(&self.st.dns),
-                    &self.st.dns_primary,
-                    &self.st.dns_secondary,
-                )
-                .summary(),
-            ),
-            // which resolver addresses the switch let out, so a bundle answers
-            // "was DNS permitted" without a guess
-            ("kill switch DNS", v2rayrust::killswitch::dns_line()),
-        ];
-        // What the resolver choice costs: a plain one is unauthenticated, and a
-        // bundle that named it without saying so would read as a security
-        // setting that had been checked.
-        if let Some(line) = v2rayrust::dns::Resolver::from_stored(&self.st.dns).plain_line() {
-            head.push(("resolver", line));
+/// Everything the bundle is built from, gathered while the window draws and
+/// written off it.
+///
+/// The bundle needs a core version probe - a process started and waited on -
+/// two file reads and the day files. He presses the button when something has
+/// gone wrong, and a window that stops for that is the wrong answer at the
+/// worst moment: the gather below is a handful of clones, and the rest
+/// happens on a thread.
+pub(crate) struct Diagnostics {
+    st: v2rayrust::store::AppState,
+    core_path: Option<PathBuf>,
+    mode: &'static str,
+    elevated: bool,
+    scale: f32,
+    exit: Option<(String, String, String)>,
+    preflight: Vec<v2rayrust::preflight::Step>,
+    preflight_at: Option<String>,
+    logs: core_proc::Logs,
+}
+
+impl App {
+    /// The gather for one diagnostics bundle: cheap clones, taken while the
+    /// window is drawing, for a write that happens on a thread.
+    pub(crate) fn diagnostics_job(&self, scale: f32) -> Diagnostics {
+        Diagnostics {
+            st: self.st.clone(),
+            core_path: self.core_path.clone(),
+            mode: self.mode.label(),
+            elevated: self.elevated,
+            scale,
+            exit: self.pub_ip.clone(),
+            preflight: self.preflight_steps.clone(),
+            preflight_at: self.preflight_at.clone(),
+            logs: self.logs.clone(),
         }
-        // a locked server's address must not go into a file he sends on
-        let hidden: Vec<String> = self
-            .st
-            .servers
-            .iter()
-            .filter(|s| s.locked && !s.address.trim().is_empty())
-            .map(|s| s.address.trim().to_string())
-            .collect();
-        // The chart's only input is the day files, so a report about the chart
-        // cannot be checked without them. Fourteen days: the seven the chart
-        // draws and the week before, which is what a "it changed yesterday"
-        // report needs.
-        let days = apps::day_totals(14)
-            .iter()
-            .map(|(d, dn, up)| {
-                format!(
-                    "{d} down {dn} up {up} total {}",
-                    dn.saturating_add(*up)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let block = v2rayrust::preflight::block(
-            &self.preflight_steps,
-            &self.preflight_at.clone().unwrap_or_else(|| "not run".to_string()),
-        );
-        let mux_log = v2rayrust::muxfb::read_log(
-            &v2rayrust::muxfb::session_file(&store::data_dir()),
-            40,
-        );
-        let text = v2rayrust::diagbundle::build_redacted(
-            &block, &mux_log, &head, &log, &crash, &previous, &config, &days, &hidden,
-        );
-        let path = dir.join("diagnostics.txt");
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        std::fs::write(&path, text).map_err(|e| e.to_string())?;
-        // The bundle has the config in it, and the config is the server's
-        // credentials in clear. The bundle is what the user chose to write; the
-        // running config is not needed now that it is inside it, so it does not
-        // stay behind in the data folder.
-        for mode in [v2rayrust::lockdir::Mode::Vpn, v2rayrust::lockdir::Mode::Proxy] {
-            let _ = std::fs::remove_file(v2rayrust::lockdir::config_path(&dir, mode));
-        }
-        Ok(path)
     }
+}
 
+impl Diagnostics {
+    /// Build the bundle and write it. Everything here may touch the disk or
+    /// start a process: it is meant to run off the frame.
+    pub(crate) fn write(self) -> Result<PathBuf, String> {
+    let core = self
+        .core_path
+        .as_ref()
+        .and_then(|p| core_proc::core_version(p))
+        .unwrap_or_else(|| "(no core next to the exe)".to_string());
+    let log: Vec<String> =
+        self.logs.lock().map(|g| g.iter().cloned().collect()).unwrap_or_default();
+    let dir = store::data_dir();
+    let crash = std::fs::read_to_string(v2rayrust::crash::path()).unwrap_or_default();
+    let previous = std::fs::read_to_string(dir.join("log-previous.txt")).unwrap_or_default();
+    let config: serde_json::Value = v2rayrust::lockdir::last_config(&dir)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(serde_json::Value::Null);
+    let mut head: Vec<(&str, String)> = vec![
+        ("app", format!("V2RayRust {}", env!("CARGO_PKG_VERSION"))),
+        ("core", core),
+        ("mode", self.mode.to_string()),
+        ("administrator", self.elevated.to_string()),
+        ("dpi awareness", "per-monitor v2 (app.manifest)".to_string()),
+        ("display scale", format!("{:.2}", self.scale)),
+        ("os", std::env::consts::OS.to_string()),
+        ("socks port", self.st.socks_port.to_string()),
+        ("http port", self.st.http_port.to_string()),
+        ("ipv6", self.st.ipv6.to_string()),
+        ("allow quic", self.st.allow_quic.to_string()),
+        ("detailed log", self.st.detailed_log.to_string()),
+        ("dns", self.st.dns.clone()),
+        // the address the world sees, with its family named: a bundle has to
+        // answer "was that IPv4 or IPv6" without a screenshot of a website
+        (
+            "exit address",
+            match &self.exit {
+                Some((ip, _, _)) => format!(
+                    "{ip} ({})",
+                    if ip.contains(':') { "IPv6" } else { "IPv4" }
+                ),
+                None => "(not read yet)".to_string(),
+            },
+        ),
+        // one choice, both lookups: the tunnel's DNS is `dns` above, and this
+        // is what resolves the server's own name, from the same choice
+        (
+            "dns for the server's name",
+            v2rayrust::dns::server_name_dns(
+                &v2rayrust::dns::Resolver::from_stored(&self.st.dns),
+                &self.st.dns_primary,
+                &self.st.dns_secondary,
+            )
+            .summary(),
+        ),
+        // which resolver addresses the switch let out, so a bundle answers
+        // "was DNS permitted" without a guess
+        ("kill switch DNS", v2rayrust::killswitch::dns_line()),
+    ];
+    // What the resolver choice costs: a plain one is unauthenticated, and a
+    // bundle that named it without saying so would read as a security
+    // setting that had been checked.
+    if let Some(line) = v2rayrust::dns::Resolver::from_stored(&self.st.dns).plain_line() {
+        head.push(("resolver", line));
+    }
+    // a locked server's address must not go into a file he sends on
+    let hidden: Vec<String> = self
+        .st
+        .servers
+        .iter()
+        .filter(|s| s.locked && !s.address.trim().is_empty())
+        .map(|s| s.address.trim().to_string())
+        .collect();
+    // The chart's only input is the day files, so a report about the chart
+    // cannot be checked without them. Fourteen days: the seven the chart
+    // draws and the week before, which is what a "it changed yesterday"
+    // report needs.
+    let days = apps::day_totals(14)
+        .iter()
+        .map(|(d, dn, up)| {
+            format!(
+                "{d} down {dn} up {up} total {}",
+                dn.saturating_add(*up)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let block = v2rayrust::preflight::block(
+        &self.preflight,
+        &self.preflight_at.clone().unwrap_or_else(|| "not run".to_string()),
+    );
+    let mux_log = v2rayrust::muxfb::read_log(
+        &v2rayrust::muxfb::session_file(&store::data_dir()),
+        40,
+    );
+    let text = v2rayrust::diagbundle::build_redacted(
+        &block, &mux_log, &head, &log, &crash, &previous, &config, &days, &hidden,
+    );
+    let path = dir.join("diagnostics.txt");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    // The bundle has the config in it, and the config is the server's
+    // credentials in clear. The bundle is what the user chose to write; the
+    // running config is not needed now that it is inside it, so it does not
+    // stay behind in the data folder.
+    for mode in [v2rayrust::lockdir::Mode::Vpn, v2rayrust::lockdir::Mode::Proxy] {
+        let _ = std::fs::remove_file(v2rayrust::lockdir::config_path(&dir, mode));
+    }
+    Ok(path)
+    }
 }

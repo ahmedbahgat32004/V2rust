@@ -13,7 +13,10 @@ impl App {
     /// which is what happens when nothing is said about it), Direct, or Block.
     pub(crate) fn draw_apps(&mut self, ui: &mut egui::Ui) {
         let p = self.pal;
-        let snap = self.traffic.lock().map(|g| g.session.clone()).unwrap_or_default();
+        // the pointer, not a copy: the sampler publishes a whole reading behind
+        // an Arc, so a page that is drawing pays for the reference and nothing
+        // else
+        let snap = self.traffic.lock().map(|g| g.clone()).unwrap_or_default();
         ui.label(
             RichText::new(
                 tr("Every program goes through the tunnel unless you say otherwise here. A rule takes effect on the next connection, and a name this app cannot read as a program file is ignored, so the traffic stays in the tunnel."),
@@ -135,7 +138,7 @@ impl App {
             ui.add_space(6.0);
         }
         ui.add_space(10.0);
-        if snap.is_empty() && self.st.split.is_empty() {
+        if snap.session.is_empty() && self.st.split.is_empty() {
             ui.label(
                 RichText::new(
                     tr("No programs seen yet. Connect once and this list fills with the executables that used the tunnel."),
@@ -148,8 +151,7 @@ impl App {
         // without one. A list built from traffic alone loses the row the moment
         // a rule starts working, because a blocked program has no traffic - and
         // that is the row the rule has to be undone from.
-        let running: Vec<(String, Option<String>, u64, u64)> = snap.iter().cloned().collect();
-        let rows = v2rayrust::design::apps::rows(&self.st.split, &running);
+        let rows = v2rayrust::design::apps::rows(&self.st.split, &snap.session);
         let mut change: Option<(String, usize)> = None;
         for row in &rows {
             let name = &row.name;

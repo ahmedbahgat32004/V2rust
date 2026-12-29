@@ -400,6 +400,7 @@ custom:{a}  |  a stored value prefix, not a label: the custom: form of a DNS cho
 profile {name} deleted; {moved} server(s) moved to Unfiled  |  an app log line: the log is the diagnostic record and stays English
 {name} moved to {}  |  an app log line: the log is the diagnostic record and stays English
 {moved} server(s) moved to {}  |  an app log line: the log is the diagnostic record and stays English
+diagnostics  |  a thread name for the profiler, never drawn: the bundle is written on it
 https://api.ipify.org  |  a URL, not a word: the IPv4-only service the address read falls back to
 https://ipv4.icanhazip.com  |  a URL, not a word: the IPv4-only service the address read falls back to
 exit address  |  a diagnostics header key: the bundle's field names are the diagnostic record and stay English
