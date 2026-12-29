@@ -107,7 +107,8 @@ const LINES: &[&str] = &[
     "20:41:12 restored the adapter to its previous state",
     "20:41:13 core: restful api listening on 127.0.0.1:9090",
     "20:41:14 tunnel confirmed: 8 MB through the tunnel",
-    "20:41:15 a line with no timestamp at all, which the page has to draw anyway",
+    "core: the core prints some lines with no time on them at all",
+    "20:41:15 the last line, with its time, so the column above is visible beside one",
 ];
 
 #[test]

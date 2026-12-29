@@ -429,16 +429,22 @@ pub fn draw_log_rows(
                     row,
                 ));
             }
-            // the time is its own column on every row, tinted or not: one
-            // hairline where the time ends, so a time and its sentence read
-            // as one line and the next time starts a new one
-            ui.painter().line_segment(
-                [
-                    egui::pos2(row.left() + ts_w + 1.0, row.top() + 2.0),
-                    egui::pos2(row.left() + ts_w + 1.0, row.bottom() - 2.0),
-                ],
-                Stroke::new(1.0_f32, crate::theme::tint(p.border, p.bg, 0.55)),
-            );
+            // The time is its own column on every row that has one: one
+            // hairline where the time ends, so a time and its sentence read as
+            // one line and the next time starts a new one. A row with no time
+            // gets no hairline - a line drawn across an empty column divides
+            // nothing, and it reads as a time that failed to arrive rather than
+            // as a line that never had one. The sentence keeps the column either
+            // way, so the messages still form one edge down the page.
+            if !r.ts.is_empty() {
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(row.left() + ts_w + 1.0, row.top() + 2.0),
+                        egui::pos2(row.left() + ts_w + 1.0, row.bottom() - 2.0),
+                    ],
+                    Stroke::new(1.0_f32, crate::theme::tint(p.border, p.bg, 0.55)),
+                );
+            }
             spots.push((
                 match r.ink {
                     Ink::Err => crate::preview::role::ERR,
