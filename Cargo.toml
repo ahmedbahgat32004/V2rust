@@ -14,7 +14,12 @@ path = "src/main.rs"
 required-features = ["gui"]
 
 [features]
-gui = []
+# `gui` is the window; `pages` is the page drawing that lives in the library so
+# it can be drawn without one. The window turns both on, and the offscreen page
+# tests turn on `pages` alone - asking for `gui` would drag the Windows-only
+# binary into a build on this box.
+gui = ["pages"]
+pages = []
 
 # The example measures what a hidden window costs, so it is part of the window:
 # it needs the same feature the bin declares. Without this, bare `cargo test` on
@@ -24,6 +29,14 @@ gui = []
 [[example]]
 name = "hidden_bench"
 required-features = ["gui"]
+
+# The Log page lives in the library behind `gui`, and this test draws it
+# offscreen. It needs the feature the page is behind, and the linux job runs it
+# by name for that reason: `cargo test --tests` alone would skip it, and a test
+# that is skipped everywhere is not a test.
+[[test]]
+name = "log_page"
+required-features = ["pages"]
 
 # eframe is vendored for one change; the patch document in vendor/eframe says
 # what it is, why it is scoped to a hidden window, and what to re-apply at the

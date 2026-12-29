@@ -78,13 +78,19 @@ fn the_two_fields_are_drawn_only_for_custom() {
 /// the button did nothing at all, silently.
 #[test]
 fn the_open_folder_button_names_explorer_where_it_is() {
+    // the page asks its host, and the window answers with the one path
+    let page = source("src/page.rs");
+    assert!(
+        page.contains("host.open_data_folder();"),
+        "the Log page does not ask its host to open the data folder"
+    );
     let s = source("src/ui/log.rs");
     assert!(
-        s.contains("open_data_folder()"),
+        s.contains("App::open_data_folder(self);"),
         "the Log page does not open the data folder through the one path"
     );
     assert!(
-        !s.contains("exe(\"explorer\")"),
+        !page.contains("exe(\"explorer\")") && !s.contains("exe(\"explorer\")"),
         "the Log page names explorer.exe under System32 again"
     );
     let a = source("src/session.rs");

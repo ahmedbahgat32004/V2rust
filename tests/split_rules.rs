@@ -844,7 +844,7 @@ fn the_test_modules_are_cut_out_and_the_code_after_them_is_not() {
 /// the same move as adding `src/design` was: the scan protects the string the
 /// next person adds, and a per-string test protects only the one that was
 /// remembered.
-const DRAWN_TEXT_MODULES: &[&str] = &["muxfb.rs"];
+const DRAWN_TEXT_MODULES: &[&str] = &["muxfb.rs", "page.rs"];
 
 fn drawn_text_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     DRAWN_TEXT_MODULES

@@ -69,6 +69,8 @@ pub mod dns;
 pub mod preflight;
 pub mod icons;
 pub mod instance;
+#[cfg(feature = "pages")]
+pub mod page;
 pub mod ipread;
 pub mod killswitch;
 pub mod lang;

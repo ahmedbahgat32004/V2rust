@@ -436,6 +436,13 @@ jobs:
       # step a target that needs the window can land and only bare `cargo test`
       # would notice, on a machine with no window.
       - run: cargo test --no-run
+      # The Log page lives in the library behind `pages` so it can be drawn
+      # without a window: this step renders it offscreen and writes a PNG under
+      # target/renderer, which is the picture a person looks at before a release
+      # instead of after one. It is named here because `--tests` alone skips a
+      # target whose required feature is off, and a test skipped everywhere is
+      # not a test. No adapter means no picture: the step prints that and passes.
+      - run: cargo test --test log_page --features pages -- --nocapture
 
   # The declared minimum, actually run. A rust-version that CI never uses is the
   # same lie as no rust-version at all.

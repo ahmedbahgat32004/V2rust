@@ -987,7 +987,7 @@ impl App {
             egui::vec2(w, rect.height() - 58.0),
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
-        let _ = crate::ui::log::draw_log_rows(
+        let _ = v2rayrust::page::log::draw_log_rows(
             &mut child,
             p,
             rows.as_slice(),

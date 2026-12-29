@@ -26,21 +26,27 @@ fn line_of(s: &str, at: usize) -> usize {
 /// the window at its cap was 2000 rows per line.
 #[test]
 fn the_log_page_folds_only_what_is_new() {
-    let s = source("src/ui/log.rs");
-    let at = s
-        .find("self.log_rows.borrow_mut()")
+    // the page asks its host for the rows, and the host is where the log and its
+    // push count meet the builder
+    let page = source("src/page.rs");
+    let at = page
+        .find("let rows = host.rows(log_level, &log_search);")
         .unwrap_or_else(|| {
             panic!(
-                "src/ui/log.rs - the page does not use the row builder, so every line it draws \
-                 is worked out from the whole window"
+                "src/page.rs - the page does not take its rows from the host, so every line it \
+                 draws is worked out from the whole window"
             )
         });
-    let body = &s[at..(at + 600).min(s.len())];
     assert!(
-        body.contains("built.sync(&g.lines, g.pushed, log_level, &log_search)"),
-        "src/ui/log.rs:{} - the page does not give the builder the log and its push count, so \
-         it cannot tell an append from a slide",
-        line_of(&s, at)
+        page[..at].contains("fn rows(&mut self, level: u8, search: &str) -> Arc<Vec<LogRow>>"),
+        "src/page.rs:{} - the host is not asked for the rows at all",
+        line_of(&page, at)
+    );
+    let bin = source("src/ui/log.rs");
+    assert!(
+        bin.contains("built.sync(&g.lines, g.pushed, level, search)"),
+        "src/ui/log.rs - the window does not give the builder the log and its push count, so it \
+         cannot tell an append from a slide"
     );
     // the log has to carry the count, and the push has to move it
     let lib = source("src/lib.rs");
@@ -54,9 +60,9 @@ fn the_log_page_folds_only_what_is_new() {
         core.contains("g.pushed += 1;"),
         "src/core_proc.rs - a pushed line does not move the count"
     );
-    // and the old whole-window key is gone from the page
+    // and the old whole-window key is gone
     assert!(
-        !s.contains("h.finish()"),
+        !bin.contains("h.finish()"),
         "src/ui/log.rs - the page still keys its rows on the window's ends"
     );
 }

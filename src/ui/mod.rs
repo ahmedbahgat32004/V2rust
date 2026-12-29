@@ -421,14 +421,11 @@ impl App {
     /// English. One answer for every quiet rail down the leading edge, so no
     /// call site has to ask about the language.
     pub(crate) fn lead_right() -> bool {
-        matches!(v2rayrust::lang::get(), v2rayrust::lang::Lang::Arabic)
+        v2rayrust::page::lead_right()
     }
 
     pub(crate) fn trailing_layout() -> egui::Layout {
-        match v2rayrust::lang::get() {
-            v2rayrust::lang::Lang::Arabic => egui::Layout::left_to_right(egui::Align::Center),
-            v2rayrust::lang::Lang::English => egui::Layout::right_to_left(egui::Align::Center),
-        }
+        v2rayrust::page::trailing_layout()
     }
 
     /// Which edge the window's scrollbar sits on: the mirror of the rail. In
@@ -436,9 +433,6 @@ impl App {
     /// egui puts it anyway; in Arabic the rail is on the right, so the bar is on
     /// the left. One answer for every page, so no page asks about the language
     /// and no page can disagree with another.
-    pub(crate) fn scroll_bar_left() -> bool {
-        Self::lead_right()
-    }
 
         /// The rail's five pages, top to bottom, in one place: the drawing, the
     /// order and the glyph test all read this list, so the rail cannot drift
@@ -870,19 +864,9 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
     /// are the ones egui will draw the tooltip with, so the breaks land where
     /// the lines will really break.
     pub(crate) fn tip(ui: &egui::Ui, text: &str) -> String {
-        let text = v2rayrust::lang::tr_any(text);
-        let font = ui
-            .style()
-            .text_styles
-            .get(&egui::TextStyle::Body)
-            .cloned()
-            .unwrap_or_else(|| egui::FontId::proportional(px(12.0)));
-        let colour = ui.visuals().text_color();
-        let width = (ui.style().spacing.tooltip_width - 12.0).max(160.0);
-        let mut measure = |s: &str| {
-            ui.fonts(|f| f.layout_no_wrap(s.to_owned(), font.clone(), colour).size().x)
-        };
-        v2rayrust::arabic::shape_wrapped(text, width, &mut measure)
+        // one implementation, in the library, so the Log page drawn offscreen
+        // wraps its tooltips exactly as the window does
+        v2rayrust::page::tip(ui, text)
     }
 
     /// A paragraph, wrapped and then shaped line by line.
@@ -2127,7 +2111,6 @@ pub(crate) enum Period {
 /// The strip the window's scrollbar is drawn in, in pixels. It is taken out of
 /// the page's own width, so the bar never sits on top of a row and a row never
 /// sits under the bar.
-pub(crate) const BAR_STRIP: f32 = 10.0;
 
 /// A vertical scroll area with the window's scrollbar on the window's side.
 ///
@@ -2144,102 +2127,8 @@ pub(crate) fn page_scroll<R>(
     max_height: Option<f32>,
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    let p: Pal = ui
-        .ctx()
-        .memory(|m| m.data.get_temp::<Pal>(egui::Id::new("pal")))
-        .unwrap_or_else(|| Pal::from_name("dark"));
-    let full = ui.available_rect_before_wrap();
-    let want = max_height.unwrap_or(full.height());
-    let h = if want.is_finite() { want.min(full.height()) } else { full.height() };
-    // A size that cannot be drawn in is drawn the plain way: the page above
-    // decides how tall a nested area is, and a page that has not been laid out
-    // yet answers with nothing. That case has no bar to place.
-    if !h.is_finite() || h < 8.0 || !full.width().is_finite() || full.width() < BAR_STRIP + 8.0 {
-        return egui::ScrollArea::vertical()
-            .id_salt(id)
-            .auto_shrink([false, false])
-            .stick_to_bottom(stick_bottom)
-            .show(ui, add)
-            .inner;
-    }
-    let bar_left = App::scroll_bar_left();
-    let strip = if bar_left {
-        egui::Rect::from_min_size(full.min, egui::vec2(BAR_STRIP, h))
-    } else {
-        egui::Rect::from_min_size(
-            egui::pos2(full.right() - BAR_STRIP, full.top()),
-            egui::vec2(BAR_STRIP, h),
-        )
-    };
-    let content = if bar_left {
-        egui::Rect::from_min_max(
-            egui::pos2(full.left() + BAR_STRIP, full.top()),
-            egui::pos2(full.right(), full.top() + h),
-        )
-    } else {
-        egui::Rect::from_min_max(
-            full.min,
-            egui::pos2(full.right() - BAR_STRIP, full.top() + h),
-        )
-    };
-    let mut out: Option<egui::scroll_area::ScrollAreaOutput<R>> = None;
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content), |ui| {
-        let mut area = egui::ScrollArea::vertical()
-            .id_salt(id)
-            .auto_shrink([false, false])
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-            .max_height(h);
-        if stick_bottom {
-            area = area.stick_to_bottom(true);
-        }
-        out = Some(area.show(ui, add));
-    });
-    // the page still owns the whole height it asked for, strip included
-    ui.advance_cursor_after_rect(egui::Rect::from_min_size(
-        full.min,
-        egui::vec2(full.width(), h),
-    ));
-    let Some(mut out) = out else { unreachable!("the page is drawn once") };
-    let view = out.inner_rect.height();
-    let content_h = out.content_size.y;
-    let mut offset = out.state.offset.y;
-    let Some(mut thumb) = v2rayrust::scrollbar::thumb(strip.height(), view, content_h, offset) else {
-        return out.inner;
-    };
-    let resp = ui.interact(strip, ui.id().with((id, "scrollbar")), egui::Sense::click_and_drag());
-    let grab = ui.id().with((id, "scrollbar-grab"));
-    if resp.drag_started() || resp.clicked() {
-        // where inside the thumb the pointer landed, so grabbing the middle of
-        // the thumb does not make it jump under the pointer
-        if let Some(pos) = resp.interact_pointer_pos() {
-            let g = (pos.y - (strip.top() + thumb.top)).clamp(0.0, thumb.height);
-            ui.ctx().memory_mut(|m| m.data.insert_temp(grab, g));
-        }
-    }
-    if resp.dragged() || resp.clicked() {
-        if let Some(pos) = resp.interact_pointer_pos() {
-            let g = ui
-                .ctx()
-                .memory(|m| m.data.get_temp::<f32>(grab))
-                .unwrap_or(thumb.height * 0.5);
-            let top = pos.y - g - strip.top();
-            offset = v2rayrust::scrollbar::offset_for_thumb_top(strip.height(), view, content_h, top);
-            out.state.offset.y = offset;
-            out.state.clone().store(ui.ctx(), out.id);
-            v2rayrust::wakes::want("scrollbar", v2rayrust::wakes::Cadence::F16);
-            if let Some(t) = v2rayrust::scrollbar::thumb(strip.height(), view, content_h, offset) {
-                thumb = t;
-            }
-        }
-    }
-    let ink = if resp.hovered() || resp.dragged() { p.muted } else { p.overlay0 };
-    ui.painter().rect_filled(
-        egui::Rect::from_min_max(
-            egui::pos2(strip.left() + 3.0, strip.top() + thumb.top),
-            egui::pos2(strip.right() - 3.0, strip.top() + thumb.top + thumb.height),
-        ),
-        Rounding::same(3.0),
-        ink,
-    );
-    out.inner
+    // the container itself lives in the library, so the Log page can be drawn
+    // offscreen with the window's own scrollbar; every page still calls it here
+    v2rayrust::page::scroll(ui, id, stick_bottom, max_height, add)
 }
+
