@@ -450,3 +450,60 @@ pub fn segmented(
         }
         crate::design::seg::segmented(ui, salt, labels, active, w, h, &pal)
     }
+
+/// What the Settings page asks of the app it is drawn in.
+///
+/// Three things are deliberately absent. The settings state itself: it is
+/// `store::AppState`, which is library data, so the page takes it beside its
+/// `Ui` and edits it directly - routing 28 fields through 28 accessors would be
+/// ceremony around a struct the page is meant to change. Bin-only types: no
+/// `Dialog`, no `RearmKind`, no channel - each is reached through one call, so
+/// this trait compiles in the library. And drawing: every item here is a read or
+/// a call, never a `Ui`, so a page drawn offscreen is the whole page.
+///
+/// A field whose change has an effect behind it is never written directly:
+/// theme, text size, font, language, the resolver and the kill switch are all
+/// methods, because a state write that skips its effect is a setting that shows
+/// on screen and not in the app.
+pub trait SettingsHost {
+    fn st(&mut self) -> &mut crate::store::AppState;
+
+    fn dns(&mut self) -> (&mut String, &mut String);
+    fn dns_errors(&mut self) -> (&mut Option<String>, &mut Option<String>);
+    fn notice(&mut self) -> &mut Option<String>;
+    fn core_update(&mut self) -> &mut Option<String>;
+    fn core_dl(&mut self) -> &mut Option<(u64, u64)>;
+    fn ruleset_msg(&mut self) -> &mut Option<String>;
+    fn settings_query(&mut self) -> &mut String;
+    fn colours_open(&mut self) -> &mut bool;
+
+    fn pal(&self) -> Pal;
+    fn mode(&self) -> crate::vpn::Mode;
+    fn state(&self) -> &crate::session_state::SessionState;
+    fn elevated(&self) -> bool;
+    fn ks_pending_on(&self) -> bool;
+    fn ks_reduced(&self) -> bool;
+    fn core_version(&self) -> Option<String>;
+    fn font_families(&self) -> Vec<(String, String)>;
+
+    fn resolver_busy(&self) -> bool;
+    fn core_update_busy(&self) -> bool;
+    fn ruleset_busy(&self) -> bool;
+
+    fn set_theme(&mut self, name: &str);
+    fn set_font_family(&mut self, id: &str);
+    fn set_font_scale(&mut self, s: f32);
+    fn set_lang(&mut self, l: crate::lang::Lang);
+    fn save(&mut self);
+    fn apply_autostart(&mut self);
+    fn check_core_update(&mut self);
+    fn check_ruleset_update(&mut self);
+    fn update_core(&mut self);
+    fn start_resolver_lookup(&mut self);
+    fn disarm_kill_switch(&mut self);
+    fn start_rearm_kill_switch(&mut self);
+    fn restore_network(&mut self);
+    fn confirm_insecure(&mut self);
+    fn ks_in_force(&self) -> bool;
+    fn log(&mut self, line: String);
+}

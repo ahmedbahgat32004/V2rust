@@ -71,7 +71,10 @@ fn draw_rows(ui: &mut egui::Ui, p: &v2rayrust::theme::Pal) {
                 });
             });
         }
-        fact_row(ui, p, "", "Custom: 1.1.1.1, 1.0.0.1");
+        // the About facts, as the page passes them: a translated label and a
+        // value that is data, so it stays in its own script
+        fact_row(ui, p, "Data folder", "C:\\Users\\ahmed\\AppData\\Roaming\\V2RayRust");
+        fact_row(ui, p, "Self-test", "V2RayRust.exe --selftest");
     });
 }
 
