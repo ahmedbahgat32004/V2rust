@@ -331,8 +331,11 @@ pub mod log {
             let mut level = log_level;
             // The search box is gone: he does not want one. The three level
             // chips stay, because a log with only the errors in it is the thing
-            // he asked for the page for, and they read in his order.
-            ui.horizontal(|ui| {
+            // he asked for the page for, and they read in his order - which
+            // means the row starts from the leading edge, the same edge the
+            // header above it starts from. A filter that begins at the wrong end
+            // reads as broken beside a title that begins at the right one.
+            lead_row(ui, 0.0, |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 for (text, lv) in [(tr("All"), 2u8), (tr("Warnings"), 1), (tr("Errors"), 0)] {
                     let on = level == lv;
