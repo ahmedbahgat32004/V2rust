@@ -15,6 +15,11 @@
 mod support;
 
 use std::cell::RefCell;
+
+/// The language is one flag for the whole process, and these tests run side by
+/// side: without this, one test's Arabic can land in the other test's picture
+/// and neither image can be trusted.
+static LANG: std::sync::Mutex<()> = std::sync::Mutex::new(());
 use std::sync::Arc;
 use v2rayrust::logrows::{LogRow, RowBuilder};
 use v2rayrust::page::log::{draw_log_page, LogHost};
@@ -113,6 +118,8 @@ const LINES: &[&str] = &[
 
 #[test]
 fn the_log_page_draws_offscreen() {
+    let _guard = LANG.lock().unwrap_or_else(|e| e.into_inner());
+    v2rayrust::lang::set(v2rayrust::lang::Lang::English);
     let ctx = support::context("Inter", "dark");
     let pal = support::pal(&ctx);
     let mut host = TestHost::new(pal, LINES);
@@ -132,6 +139,40 @@ fn the_log_page_draws_offscreen() {
         path.display()
     );
     eprintln!("log page: {lit} lit pixels, written to {}", path.display());
+}
+
+/// The page he sees is Arabic, and Arabic is the part that breaks: the shaping,
+/// the right-to-left order, the way a button's label sits in its box. The width
+/// matters too - 980 is wider than his window is in logical points at 200%
+/// scaling, so a page that only fits at 980 is a page that clips on his screen.
+/// Both are drawn here rather than described.
+#[test]
+fn the_page_draws_in_arabic_and_at_his_width() {
+    let _guard = LANG.lock().unwrap_or_else(|e| e.into_inner());
+    for (lang, w, name) in [
+        (v2rayrust::lang::Lang::Arabic, 980, "log-page-arabic.png"),
+        (v2rayrust::lang::Lang::English, 640, "log-page-narrow.png"),
+        (v2rayrust::lang::Lang::Arabic, 640, "log-page-arabic-narrow.png"),
+    ] {
+        v2rayrust::lang::set(lang);
+        let ctx = support::context("Inter", "dark");
+        let pal = support::pal(&ctx);
+        let mut host = TestHost::new(pal, LINES);
+        let path = support::picture(name);
+        let Some(lit) = support::frame_png(&ctx, w, 720, &path, |ui| {
+            draw_log_page(&mut host, ui);
+        }) else {
+            eprintln!("no wgpu adapter on this machine, so no picture was made");
+            return;
+        };
+        assert!(
+            lit > 6000,
+            "{name} came back with {lit} lit pixels at {w} points, which is not a page: {}",
+            path.display()
+        );
+        eprintln!("{name}: {lit} lit pixels at {w} points, written to {}", path.display());
+    }
+    v2rayrust::lang::set(v2rayrust::lang::Lang::English);
 }
 
 /// The page and the app cannot drift apart on what a row looks like: the app
