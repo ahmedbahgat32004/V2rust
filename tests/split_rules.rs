@@ -240,7 +240,13 @@ fn no_label_is_written_in_place() {
     let mut counts = Vec::new();
     for f in ui_files(root) {
         let text = std::fs::read_to_string(&f).expect("a ui source file");
-        let name = f.file_name().and_then(|x| x.to_str()).unwrap_or("?");
+        // the path under src, not the bare file name: two modules are called
+        // settings.rs now, and a failure has to say which one
+        let name = f
+            .strip_prefix(root.join("src"))
+            .ok()
+            .and_then(|x| x.to_str())
+            .unwrap_or("?");
         let mut n = 0;
         for d in drawn_strings(&text) {
             if d.wired || !d.lit.contains(' ') {
@@ -844,7 +850,7 @@ fn the_test_modules_are_cut_out_and_the_code_after_them_is_not() {
 /// the same move as adding `src/design` was: the scan protects the string the
 /// next person adds, and a per-string test protects only the one that was
 /// remembered.
-const DRAWN_TEXT_MODULES: &[&str] = &["muxfb.rs", "page.rs"];
+const DRAWN_TEXT_MODULES: &[&str] = &["muxfb.rs", "page.rs", "page/settings.rs"];
 
 fn drawn_text_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     DRAWN_TEXT_MODULES
