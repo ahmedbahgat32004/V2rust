@@ -501,10 +501,15 @@ pub trait SettingsHost {
     fn update_core(&mut self);
     fn start_resolver_lookup(&mut self);
     fn disarm_kill_switch(&mut self);
-    fn start_rearm_kill_switch(&mut self);
+    /// Rearm for the server the page is holding, which is the selected one and
+    /// not necessarily the connected one: the switch can be turned on while
+    /// nothing is connected, so the server travels rather than being looked up.
+    fn start_rearm_kill_switch(&mut self, srv: &crate::link::Server);
     fn restore_network(&mut self);
     fn confirm_insecure(&mut self);
     fn ks_in_force(&self) -> bool;
+    /// The selected server, which is the one a kill-switch arm is for.
+    fn current_server(&self) -> Option<crate::link::Server>;
     fn log(&mut self, line: String);
 }
 
