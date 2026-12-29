@@ -15,7 +15,8 @@
 mod support;
 
 use v2rayrust::page::settings::{
-    choice_row, dns_field, fact_row, field_row, group, save_button, toggle_row, ChipTone,
+    choice_row, dns_field, fact_row, field_row, group, save_button, settings_search, toggle_row,
+    ChipTone,
 };
 
 /// The kill switch's own words, from the page.
@@ -26,6 +27,9 @@ const RESOLVER_TIP: &str = "System asks this machine's resolver. Google and Clou
 /// One frame of the rows, drawn the way the page draws them: a card, a heading
 /// with its state, and the rows inside it.
 fn draw_rows(ui: &mut egui::Ui, p: &v2rayrust::theme::Pal) {
+    let mut q = String::new();
+    settings_search(ui, p, &mut q);
+    ui.add_space(14.0);
     let mut kill = false;
     let mut primary = String::from("1.1.1.1");
     let mut secondary = String::from("1.0.0.1");

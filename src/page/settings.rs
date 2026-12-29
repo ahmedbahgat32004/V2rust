@@ -507,3 +507,35 @@ pub trait SettingsHost {
     fn ks_in_force(&self) -> bool;
     fn log(&mut self, line: String);
 }
+
+/// The search box above the page's cards: one field and its Clear button, in
+/// the row that starts at this language's leading edge.
+pub fn settings_search(ui: &mut egui::Ui, p: &Pal, q: &mut String) {
+        lead_row(ui, 36.0, |ui| {
+            egui::Frame::none()
+                .fill(p.card)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .rounding(Rounding::same(9.0))
+                .inner_margin(egui::Margin::symmetric(12.0, 7.0))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(q)
+                            .desired_width(250.0)
+                            .frame(false)
+                            .hint_text(tr("Search settings"))
+                            .font(TextStyle::Body),
+                    );
+                });
+            if !q.trim().is_empty()
+                && ui
+                    .add(
+                        egui::Button::new(RichText::new(tr("Clear")).size(px(10.5)).color(p.muted))
+                            .fill(p.card_hi)
+                            .rounding(Rounding::same(6.0)),
+                    )
+                    .clicked()
+            {
+                q.clear();
+            }
+        });
+    }

@@ -63,35 +63,6 @@ impl App {
     /// control, no switch, and no mark: nothing here can be changed.
     /// The page's search: a field that reads as part of the page rather than a
     /// hole cut in it, at the leading edge.
-    pub(crate) fn settings_search(&mut self, ui: &mut egui::Ui, p: &Pal) {
-        Self::lead_row(ui, 36.0, |ui| {
-            egui::Frame::none()
-                .fill(p.card)
-                .stroke(Stroke::new(1.0_f32, p.border))
-                .rounding(Rounding::same(9.0))
-                .inner_margin(egui::Margin::symmetric(12.0, 7.0))
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.settings_query)
-                            .desired_width(250.0)
-                            .frame(false)
-                            .hint_text(t("Search settings"))
-                            .font(TextStyle::Body),
-                    );
-                });
-            if !self.settings_query.trim().is_empty()
-                && ui
-                    .add(
-                        egui::Button::new(RichText::new(t("Clear")).size(px(10.5)).color(p.muted))
-                            .fill(p.card_hi)
-                            .rounding(Rounding::same(6.0)),
-                    )
-                    .clicked()
-            {
-                self.settings_query.clear();
-            }
-        });
-    }
 
 /// The colour editor: every colour the window draws with, under its own
     /// heading, with a picker per row, the value it holds now, how readable it
@@ -746,6 +717,11 @@ impl App {
                 210.0,
             );
         });
+    }
+
+    /// The search box, drawn by the library so the page drawn offscreen has it.
+    pub(crate) fn settings_search(&mut self, ui: &mut egui::Ui, p: &Pal) {
+        v2rayrust::page::settings::settings_search(ui, p, &mut self.settings_query);
     }
 
     pub(crate) fn draw_settings(&mut self, ui: &mut egui::Ui) {
