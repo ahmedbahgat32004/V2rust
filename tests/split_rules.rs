@@ -2306,3 +2306,52 @@ fn every_dialog_is_bounded_by_the_window() {
         "src/ui/dialogs.rs - the add dialog's content does not scroll inside its bound"
     );
 }
+
+/// The window starts in the language the file says.
+///
+/// The process starts in English - the flag behind `lang::get` is false until
+/// something sets it - and for weeks nothing set it from the saved state. A file
+/// that said Arabic drew an English window, and the Settings row could not fix
+/// it either, because the state already said Arabic and the setter returned
+/// early. Every Arabic word in the build was invisible on his machine.
+#[test]
+fn the_window_starts_in_the_saved_language() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let main = std::fs::read_to_string(root.join("src").join("main.rs")).expect("src/main.rs");
+    assert!(
+        main.contains("v2rayrust::lang::set(saved.lang)"),
+        "src/main.rs - the saved language is never applied, so the window draws the process \
+         default whatever the file says"
+    );
+    let at = main.find("let saved = store::AppState::load").expect("the state is not loaded");
+    let set = main.find("v2rayrust::lang::set(saved.lang)").expect("the language is not applied");
+    let window = main.find("eframe::run_native").expect("the window is not started");
+    assert!(
+        at < set && set < window,
+        "src/main.rs - the language has to be applied after the file is read and before the \
+         first frame"
+    );
+    // and the default the state itself carries is the same one
+    assert_eq!(
+        v2rayrust::store::AppState::default().lang,
+        v2rayrust::lang::Lang::Arabic,
+        "a file with no language in it must load as Arabic, which is what he is supposed to see"
+    );
+}
+
+/// A language choice always reaches the drawing, even when the state already
+/// says the same thing.
+#[test]
+fn choosing_the_language_that_is_already_saved_still_applies_it() {
+    // the shape the fix has: the setter compares the state *and* the process
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let s = std::fs::read_to_string(root.join("src").join("ui").join("mod.rs"))
+        .expect("src/ui/mod.rs");
+    let at = s.find("pub(crate) fn set_lang(").expect("set_lang is gone");
+    let body: String = s[at..].lines().take(14).collect::<Vec<_>>().join("\n");
+    assert!(
+        body.contains("lang::get() == l"),
+        "src/ui/mod.rs - set_lang returns early on the saved value alone, so a window drawing \
+         the wrong language cannot be corrected from the row"
+    );
+}

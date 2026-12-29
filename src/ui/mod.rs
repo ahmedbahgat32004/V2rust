@@ -123,7 +123,10 @@ impl App {
     /// The language, applied to the running window in the same frame the setting
     /// changes: the table is read on every draw, so nothing has to be rebuilt.
     pub(crate) fn set_lang(&mut self, l: v2rayrust::lang::Lang) {
-        if self.st.lang == l {
+        // the state can already say Arabic while the process draws English -
+        // that is what a file saved before this was applied at startup looks
+        // like - so the early return has to check both
+        if self.st.lang == l && v2rayrust::lang::get() == l {
             return;
         }
         self.st.lang = l;

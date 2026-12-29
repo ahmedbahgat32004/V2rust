@@ -520,6 +520,13 @@ fn main() -> eframe::Result<()> {
     // longer there is dropped, because an app that opens off-screen looks
     // exactly like an app that does not open.
     let saved = store::AppState::load(&store::state_path());
+    // The language the file says, applied before the first frame. The process
+    // starts in English - the flag is false until something sets it - and nothing
+    // used to set it from the saved state, so a file that said Arabic drew an
+    // English window, and picking Arabic in Settings did nothing because the
+    // state already said Arabic and the setter returned early. Every Arabic word
+    // in this build was invisible to him because of it.
+    v2rayrust::lang::set(saved.lang);
     let mut size = egui::vec2(1040.0, 720.0);
     let mut pos: Option<egui::Pos2> = None;
     let mut restore_max = false;
