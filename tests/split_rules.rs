@@ -2266,3 +2266,43 @@ fn the_toggle_pill_speaks_the_page_language() {
          Arabic window says \"on\" and \"off\" in English"
     );
 }
+
+/// Every dialog is bounded by the window it is drawn in.
+///
+/// He pasted twenty links, the add dialog's field grew, the window grew with it
+/// and the Add button went off the bottom of the screen - a dialog whose primary
+/// action cannot be reached. Any dialog can be given long content, so every one
+/// of them carries a bound, and the one whose content a person controls also
+/// scrolls inside it.
+#[test]
+fn every_dialog_is_bounded_by_the_window() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let s = std::fs::read_to_string(root.join("src").join("ui").join("dialogs.rs"))
+        .expect("src/ui/dialogs.rs");
+    let mut missing = Vec::new();
+    let mut count = 0;
+    for (i, line) in s.lines().enumerate() {
+        if !line.contains("egui::Window::new(") {
+            continue;
+        }
+        count += 1;
+        let rest: String = s.lines().skip(i).take(12).collect::<Vec<_>>().join("\n");
+        if !rest.contains(".max_height(") {
+            missing.push(format!("src/ui/dialogs.rs:{}", i + 1));
+        }
+    }
+    assert!(count >= 5, "the dialogs are not in this file any more");
+    assert!(
+        missing.is_empty(),
+        "these dialogs are as tall as their content, so a long one puts its buttons off the \
+         screen:\n{}",
+        missing.join("\n")
+    );
+    // and the add dialog, the one a person can make arbitrarily long, scrolls
+    let at = s.find("egui::Window::new(tr(\"Add server\"))").expect("the add dialog is gone");
+    let body: String = s[at..].lines().take(40).collect::<Vec<_>>().join("\n");
+    assert!(
+        body.contains("ScrollArea::vertical()"),
+        "src/ui/dialogs.rs - the add dialog's content does not scroll inside its bound"
+    );
+}

@@ -125,6 +125,87 @@ pub fn decode_subscription_report(text: &str) -> Result<(Vec<Server>, Vec<String
 }
 
 /// Parse every share link in a block of text, ignoring blank lines and comments.
+/// The candidates in a pasted block, one per link, with the line each started
+/// on.
+///
+/// A URI cannot contain whitespace, so a word that does not start with a scheme
+/// is the rest of the link before it, put there by whoever wrapped the text -
+/// but only if the link before it is not already complete, or trailing prose
+/// would be glued onto a good link. Splitting on lines alone turned one wrapped
+/// link into two fragments that both failed, and a block where that happened to
+/// every link came back empty.
+pub fn candidates(text: &str) -> Vec<(usize, String)> {
+    let mut out: Vec<(usize, String)> = Vec::new();
+    let mut line = 1usize;
+    let mut at = 0usize;
+    for word in text.split_whitespace() {
+        if let Some(i) = text[at..].find(word) {
+            let start = at + i;
+            line = text[..start].matches('\n').count() + 1;
+            at = start + word.len();
+        }
+        let w = word.trim_start_matches('\u{feff}');
+        if w.is_empty() {
+            continue;
+        }
+        let starts_link = ["vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://", "tuic://"]
+            .iter()
+            .any(|p| w.starts_with(p));
+        match out.last_mut() {
+            Some((_, last)) if !starts_link => {
+                // a continuation, unless the link before it already reads on its
+                // own: then this word is its own (bad) candidate, not its tail
+                if parse_link(last).is_ok() {
+                    out.push((line, w.to_string()));
+                } else {
+                    last.push_str(w);
+                }
+            }
+            _ => out.push((line, w.to_string())),
+        }
+    }
+    out
+}
+
+/// Every link in the text, parsed on its own, with the line each one started on
+/// and why it could not be read when it could not.
+pub fn parse_candidates(text: &str) -> (Vec<Server>, Vec<(usize, String)>) {
+    let mut kept = Vec::new();
+    let mut skipped = Vec::new();
+    for (line, cand) in candidates(text) {
+        if cand.starts_with("//") || cand.starts_with('#') || !cand.contains("://") {
+            continue;
+        }
+        match parse_link(&cand) {
+            Ok(srv) => kept.push(srv),
+            Err(e) => skipped.push((line, e)),
+        }
+    }
+    (kept, skipped)
+}
+
+/// One line for the person who pasted the block: what came in, and what did not
+/// with the line it was on. A batch that half worked says so rather than looking
+/// like a batch that did nothing.
+pub fn batch_summary(added: usize, skipped: &[(usize, String)]) -> String {
+    if skipped.is_empty() {
+        return crate::lang::trf("Added {} server(s).", &[&added]);
+    }
+    let why: Vec<String> = skipped
+        .iter()
+        .map(|(line, e)| if *line == 0 { e.clone() } else { format!("{line}: {e}") })
+        .collect();
+    let joined = why.join(" · ");
+    if added == 0 {
+        crate::lang::trf("Nothing was added. {} line(s) could not be read: {}", &[&skipped.len(), &joined])
+    } else {
+        crate::lang::trf(
+            "Added {} server(s). {} line(s) could not be read: {}",
+            &[&added, &skipped.len(), &joined],
+        )
+    }
+}
+
 pub fn parse_lines(text: &str) -> Vec<Server> {
     parse_lines_and_error(text).0
 }

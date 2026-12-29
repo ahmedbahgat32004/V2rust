@@ -70,16 +70,31 @@ impl App {
         if self.dialog == Dialog::None {
             ctx.memory_mut(|m| m.data.remove::<std::time::Instant>(id));
         }
+        // Every dialog in this file is bounded by the window it is drawn in. The
+        // one whose content a person can make arbitrarily long - the add dialog,
+        // with a pasted block - is the one that put its own button off the
+        // bottom of the screen.
+        let bound = (ctx.screen_rect().height() - 96.0).max(260.0);
         match self.dialog {
             Dialog::Add => {
                 let mut open = true;
+                // The dialog is bounded by the window it is drawn in, not by how
+                // much he pasted: twenty links made the field grow, the window
+                // grow with it, and the action row went off the bottom of the
+                // screen where he could not reach it. The content scrolls inside
+                // the bound and the row stays under it, always visible.
+                let footer = 58.0;
                 egui::Window::new(tr("Add server"))
                     .collapsible(false)
                     .resizable(false)
                     .open(&mut open)
                     .default_width(540.0)
+                    .max_height(bound)
                     .show(ctx, |ui| {
                         ui.set_opacity(0.4 + 0.6 * t);
+                        egui::ScrollArea::vertical()
+                            .max_height((bound - footer - 70.0).max(120.0))
+                            .show(ui, |ui| {
                         ui.label(
                             RichText::new(
                                 tr("Paste one or more share links, a subscription body, or a whole v2ray/xray config file."),
@@ -117,6 +132,7 @@ impl App {
                             ui.add_space(8.0);
                             ui.label(RichText::new(v2rayrust::lang::tr_any(e)).size(px(11.5)).color(self.pal.err));
                         }
+                        });
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
                             let b = egui::Button::new(RichText::new(crate::t("Add")).size(px(13.0)).color(self.pal.on_accent).strong())
@@ -183,6 +199,7 @@ impl App {
                     .resizable(false)
                     .open(&mut open)
                     .default_width(560.0)
+                    .max_height(bound)
                     .show(ctx, |ui| {
                         ui.set_opacity(0.4 + 0.6 * t);
                         ui.label(
@@ -798,6 +815,7 @@ impl App {
                             .collapsible(false)
                             .resizable(false)
                             .open(&mut qopen)
+                        .max_height(bound)
                             .show(ctx, |ui| {
                                 ui.image(egui::load::SizedTexture::new(
                                     tex.id(),
@@ -822,6 +840,7 @@ impl App {
                     .collapsible(false)
                     .resizable(false)
                     .open(&mut open)
+                .max_height(bound)
                     .show(ctx, |ui| {
                         ui.set_opacity(0.4 + 0.6 * t);
                         ui.label(
@@ -873,6 +892,7 @@ impl App {
                     .resizable(false)
                     .open(&mut open)
                     .default_width(440.0)
+                    .max_height(bound)
                     .show(ctx, |ui| {
                         ui.set_opacity(0.4 + 0.6 * t);
                         Self::paragraph(
@@ -929,6 +949,7 @@ impl App {
                     .resizable(false)
                     .open(&mut open)
                     .default_width(420.0)
+                    .max_height(bound)
                     .show(ctx, |ui| {
                         ui.set_opacity(0.4 + 0.6 * t);
                         ui.label(
@@ -1022,6 +1043,7 @@ impl App {
                     .collapsible(false)
                     .resizable(false)
                     .open(&mut open)
+                .max_height(bound)
                     .show(ctx, |ui| {
                         ui.set_opacity(0.4 + 0.6 * t);
                         ui.label(

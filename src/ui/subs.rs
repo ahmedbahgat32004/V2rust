@@ -42,8 +42,11 @@ impl App {
         // does not keep: it takes the server out of it and nothing else, and the
         // log says so rather than letting the user believe the rest came along
         let was_config_file = text.trim_start().starts_with('{');
-        let mut list = sub::parse_lines(text);
-        if list.is_empty() {
+        // Every link is parsed on its own, and what could not be read comes back
+        // with the line it was on: one bad line in a block of twenty used to cost
+        // him the other nineteen, and a wrapped link used to cost him everything.
+        let (mut list, mut skipped) = sub::parse_candidates(text);
+        if list.is_empty() && skipped.is_empty() {
             match sub::decode_subscription(text) {
                 Ok(l) => list = l,
                 Err(e) => {
@@ -73,11 +76,11 @@ impl App {
         // carries a trojan outbound with no password as easily as one with it
         let (kept, refused) = vpn::usable(list, mode);
         list = kept;
+        if !refused.is_empty() {
+            skipped.push((0, refused.join(" ")));
+        }
         if list.is_empty() {
-            self.dialog_error = refused
-                .first()
-                .cloned()
-                .or_else(|| Some("Nothing usable was found in that text.".into()));
+            self.dialog_error = Some(sub::batch_summary(0, &skipped));
             return;
         }
         let n = list.len();
@@ -109,6 +112,10 @@ impl App {
         self.dialog = Dialog::None;
         self.dialog_error = None;
         self.add_text.clear();
+        // What came in and what did not, on the page he is looking at: a batch
+        // that half worked says so instead of looking like a batch that did
+        // nothing, and the line numbers are the ones in what he pasted.
+        self.notice = Some(sub::batch_summary(n, &skipped));
     }
 
     pub(crate) fn start_subscription(&mut self) {
