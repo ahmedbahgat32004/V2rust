@@ -21,7 +21,13 @@ fn the_frame_asks_whether_the_machine_moved() {
     let tick = session
         .find("pub(crate) fn tick(&mut self)")
         .expect("the frame's tick is gone");
-    let body = &session[tick..tick + 2_500.min(session.len() - tick)];
+    // the whole function, not a fixed window: a window is a length the next
+    // person changes without knowing this gate was measuring it
+    let end = session[tick + 10..]
+        .find("\n    pub(crate) fn ")
+        .map(|i| tick + 10 + i)
+        .unwrap_or(session.len());
+    let body = &session[tick..end];
     assert!(
         body.contains("self.resume.tick("),
         "the frame never asks the watcher, so a sleep or a network change is invisible"

@@ -3156,7 +3156,14 @@ impl App {
                     self.st.kill_switch,
                     self.ks_filters,
                 ) {
-                    if let Some(srv) = self.st.current().cloned() {
+                    // The server the tunnel is on, not the selection: a paste or
+                    // a refresh can move the selection while the tunnel runs, and
+                    // rebuilding the plan for the new server drops the live one's
+                    // address out of it - its own packets are then blocked, and it
+                    // fails closed, so the symptom is "it broke when I moved
+                    // networks".
+                    let arm_for = self.state.identity(self.st.current()).cloned();
+                    if let Some(srv) = arm_for {
                         // hand-off only: the rebuild opens a firewall session and
                         // adds every filter, and doing that here froze the window
                         v2rayrust::gaps::note("network changed");

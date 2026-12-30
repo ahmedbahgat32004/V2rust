@@ -520,8 +520,10 @@ pub trait SettingsHost {
     /// The kill switch's pending-arm flag, which the row sets when it hands the
     /// arm to a worker and the chip has to read off until it lands.
     fn set_ks_pending(&mut self, v: bool);
-    /// The selected server, which is the one a kill-switch arm is for.
-    fn current_server(&self) -> Option<crate::link::Server>;
+    /// The server a kill-switch arm is for: the one the tunnel is on, and the
+    /// selection only when nothing is connected. The selection moves when
+    /// servers are imported, so it is not an answer to "what is connected".
+    fn arm_server(&self) -> Option<crate::link::Server>;
     fn log(&mut self, line: String);
 }
 

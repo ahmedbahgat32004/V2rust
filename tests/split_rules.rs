@@ -2408,6 +2408,11 @@ fn the_connected_server_is_read_from_the_session_not_the_selection() {
     );
     let session = read("src/session.rs");
     assert!(
+        session.contains("let arm_for = self.state.identity(self.st.current()).cloned();"),
+        "src/session.rs - the network-move re-arm reads the selection, so after an import it \
+         rebuilds the plan for a server the tunnel is not on"
+    );
+    assert!(
         session.contains("live = Some(srv.clone())"),
         "src/session.rs - the server the dial started with is not recorded, so nothing can tell \
          what is connected once the selection moves"

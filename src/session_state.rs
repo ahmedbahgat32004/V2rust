@@ -236,10 +236,12 @@ mod tests {
     /// these three questions are answered from it.
     #[test]
     fn an_import_while_connected_keeps_the_connected_server() {
-        let mut old = crate::link::Server::default();
-        old.name = "Amsterdam".into();
-        old.address = "ams1.example.net".into();
-        old.port = 443;
+        let old = crate::link::Server {
+            name: "Amsterdam".into(),
+            address: "ams1.example.net".into(),
+            port: 443,
+            ..crate::link::Server::default()
+        };
         let mut fresh = old.clone();
         fresh.name = "Berlin".into();
         fresh.address = "ber.example.net".into();
@@ -267,6 +269,44 @@ mod tests {
             state.identity(selected).map(|s| s.address.clone()),
             Some("ams1.example.net".to_string()),
             "the kill switch would arm for an address the live tunnel is not using"
+        );
+    }
+
+    /// A network move re-arms for the server the tunnel is on.
+    ///
+    /// The rebuild names the addresses the plan permits, and one of them is the
+    /// server's. Reading the selection there means that after an import under a
+    /// live tunnel the plan is rebuilt for the new server and the live one's
+    /// address drops out of it - its own packets are blocked, it fails closed,
+    /// and the symptom is "it broke when I moved networks".
+    #[test]
+    fn a_network_move_arms_for_the_live_server_not_the_selection() {
+        let live = crate::link::Server {
+            name: "Amsterdam".into(),
+            address: "ams1.example.net".into(),
+            ..crate::link::Server::default()
+        };
+        let mut other = live.clone();
+        other.name = "Berlin".into();
+        other.address = "ber.example.net".into();
+
+        let mut state = SessionState::new();
+        state.phase = Phase::Connected;
+        state.live = Some(live.clone());
+        let servers = vec![live.clone(), other.clone()];
+
+        // the switch is on and the filters are in force, and the network moved
+        assert!(
+            crate::flow::rearm_on_network_move(true, true, 1),
+            "the decision this case is about is not the one being taken"
+        );
+        // what the arm would be for
+        let armed = state.identity(servers.get(1)).map(|s| s.address.clone());
+        assert_eq!(
+            armed,
+            Some("ams1.example.net".to_string()),
+            "the rebuild would name the selected server's address, and the live \
+             tunnel's own packets would be blocked"
         );
     }
 }
