@@ -12,18 +12,6 @@ use v2rayrust::vpn::{self, Mode};
 
 impl App {
 
-    /// A section title. With the new look on it is a chip, and the chip carries
-    /// the section's own state next to it, so a closed section still says what
-    /// is in force. Off, it is the plain small caps line the page has always
-    /// had, unchanged.
-    /// A section's heading: the one place the window uses this purple.
-    ///
-    /// Lit rather than painted: a bright edge on a deep fill, and a wider dim
-    /// stroke outside it for the glow. The colour is a palette role (`neon`), so
-    /// the light theme gets the same purple at a strength that reads on white
-    /// instead of a second colour that happens to look similar.
-    /// Does this text answer the search? See `v2rayrust::settings_search`.
-    /// Whether a section has anything to show for the current search.
 
     // ---------------------------------------------------------------------
     // The page's shapes: one card per group, one line per setting.
@@ -37,32 +25,10 @@ impl App {
         v2rayrust::page::lead_row(ui, h, add);
     }
 
-    /// One group of settings: a card with its heading inside it, and its rows
-    /// separated by a hairline instead of by a card each. The heading starts at
-    /// the leading edge and carries the group's own state, so a glance at the
-    /// top of the card answers what is in force without reading a row.
-    /// Whether this row answers the page's search, in either language: the
-    /// words it was written with and the words the table has for them.
-    /// One setting: its words at the leading edge, its control at the trailing
-    /// one, and the explanation behind the mark beside the words rather than in
-    /// a paragraph under them. Returns whether the control changed anything.
-    /// One labelled DNS field. A function and not a closure: the two fields
-    /// borrow the app's own strings, and a closure that did both could not.
-    /// The Save button the DNS fields carry, in the one shape the page uses.
-    /// A row that turns one setting on or off.
-    /// A row whose control is a choice of a few words: the language, the theme,
-    /// the resolver, how often the per-app numbers are read.
     // One argument per thing the row draws, deliberately: a struct here would be
     // one more place to forget a field when a setting gains a part, and every
     // caller would carry it for the two rows that use it.
-    #[allow(clippy::too_many_arguments)]
 
-    /// A field under the row it belongs to: no words of its own, so it reads as
-    /// part of the setting above it rather than as another setting.
-    /// A line of fact: what something is, and what it says right now. No
-    /// control, no switch, and no mark: nothing here can be changed.
-    /// The page's search: a field that reads as part of the page rather than a
-    /// hole cut in it, at the leading edge.
 
 /// The colour editor: every colour the window draws with, under its own
     /// heading, with a picker per row, the value it holds now, how readable it
@@ -423,8 +389,6 @@ impl App {
         }
     }
 
-    /// Pick a colour role, and the group that holds it, so its row is on the
-    /// page when the preview picked it rather than him.
 
     /// The Home screen's own pieces: the disc, the state readout beside it, and
     /// a server row.
@@ -1766,5 +1730,147 @@ impl Diagnostics {
         let _ = std::fs::remove_file(v2rayrust::lockdir::config_path(&dir, mode));
     }
     Ok(path)
+    }
+}
+
+/// The window as the Settings page sees it.
+///
+/// Every item is a read or a call, never a draw: the page takes a `Ui` and this,
+/// which is what lets it be drawn on a box with no window. A field whose change
+/// has an effect behind it is a method here, so the page cannot write one and
+/// skip the effect - theme, text size, font, language, the resolver and the
+/// switch all go through the window's own setter.
+impl v2rayrust::page::settings::SettingsHost for App {
+    fn st(&mut self) -> &mut v2rayrust::store::AppState {
+        &mut self.st
+    }
+
+    fn dns(&mut self) -> (&mut String, &mut String) {
+        (&mut self.dns_primary, &mut self.dns_secondary)
+    }
+
+    fn dns_errors(&mut self) -> (&mut Option<String>, &mut Option<String>) {
+        (&mut self.dns_error, &mut self.dns_pair_error)
+    }
+
+    fn notice(&mut self) -> &mut Option<String> {
+        &mut self.notice
+    }
+    fn core_update(&mut self) -> &mut Option<String> {
+        &mut self.core_update
+    }
+    fn core_dl(&mut self) -> &mut Option<(u64, u64)> {
+        &mut self.core_dl
+    }
+    fn ruleset_msg(&mut self) -> &mut Option<String> {
+        &mut self.ruleset_msg
+    }
+    fn settings_query(&mut self) -> &mut String {
+        &mut self.settings_query
+    }
+    fn colours_open(&mut self) -> &mut bool {
+        &mut self.colours_open
+    }
+    fn colour_view(&mut self) -> &mut usize {
+        &mut self.colour_view
+    }
+    fn colour_group(&mut self) -> &mut usize {
+        &mut self.colour_group
+    }
+    fn colour_pick(&mut self) -> &mut Option<String> {
+        &mut self.colour_pick
+    }
+
+    fn pal(&self) -> Pal {
+        self.pal
+    }
+    fn mode(&self) -> Mode {
+        self.mode
+    }
+    fn state(&self) -> &v2rayrust::session_state::SessionState {
+        &self.state
+    }
+    fn elevated(&self) -> bool {
+        self.elevated
+    }
+    fn ks_pending_on(&self) -> bool {
+        self.ks_pending_on
+    }
+    fn ks_reduced(&self) -> bool {
+        self.ks_reduced
+    }
+    fn core_version(&self) -> Option<String> {
+        self.core_version.clone()
+    }
+    fn font_families(&self) -> Vec<(String, String)> {
+        self.font_families.clone()
+    }
+
+    fn resolver_busy(&self) -> bool {
+        self.resolver_rx.is_some()
+    }
+    fn core_update_busy(&self) -> bool {
+        self.core_update_rx.is_some()
+    }
+    fn ruleset_busy(&self) -> bool {
+        self.rx_ruleset.is_some()
+    }
+
+    fn set_theme(&mut self, name: &str) {
+        self.set_theme(name);
+    }
+    fn set_font_family(&mut self, id: &str) {
+        self.set_font_family(id);
+    }
+    fn set_font_scale(&mut self, s: f32) {
+        self.set_font_scale(s);
+    }
+    fn set_lang(&mut self, l: v2rayrust::lang::Lang) {
+        self.set_lang(l);
+    }
+    fn save(&mut self) {
+        self.save();
+    }
+    fn apply_autostart(&mut self) {
+        self.apply_autostart();
+    }
+    fn check_core_update(&mut self) {
+        self.check_core_update();
+    }
+    fn check_ruleset_update(&mut self) {
+        self.check_ruleset_update();
+    }
+    fn update_core(&mut self) {
+        self.update_core();
+    }
+    fn start_resolver_lookup(&mut self) {
+        self.start_resolver_lookup();
+    }
+    fn disarm_kill_switch(&mut self) {
+        self.disarm_kill_switch();
+    }
+    fn restore_network(&mut self) {
+        self.restore_network();
+    }
+    fn set_colour(&mut self, role: &str, hex: &str) {
+        self.set_colour(role, hex);
+    }
+    fn set_ks_pending(&mut self, v: bool) {
+        self.ks_pending_on = v;
+    }
+    fn start_rearm_kill_switch(&mut self, srv: &v2rayrust::link::Server) {
+        self.start_rearm(srv, crate::session::RearmKind::Toggled);
+    }
+    fn confirm_insecure(&mut self) {
+        self.dialog = Dialog::Insecure;
+    }
+    fn ks_in_force(&self) -> bool {
+        self.ks_in_force()
+    }
+    fn log(&mut self, line: String) {
+        self.log(line);
+    }
+    fn arm_server(&self) -> Option<v2rayrust::link::Server> {
+        self.state.identity(self.st.current()).cloned()
     }
 }
