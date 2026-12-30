@@ -475,6 +475,13 @@ pub trait SettingsHost {
     fn core_dl(&mut self) -> &mut Option<(u64, u64)>;
     fn ruleset_msg(&mut self) -> &mut Option<String>;
     fn settings_query(&mut self) -> &mut String;
+    /// The colour editor's own view state: which tab, which group, which role.
+    /// Page state, not app state - it decides what the editor shows and nothing
+    /// outside the page reads it.
+    fn colour_view(&mut self) -> &mut (usize, usize, usize);
+    /// The palette role the editor writes, as a write with an effect: the theme
+    /// is rebuilt and saved with it.
+    fn set_colour(&mut self, role: &str, hex: &str);
     fn colours_open(&mut self) -> &mut bool;
 
     fn pal(&self) -> Pal;
@@ -508,6 +515,9 @@ pub trait SettingsHost {
     fn restore_network(&mut self);
     fn confirm_insecure(&mut self);
     fn ks_in_force(&self) -> bool;
+    /// The kill switch's pending-arm flag, which the row sets when it hands the
+    /// arm to a worker and the chip has to read off until it lands.
+    fn set_ks_pending(&mut self, v: bool);
     /// The selected server, which is the one a kill-switch arm is for.
     fn current_server(&self) -> Option<crate::link::Server>;
     fn log(&mut self, line: String);
