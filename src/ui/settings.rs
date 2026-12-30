@@ -44,52 +44,6 @@ impl App {
     /// It edits the role it is drawn under and nothing else: the target is the
     /// row, so there is no second place for the editor to disagree with the
     /// selection, and the list does not move under his pointer while he drags.
-    fn picker_under_row(&mut self, ui: &mut egui::Ui, p: &Pal, role: &str) {
-        let mut col = p.get(role).unwrap_or(p.text);
-        let hex = v2rayrust::theme::hex_of(col);
-        let ratio = p.reads(role).unwrap_or(0.0);
-        let full = ui.available_width();
-        let left = ui.cursor().left() + 12.0;
-        let top = ui.cursor().top();
-        let mut moved = false;
-        ui.allocate_new_ui(
-            egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
-                egui::pos2(left, top),
-                egui::vec2((full - 24.0).max(120.0), 0.0),
-            )),
-            |ui| {
-                egui::Frame::none()
-                    .fill(p.card)
-                    .stroke(Stroke::new(1.0_f32, p.border))
-                    .rounding(Rounding::same(8.0))
-                    .inner_margin(egui::Margin::symmetric(12.0, 8.0))
-                    .show(ui, |ui| {
-                        ui.set_width((full - 48.0).max(96.0));
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(role).size(px(11.5)).strong().color(p.text));
-                            ui.add_space(8.0);
-                            ui.label(
-                                RichText::new(format!("{hex}  ·  {ratio:.1}"))
-                                    .size(px(10.0))
-                                    .color(p.muted),
-                            );
-                        });
-                        ui.add_space(4.0);
-                        if egui::color_picker::color_picker_color32(
-                            ui,
-                            &mut col,
-                            egui::color_picker::Alpha::Opaque,
-                        ) {
-                            moved = true;
-                        }
-                    });
-            },
-        );
-        if moved {
-            self.set_colour(role, &v2rayrust::theme::hex_of(col));
-        }
-        ui.add_space(6.0);
-    }
 
 
     pub(crate) fn colour_editor(&mut self, ui: &mut egui::Ui, p: &Pal) {
@@ -258,7 +212,7 @@ impl App {
                 // his pointer and the eye does not have to match a name in a
                 // panel above to a row below.
                 if selected {
-                    self.picker_under_row(ui, p, role);
+                    v2rayrust::page::settings::picker_under_row(self, ui, p, role);
                 }
             }
         }

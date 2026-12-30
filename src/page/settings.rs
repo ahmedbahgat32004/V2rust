@@ -593,3 +593,52 @@ pub fn pick_role(role: &str, pick: &mut Option<String>, group: &mut usize) {
             }
         }
     }
+
+/// The colour picker that opens under a role's row: the role, its hex, and how
+/// well the text reads on it, with the picker itself inside the same card.
+pub fn picker_under_row<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui, p: &Pal, role: &str) {
+        let mut col = p.get(role).unwrap_or(p.text);
+        let hex = crate::theme::hex_of(col);
+        let ratio = p.reads(role).unwrap_or(0.0);
+        let full = ui.available_width();
+        let left = ui.cursor().left() + 12.0;
+        let top = ui.cursor().top();
+        let mut moved = false;
+        ui.allocate_new_ui(
+            egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
+                egui::pos2(left, top),
+                egui::vec2((full - 24.0).max(120.0), 0.0),
+            )),
+            |ui| {
+                egui::Frame::none()
+                    .fill(p.card)
+                    .stroke(Stroke::new(1.0_f32, p.border))
+                    .rounding(Rounding::same(8.0))
+                    .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                    .show(ui, |ui| {
+                        ui.set_width((full - 48.0).max(96.0));
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(role).size(px(11.5)).strong().color(p.text));
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new(format!("{hex}  ·  {ratio:.1}"))
+                                    .size(px(10.0))
+                                    .color(p.muted),
+                            );
+                        });
+                        ui.add_space(4.0);
+                        if egui::color_picker::color_picker_color32(
+                            ui,
+                            &mut col,
+                            egui::color_picker::Alpha::Opaque,
+                        ) {
+                            moved = true;
+                        }
+                    });
+            },
+        );
+        if moved {
+            host.set_colour(role, &crate::theme::hex_of(col));
+        }
+        ui.add_space(6.0);
+    }
