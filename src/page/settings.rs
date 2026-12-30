@@ -475,10 +475,12 @@ pub trait SettingsHost {
     fn core_dl(&mut self) -> &mut Option<(u64, u64)>;
     fn ruleset_msg(&mut self) -> &mut Option<String>;
     fn settings_query(&mut self) -> &mut String;
-    /// The colour editor's own view state: which tab, which group, which role.
-    /// Page state, not app state - it decides what the editor shows and nothing
-    /// outside the page reads it.
-    fn colour_view(&mut self) -> &mut (usize, usize, usize);
+    /// The colour editor's own view state: which tab, which group is open, and
+    /// which role is picked. Page state, not app state - it decides what the
+    /// editor shows and nothing outside the page reads it.
+    fn colour_view(&mut self) -> &mut usize;
+    fn colour_group(&mut self) -> &mut usize;
+    fn colour_pick(&mut self) -> &mut Option<String>;
     /// The palette role the editor writes, as a write with an effect: the theme
     /// is rebuilt and saved with it.
     fn set_colour(&mut self, role: &str, hex: &str);
@@ -553,4 +555,39 @@ pub fn settings_search(ui: &mut egui::Ui, p: &Pal, q: &mut String) {
                 q.clear();
             }
         });
+    }
+
+/// The tabs above the colour editor: one per preview, the chosen one filled.
+pub fn colour_view_tabs(ui: &mut egui::Ui, p: &Pal, view: &mut usize) {
+        let views = &crate::preview::PreviewLayout::VIEWS;
+        let mut chosen = (*view).min(views.len() - 1);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            for (i, name) in views.iter().enumerate() {
+                let on = chosen == i;
+                let b = egui::Button::new(
+                    RichText::new(crate::lang::tr(name))
+                        .size(px(11.5))
+                        .color(if on { p.on_accent } else { p.text }),
+                )
+                .fill(if on { p.accent } else { p.card_hi })
+                .rounding(Rounding::same(6.0));
+                if ui.add(b).clicked() {
+                    chosen = i;
+                }
+            }
+        });
+        *view = chosen;
+        ui.add_space(4.0);
+    }
+
+/// Pick a palette role in the editor: the group it belongs to opens with it.
+pub fn pick_role(role: &str, pick: &mut Option<String>, group: &mut usize) {
+        *pick = Some(role.to_string());
+        for (i, (_, roles)) in Pal::GROUPS.iter().enumerate() {
+            if roles.contains(&role) {
+                *group = i;
+                break;
+            }
+        }
     }

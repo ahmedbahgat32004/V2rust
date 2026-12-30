@@ -1664,7 +1664,7 @@ impl eframe::App for App {
                     // the top of the window and does not scroll with the page:
                     // he scrolled the preview out of sight and with it the only
                     // control that says what he is looking at.
-                    self.colour_view_tabs(ui, &p);
+                    v2rayrust::page::settings::colour_view_tabs(ui, &p, &mut self.colour_view);
                     // A name of its own, so the offset belongs to this window and
                     // to this page: a ScrollArea with no salt takes egui's default
                     // one on the parent's id, which is one name shared by every

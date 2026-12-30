@@ -125,28 +125,6 @@ impl App {
         ui.add_space(6.0);
     }
 
-    pub(crate) fn colour_view_tabs(&mut self, ui: &mut egui::Ui, p: &Pal) {
-        let views = &v2rayrust::preview::PreviewLayout::VIEWS;
-        let mut view = self.colour_view.min(views.len() - 1);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for (i, name) in views.iter().enumerate() {
-                let on = view == i;
-                let b = egui::Button::new(
-                    RichText::new(v2rayrust::lang::tr(name))
-                        .size(px(11.5))
-                        .color(if on { p.on_accent } else { p.text }),
-                )
-                .fill(if on { p.accent } else { p.card_hi })
-                .rounding(Rounding::same(6.0));
-                if ui.add(b).clicked() {
-                    view = i;
-                }
-            }
-        });
-        self.colour_view = view;
-        ui.add_space(4.0);
-    }
 
     pub(crate) fn colour_editor(&mut self, ui: &mut egui::Ui, p: &Pal) {
         // Which group of colours the list shows, and the preview above it: two
@@ -307,7 +285,7 @@ impl App {
                     }
                 }
                 if resp.clicked() {
-                    self.pick_role(role);
+                    v2rayrust::page::settings::pick_role(role, &mut self.colour_pick, &mut self.colour_group);
                 }
                 // The picker, in the flow, directly under the row it edits and
                 // marked with the same accent edge: the list does not move under
@@ -421,7 +399,7 @@ impl App {
                     })
                     .map(|(role, _)| *role);
                 if let Some(role) = hit {
-                    self.pick_role(role);
+                    v2rayrust::page::settings::pick_role(role, &mut self.colour_pick, &mut self.colour_group);
                 }
             }
         }
@@ -447,15 +425,6 @@ impl App {
 
     /// Pick a colour role, and the group that holds it, so its row is on the
     /// page when the preview picked it rather than him.
-    fn pick_role(&mut self, role: &str) {
-        self.colour_pick = Some(role.to_string());
-        for (i, (_, roles)) in Pal::GROUPS.iter().enumerate() {
-            if roles.contains(&role) {
-                self.colour_group = i;
-                break;
-            }
-        }
-    }
 
     /// The Home screen's own pieces: the disc, the state readout beside it, and
     /// a server row.
