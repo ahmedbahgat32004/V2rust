@@ -20,6 +20,7 @@ use crate::design::state::Phase;
 pub const BRING_UP_DEADLINE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
+
 pub struct SessionState {
     pub phase: Phase,
     /// retries spent on this outage; a confirmed tunnel resets it
@@ -32,6 +33,30 @@ pub struct SessionState {
     pub holding: bool,
     /// when this attempt started, so the card can say how long it has tried
     pub connect_started: Option<Instant>,
+    /// The server the live core was actually started with.
+    ///
+    /// The selection is free to move while a tunnel runs - an import or a
+    /// subscription refresh moves it - so anything that has to know what is
+    /// *connected* reads this and not the selection. The failure it prevents:
+    /// the window saying "connected to Berlin" while traffic still goes through
+    /// Amsterdam, and the kill switch arming for an address the live tunnel is
+    /// not using, which stops it carrying.
+    pub live: Option<crate::link::Server>,
+}
+
+impl SessionState {
+    /// Where the live server sits in the list, if it is still there.
+    pub fn connected_index(&self, servers: &[crate::link::Server]) -> Option<usize> {
+        let live = self.live.as_ref()?;
+        let key = live.key();
+        servers.iter().position(|s| s.key() == key)
+    }
+
+    /// The server anything about the connection should name: the live one while
+    /// there is one, the selection otherwise.
+    pub fn identity<'a>(&'a self, selected: Option<&'a crate::link::Server>) -> Option<&'a crate::link::Server> {
+        self.live.as_ref().or(selected)
+    }
 }
 
 impl Default for SessionState {
@@ -50,6 +75,7 @@ impl SessionState {
             reconnect_at: None,
             holding: false,
             connect_started: None,
+            live: None,
         }
     }
 
@@ -198,5 +224,49 @@ mod tests {
         s.retry_due(1, Duration::from_secs(5), t0);
         assert_eq!(s.reconnect_at, Some(t0 + Duration::from_secs(5)));
         assert!(s.deadline.is_none(), "the attempt's deadline went with the attempt");
+    }
+
+    /// Importing while a tunnel is up must not move what "connected" means.
+    ///
+    /// A paste or a subscription refresh moves the selection; the selection used
+    /// to be the only thing the window remembered about which server the tunnel
+    /// was on, so the card named the new server, the list marked the new row, and
+    /// the kill switch armed for the new server's address - which stops the live
+    /// tunnel carrying. The live server is recorded when the dial starts, and
+    /// these three questions are answered from it.
+    #[test]
+    fn an_import_while_connected_keeps_the_connected_server() {
+        let mut old = crate::link::Server::default();
+        old.name = "Amsterdam".into();
+        old.address = "ams1.example.net".into();
+        old.port = 443;
+        let mut fresh = old.clone();
+        fresh.name = "Berlin".into();
+        fresh.address = "ber.example.net".into();
+
+        let mut state = SessionState::new();
+        state.phase = Phase::Connected;
+        // the tunnel came up on Amsterdam
+        state.live = Some(old.clone());
+
+        // an import lands and the selection moves to the new server
+        let servers = vec![old.clone(), fresh.clone()];
+        let selected = Some(&servers[1]);
+
+        assert_eq!(
+            state.identity(selected).map(|s| s.name.clone()),
+            Some("Amsterdam".to_string()),
+            "the card would name the server the tunnel is not on"
+        );
+        assert_eq!(
+            state.connected_index(&servers),
+            Some(0),
+            "the list would mark the new row as the connected one"
+        );
+        assert_eq!(
+            state.identity(selected).map(|s| s.address.clone()),
+            Some("ams1.example.net".to_string()),
+            "the kill switch would arm for an address the live tunnel is not using"
+        );
     }
 }

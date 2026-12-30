@@ -1598,6 +1598,8 @@ impl App {
         child: Option<std::process::Child>,
         proxy_backup: Option<sysproxy::ProxyBackup>,
     ) {
+        // nothing is live once a stop is asked for; a reconnect records its own
+        self.state.live = None;
         if s.stop_traffic {
             self.stop_traffic();
             self.stats_pending = None;
@@ -1783,6 +1785,11 @@ impl App {
             Some(s) => s,
             None => return self.fail_connect("Pick a server first, or add one.".into()),
         };
+        // This is the server the tunnel is for, recorded here and not read back
+        // from the selection: a paste or a subscription refresh moves the
+        // selection, and the card, the list's marker and the kill switch's arm
+        // all have to keep naming the server the live core is on.
+        self.state.live = Some(srv.clone());
         // mux dropped for this session: the fallback fired on an earlier attempt
         // at this server, and an automatic retry keeps it off. A connection the
         // user starts is a new session and tries mux again.

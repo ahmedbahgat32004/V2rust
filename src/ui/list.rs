@@ -91,8 +91,12 @@ impl App {
         // vanishes while it is the connected one is how a list stops being
         // trusted - and it is drawn first, under its own heading, so the page
         // can say where it is.
+        // the row that is really carrying traffic, found by identity rather than
+        // by the selection: the selection moves when servers are imported
         let connected = if matches!(self.state.phase, Phase::Connected | Phase::Connecting) {
-            Some(self.st.selected)
+            self.state
+                .connected_index(&self.st.servers)
+                .or(Some(self.st.selected))
         } else {
             None
         };

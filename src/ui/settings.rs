@@ -804,7 +804,9 @@ impl App {
                             KsToggle::ArmOnWorker => {
                                 v2rayrust::gaps::note("kill switch turned on");
                                 self.st.kill_switch = true;
-                                match self.st.current().cloned() {
+                                // the arm is for the server the tunnel is on, which
+                                // is not the selection when a paste moved it
+                                match self.state.identity(self.st.current()).cloned() {
                                     Some(srv) => {
                                         // the arm opens a firewall session and
                                         // adds every filter: a worker, never this

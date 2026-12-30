@@ -16,9 +16,11 @@ use v2rayrust::theme::tint;
 impl App {
     /// The values the matrix reads, taken from the app as it is right now.
     pub(crate) fn status_flags(&self) -> Flags {
+        // the card names the server the tunnel is on, not the selection: an
+        // import or a refresh can move the selection under a live tunnel
         let server_name = self
-            .st
-            .current()
+            .state
+            .identity(self.st.current())
             .map(|s| s.name.clone())
             .unwrap_or_else(|| "the server".to_string());
         let connecting_secs = self

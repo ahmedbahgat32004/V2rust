@@ -2379,3 +2379,37 @@ fn a_startup_switch_that_fails_says_why() {
         "src/ui/settings.rs - the failure is never drawn under the switch"
     );
 }
+
+/// What is connected is the server the tunnel was started with, not the
+/// selection.
+///
+/// The selection moves when servers are imported or a subscription refreshes,
+/// so a window that reads it to answer "what is connected" names the wrong
+/// server, marks the wrong row, and arms the kill switch for an address the live
+/// tunnel is not using - which stops it carrying.
+#[test]
+fn the_connected_server_is_read_from_the_session_not_the_selection() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).expect(p);
+    let card = read("src/ui/card.rs");
+    assert!(
+        card.contains(".identity(self.st.current())"),
+        "src/ui/card.rs - the card names the selected server, not the connected one"
+    );
+    let list = read("src/ui/list.rs");
+    assert!(
+        list.contains("connected_index("),
+        "src/ui/list.rs - the connected row is marked by the selection"
+    );
+    let settings = read("src/ui/settings.rs");
+    assert!(
+        settings.contains(".identity(self.st.current())"),
+        "src/ui/settings.rs - the kill switch arms for the selected server, not the connected one"
+    );
+    let session = read("src/session.rs");
+    assert!(
+        session.contains("live = Some(srv.clone())"),
+        "src/session.rs - the server the dial started with is not recorded, so nothing can tell \
+         what is connected once the selection moves"
+    );
+}
