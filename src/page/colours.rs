@@ -62,7 +62,13 @@ pub fn colour_editor<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui, p: &Pal) 
         // and the thing changing it are one object on the page rather than two
         // that only agree by name. `colour_pick` is the one owner of which row
         // that is.
-        let group_now = (*host.colour_group()).min(Pal::GROUPS.len() - 1);
+        // Arabic is read from the right, so every row on this page starts at the
+    // right edge and the control that acts on the row sits at the far end of the
+    // reading direction, which is the left. The headings and the reset-all line
+    // already started there; the rows and the tab strip were still the English
+    // arrangement, which put the swatch at the left and the reset at the right.
+    let rtl = matches!(crate::lang::get(), crate::lang::Lang::Arabic);
+    let group_now = (*host.colour_group()).min(Pal::GROUPS.len() - 1);
         ui.add_space(6.0);
         // the groups as tabs, one at a time
         let mut group = group_now;
@@ -77,7 +83,16 @@ pub fn colour_editor<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui, p: &Pal) 
             .color(p.muted),
         );
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
+        let tabs = if rtl {
+            egui::Layout::right_to_left(egui::Align::Center)
+        } else {
+            egui::Layout::left_to_right(egui::Align::Center)
+        };
+        // one line's worth of height, not the rest of the page: `with_layout`
+        // claims every pixel left, which would push the rows off the bottom
+        let tabs_h = 26.0;
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), tabs_h), tabs, |ui| {
+            ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
             for (i, (name, _)) in Pal::GROUPS.iter().enumerate() {
                 let on = group == i;
@@ -92,6 +107,7 @@ pub fn colour_editor<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui, p: &Pal) 
                     group = i;
                 }
             }
+            });
         });
         *host.colour_group() = group;
         for (group_index, (group_name, roles)) in Pal::GROUPS.iter().enumerate() {
@@ -141,37 +157,52 @@ pub fn colour_editor<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui, p: &Pal) 
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                 if selected {
                     ui.painter().rect_filled(rect, Rounding::same(6.0), p.card);
-                    ui.painter().rect_filled(
-                        egui::Rect::from_min_size(rect.min, egui::vec2(2.5, rect.height())),
-                        Rounding::same(2.0),
-                        p.accent,
-                    );
+                    let edge = if rtl {
+                        egui::Rect::from_min_size(
+                            egui::pos2(rect.right() - 2.5, rect.top()),
+                            egui::vec2(2.5, rect.height()),
+                        )
+                    } else {
+                        egui::Rect::from_min_size(rect.min, egui::vec2(2.5, rect.height()))
+                    };
+                    ui.painter().rect_filled(edge, Rounding::same(2.0), p.accent);
                 } else if resp.hovered() {
                     ui.painter().rect_filled(rect, Rounding::same(6.0), p.card_hi);
                 }
                 let sw = egui::Rect::from_min_size(
-                    egui::pos2(rect.left() + 12.0, rect.center().y - 9.0),
+                    egui::pos2(
+                        if rtl { rect.right() - 12.0 - 34.0 } else { rect.left() + 12.0 },
+                        rect.center().y - 9.0,
+                    ),
                     egui::vec2(34.0, 18.0),
                 );
                 ui.painter().rect_filled(sw, Rounding::same(4.0), cur);
                 ui.painter().rect_stroke(sw, Rounding::same(4.0), Stroke::new(1.0_f32, p.border));
+                let (name_at, name_align, step) = if rtl {
+                    (sw.left() - 10.0, Align2::RIGHT_CENTER, -1.0)
+                } else {
+                    (sw.right() + 10.0, Align2::LEFT_CENTER, 1.0)
+                };
                 ui.painter().text(
-                    egui::pos2(sw.right() + 10.0, rect.center().y),
-                    Align2::LEFT_CENTER,
+                    egui::pos2(name_at, rect.center().y),
+                    name_align,
                     role,
                     FontId::proportional(px(11.5)),
                     p.text,
                 );
                 ui.painter().text(
-                    egui::pos2(sw.right() + 130.0, rect.center().y),
-                    Align2::LEFT_CENTER,
+                    egui::pos2(name_at + 130.0 * step, rect.center().y),
+                    name_align,
                     &hint,
                     FontId::proportional(px(10.0)),
                     p.muted,
                 );
                 if mine {
                     let back = egui::Rect::from_min_size(
-                        egui::pos2(rect.right() - 58.0, rect.center().y - 9.0),
+                        egui::pos2(
+                            if rtl { rect.left() + 8.0 } else { rect.right() - 58.0 },
+                            rect.center().y - 9.0,
+                        ),
                         egui::vec2(50.0, 18.0),
                     );
                     let b = ui.put(
@@ -221,7 +252,12 @@ pub fn colour_editor<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui, p: &Pal) 
             );
             crate::page::settings::row(ui, p, name, Some(&hint), "", 168.0, |ui, cr| {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
-                child.horizontal(|ui| {
+                let side = if rtl {
+                    egui::Layout::right_to_left(egui::Align::Center)
+                } else {
+                    egui::Layout::left_to_right(egui::Align::Center)
+                };
+                child.with_layout(side, |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let (swatch, _) =
                         ui.allocate_exact_size(egui::vec2(20.0, 14.0), egui::Sense::hover());

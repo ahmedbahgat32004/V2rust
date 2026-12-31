@@ -803,6 +803,96 @@ fn without_tests(text: &str) -> String {
     out
 }
 
+/// Drawn strings that are data, not words: a fallback notice's key=value dump
+/// and the count of lines above it. Both are read as a diagnostic, and neither
+/// is a sentence anybody is being asked to read in their own language. Listed
+/// here with the reason rather than exempted by a rule, because a rule that
+/// exempts them would exempt the next sentence too.
+const DATA_NOT_WORDS: &[&str] = &[
+    "{at}  server={server}  opened={opened}  asked={asked}  timeouts={timeouts}",
+    "{} line(s), newest {}:\\n{}\\n",
+    // the letter inside the information dot: a glyph, the same in both languages
+    "i",
+];
+
+/// What is left of a format template once its holes are taken out.
+fn strip_holes(lit: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for c in lit.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A drawn module asks for the translation; it does not rely on the table.
+///
+/// The literal gate asks whether a string has a table entry, and that is not the
+/// same question: nine English words sat on the Colours page while every one of
+/// them had a row in `lang::TABLE`, because the drawing never asked for the
+/// translation. This gate asks the other question - is the literal inside
+/// `tr`/`trf` at the place it is drawn - and it is the one that closes the class
+/// rather than the instance.
+#[test]
+fn a_drawn_module_asks_for_the_translation_and_does_not_rely_on_the_table() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut red = Vec::new();
+    for name in DRAWN_TEXT_MODULES {
+        let p = root.join("src").join(name);
+        let raw = std::fs::read_to_string(&p).expect("a drawn source file");
+        let text = without_tests(&raw);
+        for d in drawn_strings(&text) {
+            if d.wired {
+                continue;
+            }
+            // a template whose letters all live inside its holes is a layout,
+            // and the parts that fill it are translated where they are built
+            let outside_holes = strip_holes(&d.lit);
+            if !outside_holes.chars().any(|c| c.is_alphabetic()) || is_glyph(&d.lit) {
+                continue;
+            }
+            if DATA_NOT_WORDS.iter().any(|w| *w == d.lit) {
+                continue;
+            }
+            red.push(format!("src/{name}:{} [{}] {:?}", d.line, d.site, d.lit));
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "{} string(s) drawn without going through tr/trf, so they stay English in an Arabic \
+         window whatever the table says: {red:#?}",
+        red.len()
+    );
+}
+
+/// Every group of colours the page lists has words in Arabic.
+///
+/// The tabs and the group heading are drawn through `tr_any_shaped`, which hands
+/// back its input when the table has no entry - so a missing entry is not a
+/// crash, it is nine English words on an Arabic page. No literal scan can see
+/// them: the string is a `Pal::GROUPS` entry in `theme.rs`, and the drawing site
+/// asks for the translation correctly. So the gate is on the data the page
+/// draws, and a group with no Arabic fails here by name.
+#[test]
+fn every_colour_group_the_page_lists_has_arabic() {
+    let mut missing = Vec::new();
+    for (name, _roles) in v2rayrust::theme::Pal::GROUPS {
+        if !v2rayrust::lang::table_has(name) {
+            missing.push(name);
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "src/theme.rs - these groups have no Arabic in lang::TABLE, so the Colours page draws them \
+         in English in an Arabic window: {missing:?}"
+    );
+}
+
 /// A module listed as drawn text has to exist, or the scan silently covers
 /// nothing: a rename would otherwise turn the entry into a no-op.
 #[test]
