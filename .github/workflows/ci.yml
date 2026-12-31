@@ -446,6 +446,7 @@ jobs:
       - run: cargo test --test settings_rows --features pages -- --nocapture
       - run: cargo test --test home_rows --features pages -- --nocapture
       - run: cargo test --test colour_preview --features pages -- --nocapture
+      - run: cargo test --test colours_page --features pages -- --nocapture
 
   # The declared minimum, actually run. A rust-version that CI never uses is the
   # same lie as no rust-version at all.

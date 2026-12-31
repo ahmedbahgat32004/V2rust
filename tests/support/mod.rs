@@ -8,6 +8,8 @@
 
 #![allow(dead_code)]
 
+pub mod host;
+
 use egui_wgpu::wgpu;
 
 /// Draw one frame of whatever `add` puts on the page, and write it as a PNG.
