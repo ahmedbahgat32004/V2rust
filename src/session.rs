@@ -1242,6 +1242,7 @@ impl App {
             rx_preflight: None,
             preflight_steps: Vec::new(),
             preflight_at: None,
+            backup_notes_said: false,
             rx_probe: None,
             probed: false,
             rx_dial: None,

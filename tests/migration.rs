@@ -393,3 +393,78 @@ fn a_file_with_english_stays_english() {
     assert_eq!(again.lang, v2rayrust::lang::Lang::English, "and must survive a save");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A backup copy is not allowed to be a plaintext copy of every credential.
+///
+/// `bak-v1.71` was written on purpose to hold the file as it was before sealing
+/// began, and it was kept until the first save that sealed everything - which a
+/// list that is never saved again never reaches. It is our file, in our folder,
+/// and it is fixed where it is found rather than warned about.
+mod backups_never_hold_a_clear_secret {
+    use v2rayrust::store::{has_clear_secret, sealed_copy};
+
+    /// A state file as an older build wrote it: the uuid in clear.
+    const CLEAR: &str = r#"{"servers":[{"name":"A","address":"a.example","port":443,"uuid":"11111111-2222-3333-4444-555555555555","password":"","raw":"vless://11111111-2222-3333-4444-555555555555@a.example:443","profile":""}],"subs":[],"selected":0}"#;
+
+    /// The transform, held on both branches by a sealer the test owns: a build
+    /// with DPAPI seals the copy, and a build without one refuses to keep it.
+    #[test]
+    fn a_copy_with_a_clear_secret_is_sealed_when_it_can_be() {
+        let seal = |v: &str| format!("dpapi:v1:{v}");
+        let out = sealed_copy(CLEAR, Some(&seal)).expect("a copy it can seal");
+        assert!(
+            !has_clear_secret(&out),
+            "the sealed copy still reads as a clear secret: {out}"
+        );
+        assert!(out.contains("dpapi:v1:11111111"), "the uuid was not sealed: {out}");
+        // and everything that is not a secret survives untouched, so the copy
+        // can still do the one job it exists for
+        assert!(out.contains("\"name\":\"A\""), "the row was lost: {out}");
+        assert!(out.contains("\"address\":\"a.example\""), "the address was lost: {out}");
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_sealed_is_not_kept_at_all() {
+        assert_eq!(
+            sealed_copy(CLEAR, None),
+            None,
+            "a build that cannot seal must not keep a copy holding a password in clear"
+        );
+    }
+
+    #[test]
+    fn a_copy_with_nothing_to_hide_is_left_exactly_as_it_is() {
+        let sealed = sealed_copy(CLEAR, Some(&|v: &str| format!("dpapi:v1:{v}"))).unwrap();
+        let again = sealed_copy(&sealed, Some(&|v: &str| format!("dpapi:v1:{v}"))).unwrap();
+        assert_eq!(again, sealed, "a sealed copy was rewritten for no reason");
+        // and a copy that cannot be read is not deleted: unknown contents are
+        // not the same as known-clear ones
+        assert_eq!(sealed_copy("{not json", None).as_deref(), Some("{not json"));
+    }
+
+    /// The startup pass, end to end on a real folder: the file beside the list
+    /// comes back sealed, and the line it produces names it.
+    #[test]
+    fn the_startup_pass_seals_the_copy_beside_the_file() {
+        let dir = std::env::temp_dir().join(format!("v2r-bak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("servers.json");
+        std::fs::write(&path, CLEAR).unwrap();
+        let bak = v2rayrust::store::seal_backup_path(&path);
+        std::fs::write(&bak, CLEAR).unwrap();
+
+        let notes = v2rayrust::store::seal_backups(&path);
+        if v2rayrust::secret::can_seal() {
+            let txt = std::fs::read_to_string(&bak).expect("the copy is still there");
+            assert!(!has_clear_secret(&txt), "the copy still holds a clear secret");
+            assert!(notes.iter().any(|n| n.contains("Sealed")), "nothing said it: {notes:?}");
+        } else {
+            // a test build has no DPAPI, and the honest answer there is to
+            // remove the copy rather than keep a readable password
+            assert!(!bak.exists(), "a copy that cannot be sealed was kept");
+            assert!(notes.iter().any(|n| n.contains("Removed")), "nothing said it: {notes:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

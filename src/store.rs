@@ -670,6 +670,9 @@ impl AppState {
     }
 
     pub fn load(path: &Path) -> Self {
+        // the copies beside the file are ours, and one of them was written to
+        // hold credentials in clear: seal it here, before anything reads it
+        let _ = seal_backups(path);
         match fs::read_to_string(path) {
             Ok(txt) => match serde_json::from_str::<AppState>(&txt) {
                 Ok(mut st) => {
@@ -1054,6 +1057,11 @@ pub fn has_clear_secret(txt: &str) -> bool {
         // a file that cannot be read is not proof that it is clean
         return true;
     };
+    clear_secret_in(&v)
+}
+
+/// The same question about a parsed state.
+fn clear_secret_in(v: &serde_json::Value) -> bool {
     let clear_in = |obj: &serde_json::Value, keys: &[&str]| {
         keys.iter().any(|k| {
             obj.get(*k)
@@ -1093,6 +1101,135 @@ pub fn drop_seal_backup_after_save(path: &Path) -> bool {
     fs::remove_file(&bak).is_ok()
 }
 
+/// A copy of the state file with every secret sealed, or `None` when the copy
+/// cannot be kept without a clear secret.
+///
+/// A backup exists so a list can be recovered. It does not need a readable
+/// password to do that: the same build that recovers from it can read a sealed
+/// value. So a copy is never written, and never left behind, holding a secret
+/// in clear - which is what `bak-v1.71` did, by design, for one save.
+///
+/// `seal` is passed in rather than called, so both branches can be held by a
+/// test on a build with no DPAPI at all: the platform's sealer, or `None` when
+/// this build cannot seal anything.
+pub fn sealed_copy(txt: &str, seal: Option<&dyn Fn(&str) -> String>) -> Option<String> {
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(txt) else {
+        // a copy that cannot be read cannot be sealed either, and deleting a
+        // file whose contents are unknown is worse than leaving it: the load
+        // path already keeps a damaged file aside rather than losing it
+        return Some(txt.to_string());
+    };
+    if !clear_secret_in(&v) {
+        return Some(txt.to_string());
+    }
+    let Some(seal) = seal else {
+        // no way to seal it here: a copy that has to hold a clear password is
+        // not worth having
+        return None;
+    };
+    let seal_fields = |obj: &mut serde_json::Value, keys: &[&str]| {
+        for k in keys {
+            if let Some(serde_json::Value::String(value)) = obj.get_mut(*k) {
+                if !value.is_empty() && !crate::secret::is_sealed(value) {
+                    *value = seal(value);
+                }
+            }
+        }
+    };
+    if let Some(list) = v.get_mut("servers").and_then(|s| s.as_array_mut()) {
+        for srv in list.iter_mut() {
+            seal_fields(srv, &["uuid", "password", "raw"]);
+        }
+    }
+    if let Some(list) = v.get_mut("subs").and_then(|s| s.as_array_mut()) {
+        for sub in list.iter_mut() {
+            seal_fields(sub, &["url"]);
+        }
+    }
+    serde_json::to_string(&v).ok()
+}
+
+/// The three copies that sit beside the state file, oldest name first.
+pub fn backup_paths(path: &Path) -> [PathBuf; 3] {
+    [
+        path.with_extension("json.bak-v1.62"),
+        seal_backup_path(path),
+        skips_backup_path(path),
+    ]
+}
+
+/// What the startup pass found and did to the copies beside the state file, for
+/// the log. Filled once, read once.
+static BACKUP_NOTES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Take the lines the startup pass produced, and forget them.
+pub fn take_backup_notes() -> Vec<String> {
+    BACKUP_NOTES
+        .lock()
+        .map(|mut g| std::mem::take(&mut *g))
+        .unwrap_or_default()
+}
+
+/// Seal what can be sealed in the copies beside the state file, and remove a
+/// copy that cannot be kept without a clear secret.
+///
+/// This is the fix for a copy this app wrote itself: `bak-v1.71` was a
+/// deliberate plaintext copy of every credential, kept until the first sealed
+/// save, and a file that is never saved again keeps it forever. A copy that
+/// still holds a clear secret is rewritten with the secret sealed; on a build
+/// that cannot seal, it is removed, because the alternative is a password on
+/// disk in clear next to the list it belongs to.
+pub fn seal_backups(path: &Path) -> Vec<String> {
+    let mut notes = Vec::new();
+    let seal = crate::secret::can_seal();
+    for bak in backup_paths(path) {
+        if !bak.exists() {
+            continue;
+        }
+        let Ok(txt) = fs::read_to_string(&bak) else {
+            continue;
+        };
+        if !has_clear_secret(&txt) {
+            continue;
+        }
+        match sealed_copy(&txt, seal.then_some(&crate::secret::seal as &dyn Fn(&str) -> String)) {
+            Some(sealed) => {
+                if sealed != txt && fs::write(&bak, sealed).is_ok() {
+                    notes.push(format!(
+                        "Sealed the credentials in the copy of the server list at {}: a backup does not need a readable password to recover a list.",
+                        bak.display()
+                    ));
+                }
+            }
+            None => {
+                if fs::remove_file(&bak).is_ok() {
+                    notes.push(format!(
+                        "Removed the copy of the server list at {}: it held credentials in clear and this build cannot seal them.",
+                        bak.display()
+                    ));
+                }
+            }
+        }
+    }
+    if let Ok(mut g) = BACKUP_NOTES.lock() {
+        g.extend(notes.iter().cloned());
+    }
+    notes
+}
+
+/// Write a copy of `txt` at `bak`, with the credentials sealed. A build that
+/// cannot seal does not write the copy at all: a backup holding a clear
+/// password is the defect this whole path exists to stop repeating.
+fn write_sealed_copy(txt: &str, bak: &Path) -> std::io::Result<bool> {
+    let seal = crate::secret::can_seal();
+    match sealed_copy(txt, seal.then_some(&crate::secret::seal as &dyn Fn(&str) -> String)) {
+        Some(sealed) => fs::write(bak, sealed).map(|_| true),
+        // not written at all, and the caller says so rather than reporting a
+        // copy that does not exist
+        None => Ok(false),
+    }
+}
+
 /// Where the pre-sealing copy goes.
 pub fn seal_backup_path(path: &Path) -> PathBuf {
     path.with_extension("json.bak-v1.71")
@@ -1114,8 +1251,7 @@ pub fn backup_before_sealing(path: &Path) -> std::io::Result<Option<PathBuf>> {
     if !has_clear_secret(&txt) {
         return Ok(None);
     }
-    fs::copy(path, &bak)?;
-    Ok(Some(bak))
+    Ok(write_sealed_copy(&txt, &bak)?.then_some(bak))
 }
 
 /// Where the pre-skip-count copy goes.
@@ -1151,8 +1287,8 @@ pub fn backup_before_skips(path: &Path) -> std::io::Result<Option<PathBuf>> {
     if has {
         return Ok(None);
     }
-    fs::copy(path, &bak)?;
-    Ok(Some(bak))
+    let txt = fs::read_to_string(path)?;
+    Ok(write_sealed_copy(&txt, &bak)?.then_some(bak))
 }
 
 /// Take that copy, once. Returns the path when it copied, None when the backup
@@ -1162,8 +1298,8 @@ pub fn backup_once(path: &Path) -> std::io::Result<Option<PathBuf>> {
     if bak.exists() || !path.exists() {
         return Ok(None);
     }
-    fs::copy(path, &bak)?;
-    Ok(Some(bak))
+    let txt = fs::read_to_string(path)?;
+    Ok(write_sealed_copy(&txt, &bak)?.then_some(bak))
 }
 
 #[cfg(test)]
@@ -1730,8 +1866,16 @@ mod skip_tests {
         let bak = skips_backup_path(&p);
         let _ = std::fs::remove_file(&bak);
         let first = backup_before_skips(&p).expect("ok");
-        assert!(first.is_some(), "the first write copies the file as it was");
-        assert!(bak.exists());
+        // the file it would copy holds a subscription address in clear, so the
+        // copy is written only on a build that can seal it; a build that cannot
+        // keeps no copy rather than a readable address
+        if crate::secret::can_seal() {
+            assert!(first.is_some(), "the first write copies the file as it was");
+            assert!(bak.exists());
+        } else {
+            assert!(first.is_none(), "a copy that cannot be sealed is not written");
+            assert!(!bak.exists());
+        }
         let second = backup_before_skips(&p).expect("ok");
         assert!(second.is_none(), "and only once");
         let _ = std::fs::remove_file(&p);

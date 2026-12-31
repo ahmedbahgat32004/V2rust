@@ -235,6 +235,9 @@ struct App {
     rx_preflight: Option<Receiver<v2rayrust::preflight::Step>>,
     preflight_steps: Vec<v2rayrust::preflight::Step>,
     preflight_at: Option<String>,
+    /// Whether the startup pass over the copies beside the state file has been
+    /// reported in the log. Once, because it reads a shared list.
+    backup_notes_said: bool,
     rx_probe: Option<Receiver<Result<u32, String>>>,
     probed: bool,
     /// the dial-source sample on its way back from its worker

@@ -992,6 +992,15 @@ impl eframe::App for App {
                 || i.pointer.delta() != egui::Vec2::ZERO
         });
         v2rayrust::wakes::frame_start(input);
+        // What the startup pass did to the copies beside the state file, once.
+        // A copy that held a password in clear is sealed or gone by now, and
+        // the log is where that is said.
+        if !self.backup_notes_said {
+            self.backup_notes_said = true;
+            for line in v2rayrust::store::take_backup_notes() {
+                self.log(line);
+            }
+        }
         // The text size and the family come from the settings, and the frame a
         // change lands is the frame they are applied in. This is a comparison of
         // two values on every frame and a font rebuild on the frame something
