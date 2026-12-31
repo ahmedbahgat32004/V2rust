@@ -3010,7 +3010,7 @@ impl App {
                         Ok(state) => {
                             v2rayrust::cert::note(state);
                             let line = v2rayrust::probe::tls_only(&srv)?;
-                            Ok(format!("{} {}", line, v2rayrust::cert::log_line(&srv.name, state)))
+                            Ok(format!("{} {}", line, v2rayrust::cert::log_line(&srv, state)))
                         }
                         Err(_) => v2rayrust::probe::tls_only(&srv),
                     }
@@ -3086,7 +3086,7 @@ impl App {
             }
             None => self.st.cert_states.push((key, stored)),
         }
-        self.log(v2rayrust::cert::log_line(&srv.name, state));
+        self.log(v2rayrust::cert::log_line(&srv, state));
         self.save_due = Some(Instant::now());
     }
 

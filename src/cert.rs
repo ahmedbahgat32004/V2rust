@@ -133,7 +133,24 @@ pub fn turned_off_line() -> String {
 }
 
 /// The line the log gets when a certificate turns out not to be accepted.
-pub fn log_line(server: &str, state: CertState) -> String {
+///
+/// A REALITY server that does not accept a client does not say so: it answers as
+/// the site it hides behind, so the handshake completes with that site's
+/// certificate and the name in it is that site's. Read as a certificate problem
+/// the line is true and useless - the cause is a public key, a short id, a server
+/// name or a clock, and none of them is a certificate. The server's own security
+/// and our verifying handshake together say which of the two it is, so the line
+/// says the one that is true.
+pub fn log_line(srv: &crate::link::Server, state: CertState) -> String {
+    let server = &srv.name;
+    if state == CertState::WrongName && srv.security.eq_ignore_ascii_case("reality") {
+        return format!(
+            "warning: {server}: the server did not accept this client. A REALITY server that \
+             refuses a client answers as the site it hides behind, so the certificate that came \
+             back belongs to that site. Check the public key, the short id and the server name in \
+             the link, and that this PC's clock is right."
+        );
+    }
     let what = match state {
         CertState::Expired => "the certificate has expired",
         CertState::WrongName => "the certificate is for a different name than the one dialled",
@@ -172,6 +189,36 @@ pub fn take_learned() -> Option<CertState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A REALITY server that refuses a client answers as its camouflage site, so
+    /// the certificate comes back for that site. Read as a certificate problem
+    /// the line is true and useless: the cause is a key, a short id, a name or a
+    /// clock. This is the one place that knows both halves.
+    #[test]
+    fn a_reality_rejection_is_not_reported_as_a_certificate_problem() {
+        let mut srv = crate::link::Server {
+            name: "Amsterdam".into(),
+            security: "reality".into(),
+            ..Default::default()
+        };
+        let line = log_line(&srv, CertState::WrongName);
+        assert!(
+            line.contains("did not accept this client") && line.contains("site it hides behind"),
+            "the REALITY rejection is not named: {line}"
+        );
+        assert!(
+            !line.contains("different name than the one dialled"),
+            "a REALITY rejection is still reported as a certificate problem: {line}"
+        );
+        // and every other server keeps the certificate sentence, because for
+        // them a wrong name is a wrong name
+        srv.security = "tls".into();
+        let line = log_line(&srv, CertState::WrongName);
+        assert!(
+            line.contains("different name than the one dialled"),
+            "a plain TLS server lost its certificate sentence: {line}"
+        );
+    }
 
     /// The three x509 shapes the core writes, and nothing invented for a line
     /// that is not about a certificate.
@@ -249,6 +296,10 @@ mod tests {
             c.contains("badges on the card and the marks in the list stay"),
             "the sentence says the visibility stays: {c}"
         );
-        assert!(log_line("Berlin-02", CertState::Expired).contains("Berlin-02"));
+        let srv = crate::link::Server {
+        name: "Berlin-02".into(),
+        ..Default::default()
+    };
+    assert!(log_line(&srv, CertState::Expired).contains("Berlin-02"));
     }
 }
