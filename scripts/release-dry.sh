@@ -22,6 +22,12 @@ cargo test --lib
 echo "== integration suites"
 cargo test --tests
 
+echo "== the pages, drawn offscreen"
+# `cargo test --tests` skips a target whose feature is off, so the page tests ran
+# only in CI and a broken one cost a run. They are named here for the same
+# reason ci.yml names them.
+cargo test --features pages --test log_page --test settings_rows --test colour_preview --test colours_page --test home_rows
+
 echo "== the window code compiles for Windows"
 cargo check --target x86_64-pc-windows-gnu --features gui --bins --tests
 

@@ -189,12 +189,32 @@ fn the_app_draws_the_library_page_and_the_preview_draws_its_rows() {
         "src/ui/log.rs - the window does not draw the library's log page, so what is tested \
          here is not what ships"
     );
-    let settings = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/settings.rs"),
+    // the preview draws from the library now, so the rows are the library's and
+    // the window calls the preview rather than drawing its own
+    let preview = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/page/preview.rs"),
     )
-    .expect("the settings module");
+    .expect("the preview module");
     assert!(
-        settings.contains("v2rayrust::page::log::draw_log_rows("),
-        "src/ui/settings.rs - the Colours preview draws its own copy of the rows"
+        preview.contains("crate::page::log::draw_log_rows("),
+        "src/page/preview.rs - the Colours preview draws its own copy of the rows"
+    );
+    // the Colours page moved too, so the chain is: the window calls the
+    // library's page, and the page calls the library's preview
+    let colours = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/page/colours.rs"),
+    )
+    .expect("the colours page");
+    assert!(
+        colours.contains("crate::page::preview::colour_preview("),
+        "src/page/colours.rs - the Colours page draws its own copy of the preview"
+    );
+    let window = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/mod.rs"),
+    )
+    .expect("the window");
+    assert!(
+        window.contains("v2rayrust::page::colours::colour_editor(self, ui, &p)"),
+        "src/ui/mod.rs - the window draws its own copy of the Colours page"
     );
 }
