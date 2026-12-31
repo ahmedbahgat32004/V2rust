@@ -75,9 +75,29 @@ pub fn tag_while_connected(i: usize, connected: usize) -> String {
 /// requests the test asks for. The indices of the servers whose outbound could
 /// be built come back with it; the rest are left out and reported by the caller.
 pub fn build(servers: &[Server], api_port: u16, secret: &str) -> (Value, Vec<usize>) {
+    let all: Vec<usize> = (0..servers.len()).collect();
+    build_for(servers, &all, api_port, secret)
+}
+
+/// The same config, for the rows a pass is actually timing.
+///
+/// The whole list used to be written into the test config on every pass: a
+/// 2,680-server list meant a config with 2,680 outbounds, megabytes of JSON, and
+/// a second core that parsed all of them before it could answer about sixteen.
+/// The tag is the server's own index, not its position in this list, so a row's
+/// tag does not change because another row was left out.
+pub fn build_for(
+    servers: &[Server],
+    rows: &[usize],
+    api_port: u16,
+    secret: &str,
+) -> (Value, Vec<usize>) {
     let mut outbounds = Vec::new();
     let mut included = Vec::new();
-    for (i, srv) in servers.iter().enumerate() {
+    for i in rows.iter().copied() {
+        let Some(srv) = servers.get(i) else {
+            continue;
+        };
         if let Ok(mut ob) = crate::vpn::outbound(srv) {
             ob["tag"] = json!(tag(i));
             outbounds.push(ob);
@@ -327,4 +347,37 @@ mod tests {
         assert!(e.contains("failed"), "{e}");
         assert!(parse("not json").is_err());
     }
+    /// A pass writes a config for the rows it is timing, and a row's tag is its
+    /// own index so a shorter config never renumbers the rows it does hold.
+    #[test]
+    fn a_pass_writes_only_the_rows_it_is_timing() {
+        let srv = |n: &str| Server {
+            name: n.to_string(),
+            address: format!("{n}.example"),
+            port: 443,
+            protocol: "vless".into(),
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            ..Default::default()
+        };
+        let servers = vec![srv("a"), srv("b"), srv("c"), srv("d")];
+        let rows = vec![1, 3];
+        let (cfg, included) = build_for(&servers, &rows, 1080, "s");
+        assert_eq!(included, vec![1, 3], "the included rows are not the ones asked for");
+        let tags: Vec<String> = cfg["outbounds"]
+            .as_array()
+            .expect("outbounds")
+            .iter()
+            .filter_map(|o| o["tag"].as_str().map(|t| t.to_string()))
+            .collect();
+        assert!(tags.contains(&tag(1)) && tags.contains(&tag(3)), "the tags are not the rows': {tags:?}");
+        assert!(!tags.contains(&tag(0)) && !tags.contains(&tag(2)), "a row that was not asked for is in the config: {tags:?}");
+        assert!(tags.contains(&"direct".to_string()), "the direct outbound went missing");
+
+        // and the whole list is still what the old call means
+        let (all, included_all) = build(&servers, 1080, "s");
+        assert_eq!(included_all, vec![0, 1, 2, 3]);
+        assert_eq!(all["outbounds"].as_array().unwrap().len(), 5, "four servers and direct");
+    }
+
 }
+

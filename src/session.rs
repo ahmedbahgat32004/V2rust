@@ -4083,7 +4083,9 @@ pub(crate) fn run_delay_core(
 ) {
     let port = free_loopback_port();
     let secret = session_secret();
-    let (cfg, included) = v2rayrust::delay::build(servers, port, &secret);
+    // only the rows this pass is timing: the whole list in the config is what
+    // made a pass over a large list slow before it measured anything
+    let (cfg, included) = v2rayrust::delay::build_for(servers, rows, port, &secret);
     let path = store::data_dir().join("delay-test.json");
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);

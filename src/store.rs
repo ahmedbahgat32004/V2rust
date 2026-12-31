@@ -594,6 +594,45 @@ impl Default for AppState {
     }
 }
 
+/// FNV-1a over the state as it is written, so the check costs no allocation.
+/// The same function, seed and multiplier as `cfgfile::Digest::of`: the bytes
+/// hashed are the same bytes, which a test holds.
+pub fn state_fingerprint(st: &AppState) -> u64 {
+    struct Fnv(u64);
+    impl Fnv {
+        fn take(&self) -> u64 {
+            self.0
+        }
+    }
+    impl std::io::Write for Fnv {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            for b in buf {
+                self.0 ^= *b as u64;
+                self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    struct Hashing<'a>(&'a mut Fnv);
+    impl std::io::Write for Hashing<'_> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.write(buf)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.0.flush()
+        }
+    }
+    let mut fnv = Fnv(0xcbf2_9ce4_8422_2325);
+    match serde_json::to_writer(Hashing(&mut fnv), st) {
+        Ok(()) => fnv.take(),
+        // a state that cannot be serialised is not "unchanged"
+        Err(_) => 0,
+    }
+}
+
 impl AppState {
     pub fn current(&self) -> Option<&Server> {
         self.servers.get(self.selected)
@@ -758,10 +797,10 @@ impl AppState {
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         // A save with nothing new in it costs nothing. The window drag and the
         // traffic page both save, and on most frames neither has anything to
-        // say: hashing the state as it stands is a fraction of the cost of
-        // cloning it, sealing every credential again, and writing the file.
-        let clear = serde_json::to_string(self).unwrap_or_default();
-        let fingerprint = crate::cfgfile::Digest::of(clear.as_bytes()).hash;
+        // say. Hashed as it is written, not written and then hashed: a list of
+        // 2,680 servers is megabytes of JSON, and building that string on every
+        // call was the whole cost of the check it exists for.
+        let fingerprint = state_fingerprint(self);
         if last_saved_for(path) == Some(fingerprint) {
             return Ok(());
         }
@@ -2129,4 +2168,34 @@ mod save_tests {
         super::confirm_from_legacy(&mut fresh);
         assert!(!fresh.insecure_confirmed, "nothing recorded, nothing confirmed");
     }
+    /// The fingerprint is the digest of the same bytes, computed as they stream
+    /// past instead of after building the string. If the two ever disagreed the
+    /// save would either never skip - writing megabytes on every drag - or skip
+    /// a change, which is the one thing a save must not do.
+    #[test]
+    fn the_streamed_fingerprint_is_the_digest_of_the_same_bytes() {
+        let mut st = AppState::default();
+        st.servers.push(crate::link::Server {
+            name: "A".into(),
+            address: "a.example".into(),
+            port: 443,
+            protocol: "vless".into(),
+            ..Default::default()
+        });
+        st.socks_port = 10808;
+        let txt = serde_json::to_string(&st).expect("a state that serialises");
+        assert_eq!(
+            state_fingerprint(&st),
+            crate::cfgfile::Digest::of(txt.as_bytes()).hash,
+            "the streamed hash is not the hash of the JSON"
+        );
+        // a change anywhere is a change
+        let before = state_fingerprint(&st);
+        st.socks_port = 10809;
+        assert_ne!(before, state_fingerprint(&st), "a changed setting kept the fingerprint");
+        let same = st.clone();
+        assert_eq!(state_fingerprint(&st), state_fingerprint(&same), "an unchanged state moved");
+    }
+
 }
+
