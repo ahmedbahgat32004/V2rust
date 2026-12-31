@@ -390,27 +390,27 @@ pub fn draw_list_bar(
         ("Date added", SortBy::Added),
         ("Yours", SortBy::Manual),
     ];
-    // Arabic is read from the right, so the first order has to sit at the right
-    // edge and the run has to go leftwards from there. The row itself is laid
-    // out left to right - egui does not mirror it - so the list is drawn in
-    // reverse rather than the row being flipped: without this the first order
-    // lands farthest from where an Arabic reader starts and the last one lands
-    // next to it.
+    // Arabic is read from the right, so the run is anchored to the right edge
+    // and the first order sits at the end a reader starts from. The row is laid
+    // out in the reading direction rather than flipped afterwards: a reversed
+    // list inside a left-to-right row reads backwards to an Arabic reader, and a
+    // run drawn left to right and then mirrored puts the first order at the far
+    // end from where he starts.
     let rtl = matches!(crate::lang::get(), crate::lang::Lang::Arabic);
+    let run_layout = if rtl {
+        egui::Layout::right_to_left(egui::Align::Center)
+    } else {
+        egui::Layout::left_to_right(egui::Align::Center)
+    };
 
     fn orders(
         ui: &mut egui::Ui,
         p: &Pal,
         sort_by: &mut SortBy,
-        rtl: bool,
         spots: &mut Vec<(&'static str, egui::Rect)>,
     ) -> Option<SortBy> {
         let mut pressed: Option<SortBy> = None;
-        let mut run: Vec<(&str, SortBy)> = CHIPS.to_vec();
-        if rtl {
-            run.reverse();
-        }
-        for (label, by) in run {
+        for (label, by) in CHIPS {
             let on = *sort_by == by;
             let button = ui
                 .add(
@@ -487,7 +487,11 @@ pub fn draw_list_bar(
                 );
                 spots.push((crate::preview::role::TEXT, boxed.rect));
                 spots.push((crate::preview::role::CARD_HI, boxed.rect));
-                pressed = orders(ui, p, sort_by, rtl, spots);
+                // the run takes the rest of the line and is anchored to the
+                // edge that line is read from
+                ui.with_layout(run_layout, |ui| {
+                    pressed = orders(ui, p, sort_by, spots);
+                });
             });
         }
         crate::layout::Shape::Stacked => {
@@ -502,9 +506,10 @@ pub fn draw_list_bar(
             spots.push((crate::preview::role::TEXT, boxed.rect));
             spots.push((crate::preview::role::CARD_HI, boxed.rect));
             ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                pressed = orders(ui, p, sort_by, rtl, spots);
+            // a line of its own, anchored to the edge the page is read from
+            let run_w = ui.available_width();
+            ui.allocate_ui_with_layout(egui::vec2(run_w, 24.0), run_layout, |ui| {
+                pressed = orders(ui, p, sort_by, spots);
             });
         }
     }

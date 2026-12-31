@@ -98,17 +98,26 @@ fn the_home_row_and_the_list_bar_draw_at_both_widths_and_both_languages() {
 /// One frame of the bar, and where it put its pieces: the search box first,
 /// then one rect per order, in the order they were drawn.
 fn bar_rects(w: u32, lang: v2rayrust::lang::Lang) -> Vec<(String, egui::Rect)> {
+    bar_rects_with_bar(w, lang).0
+}
+
+/// The same, and the rectangle the bar was given, so a gate can say where the
+/// bar's own edges are instead of assuming the panel's margin.
+fn bar_rects_with_bar(w: u32, lang: v2rayrust::lang::Lang) -> (Vec<(String, egui::Rect)>, egui::Rect) {
     v2rayrust::lang::set(lang);
     let ctx = support::context("Inter", "dark");
     let pal = support::pal(&ctx);
     let path = support::picture("home-bar-probe.png");
-    let out = std::cell::RefCell::new(Vec::new());
+    let out = std::cell::RefCell::new((Vec::new(), egui::Rect::NOTHING));
     let _ = support::frame_png(&ctx, w, 90, &path, |ui| {
         let mut spots: Vec<(&'static str, egui::Rect)> = Vec::new();
         let mut search = String::new();
         let mut sort = SortBy::Name;
         let _ = draw_list_bar(ui, &pal, &mut search, &mut sort, &mut spots);
-        *out.borrow_mut() = spots.into_iter().map(|(r, q)| (r.to_string(), q)).collect();
+        *out.borrow_mut() = (
+            spots.into_iter().map(|(r, q)| (r.to_string(), q)).collect(),
+            ui.max_rect(),
+        );
     });
     out.into_inner()
 }
@@ -206,6 +215,49 @@ fn the_search_box_takes_its_own_line_rather_than_being_squeezed() {
             right <= w as f32,
             "src/page/home.rs - at {w} the orders run to x {right:.0}, past the bar's own width"
         );
+    }
+    v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
+}
+
+/// The run is anchored to the edge the page is read from, at every width. In
+/// Arabic that is the right edge: the chips sat flush left with a hole of empty
+/// bar to their right, in a page whose text starts on the right. In English the
+/// run starts at the left edge, or immediately after the search box that
+/// already owns that edge.
+#[test]
+fn the_orders_are_anchored_to_the_edge_the_page_is_read_from() {
+    for (w, lang, name) in [
+        (980u32, v2rayrust::lang::Lang::Arabic, "Arabic"),
+        (640, v2rayrust::lang::Lang::Arabic, "Arabic"),
+        (520, v2rayrust::lang::Lang::Arabic, "Arabic"),
+        (980, v2rayrust::lang::Lang::English, "English"),
+        (640, v2rayrust::lang::Lang::English, "English"),
+    ] {
+        let (spots, bar) = bar_rects_with_bar(w, lang);
+        let boxed = spots[0].1;
+        let chips: Vec<egui::Rect> = spots.iter().skip(2).step_by(2).map(|(_, r)| *r).collect();
+        assert_eq!(chips.len(), 5, "{name} at {w}: {} orders drawn", chips.len());
+        if name == "Arabic" {
+            let right = chips.iter().map(|c| c.max.x).fold(f32::MIN, f32::max);
+            assert!(
+                (right - bar.right()).abs() <= 4.0,
+                "src/page/home.rs - at {w} the orders end at x {right:.0} and the bar's right edge \
+                 is at {:.0}, so the run floats away from the edge an Arabic reader starts from",
+                bar.right()
+            );
+        } else {
+            let left = chips.iter().map(|c| c.min.x).fold(f32::MAX, f32::min);
+            let at_edge = (left - bar.left()).abs() <= 4.0;
+            // the row's own spacing between the box and the first chip
+            let after_box = (left - boxed.max.x).abs() <= 12.0;
+            assert!(
+                at_edge || after_box,
+                "src/page/home.rs - at {w} the orders start at x {left:.0}, which is neither the \
+                 bar's left edge ({:.0}) nor the end of the search box ({:.0})",
+                bar.left(),
+                boxed.max.x
+            );
+        }
     }
     v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
 }
