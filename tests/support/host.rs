@@ -34,6 +34,9 @@ pub struct Fixture {
     pub dns_error_primary: Option<String>,
     pub dns_error_secondary: Option<String>,
     pub resolver_input: String,
+    pub dns_pair_error: Option<String>,
+    pub autostart_error: Option<String>,
+    pub resolver_lookup_busy: bool,
     pub resolver_answers: Option<Result<Vec<std::net::IpAddr>, String>>,
     pub notice: Option<String>,
     pub core_update: Option<String>,
@@ -69,6 +72,9 @@ impl Default for Fixture {
             dns_error_primary: None,
             dns_error_secondary: None,
             resolver_input: String::new(),
+            dns_pair_error: None,
+            autostart_error: None,
+            resolver_lookup_busy: false,
             resolver_answers: None,
             notice: None,
             core_update: None,
@@ -128,6 +134,23 @@ impl SettingsHost for Fixture {
 
     fn dns_errors(&mut self) -> (&mut Option<String>, &mut Option<String>) {
         (&mut self.dns_error_primary, &mut self.dns_error_secondary)
+    }
+
+    fn start_rearm(&mut self, srv: &v2rayrust::link::Server, kind: v2rayrust::page::settings::RearmKind) {
+        let _ = (srv, kind);
+        self.calls.push("start_rearm".to_string());
+    }
+
+    fn dns_pair_error(&mut self) -> &mut Option<String> {
+        &mut self.dns_pair_error
+    }
+
+    fn resolver_lookup_busy(&self) -> bool {
+        self.resolver_lookup_busy
+    }
+
+    fn autostart_error(&mut self) -> &mut Option<String> {
+        &mut self.autostart_error
     }
 
     fn resolver_input(&mut self) -> &mut String {

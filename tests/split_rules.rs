@@ -814,6 +814,12 @@ const DATA_NOT_WORDS: &[&str] = &[
     "{} line(s), newest {}:\\n{}\\n",
     // the letter inside the information dot: a glyph, the same in both languages
     "i",
+    // a stored value prefix, not a label: the custom: form of a DNS choice
+    "custom:{v}",
+    "custom:{a}",
+    // a product name and its version, which stay Latin
+    "sing-box {v}",
+    "V2RayRust {}",
 ];
 
 /// What is left of a format template once its holes are taken out.
@@ -1008,6 +1014,9 @@ fn drawn_strings(text: &str) -> Vec<Drawn> {
         "RichText::new(",
         "hint_text(",
         "on_hover_text(",
+        // a paragraph is drawn text too, and a sentence passed straight to it
+        // is a sentence that stays English
+        "paragraph(",
     ];
     let b: Vec<char> = text.chars().collect();
     let mut out: Vec<Drawn> = Vec::new();

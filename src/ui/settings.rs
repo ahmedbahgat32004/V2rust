@@ -1275,6 +1275,22 @@ impl v2rayrust::page::settings::SettingsHost for App {
     fn ks_in_force(&self) -> bool {
         App::ks_in_force(self, )
     }
+    fn start_rearm(&mut self, srv: &v2rayrust::link::Server, kind: v2rayrust::page::settings::RearmKind) {
+        App::start_rearm(self, srv, kind)
+    }
+
+    fn dns_pair_error(&mut self) -> &mut Option<String> {
+        &mut self.dns_pair_error
+    }
+
+    fn resolver_lookup_busy(&self) -> bool {
+        self.resolver_rx.is_some()
+    }
+
+    fn autostart_error(&mut self) -> &mut Option<String> {
+        &mut self.autostart_error
+    }
+
     fn resolver_input(&mut self) -> &mut String {
         &mut self.resolver_input
     }

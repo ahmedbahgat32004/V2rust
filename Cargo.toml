@@ -62,6 +62,11 @@ required-features = ["pages"]
 name = "colours_page"
 required-features = ["pages"]
 
+# The Settings page itself, drawn offscreen over the same fixture host.
+[[test]]
+name = "settings_page"
+required-features = ["pages"]
+
 # eframe is vendored for one change; the patch document in vendor/eframe says
 # what it is, why it is scoped to a hidden window, and what to re-apply at the
 # next egui upgrade.

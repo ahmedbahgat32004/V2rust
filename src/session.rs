@@ -2,6 +2,9 @@
 
 use crate::ui::{clock, style, unix_now};
 use crate::*;
+// the page names why a re-arm happens, so the type lives with the page and the
+// session reads it from there
+pub(crate) use v2rayrust::page::settings::RearmKind;
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -47,14 +50,6 @@ pub(crate) fn log_to(logs: &core_proc::Logs, line: impl Into<String>) {
 /// because both config builders ask the same question in the same words.
 pub(crate) fn insecure_for(st: &store::AppState, _key: &str) -> bool {
     st.allow_insecure
-}
-
-/// Why the switch is being armed on a worker: a network move rebuilt the plan,
-/// or a click turned the switch on while a connection is up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RearmKind {
-    Moved,
-    Toggled,
 }
 
 /// Arm the kill switch for a connection that is about to dial.

@@ -65,7 +65,11 @@ pub fn lead_row(ui: &mut egui::Ui, h: f32, add: impl FnOnce(&mut egui::Ui)) {
 /// the galley is built at the page's width and painted at the leading edge,
 /// which puts the first word where a reader of that language starts.
 pub fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, colour: egui::Color32) {
-    let w = ui.available_width();
+    // inside a horizontal layout `available_width` is whatever is left of a row
+    // that has no end, so the width is taken from the rectangle the page was
+    // given: a paragraph that lays out wider than its card is a paragraph that
+    // runs off the page, which is what the first Settings render showed
+    let w = ui.available_width().min(ui.max_rect().width()).max(120.0);
     let galley = ui.painter().layout(
         text.to_string(),
         egui::FontId::proportional(size),
