@@ -708,7 +708,9 @@ impl App {
                     let note = if self.st.start_with_windows {
                         v2rayrust::autostart::note(self.mode == Mode::Vpn, &plan).to_string()
                     } else {
-                        "Off. Nothing is added to Windows, and nothing starts on its own."
+                        // through the table: the sentence has an Arabic side, and
+                        // it was drawn in English under an Arabic switch
+                        tr("Off. Nothing is added to Windows, and nothing starts on its own.")
                             .to_string()
                     };
                     // what was registered is a sentence, not a value: it sits

@@ -91,7 +91,14 @@ impl Default for Fixture {
             ks_pending_on: false,
             ks_reduced: false,
             core_version: None,
-            font_families: Vec::new(),
+            // the app always offers at least the bundled face, so a render with
+            // an empty list draws a control the window never draws: the Font row
+            // came back as an empty grey band and was reported as a defect in the
+            // page. The harness now offers what the app offers.
+            font_families: vec![(
+                v2rayrust::fonts::BUNDLED.id.to_string(),
+                v2rayrust::fonts::BUNDLED.label.to_string(),
+            )],
             resolver_busy: false,
             core_update_busy: false,
             ruleset_busy: false,

@@ -415,6 +415,7 @@ static TABLE: &[(&str, &str)] = &[
     ("New look", "الشكل الجديد"),
     ("New profile", "بروفايل جديد"),
     ("No answer inside the timeout. Press to test again.", "مفيش رد في الوقت المحدد. دوس تجرّب تاني."),
+    ("No face passed the Arabic check on this machine, so the window draws in the face it carries.", "مفيش خط عدّى فحص العربي على الجهاز ده، فالبرنامج بيرسم بالخط اللي شايله معاه."),
     ("No number for this server. {}. The core tried a real request through it and did not get an answer back.", "مفيش رقم للسيرفر ده. {}. الـ core جرّب طلب حقيقي من خلاله ومعاهوش رد."),
     ("No programs seen yet. Connect once and this list fills with the executables that used the tunnel.", "لسه مفيش برامج ظهرت. اتصل مرة والقائمة دي هتتملى بالبرامج اللي استخدمت النفق."),
     ("No rule set address is set, so there is nothing to check.", "مفيش عنوان لقائمة القواعد، فمفيش حاجة تتفحص."),

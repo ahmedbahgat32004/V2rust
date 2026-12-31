@@ -32,36 +32,29 @@ pub fn section(
         // left page reads as a label on the wrong side of its own card.
         lead_row(ui, 22.0, |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            neon_chip(ui, p, title);
+            heading(ui, p, title);
             for (t, tone) in chips {
                 chip(ui, p, t, *tone);
             }
         });
     }
 
-pub fn neon_chip(ui: &mut egui::Ui, p: &Pal, text: &str) {
-        let neon = p.neon;
-        egui::Frame::none()
-            .fill(crate::theme::tint(neon, p.bg, 0.28))
-            .stroke(Stroke::new(1.0_f32, neon.gamma_multiply(0.60)))
-            .rounding(Rounding::same(5.0))
-            .inner_margin(egui::Margin::symmetric(8.0, 3.0))
-            .show(ui, |ui| {
-                let r = ui.label(
-                    RichText::new(crate::lang::tr_any_shaped(text))
-                        .size(px(11.5))
-                        .strong()
-                        .color(neon),
-                );
-                // the glow: dim, wide, and outside the chip, so the edge stays
-                // the brightest thing in the row
-                ui.painter().rect_stroke(
-                    r.rect.expand(3.0),
-                    Rounding::same(7.0),
-                    Stroke::new(3.0_f32, neon.gamma_multiply(0.16)),
-                );
-            });
-    }
+/// A section title, as a heading rather than as something to press.
+///
+/// It used to be drawn as the same accent pill a button uses, fill and border
+/// and glow included, so a card's name looked exactly like a control: nothing in
+/// the card said which of the two shapes did something when pressed. The words
+/// now carry the heading - the accent colour, heavier, a size up, no box - and
+/// the pill stays for the chips that can be pressed.
+pub fn heading(ui: &mut egui::Ui, p: &Pal, text: &str) {
+    ui.label(
+        RichText::new(crate::lang::tr_any_shaped(text))
+            .size(px(13.0))
+            .strong()
+            .color(p.neon),
+    );
+}
+
 
 pub fn settings_hit(q: &str, text: &str) -> bool {
         crate::settings_search::hit(q, text)
@@ -1299,6 +1292,19 @@ pub fn draw_settings<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui) {
                         .iter()
                         .position(|(id, _)| *id == host.st().font_family)
                         .unwrap_or(0);
+                    if fam_labels.is_empty() {
+                        // cannot happen on a build that bundles a face, and a row
+                        // that draws an empty control instead of saying so is how
+                        // a defect looks like a design
+                        ui.label(
+                            RichText::new(crate::lang::tr(
+                                "No face passed the Arabic check on this machine, so the window draws in the face it carries.",
+                            ))
+                            .size(px(11.0))
+                            .color(p.muted),
+                        );
+                        return;
+                    }
                     if let Some(i) = crate::page::settings::choice_row(
                         ui,
                         &p,
@@ -1335,8 +1341,8 @@ pub fn draw_settings<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui) {
                             crate::lang::Lang::English
                         });
                     }
-                    crate::page::settings::hairline(ui, &p);
-                    
+                    // one rule between two rows: two hairlines here drew a
+                    // band twice as thick as every other divider on the page
                     crate::page::settings::hairline(ui, &p);
                     let cur = match host.st().traffic_period_ms {
                         500 => 0,
@@ -1451,7 +1457,7 @@ pub fn draw_settings<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui) {
                     let note = if host.st().start_with_windows {
                         crate::autostart::note(host.mode() == crate::vpn::Mode::Vpn, &plan).to_string()
                     } else {
-                        "Off. Nothing is added to Windows, and nothing starts on its own."
+                        crate::lang::tr("Off. Nothing is added to Windows, and nothing starts on its own.")
                             .to_string()
                     };
                     // what was registered is a sentence, not a value: it sits
