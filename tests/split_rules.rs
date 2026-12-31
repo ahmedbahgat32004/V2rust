@@ -850,7 +850,7 @@ fn the_test_modules_are_cut_out_and_the_code_after_them_is_not() {
 /// the same move as adding `src/design` was: the scan protects the string the
 /// next person adds, and a per-string test protects only the one that was
 /// remembered.
-const DRAWN_TEXT_MODULES: &[&str] = &["muxfb.rs", "page.rs", "page/settings.rs", "page/preview.rs"];
+const DRAWN_TEXT_MODULES: &[&str] = &["muxfb.rs", "page.rs", "page/settings.rs", "page/preview.rs", "page/colours.rs"];
 
 fn drawn_text_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     DRAWN_TEXT_MODULES
@@ -2119,8 +2119,9 @@ fn the_kill_switch_still_says_a_crash_leaves_the_machine_unprotected() {
 fn the_colours_window_keeps_its_scroll_offset() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(root.join("src").join("ui").join("mod.rs")).expect("mod.rs");
+    // the page draws from the library now, so the window calls it by path
     let at = text
-        .find("self.colour_editor(ui, &p);")
+        .find("v2rayrust::page::colours::colour_editor(self, ui, &p);")
         .expect("the Colours page is gone");
     let area = text[..at]
         .rfind("egui::ScrollArea::vertical()")

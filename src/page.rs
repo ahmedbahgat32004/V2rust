@@ -203,6 +203,7 @@ pub fn scroll<R>(
 }
 
 /// The Log page, drawn from what its host can answer.
+pub mod colours;
 pub mod home;
 pub mod preview;
 pub mod settings;

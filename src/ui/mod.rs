@@ -1673,7 +1673,7 @@ impl eframe::App for App {
                         .id_salt("colours-page")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            self.colour_editor(ui, &p);
+                            v2rayrust::page::colours::colour_editor(self, ui, &p);
                         });
                 });
                 if ctx.input(|i| i.viewport().close_requested()) {

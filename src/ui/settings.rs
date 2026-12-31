@@ -3,7 +3,7 @@
 use crate::*;
 use crate::ui::{tr, trf};
 use eframe::egui;
-use egui::{Align2, FontId, RichText, Rounding, Stroke, TextStyle};
+use egui::{RichText, Rounding, TextStyle};
 use std::path::PathBuf;
 use v2rayrust::core_proc::{self};
 use v2rayrust::store::{self};
@@ -45,221 +45,6 @@ impl App {
     /// row, so there is no second place for the editor to disagree with the
     /// selection, and the list does not move under his pointer while he drags.
 
-
-    pub(crate) fn colour_editor(&mut self, ui: &mut egui::Ui, p: &Pal) {
-        // Which group of colours the list shows, and the preview above it: two
-        // rows of tabs, because 48 rows and four screens in one column is a
-        // wall, not an editor.
-        v2rayrust::page::preview::colour_preview(
-            ui,
-            p,
-            &mut self.colour_view,
-            &mut self.colour_pick,
-            &mut self.colour_group,
-        );
-        v2rayrust::page::settings::hairline(ui, p);
-        // One way back for the whole set, and it says how many colours are his.
-        let changed = self.st.theme_overrides.len();
-        if changed > 0 {
-            let hint = v2rayrust::lang::trf("{} set by you", &[&changed]);
-            let mut go = false;
-            v2rayrust::page::settings::row(
-                ui,
-                p,
-                "Reset all",
-                Some(&hint),
-                "Every colour goes back to the theme's own values. The theme itself does not change.",
-                150.0,
-                |ui, cr| {
-                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
-                    go = child
-                        .button(RichText::new(v2rayrust::lang::tr("Reset all")).size(px(12.0)))
-                        .clicked();
-                    go
-                },
-            );
-            if go {
-                self.reset_colours();
-            }
-        }
-        // The picker is not a panel above the list any more. It is drawn under
-        // the row it edits, inside the same block, so the thing being changed
-        // and the thing changing it are one object on the page rather than two
-        // that only agree by name. `colour_pick` is the one owner of which row
-        // that is.
-        let group_now = self.colour_group.min(Pal::GROUPS.len() - 1);
-        ui.add_space(6.0);
-        // the groups as tabs, one at a time
-        let mut group = group_now;
-        ui.add_space(8.0);
-        // What to press, on the page, once: the swatch is a button and the
-        // outline is a selection, and neither said so on its own.
-        ui.label(
-            RichText::new(v2rayrust::lang::tr(
-                "Press a colour to change it. The outlined row is the one you picked in the preview.",
-            ))
-            .size(px(10.5))
-            .color(p.muted),
-        );
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
-            for (i, (name, _)) in Pal::GROUPS.iter().enumerate() {
-                let on = group == i;
-                let b = egui::Button::new(
-                    RichText::new(v2rayrust::lang::tr_any_shaped(name))
-                        .size(px(10.5))
-                        .color(if on { p.on_accent } else { p.text }),
-                )
-                .fill(if on { p.accent } else { p.card_hi })
-                .rounding(Rounding::same(5.0));
-                if ui.add(b).clicked() {
-                    group = i;
-                }
-            }
-        });
-        self.colour_group = group;
-        for (group_index, (group_name, roles)) in Pal::GROUPS.iter().enumerate() {
-            if group_index != self.colour_group {
-                continue;
-            }
-            v2rayrust::page::settings::hairline(ui, p);
-            ui.add_space(6.0);
-            Self::lead_row(ui, 0.0, |ui| {
-                ui.label(
-                    RichText::new(v2rayrust::lang::tr_any_shaped(group_name))
-                        .size(px(11.0))
-                        .strong()
-                        .color(p.muted),
-                );
-            });
-            for role in roles.iter() {
-                let cur = p.get(role).unwrap_or(p.text);
-                let mine = self.overridden(role);
-                let ratio = p.reads(role).unwrap_or(0.0);
-                let hex = v2rayrust::theme::hex_of(cur);
-                let surface = Pal::is_surface(role);
-                let hint = if surface && ratio < 4.5 {
-                    format!("{hex}  ·  {ratio:.1}  ·  {}", v2rayrust::lang::tr("the text on it is hard to read"))
-                } else if surface {
-                    format!("{hex}  ·  {ratio:.1}  ·  {}", v2rayrust::lang::tr("the text on it"))
-                } else if ratio < 4.5 {
-                    format!(
-                        "{hex}  ·  {ratio:.1}  ·  {}",
-                        v2rayrust::lang::tr("hard to read on the page or the card")
-                    )
-                } else if mine {
-                    format!("{hex}  ·  {ratio:.1}  ·  {}", v2rayrust::lang::tr("set by you"))
-                } else {
-                    format!("{hex}  ·  {ratio:.1}")
-                };
-                let selected = self.colour_pick.as_deref() == Some(*role);
-                // One short row: the colour, its name, what it is worth, and the
-                // way back to the theme's value. The old row left a label column
-                // and pushed the swatch to the far edge, which read as three
-                // columns of nothing.
-                let full = ui.available_width();
-                let (rect, resp) = ui.allocate_exact_size(
-                    egui::vec2(full, 30.0),
-                    egui::Sense::click(),
-                );
-                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                if selected {
-                    ui.painter().rect_filled(rect, Rounding::same(6.0), p.card);
-                    ui.painter().rect_filled(
-                        egui::Rect::from_min_size(rect.min, egui::vec2(2.5, rect.height())),
-                        Rounding::same(2.0),
-                        p.accent,
-                    );
-                } else if resp.hovered() {
-                    ui.painter().rect_filled(rect, Rounding::same(6.0), p.card_hi);
-                }
-                let sw = egui::Rect::from_min_size(
-                    egui::pos2(rect.left() + 12.0, rect.center().y - 9.0),
-                    egui::vec2(34.0, 18.0),
-                );
-                ui.painter().rect_filled(sw, Rounding::same(4.0), cur);
-                ui.painter().rect_stroke(sw, Rounding::same(4.0), Stroke::new(1.0_f32, p.border));
-                ui.painter().text(
-                    egui::pos2(sw.right() + 10.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    role,
-                    FontId::proportional(px(11.5)),
-                    p.text,
-                );
-                ui.painter().text(
-                    egui::pos2(sw.right() + 130.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    &hint,
-                    FontId::proportional(px(10.0)),
-                    p.muted,
-                );
-                if mine {
-                    let back = egui::Rect::from_min_size(
-                        egui::pos2(rect.right() - 58.0, rect.center().y - 9.0),
-                        egui::vec2(50.0, 18.0),
-                    );
-                    let b = ui.put(
-                        back,
-                        egui::Button::new(
-                            RichText::new(v2rayrust::lang::tr("Reset")).size(px(10.0)),
-                        )
-                        .rounding(Rounding::same(4.0)),
-                    );
-                    if b.clicked() {
-                        self.reset_colour(role);
-                    }
-                }
-                if resp.clicked() {
-                    v2rayrust::page::settings::pick_role(role, &mut self.colour_pick, &mut self.colour_group);
-                }
-                // The picker, in the flow, directly under the row it edits and
-                // marked with the same accent edge: the list does not move under
-                // his pointer and the eye does not have to match a name in a
-                // panel above to a row below.
-                if selected {
-                    v2rayrust::page::settings::picker_under_row(self, ui, p, role);
-                }
-            }
-        }
-        // The colours the window makes out of the roles above. They are on the
-        // page so the set is complete, and they are read-only because they are
-        // not a choice: each one is a role at a fraction of itself, or one role
-        // laid over another, and it moves when the role it comes from moves.
-        v2rayrust::page::settings::hairline(ui, p);
-        ui.add_space(6.0);
-        Self::lead_row(ui, 0.0, |ui| {
-            ui.label(
-                RichText::new(v2rayrust::lang::tr("Derived from these"))
-                    .size(px(11.0))
-                    .strong()
-                    .color(p.muted),
-            );
-        });
-        for (name, made) in v2rayrust::page::settings::derived_colours(p) {
-            let hex = v2rayrust::theme::hex_of(made);
-            let hint = format!(
-                "{hex}  ·  {follows}",
-                follows =
-                    v2rayrust::lang::tr("follows the colours above, not a setting of its own")
-            );
-            v2rayrust::page::settings::row(ui, p, name, Some(&hint), "", 168.0, |ui, cr| {
-                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
-                child.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let (swatch, _) =
-                        ui.allocate_exact_size(egui::vec2(20.0, 14.0), egui::Sense::hover());
-                    ui.painter().rect_filled(swatch, Rounding::same(3.0), made);
-                    ui.label(
-                        RichText::new(v2rayrust::lang::tr("read-only"))
-                            .size(px(10.0))
-                            .color(p.muted),
-                    );
-                });
-                false
-            });
-        }
-    }
 
     /// The search box, drawn by the library so the page drawn offscreen has it.
     pub(crate) fn settings_search(&mut self, ui: &mut egui::Ui, p: &Pal) {
@@ -1475,6 +1260,25 @@ impl v2rayrust::page::settings::SettingsHost for App {
     }
     fn ks_in_force(&self) -> bool {
         App::ks_in_force(self, )
+    }
+    fn colour_edit(&mut self) -> v2rayrust::page::colours::EditorState<'_> {
+        v2rayrust::page::colours::EditorState {
+            view: &mut self.colour_view,
+            pick: &mut self.colour_pick,
+            group: &mut self.colour_group,
+        }
+    }
+
+    fn reset_colours(&mut self) {
+        App::reset_colours(self)
+    }
+
+    fn reset_colour(&mut self, name: &str) {
+        App::reset_colour(self, name)
+    }
+
+    fn overridden(&self, name: &str) -> bool {
+        App::overridden(self, name)
     }
     fn log(&mut self, line: String) {
         App::log(self, line);

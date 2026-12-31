@@ -517,6 +517,14 @@ pub trait SettingsHost {
     fn restore_network(&mut self);
     fn confirm_insecure(&mut self);
     fn ks_in_force(&self) -> bool;
+    /// The three values the Colours page edits, in one borrow.
+    fn colour_edit(&mut self) -> crate::page::colours::EditorState<'_>;
+    /// Put every colour back to the theme's own value.
+    fn reset_colours(&mut self);
+    /// Put one colour back to the theme's own value.
+    fn reset_colour(&mut self, name: &str);
+    /// Whether this colour has been set by hand rather than read from the theme.
+    fn overridden(&self, name: &str) -> bool;
     /// The kill switch's pending-arm flag, which the row sets when it hands the
     /// arm to a worker and the chip has to read off until it lands.
     fn set_ks_pending(&mut self, v: bool);
