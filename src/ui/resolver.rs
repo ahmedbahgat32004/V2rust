@@ -1,10 +1,9 @@
 //! The Resolver page: DNS answers for a name, and the public address lookups.
 
 use crate::*;
-use crate::ui::{tr, trf};
-use v2rayrust::lang::tr_any;
+use crate::ui::trf;
 use eframe::egui;
-use egui::{FontId, RichText, TextStyle};
+
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 use v2rayrust::vpn::Mode;
@@ -169,82 +168,11 @@ impl App {
     /// puts it inside Settings, because a lookup is a thing you do to a setting
     /// you are unsure about, not a place you visit. The body is here so both
     /// callers can use it without nesting one scroll area inside another.
+    /// The resolver lookup, drawn by the page in the library so it can be
+    /// drawn without a window. What it edits and what it shows are the host's.
     pub(crate) fn draw_lookup(&mut self, ui: &mut egui::Ui) {
-        let p = self.pal;
-        // The name, under the row that names it. Enter does what the row's
-        // button does, because a field that only answers a mouse is a field
-        // that gets typed into twice.
-        v2rayrust::page::settings::field_row(ui, 40.0, |ui, _| {
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.resolver_input)
-                    .desired_width(320.0)
-                    .hint_text(t("www.example.com"))
-                    .font(TextStyle::Monospace),
-            );
-            if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                self.start_resolver_lookup();
-            }
-        });
-        // saying which resolver answered matters: with a tunnel up the system
-        // resolver is the tunnel's, and the answer comes from there, not from
-        // the connection this PC would use otherwise
-        let who = if self.state.phase == Phase::Connected {
-            "Answered by this PC's resolver, which is the tunnel's resolver right now."
-        } else {
-            "Answered by this PC's own resolver, with no tunnel up."
-        };
-        Self::lead_row(ui, 16.0, |ui| {
-            ui.label(RichText::new(tr_any(who)).size(px(10.5)).color(p.muted));
-        });
-        ui.add_space(4.0);
-        match &self.resolver_answers {
-            None => {
-                Self::lead_row(ui, 16.0, |ui| {
-                    ui.label(
-                        RichText::new(
-                            tr("Type a name and press Resolve. Every address it answers with is listed, IPv4 and IPv6 apart."),
-                        )
-                        .size(px(10.5))
-                        .color(p.muted),
-                    );
-                });
-            }
-            Some(Err(e)) => {
-                Self::lead_row(ui, 16.0, |ui| {
-                    ui.label(RichText::new(e).size(px(11.0)).color(p.err));
-                });
-            }
-            Some(Ok(list)) if list.is_empty() => {
-                Self::lead_row(ui, 16.0, |ui| {
-                    ui.label(
-                        RichText::new(t("The name came back with no addresses at all."))
-                            .size(px(11.0))
-                            .color(p.warn),
-                    );
-                });
-            }
-            Some(Ok(list)) => {
-                let v4 = list.iter().filter(|a| a.is_ipv4()).count();
-                let v6 = list.len() - v4;
-                let line = if list.len() == 1 {
-                    trf("1 address: {} IPv4, {} IPv6", &[&v4, &v6])
-                } else {
-                    trf("{} addresses: {} IPv4, {} IPv6", &[&list.len(), &v4, &v6])
-                };
-                Self::lead_row(ui, 16.0, |ui| {
-                    ui.label(RichText::new(line).size(px(11.0)).color(p.muted));
-                });
-                for ip in list {
-                    let fam = if ip.is_ipv4() { "IPv4" } else { "IPv6" };
-                    let addr = ip.to_string();
-                    Self::lead_row(ui, 20.0, |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        ui.label(RichText::new(addr).font(FontId::monospace(px(12.5))).color(p.text));
-                        ui.label(RichText::new(fam).size(px(10.0)).color(p.muted));
-                    });
-                }
-            }
-        }
+        v2rayrust::page::settings::draw_lookup(self, ui);
     }
+
 
 }

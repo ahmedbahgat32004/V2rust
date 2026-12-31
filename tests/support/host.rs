@@ -33,6 +33,8 @@ pub struct Fixture {
     pub dns_secondary: String,
     pub dns_error_primary: Option<String>,
     pub dns_error_secondary: Option<String>,
+    pub resolver_input: String,
+    pub resolver_answers: Option<Result<Vec<std::net::IpAddr>, String>>,
     pub notice: Option<String>,
     pub core_update: Option<String>,
     pub core_dl: Option<(u64, u64)>,
@@ -66,6 +68,8 @@ impl Default for Fixture {
             dns_secondary: String::new(),
             dns_error_primary: None,
             dns_error_secondary: None,
+            resolver_input: String::new(),
+            resolver_answers: None,
             notice: None,
             core_update: None,
             core_dl: None,
@@ -124,6 +128,14 @@ impl SettingsHost for Fixture {
 
     fn dns_errors(&mut self) -> (&mut Option<String>, &mut Option<String>) {
         (&mut self.dns_error_primary, &mut self.dns_error_secondary)
+    }
+
+    fn resolver_input(&mut self) -> &mut String {
+        &mut self.resolver_input
+    }
+
+    fn resolver_answers(&mut self) -> &mut Option<Result<Vec<std::net::IpAddr>, String>> {
+        &mut self.resolver_answers
     }
 
     fn colour_edit(&mut self) -> EditorState<'_> {

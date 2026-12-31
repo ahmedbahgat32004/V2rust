@@ -1275,6 +1275,14 @@ impl v2rayrust::page::settings::SettingsHost for App {
     fn ks_in_force(&self) -> bool {
         App::ks_in_force(self, )
     }
+    fn resolver_input(&mut self) -> &mut String {
+        &mut self.resolver_input
+    }
+
+    fn resolver_answers(&mut self) -> &mut Option<Result<Vec<std::net::IpAddr>, String>> {
+        &mut self.resolver_answers
+    }
+
     fn colour_edit(&mut self) -> v2rayrust::page::colours::EditorState<'_> {
         v2rayrust::page::colours::EditorState {
             view: &mut self.colour_view,

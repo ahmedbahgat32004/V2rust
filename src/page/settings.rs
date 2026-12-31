@@ -517,6 +517,10 @@ pub trait SettingsHost {
     fn restore_network(&mut self);
     fn confirm_insecure(&mut self);
     fn ks_in_force(&self) -> bool;
+    /// The name the resolver row is looking up.
+    fn resolver_input(&mut self) -> &mut String;
+    /// The answer the resolver row is showing: none, an error, or the list.
+    fn resolver_answers(&mut self) -> &mut Option<Result<Vec<std::net::IpAddr>, String>>;
     /// The three values the Colours page edits, in one borrow.
     fn colour_edit(&mut self) -> crate::page::colours::EditorState<'_>;
     /// Put every colour back to the theme's own value.
@@ -649,4 +653,82 @@ pub fn picker_under_row<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui, p: &Pa
             host.set_colour(role, &crate::theme::hex_of(col));
         }
         ui.add_space(6.0);
+    }
+
+pub fn draw_lookup<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui) {
+        let p = host.pal();
+        // The name, under the row that names it. Enter does what the row's
+        // button does, because a field that only answers a mouse is a field
+        // that gets typed into twice.
+        field_row(ui, 40.0, |ui, _| {
+            let field = ui.add(
+                egui::TextEdit::singleline(host.resolver_input())
+                    .desired_width(320.0)
+                    .hint_text(crate::lang::tr("www.example.com"))
+                    .font(TextStyle::Monospace),
+            );
+            if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                host.start_resolver_lookup();
+            }
+        });
+        // saying which resolver answered matters: with a tunnel up the system
+        // resolver is the tunnel's, and the answer comes from there, not from
+        // the connection this PC would use otherwise
+        let who = if host.state().phase == crate::design::state::Phase::Connected {
+            "Answered by this PC's resolver, which is the tunnel's resolver right now."
+        } else {
+            "Answered by this PC's own resolver, with no tunnel up."
+        };
+        crate::page::lead_row(ui, 16.0, |ui| {
+            ui.label(RichText::new(crate::lang::tr_any(who)).size(px(10.5)).color(p.muted));
+        });
+        ui.add_space(4.0);
+        match host.resolver_answers() {
+            None => {
+                crate::page::lead_row(ui, 16.0, |ui| {
+                    ui.label(
+                        RichText::new(
+                            tr("Type a name and press Resolve. Every address it answers with is listed, IPv4 and IPv6 apart."),
+                        )
+                        .size(px(10.5))
+                        .color(p.muted),
+                    );
+                });
+            }
+            Some(Err(e)) => {
+                crate::page::lead_row(ui, 16.0, |ui| {
+                    ui.label(RichText::new(e.clone()).size(px(11.0)).color(p.err));
+                });
+            }
+            Some(Ok(list)) if list.is_empty() => {
+                crate::page::lead_row(ui, 16.0, |ui| {
+                    ui.label(
+                        RichText::new(crate::lang::tr("The name came back with no addresses at all."))
+                            .size(px(11.0))
+                            .color(p.warn),
+                    );
+                });
+            }
+            Some(Ok(list)) => {
+                let v4 = list.iter().filter(|a| a.is_ipv4()).count();
+                let v6 = list.len() - v4;
+                let line = if list.len() == 1 {
+                    crate::lang::trf("1 address: {} IPv4, {} IPv6", &[&v4, &v6])
+                } else {
+                    crate::lang::trf("{} addresses: {} IPv4, {} IPv6", &[&list.len(), &v4, &v6])
+                };
+                crate::page::lead_row(ui, 16.0, |ui| {
+                    ui.label(RichText::new(line).size(px(11.0)).color(p.muted));
+                });
+                for ip in list {
+                    let fam = if ip.is_ipv4() { "IPv4" } else { "IPv6" };
+                    let addr = ip.to_string();
+                    crate::page::lead_row(ui, 20.0, |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.label(RichText::new(addr).font(FontId::monospace(px(12.5))).color(p.text));
+                        ui.label(RichText::new(fam).size(px(10.0)).color(p.muted));
+                    });
+                }
+            }
+        }
     }
