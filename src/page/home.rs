@@ -45,19 +45,33 @@ pub struct RowGeom {
 impl RowGeom {
     pub fn of(rect: Rect) -> Self {
         // text stops before the latency readout, so a narrow window trims it
-        // with an ellipsis instead of running it under the icons
-        let bx = rect.right() - 16.0 - 3.0 * 30.0;
+        // with an ellipsis instead of running it under the icons. Arabic reads
+        // from the right, so the words take that edge and the glyphs and the
+        // reading take the left.
+        let rtl = crate::page::lead_right();
+        let bx = if rtl {
+            rect.left() + 16.0
+        } else {
+            rect.right() - 16.0 - 3.0 * 30.0
+        };
         let mut icons = [Rect::ZERO; 3];
         for (k, slot) in icons.iter_mut().enumerate() {
+            // in Arabic the glyphs run leftwards from the words, so the first
+            // action is the one nearest the text rather than the one farthest
+            // from it: the same order a reader meets them
+            let at = if rtl { 2 - k } else { k };
             *slot = Rect::from_min_size(
-                egui::pos2(bx + k as f32 * 30.0, rect.center().y - 15.0),
+                egui::pos2(bx + at as f32 * 30.0, rect.center().y - 15.0),
                 egui::vec2(30.0, 30.0),
             );
         }
         Self {
             card: rect,
             ping: Rect::from_min_size(
-                egui::pos2(bx - 84.0, rect.center().y - 12.0),
+                egui::pos2(
+                    if rtl { bx + 3.0 * 30.0 } else { bx - 84.0 },
+                    rect.center().y - 12.0,
+                ),
                 egui::vec2(78.0, 24.0),
             ),
             icons,
@@ -135,7 +149,10 @@ pub fn draw_server_row(
     if r.live || r.picked {
         ui.painter().rect_filled(
             egui::Rect::from_min_size(
-                egui::pos2(rr.left() + 6.0, rr.center().y - 13.0),
+                egui::pos2(
+                    if crate::page::lead_right() { rr.right() - 9.0 } else { rr.left() + 6.0 },
+                    rr.center().y - 13.0,
+                ),
                 egui::vec2(3.0, 26.0),
             ),
             Rounding::same(2.0),
@@ -153,8 +170,18 @@ pub fn draw_server_row(
             ),
         ));
     }
-    let tx = rr.left() + 18.0;
-    let tmax = (g.icons[0].left() - 92.0) - tx;
+    let rtl = crate::page::lead_right();
+    let tx = if rtl { rr.right() - 18.0 } else { rr.left() + 18.0 };
+    let tmax = if rtl {
+        tx - (g.ping.right() + 14.0)
+    } else {
+        (g.icons[0].left() - 92.0) - tx
+    };
+    let (anchor, talign) = if rtl {
+        (Align2::RIGHT_CENTER, Align2::RIGHT_CENTER)
+    } else {
+        (Align2::LEFT_CENTER, Align2::LEFT_CENTER)
+    };
     // a dimmed row is read, not guessed at: the palette defines the ink
     let dim = |c: Color32| if r.locked { p.dim_text } else { c };
     let ink = if r.locked {
@@ -173,14 +200,14 @@ pub fn draw_server_row(
     ));
     ui.painter().text(
         egui::pos2(tx, rr.top() + 20.0),
-        Align2::LEFT_CENTER,
+        anchor,
         fit(ui, r.name, FontId::proportional(px(13.5)), tmax),
         FontId::proportional(px(13.5)),
         dim(p.text),
     );
     ui.painter().text(
         egui::pos2(tx, rr.top() + 40.0),
-        Align2::LEFT_CENTER,
+        anchor,
         fit(ui, r.addr, FontId::monospace(px(12.5)), tmax),
         FontId::monospace(px(12.5)),
         dim(p.text),
@@ -196,15 +223,18 @@ pub fn draw_server_row(
         .x;
     ui.painter().text(
         egui::pos2(tx, rr.top() + 56.0),
-        Align2::LEFT_CENTER,
+        anchor,
         fit(ui, r.proto, FontId::proportional(px(10.5)), tmax),
         FontId::proportional(px(10.5)),
         dim(p.accent),
     );
     if let Some(mark) = r.cert {
         ui.painter().text(
-            egui::pos2(tx + proto_w + 8.0, rr.top() + 56.0),
-            Align2::LEFT_CENTER,
+            egui::pos2(
+                if rtl { tx - proto_w - 8.0 } else { tx + proto_w + 8.0 },
+                rr.top() + 56.0,
+            ),
+            talign,
             crate::lang::tr_any_shaped(mark),
             FontId::proportional(px(10.5)),
             p.warn,
@@ -225,8 +255,12 @@ pub fn draw_server_row(
             };
             spots.push((role, g.ping));
             ui.painter().text(
-                egui::pos2(g.ping.right() - 4.0, g.ping.center().y),
-                Align2::RIGHT_CENTER,
+                if rtl {
+                    egui::pos2(g.ping.left() + 4.0, g.ping.center().y)
+                } else {
+                    egui::pos2(g.ping.right() - 4.0, g.ping.center().y)
+                },
+                if rtl { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER },
                 text,
                 FontId::monospace(px(11.0)),
                 if r.locked { ink.gamma_multiply(0.75) } else { ink },
