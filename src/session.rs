@@ -39,6 +39,16 @@ pub(crate) enum CoreUpdate {
 ///
 /// The window's own `log` is this call with its own handle, so a line the
 /// bring-up writes on another thread reads exactly like one it wrote itself.
+/// The number Windows reports for a process that ended, including the ones
+/// whose code is negative: `-1073741819` is `0xC0000005`, an access violation,
+/// and it is the most useful number a crash report can carry.
+fn exit_code(s: std::process::ExitStatus) -> i32 {
+    // Windows always has a code, including the negative ones that are the
+    // interesting half: -1073741819 is 0xC0000005, an access violation. -1 is
+    // the "no number" answer for a status that carries none.
+    s.code().unwrap_or(-1)
+}
+
 pub(crate) fn log_to(logs: &core_proc::Logs, line: impl Into<String>) {
     core_proc::push(logs, format!("{} {}", clock(), line.into()));
 }
@@ -1674,6 +1684,38 @@ impl App {
         let w = release_in(s, self.child.take(), self.proxy_backup.take());
         self.apply_released(w, s, hold);
         self.state.idle();
+    }
+
+    /// What to say when the core was there and then was not.
+    ///
+    /// Every fact here was already in hand at the moment it happened and was
+    /// thrown away: the exit status the app already polls for, the tail of the
+    /// core's own log, and on Windows the Application Error record that names
+    /// the module the fault was attributed to. The last line is offered to the
+    /// existing classifiers first, so a fault they already know how to explain
+    /// keeps its actionable sentence ("wintun.dll is missing or blocked…")
+    /// rather than becoming a crash report.
+    fn core_death_sentence(
+        &mut self,
+        status: Option<std::process::ExitStatus>,
+        pid: Option<u32>,
+    ) -> String {
+        let code = status.map(exit_code);
+        let last = self
+            .logs
+            .lock()
+            .ok()
+            .and_then(|l| v2rayrust::crash::last_error_line(&l));
+        if let Some(last) = &last {
+            if let Some(known) = v2rayrust::diag::core_failure(last) {
+                return known;
+            }
+        }
+        let fault = pid.and_then(v2rayrust::core_proc::windows_fault);
+        let fault = fault
+            .as_ref()
+            .map(|f| (f.module.as_str(), f.code.as_str()));
+        v2rayrust::sentences::core_stopped(code, last.as_deref(), fault)
     }
 
     pub(crate) fn rollback(&mut self, reason: String) {
@@ -3979,12 +4021,18 @@ impl App {
                 }
             }
             Phase::Connected => {
-                let exited = match self.child.as_mut() {
-                    Some(c) => matches!(c.try_wait(), Ok(Some(_))),
-                    None => true,
+                // the status is kept, not just "did it exit": the code is the
+                // one fact that separates an access violation from a clean stop
+                let (status, pid) = match self.child.as_mut() {
+                    Some(c) => {
+                        let pid = c.id();
+                        (c.try_wait().ok().flatten(), Some(pid))
+                    }
+                    None => (None, None),
                 };
-                if exited {
-                    self.rollback(v2rayrust::sentences::core_stopped_unexpectedly());
+                if status.is_some() || self.child.is_none() {
+                    let reason = self.core_death_sentence(status, pid);
+                    self.rollback(reason);
                 }
             }
             Phase::Idle => {}

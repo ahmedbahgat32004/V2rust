@@ -473,6 +473,33 @@ fn check_with(core: &Path, args: &[&str], config: &Path) -> Result<(), String> {
     }
 }
 
+
+/// Ask the Application log about this process. Windows only, and quiet: a
+/// record that is not there (no EventID 1000, or a log this account cannot
+/// read) is `None`, not an error to show.
+#[cfg(windows)]
+pub fn windows_fault(pid: u32) -> Option<crate::crash::Fault> {
+    let out = std::process::Command::new("wevtutil")
+        .args([
+            "qe",
+            "Application",
+            "/q:*[System[(EventID=1000)]]",
+            "/c:5",
+            "/rd:true",
+            "/f:text",
+        ])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    crate::crash::faulting_module(&text, pid)
+}
+
+/// Nothing to ask on anything that is not Windows.
+#[cfg(not(windows))]
+pub fn windows_fault(_pid: u32) -> Option<crate::crash::Fault> {
+    None
+}
+
 #[cfg(test)]
 mod pin_tests {
     use super::*;

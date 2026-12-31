@@ -67,6 +67,11 @@ required-features = ["pages"]
 name = "settings_page"
 required-features = ["pages"]
 
+# What the core left behind when it stopped: its last line, and the module
+# Windows blamed. Library only, no window, so it runs on every platform.
+[[test]]
+name = "core_death"
+
 # eframe is vendored for one change; the patch document in vendor/eframe says
 # what it is, why it is scoped to a hidden window, and what to re-apply at the
 # next egui upgrade.

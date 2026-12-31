@@ -449,6 +449,9 @@ jobs:
       - run: cargo test --test colours_page --features pages -- --nocapture
       - run: cargo test --test settings_page --features pages -- --nocapture
 
+      - name: what the core left behind when it stopped
+        run: cargo test --test core_death -- --nocapture
+
   # The declared minimum, actually run. A rust-version that CI never uses is the
   # same lie as no rust-version at all.
   msrv:

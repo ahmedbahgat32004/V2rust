@@ -699,6 +699,42 @@ fn the_failure_banner_speaks_his_language() {
     }
     let (a, e) = both_ways(v2rayrust::sentences::core_stopped_unexpectedly);
     speaks_his_language("the core stopped unexpectedly", &a, &e);
+
+    // the same sentence with the facts the app holds when it happens: the exit
+    // code, the core's last line, and the module Windows blamed. Each shape is
+    // its own sentence, so a missing fact is never a hole in the text.
+    let (a, e) = both_ways(|| v2rayrust::sentences::core_stopped(Some(-1073741819), None, None));
+    speaks_his_language("the core stopped with an exit code", &a, &e);
+    assert!(e.contains("0xC0000005"), "the code was dropped: {e}");
+    assert!(a.contains("0xC0000005"), "the code was dropped: {a}");
+    // and a plain small code stays decimal: hex would be noise for exit 1
+    let (_, e) = both_ways(|| v2rayrust::sentences::core_stopped(Some(1), None, None));
+    assert!(e.contains("(exit code 1)"), "a small code was written as hex: {e}");
+
+    let (a, e) = both_ways(|| {
+        v2rayrust::sentences::core_stopped(
+            Some(1),
+            Some("FATAL[0000] create tun: this machine refused the adapter"),
+            None,
+        )
+    });
+    speaks_his_language("the core stopped with its last line", &a, &e);
+    assert!(e.contains("create tun"), "the last line was dropped: {e}");
+    assert!(a.contains("create tun"), "the last line was dropped: {a}");
+    assert!(!a.contains("{}"), "a hole was never filled: {a}");
+
+    let (a, e) = both_ways(|| {
+        v2rayrust::sentences::core_stopped(Some(-1073741819), None, Some(("wintun.dll", "0xc0000005")))
+    });
+    speaks_his_language("the core stopped and Windows named a module", &a, &e);
+    assert!(e.contains("wintun.dll") && e.contains("0xc0000005"), "{e}");
+    assert!(a.contains("wintun.dll") && a.contains("0xc0000005"), "{a}");
+    assert!(!a.contains("{}"), "a hole was never filled: {a}");
+
+    // no code to print is the plain sentence, not a sentence with a hole
+    let (a, e) = both_ways(|| v2rayrust::sentences::core_stopped(None, Some("panic: boom"), None));
+    speaks_his_language("the core stopped with no code", &a, &e);
+    assert!(!e.contains("{}") && !a.contains("{}"), "a hole was never filled");
     let (a, e) = both_ways(|| v2rayrust::sentences::core_could_not_start("exit status 1"));
     speaks_his_language("the core could not start", &a, &e);
     assert!(a.contains("exit status 1"), "the reason was dropped: {a}");

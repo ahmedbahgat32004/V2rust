@@ -274,3 +274,98 @@ mod tests {
         assert_eq!(civil_from_days(19_723), (2024, 1, 1));
     }
 }
+
+/// The last line the core wrote that says something went wrong, or `None`.
+///
+/// Read backwards, because the last one is the nearest to the death: a session
+/// that logs one failed dial early and a fatal line at the end must report the
+/// fatal line. The shapes are the ones the core itself writes - `ERROR` at the
+/// start of its level column, a Go `panic:`, or a `FATAL` line - and nothing is
+/// guessed from a line that merely contains the word.
+pub fn last_error_line(lines: &std::collections::VecDeque<String>) -> Option<String> {
+    for line in lines.iter().rev() {
+        let l = line.trim();
+        if l.contains(" ERROR ") || l.starts_with("ERROR") || l.contains("panic:")
+            || l.contains("FATAL[") || l.contains("fatal error:")
+        {
+            return Some(l.to_string());
+        }
+    }
+    None
+}
+
+/// What Windows' Application Error record says about one process: the module
+/// that faulted and the exception code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fault {
+    /// the DLL or exe the fault was attributed to, as Windows spells it
+    pub module: String,
+    /// the exception code, as Windows prints it, e.g. `0xc0000005`
+    pub code: String,
+}
+
+/// The faulting module out of `wevtutil qe Application /f:text` output, for the
+/// process whose id is `pid`.
+///
+/// The record is the one that turns `exit code -1073741819` into "wintun.dll
+/// faulted with 0xc0000005". It is parsed rather than trusted as one blob
+/// because a text dump of the Application log carries five records and the
+/// first one is usually another program's: only a record whose process id
+/// matches is ours. Both text shapes `wevtutil` prints are read - the readable
+/// `Faulting process id: 0x…` lines and the `<Data Name="param4">` XML - so the
+/// caller can ask for either.
+pub fn faulting_module(record: &str, pid: u32) -> Option<Fault> {
+    for block in record.split("Event[") {
+        if block_pid(block) != Some(pid) {
+            continue;
+        }
+        let module = field(block, "Faulting module name:").map(|v| first_field(&v))?;
+        let code = field(block, "Exception code:").map(|v| first_field(&v))?;
+        if !module.is_empty() && !code.is_empty() {
+            return Some(Fault { module, code });
+        }
+    }
+    None
+}
+
+/// The process id a record names, from either text shape `wevtutil` prints:
+/// the readable `Faulting process id: 0x2222` (hex) or the XML event data
+/// `<Data Name="param4">8738</Data>` (decimal).
+fn block_pid(block: &str) -> Option<u32> {
+    for line in block.lines() {
+        let t = line.trim();
+        if let Some(v) = t.strip_prefix("Faulting process id:") {
+            let v = v.trim();
+            let hex = v
+                .strip_prefix("0x")
+                .or_else(|| v.strip_prefix("0X"))
+                .and_then(|h| u32::from_str_radix(h, 16).ok());
+            return hex.or_else(|| v.parse::<u32>().ok());
+        }
+        if t.starts_with("<Data Name=\"param4\">") {
+            let v: String = t
+                .chars()
+                .skip_while(|c| *c != '>')
+                .skip(1)
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            return v.parse::<u32>().ok();
+        }
+    }
+    None
+}
+
+/// One labelled line's value, as the readable dump prints it.
+fn field(block: &str, label: &str) -> Option<String> {
+    block
+        .lines()
+        .find_map(|l| l.trim().strip_prefix(label))
+        .map(|v| v.trim().to_string())
+}
+
+/// The first comma-separated part, because the dump appends `version: …,
+/// time stamp: 0x0` to the module and the code lines.
+fn first_field(v: &str) -> String {
+    v.split(',').next().unwrap_or(v).trim().to_string()
+}
+
