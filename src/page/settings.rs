@@ -121,6 +121,33 @@ pub fn row(
         control_w: f32,
         control: impl FnOnce(&mut egui::Ui, egui::Rect) -> bool,
     ) -> bool {
+        // a row with nothing in the lead slot, which is most of them
+        row_with_lead(ui, p, label, hint, tip, 0.0, |_, _| {}, control_w, control)
+    }
+
+    /// A row with a lead slot as well as a control slot.
+    ///
+    /// The lead slot is for the thing the row is *about* - a colour's swatch and
+    /// the word that says it cannot be changed - and it is drawn first in reading
+    /// order, at the leading edge, which is the right in Arabic. The control slot
+    /// is for the thing the row *does*: a toggle, a button, a value, and it stays
+    /// at the trailing edge. A swatch in the control slot reads as something to
+    /// press, and it puts the colour the row is about at the far end of the row
+    /// from the words that name it.
+    // the row's pieces are its arguments, and the two slots are the point: a
+    // struct here would be one more place to forget a piece when a row gains one
+    #[allow(clippy::too_many_arguments)]
+    pub fn row_with_lead(
+        ui: &mut egui::Ui,
+        p: &Pal,
+        label: &str,
+        hint: Option<&str>,
+        tip: &str,
+        lead_w: f32,
+        lead: impl FnOnce(&mut egui::Ui, egui::Rect),
+        control_w: f32,
+        control: impl FnOnce(&mut egui::Ui, egui::Rect) -> bool,
+    ) -> bool {
         let q: String = ui
             .data(|d| d.get_temp(egui::Id::new("settings_query")))
             .unwrap_or_default();
@@ -133,8 +160,8 @@ pub fn row(
         // The words wrap, and a row that cannot fit them beside its control puts
         // the control underneath.
         let available = ui.available_width();
-        let shape = crate::layout::row_shape(available, control_w);
-        let words_w = crate::layout::words_width(available, control_w);
+        let shape = crate::layout::row_shape(available, control_w + lead_w);
+        let words_w = crate::layout::words_width(available, control_w + lead_w);
         let label_font = FontId::proportional(px(13.5));
         let label_galley = ui.painter().layout(
             crate::lang::tr_any_shaped(label).to_string(),
@@ -187,6 +214,17 @@ pub fn row(
         } else {
             (rect.left(), Align2::LEFT_TOP)
         };
+        if lead_w > 0.0 {
+            let lr = egui::Rect::from_min_size(
+                egui::pos2(
+                    if rtl { rect.right() - lead_w } else { rect.left() },
+                    rect.center().y - 12.0,
+                ),
+                egui::vec2(lead_w, 24.0),
+            );
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(lr));
+            lead(&mut child, lr);
+        }
         let ty = match shape {
             crate::layout::Shape::Side => {
                 if hint.is_some() {
@@ -201,13 +239,17 @@ pub fn row(
         // the galley is laid out already: painting it at the row's own leading
         // edge is what makes it wrap inside the row instead of past it
         let lx = if rtl {
-            rect.right() - label_galley.size().x
+            rect.right() - lead_w - label_galley.size().x
         } else {
-            rect.left()
+            rect.left() + lead_w
         };
         ui.painter().galley(egui::pos2(lx, ty), label_galley.clone(), p.text);
         if let Some(g) = &hint_galley {
-            let hx = if rtl { rect.right() - g.size().x } else { rect.left() };
+            let hx = if rtl {
+                rect.right() - lead_w - g.size().x
+            } else {
+                rect.left() + lead_w
+            };
             ui.painter().galley(egui::pos2(hx, ty + label_h + 3.0), g.clone(), p.muted);
         }
         // the mark: the long explanation, one hover away, so it is kept rather
@@ -704,7 +746,14 @@ pub fn draw_lookup<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui) {
             "Answered by this PC's own resolver, with no tunnel up."
         };
         crate::page::lead_row(ui, 16.0, |ui| {
-            ui.label(RichText::new(crate::lang::tr_any(who)).size(px(10.5)).color(p.muted));
+            // shaped: `tr_any` returns the Arabic as written, and a page draws the
+            // shaped form - the unshaped one comes out with its letters in the
+            // wrong order, which is what the first render of this page showed
+            ui.label(
+                RichText::new(crate::lang::tr_any_shaped(who).to_string())
+                    .size(px(10.5))
+                    .color(p.muted),
+            );
         });
         ui.add_space(4.0);
         match host.resolver_answers() {

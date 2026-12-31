@@ -362,7 +362,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Fail closed (keep blocking if the core dies)", "قفل تام (الفلاتر تفضل شغالة لو الـ core وقع)"),
     ("Fail closed is off: the filters come off with the tunnel, as before.", "القفل التام مقفول: الفلاتر بتتشال مع النفق، زي الأول."),
     ("Fail closed is on: a tunnel that dies keeps the kill switch blocking.", "القفل التام شغّال: لو النفق وقع، الكيل سويتش بيفضل قافل."),
-    ("Fake IP for names", "IP وهمي للأسماء"),
+    ("Fake IP for names", "أسماء IP وهمية"),
     ("Fastest measured first. A server that was never tested comes after the measured ones, and one whose test failed comes last.", "الأسرع في القياس الأول. السيرفر اللي ما اتقاسش يجي بعد اللي اتقاس، واللي فشل اختباره يجي في الآخر."),
     ("Fingerprint", "البصمة"),
     ("First look at the rule set: this is what it will be compared with from now on.", "أول مرة نشوف قائمة القواعد: ده اللي هتتقارن بيه من دلوقتي."),

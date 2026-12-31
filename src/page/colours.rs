@@ -251,25 +251,40 @@ pub fn colour_editor<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui, p: &Pal) 
                 follows =
                     crate::lang::tr("follows the colours above, not a setting of its own")
             );
-            crate::page::settings::row(ui, p, name, Some(&hint), "", 168.0, |ui, cr| {
-                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
-                let side = if rtl {
-                    egui::Layout::right_to_left(egui::Align::Center)
-                } else {
-                    egui::Layout::left_to_right(egui::Align::Center)
-                };
-                child.with_layout(side, |ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let (swatch, _) =
-                        ui.allocate_exact_size(egui::vec2(20.0, 14.0), egui::Sense::hover());
-                    ui.painter().rect_filled(swatch, Rounding::same(3.0), made);
-                    ui.label(
-                        RichText::new(crate::lang::tr("read-only"))
-                            .size(px(10.0))
-                            .color(p.muted),
-                    );
-                });
-                false
-            });
+            // the swatch and the word are what the row is about, not something
+            // to press, so they lead: same edge as the colour rows above, which
+            // is the right in Arabic
+            crate::page::settings::row_with_lead(
+                ui,
+                p,
+                name,
+                Some(&hint),
+                "",
+                110.0,
+                |ui, lr| {
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(lr));
+                    // packed against the leading edge of the slot, so the swatch
+                    // sits next to the words it belongs to rather than at the far
+                    // end of the slot
+                    let pack = if rtl {
+                        egui::Layout::right_to_left(egui::Align::Center)
+                    } else {
+                        egui::Layout::left_to_right(egui::Align::Center)
+                    };
+                    child.with_layout(pack, |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let (swatch, _) =
+                            ui.allocate_exact_size(egui::vec2(20.0, 14.0), egui::Sense::hover());
+                        ui.painter().rect_filled(swatch, Rounding::same(3.0), made);
+                        ui.label(
+                            RichText::new(crate::lang::tr("read-only"))
+                                .size(px(10.0))
+                                .color(p.muted),
+                        );
+                    });
+                },
+                0.0,
+                |_, _| false,
+            );
         }
     }

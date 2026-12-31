@@ -837,6 +837,90 @@ fn strip_holes(lit: &str) -> String {
     out
 }
 
+/// Latin words left inside an Arabic sentence.
+///
+/// The pages are translated sentence by sentence, so a word that stays Latin is
+/// a decision somebody made - and most of them are right, because a protocol
+/// name or a product is Latin in both languages. The ones that are wrong read as
+/// English sticking out of an Arabic line, and there is no way to find them by
+/// reading the table one row at a time. So this prints them: every drawn string
+/// whose Arabic carries a run of two or more Latin letters, with the English it
+/// came from, minus the names that are meant to stay.
+///
+/// It prints rather than fails. The wording of the Arabic is the owner's call,
+/// not this test's, so this is a list to hand over, not a red build.
+#[test]
+fn latin_words_inside_arabic_sentences_are_printed() {
+    const KEPT: &[&str] = &[
+        "DNS", "HTTP", "HTTPS", "QUIC", "UDP", "TCP", "TLS", "IPv4", "IPv6", "Go", "IP",
+        "Google", "Cloudflare", "WARP", "gvisor", "static-RSA", "example.com", "Resolve",
+        "V2RayRust", "sing-box", "MASQUE", "HTTP/3", "SSH", "UWP", "Windows", "Android", "iOS",
+        "JSON", "URL", "VMESS", "VLESS", "TROJAN", "WS", "GRPC", "REALITY", "SOCKS", "MTU",
+    ];
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<std::path::PathBuf> = ui_files(root);
+    files.extend(design_files(root));
+    files.extend(drawn_text_files(root));
+    let mut found: Vec<String> = Vec::new();
+    let mut scanned = 0usize;
+    let mut arabic = 0usize;
+    for f in files {
+        let raw = std::fs::read_to_string(&f).expect("a source file");
+        let text = without_tests(&raw);
+        for d in drawn_strings(&text) {
+            if !d.lit.chars().any(|c| c.is_alphabetic()) || is_glyph(&d.lit) {
+                continue;
+            }
+            // only a string that has Arabic: one with no entry is English, and
+            // every letter in it is a leak of a different kind
+            scanned += 1;
+            if !v2rayrust::lang::table_has(&unescaped(&d.lit)) {
+                continue;
+            }
+            arabic += 1;
+            let ar = v2rayrust::lang::tr_any(&unescaped(&d.lit)).to_string();
+            if !ar.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) {
+                continue;
+            }
+            for word in latin_runs(&ar) {
+                if KEPT.iter().any(|k| k.eq_ignore_ascii_case(&word)) {
+                    continue;
+                }
+                if word.chars().all(|c| c.is_ascii_digit()) {
+                    continue;
+                }
+                found.push(format!("{:?}  <-  {:?}", word, d.lit));
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    println!("scanned: {scanned}, with Arabic: {arabic}, Latin run(s) found: {}", found.len());
+    for f in &found {
+        println!("  {f}");
+    }
+}
+
+/// The runs of two or more Latin letters in a string.
+fn latin_runs(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for c in s.chars() {
+        if c.is_ascii_alphabetic() || c == '-' || c == '.' || c == '/' {
+            cur.push(c);
+        } else {
+            if cur.chars().filter(|c| c.is_ascii_alphabetic()).count() >= 2 {
+                out.push(cur.clone());
+            }
+            cur.clear();
+        }
+    }
+    if cur.chars().filter(|c| c.is_ascii_alphabetic()).count() >= 2 {
+        out.push(cur);
+    }
+    out
+}
+
 /// A drawn module asks for the translation; it does not rely on the table.
 ///
 /// The literal gate asks whether a string has a table entry, and that is not the
