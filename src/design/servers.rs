@@ -174,6 +174,27 @@ pub fn sort(rows: &mut [Row], by: SortBy) {
     if by == SortBy::Manual {
         return;
     }
+    if by == SortBy::Name {
+        // lowercased once per row, not twice per comparison: a comparator that
+        // allocates two strings on every call allocated about 60,000 of them
+        // for a 2,680-row list, on the ui thread, on every rebuild
+        let keys: Vec<String> = rows.iter().map(|r| r.name.to_lowercase()).collect();
+        let mut idx: Vec<usize> = (0..rows.len()).collect();
+        idx.sort_by(|a, b| {
+            keys[*a]
+                .cmp(&keys[*b])
+                .then_with(|| rows[*a].host.cmp(&rows[*b].host))
+        });
+        let mut order = idx.into_iter();
+        let mut sorted: Vec<Row> = Vec::with_capacity(rows.len());
+        for r in order.by_ref() {
+            sorted.push(rows[r].clone());
+        }
+        for (slot, r) in rows.iter_mut().zip(sorted) {
+            *slot = r;
+        }
+        return;
+    }
     rows.sort_by(|a, b| cmp(a, b, by));
 }
 
@@ -193,6 +214,15 @@ pub fn filter_index(rows: &[Row], query: &str) -> Vec<usize> {
 /// in the same order without a single row being cloned.
 pub fn sort_index(rows: &[Row], by: SortBy, idx: &mut [usize]) {
     if by == SortBy::Manual {
+        return;
+    }
+    if by == SortBy::Name {
+        // the name key once per row, for the reason `sort` gives
+        let mut keys: Vec<(usize, String)> = idx.iter().map(|i| (*i, rows[*i].name.to_lowercase())).collect();
+        keys.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| rows[a.0].host.cmp(&rows[b.0].host)));
+        for (slot, (i, _)) in idx.iter_mut().zip(keys) {
+            *slot = i;
+        }
         return;
     }
     idx.sort_by(|a, b| cmp(&rows[*a], &rows[*b], by));
@@ -591,4 +621,39 @@ mod cost {
         assert_eq!(by_lat_after, vec![1, 0], "the fast row is first after the pass");
     }
 
+    /// The name order is case-insensitive and unchanged by the key being
+    /// computed once: the same rows come out in the same order they did when
+    /// the comparator lowercased both names on every call.
+    #[test]
+    fn sorting_by_name_ignores_case_and_breaks_a_tie_by_host() {
+        let row = |name: &str, host: &str| Row {
+            name: name.to_string(),
+            host: host.to_string(),
+            protocol: "vless".into(),
+            group: None,
+            latency_ms: None,
+            failed: false,
+            using: false,
+            added: 0,
+            last_used: 0,
+        };
+        let rows = vec![
+            row("beta", "b.example"),
+            row("Alpha", "z.example"),
+            row("alpha", "a.example"),
+            row("ALPHA", "m.example"),
+        ];
+        let mut idx: Vec<usize> = (0..rows.len()).collect();
+        sort_index(&rows, SortBy::Name, &mut idx);
+        // the three alphas first, in host order, then beta
+        assert_eq!(idx, vec![2, 3, 1, 0], "the name order changed");
+
+        // and the same order when the rows themselves are sorted
+        let mut copy = rows.clone();
+        sort(&mut copy, SortBy::Name);
+        let names: Vec<&str> = copy.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["alpha", "ALPHA", "Alpha", "beta"], "sort and sort_index disagree");
+    }
+
 }
+

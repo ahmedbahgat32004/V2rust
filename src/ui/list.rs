@@ -109,8 +109,10 @@ impl App {
             self.st.selected,
         );
         if chosen.is_some() {
-            let allow = v2rayrust::profiles::visible(&self.st.servers, chosen, connected);
-            kept.retain(|i| allow.contains(i));
+            // a flag per server, not a list to search: `contains` over a list
+            // of up to every server is the square of the list on every rebuild
+            let allow = v2rayrust::profiles::visible_flags(&self.st.servers, chosen, connected);
+            kept.retain(|i| allow.get(*i).copied().unwrap_or(false));
         }
         // A row in the air holds the list still: numbers landing during a drag
         // would move the row out from under his cursor, and a list that

@@ -26,7 +26,7 @@ fn the_list_filters_by_the_selector_and_never_drops_the_connected_row() {
     let end = rest.find("pub(crate) fn draw_profile_bar(").unwrap_or(rest.len());
     let body = &rest[..end];
     assert!(
-        body.contains("v2rayrust::profiles::visible("),
+        body.contains("v2rayrust::profiles::visible_flags("),
         "the list does not filter by the selected profile"
     );
     assert!(
@@ -243,4 +243,34 @@ fn the_date_added_order_is_on_the_bar_and_the_selection_is_counted() {
         "src/ui/home.rs:{} - the selection bar is not shown from the first pick",
         line_of(&h, sel)
     );
+}
+
+/// The list asks "is this row visible" about every row, so the answer is a flag
+/// per row; the older function answers with a list of positions. Both are in
+/// use, and this is what keeps them the same answer.
+#[test]
+fn the_flag_per_row_and_the_list_of_positions_agree() {
+    let servers: Vec<v2rayrust::link::Server> = ["work", "home", "work", ""]
+        .iter()
+        .enumerate()
+        .map(|(i, p)| v2rayrust::link::Server {
+            name: format!("s{i}"),
+            profile: p.to_string(),
+            ..Default::default()
+        })
+        .collect();
+    for selected in [None, Some("work"), Some("home"), Some("none")] {
+        for connected in [None, Some(0), Some(1), Some(3)] {
+            let list = v2rayrust::profiles::visible(&servers, selected, connected);
+            let flags = v2rayrust::profiles::visible_flags(&servers, selected, connected);
+            assert_eq!(flags.len(), servers.len(), "a flag per server");
+            for (i, flag) in flags.iter().enumerate() {
+                assert_eq!(
+                    list.contains(&i),
+                    *flag,
+                    "row {i} disagrees for profile {selected:?} connected {connected:?}"
+                );
+            }
+        }
+    }
 }

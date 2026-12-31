@@ -265,19 +265,28 @@ pub fn merge_subscription(
     incoming: Vec<Server>,
 ) -> MergeReport {
     let mut rep = MergeReport::default();
-    let mut seen: Vec<String> = Vec::new();
+    // Where each of this subscription's records sits, built once. Finding the
+    // record by scanning the list for every incoming server is the product of
+    // the two lists: 2,680 against 2,680 is about seven million string
+    // comparisons for one refresh, which is why a large subscription took
+    // seconds to add.
+    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (i, e) in existing.iter().enumerate() {
+        if e.sub_id.as_deref() == Some(sub_id) {
+            at.insert(e.sub_key.clone(), i);
+        }
+    }
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for mut srv in incoming {
         srv.sub_id = Some(sub_id.to_string());
         srv.sub_key = server_sub_key(&srv);
         // a record that arrives from outside the list has no profile of its own:
         // it lands in Unfiled, and the date it arrived is when it was added
         srv.added = crate::store::now_secs();
-        seen.push(srv.sub_key.clone());
-        match existing
-            .iter_mut()
-            .find(|e| e.sub_id.as_deref() == Some(sub_id) && e.sub_key == srv.sub_key)
-        {
-            Some(old) => {
+        seen.insert(srv.sub_key.clone());
+        match at.get(&srv.sub_key).copied() {
+            Some(i) => {
+                let old = &mut existing[i];
                 if old.raw.trim().is_empty() {
                     // edited by hand: the link is gone, so the fields are his
                     rep.kept_edits += 1;
@@ -297,6 +306,9 @@ pub fn merge_subscription(
                 rep.updated += 1;
             }
             None => {
+                // a record that arrived twice in one answer is one record: the
+                // second updates the first rather than adding it again
+                at.insert(srv.sub_key.clone(), existing.len());
                 existing.push(srv);
                 rep.added += 1;
             }
@@ -609,4 +621,65 @@ mod due_tests {
         assert_eq!(existing[0].name, "new", "the refresh did not update the record");
         assert_eq!(existing[0].profile, "Work", "the refresh moved the server to Unfiled");
     }
+    fn srv(name: &str, key: &str) -> Server {
+        Server {
+            name: name.to_string(),
+            address: format!("{key}.example"),
+            port: 443,
+            protocol: "vless".into(),
+            // a record as the subscription sends it: it carries its link
+            raw: format!("vless://x@{key}.example:443"),
+            ..Default::default()
+        }
+    }
+
+    /// The merge is keyed by the record's own key, built once, instead of a scan
+    /// of the list per incoming server. These are the cases a map can get wrong.
+    #[test]
+    fn a_duplicate_in_one_answer_is_one_record_and_a_hand_edit_survives() {
+        // the record as the subscription sends it, with its link
+        let a = srv("New", "k1");
+        let key = server_sub_key(&a);
+        let mut existing = vec![
+            // the same record, already in the list, edited by hand: no link left,
+            // and the key it was imported with is still its key
+            {
+                let mut s = srv("Mine", "k1");
+                s.sub_id = Some("sub".into());
+                s.sub_key = key.clone();
+                s.raw = String::new();
+                s
+            },
+            // a record of another subscription: never touched, never counted
+            {
+                let mut s = srv("Theirs", "k2");
+                s.sub_id = Some("other".into());
+                s.sub_key = "other-key".into();
+                s
+            },
+        ];
+        let b = srv("Second", "k3");
+        let b2 = srv("Second", "k3");
+        let rep = merge_subscription(&mut existing, "sub", vec![a, b, b2]);
+
+        assert_eq!(rep.kept_edits, 1, "the hand-edited row was overwritten");
+        assert_eq!(rep.added, 1, "a duplicate in one answer was added twice");
+        assert_eq!(rep.updated, 1, "the duplicate did not update the first copy");
+        assert_eq!(rep.gone, 0, "the other subscription's row was counted as gone");
+        assert_eq!(
+            existing.iter().filter(|s| s.sub_id.as_deref() == Some("sub") && s.address == "k3.example").count(),
+            1,
+            "the duplicate key is in the list twice"
+        );
+        // the hand-edited row kept its own name and its place
+        assert_eq!(existing[0].name, "Mine");
+        assert_eq!(
+            existing[1].sub_id.as_deref(),
+            Some("other"),
+            "another subscription's row moved"
+        );
+    }
+
 }
+
+

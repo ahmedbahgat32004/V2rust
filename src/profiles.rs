@@ -205,6 +205,32 @@ pub fn visible(
     out
 }
 
+/// The same answer as a flag per server, for the caller that asks about every
+/// row: `visible` returns a list, and asking "is row 1,900 in this list" of it
+/// is a scan of the list for each row, which is the square of the servers on
+/// every rebuild. The two are held to the same answer by a test.
+pub fn visible_flags(
+    servers: &[crate::link::Server],
+    selected: Option<&str>,
+    connected: Option<usize>,
+) -> Vec<bool> {
+    match selected {
+        None => vec![true; servers.len()],
+        Some(want) => {
+            let mut out: Vec<bool> = servers.iter().map(|s| s.profile == want).collect();
+            // the row carrying his traffic is never dropped, whichever profile
+            // it is in: a row that vanishes while it is the connected one is
+            // how a list stops being trusted
+            if let Some(c) = connected {
+                if c < out.len() {
+                    out[c] = true;
+                }
+            }
+            out
+        }
+    }
+}
+
 /// Whether the row at `idx` is outside the selected profile and is only on
 /// screen because it is connected.
 pub fn is_outside(
