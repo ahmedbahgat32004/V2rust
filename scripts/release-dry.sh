@@ -26,6 +26,7 @@ echo "== the pages, drawn offscreen"
 # `cargo test --tests` skips a target whose feature is off, so the page tests ran
 # only in CI and a broken one cost a run. They are named here for the same
 # reason ci.yml names them.
+cargo test --test sub_fetch
 cargo test --test core_death
 cargo test --features pages --test log_page --test settings_rows --test colour_preview --test colours_page --test home_rows --test settings_page
 

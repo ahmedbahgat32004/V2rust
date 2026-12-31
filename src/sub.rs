@@ -45,10 +45,60 @@ fn sayf(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
 /// The same, with the reasons servers were left out. A server that is dropped
 /// silently is a server the user thinks he has, so every skip is counted and
 /// shown rather than swallowed.
+/// The client names a subscription is asked as, in the order they are tried.
+///
+/// Panels choose what to answer by the client that asks: an unknown name can get
+/// an error page, an "app not supported" entry, or a shorter list. A name is
+/// what they match on, so these are names and not version strings - a version
+/// invented here would be a number this app cannot stand behind, and some panels
+/// echo it back into the profile.
+pub const AGENTS: [&str; 2] = ["v2rayN", "clash"];
+
+/// Fewer than this many usable servers in an answer is a reason to ask once more
+/// as another client. A panel that returns a single server for an unknown client
+/// is common; one that returns one for every client is a panel with one server.
+pub const ENOUGH_SERVERS: usize = 3;
+
+/// Whether an answer is thin enough to be worth a second ask.
+pub fn want_a_second_try(usable: usize) -> bool {
+    usable < ENOUGH_SERVERS
+}
+
+/// Whether the second answer replaces the first. A tie keeps the first: the
+/// first client is the one asked as, and a second answer that says the same
+/// thing adds nothing but a reason to wonder which one is showing.
+pub fn keep_the_richer(first: usize, second: usize) -> bool {
+    second > first
+}
+
+/// Whether an answer is a web page rather than a subscription.
+///
+/// A panel behind a captive portal, a CDN error page and an ISP block page all
+/// answer 200 with HTML. Parsed as a subscription that is zero links, "0 added,
+/// 0 updated", and a list that did not change - a plausible non-event, which is
+/// the shape of failure that costs the most. Only the head of the body is read,
+/// so a subscription that happens to mention HTML deep inside is not accused.
+pub fn looks_like_a_web_page(text: &str) -> bool {
+    let head: String = text.trim_start().chars().take(400).collect();
+    let low = head.to_ascii_lowercase();
+    low.starts_with("<!doctype html")
+        || low.starts_with("<html")
+        || low.starts_with("<?xml")
+        || (low.starts_with('<') && low.contains("<body"))
+}
+
 pub fn decode_subscription_report(text: &str) -> Result<(Vec<Server>, Vec<String>), String> {
     let body = text.trim();
     if body.is_empty() {
         return Err(say("nothing to import"));
+    }
+    // before every other reader: a page is not a subscription, and saying so is
+    // the whole difference between "nothing changed" and "this address answered
+    // something that is not a subscription"
+    if looks_like_a_web_page(body) {
+        return Err(say(
+            "the server answered a web page, not a subscription. Check the address in a browser: if it asks you to sign in, or it is a provider's home page, the subscription link is a different one.",
+        ));
     }
 
     // Clash / ClashMeta: a `proxies:` list in YAML.

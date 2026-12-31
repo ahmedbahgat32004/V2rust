@@ -131,6 +131,12 @@ pub fn fetch_subscription(url: &str) -> Result<Fetched, String> {
     fetch_with(url, None, true)
 }
 
+/// The same, asked as a named client. A panel decides what to answer by the
+/// client that asks, so the retry path asks as a name the panel knows.
+pub fn fetch_subscription_as(url: &str, agent: &str) -> Result<Fetched, String> {
+    fetch_as(url, None, true, "GET", agent)
+}
+
 /// The raw header block WinHTTP hands back, split into pairs. Pure, so the
 /// parsing is tested here instead of only on a machine that can make a request.
 pub fn parse_header_block(raw: &str) -> Vec<(String, String)> {
@@ -174,8 +180,27 @@ fn fetch_with(url: &str, proxy: Option<&str>, auto: bool) -> Result<Fetched, Str
 }
 
 fn fetch_verb(url: &str, proxy: Option<&str>, auto: bool, verb: &str) -> Result<Fetched, String> {
+    fetch_as(url, proxy, auto, verb, crate::net::OUR_AGENT)
+}
+
+/// This app's own name as the client that asks for something.
+pub const OUR_AGENT: &str = "V2RayRust/1.0";
+
+/// The same request, as a named client.
+///
+/// A subscription panel answers by the client that asks, so the name is a
+/// request parameter and not a detail: an unknown name can get a page, an
+/// "app not supported" line, or a shorter list. Everything else - deadlines,
+/// the proxy mode, the verb - is unchanged.
+pub fn fetch_as(
+    url: &str,
+    proxy: Option<&str>,
+    auto: bool,
+    verb: &str,
+    agent_name: &str,
+) -> Result<Fetched, String> {
     let (secure, host, port, path) = split_url(url.trim())?;
-    let agent = wide("V2RayRust/1.0");
+    let agent = wide(agent_name);
     let hostw = wide(&host);
     let pathw = wide(&path);
     let verb = wide(verb);

@@ -802,6 +802,7 @@ static TABLE: &[(&str, &str)] = &[
     ("the question was not a name.", "السؤال اللي في الرد مش اسم."),
     ("the route table could not be read (0x{})", "معرفتش أقرا جدول المسارات (0x{})"),
     ("the server", "السيرفر"),
+    ("the server answered a web page, not a subscription. Check the address in a browser: if it asks you to sign in, or it is a provider's home page, the subscription link is a different one.", "السيرفر رد بصفحة ويب، مش باشتراك. افتح العنوان في المتصفح: لو بيطلب منك تسجيل دخول، أو ده الصفحة الرئيسية للشركة، فـ لينك الاشتراك حاجة تانية."),
     ("the server answered with error code {}.", "السيرفر رد بكود خطأ {}."),
     ("the server could not be reached", "مقدرتش أوصل للسيرفر"),
     ("the ss link has no port: put it right after the address, as in {}:8388", "لينك الـ ss ملوش بورت: حطّه بعد العنوان على طول، زي {}:8388"),

@@ -142,7 +142,12 @@ impl App {
         self.busy = Some(t("Downloading the subscription"));
         self.dialog_error = None;
         std::thread::spawn(move || {
-            let res = net::fetch_subscription(&url).and_then(|f| {
+            // The panel answers by the client that asks, so a thin answer is
+            // asked again as another client and the richer one wins. One extra
+            // request, only when the first came back with almost nothing: a
+            // panel that answers three servers or more is answering properly.
+            let ask = |agent: &str| -> Result<SubFetch, String> {
+                let f = net::fetch_subscription_as(&url, agent)?;
                 let profile = v2rayrust::subprofile::parse_profile(&f.headers);
                 let (list, notes) = sub::decode_subscription_report(&f.text)?;
                 Ok(SubFetch {
@@ -151,7 +156,21 @@ impl App {
                     notes,
                     profile,
                 })
-            });
+            };
+            let first = ask(sub::AGENTS[0]);
+            let res = match first {
+                Ok(f) if !sub::want_a_second_try(f.list.len()) => Ok(f),
+                Ok(f) => match ask(sub::AGENTS[1]) {
+                    Ok(second) if sub::keep_the_richer(f.list.len(), second.list.len()) => Ok(second),
+                    Ok(_) => Ok(f),
+                    // the first answer is still an answer: a retry that fails
+                    // must not lose the servers the first one brought
+                    Err(_) => Ok(f),
+                },
+                // a first answer that failed outright is worth the second
+                // client before the address is called wrong
+                Err(e) => ask(sub::AGENTS[1]).map_err(|_| e),
+            };
             let _ = tx.send(res);
         });
     }
