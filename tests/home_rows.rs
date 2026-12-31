@@ -107,17 +107,31 @@ fn bar_rects_with_bar(w: u32, lang: v2rayrust::lang::Lang) -> (Vec<(String, egui
     v2rayrust::lang::set(lang);
     let ctx = support::context("Inter", "dark");
     let pal = support::pal(&ctx);
-    let path = support::picture("home-bar-probe.png");
     let out = std::cell::RefCell::new((Vec::new(), egui::Rect::NOTHING));
-    let _ = support::frame_png(&ctx, w, 90, &path, |ui| {
-        let mut spots: Vec<(&'static str, egui::Rect)> = Vec::new();
-        let mut search = String::new();
-        let mut sort = SortBy::Name;
-        let _ = draw_list_bar(ui, &pal, &mut search, &mut sort, &mut spots);
-        *out.borrow_mut() = (
-            spots.into_iter().map(|(r, q)| (r.to_string(), q)).collect(),
-            ui.max_rect(),
-        );
+    // The rects come from egui's layout, not from a picture, so this asks the
+    // context for one frame and never touches the renderer: a machine with no
+    // graphics adapter can still check where the bar put its pieces. Rendering
+    // here is what made this gate fail on the runner and pass on the box.
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(w as f32, 90.0),
+        )),
+        ..Default::default()
+    };
+    let _ = ctx.run(raw, |ctx| {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(pal.bg))
+            .show(ctx, |ui| {
+                let mut spots: Vec<(&'static str, egui::Rect)> = Vec::new();
+                let mut search = String::new();
+                let mut sort = SortBy::Name;
+                let _ = draw_list_bar(ui, &pal, &mut search, &mut sort, &mut spots);
+                *out.borrow_mut() = (
+                    spots.into_iter().map(|(r, q)| (r.to_string(), q)).collect(),
+                    ui.max_rect(),
+                );
+            });
     });
     out.into_inner()
 }
