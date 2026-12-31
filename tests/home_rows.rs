@@ -93,3 +93,30 @@ fn the_home_row_and_the_list_bar_draw_at_both_widths_and_both_languages() {
     }
     v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
 }
+
+/// Where the bar puts its pieces, measured rather than described: the search
+/// box, the selected chip, and the two chips at the ends of the run.
+#[test]
+fn the_bar_probe() {
+    for (lang, w) in [(v2rayrust::lang::Lang::Arabic, 980u32), (v2rayrust::lang::Lang::Arabic, 640), (v2rayrust::lang::Lang::Arabic, 520), (v2rayrust::lang::Lang::English, 980)] {
+        v2rayrust::lang::set(lang);
+        let ctx = support::context("Inter", "dark");
+        let pal = support::pal(&ctx);
+        let mut got: Vec<(String, egui::Rect)> = Vec::new();
+        let path = support::picture("home-bar-probe.png");
+        let mut out = std::cell::RefCell::new(Vec::new());
+        let _ = support::frame_png(&ctx, w, 90, &path, |ui| {
+            let mut spots: Vec<(&'static str, egui::Rect)> = Vec::new();
+            let mut search = String::new();
+            let mut sort = SortBy::Name;
+            let _ = draw_list_bar(ui, &pal, &mut search, &mut sort, &mut spots);
+            *out.borrow_mut() = spots.into_iter().map(|(r, q)| (r.to_string(), q)).collect();
+        });
+        got = out.into_inner();
+        eprintln!("--- {lang:?} at {w}");
+        for (role, r) in &got {
+            eprintln!("{role:>10}  x {:.0}..{:.0}  w {:.0}", r.min.x, r.max.x, r.width());
+        }
+    }
+    v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
+}

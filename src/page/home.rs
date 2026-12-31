@@ -379,15 +379,119 @@ pub fn draw_list_bar(
     sort_by: &mut crate::design::servers::SortBy,
     spots: &mut Vec<(&'static str, egui::Rect)>,
 ) -> Option<crate::design::servers::SortBy> {
-    {
-        use crate::design::servers::SortBy;
+    use crate::design::servers::SortBy;
+    // The orders, in the order a reader meets them. "Yours" is the order the
+    // rows were dragged into: it is the only order a drag can write, and the
+    // only one where the list on screen is the list in the state file.
+    const CHIPS: [(&str, SortBy); 5] = [
+        ("Name", SortBy::Name),
+        ("Ping", SortBy::Latency),
+        ("Last used", SortBy::LastUsed),
+        ("Date added", SortBy::Added),
+        ("Yours", SortBy::Manual),
+    ];
+    // Arabic is read from the right, so the first order has to sit at the right
+    // edge and the run has to go leftwards from there. The row itself is laid
+    // out left to right - egui does not mirror it - so the list is drawn in
+    // reverse rather than the row being flipped: without this the first order
+    // lands farthest from where an Arabic reader starts and the last one lands
+    // next to it.
+    let rtl = matches!(crate::lang::get(), crate::lang::Lang::Arabic);
+
+    fn orders(
+        ui: &mut egui::Ui,
+        p: &Pal,
+        sort_by: &mut SortBy,
+        rtl: bool,
+        spots: &mut Vec<(&'static str, egui::Rect)>,
+    ) -> Option<SortBy> {
         let mut pressed: Option<SortBy> = None;
-        // the search box, then the orders: five of them now, and at his window
-        // width five buttons and a box do not fit on one line
-        let orders_w = 5.0 * 78.0 + 40.0;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let w = (ui.available_width() - orders_w).max(120.0);
+        let mut run: Vec<(&str, SortBy)> = CHIPS.to_vec();
+        if rtl {
+            run.reverse();
+        }
+        for (label, by) in run {
+            let on = *sort_by == by;
+            let button = ui
+                .add(
+                    egui::Button::new(
+                        RichText::new(tr(label))
+                            .size(px(10.0))
+                            .color(if on { p.on_accent } else { p.muted }),
+                    )
+                    .fill(if on { p.accent } else { p.card_hi })
+                    .rounding(Rounding::same(6.0))
+                    .min_size(egui::vec2(0.0, 22.0)),
+                )
+                .on_hover_text(tr(match by {
+                    SortBy::Name => "Order the list by name.",
+                    SortBy::Latency => "Fastest measured first. A server that was never tested comes after the measured ones, and one whose test failed comes last.",
+                    SortBy::LastUsed => "The server you connected to most recently first. A server that has never carried a connection comes last.",
+                    SortBy::Added => "The server you added most recently first: a server you add now is at the top, and the order is kept in the file so it is the same after a restart.",
+                    SortBy::Manual => "The order you dragged the rows into. A drag switches to it, because it is the only order where the list on screen is the list that is stored.",
+                }));
+            spots.push((
+                if on {
+                    crate::preview::role::ACCENT
+                } else {
+                    crate::preview::role::CARD_HI
+                },
+                button.rect,
+            ));
+            spots.push((
+                if on {
+                    crate::preview::role::ON_ACCENT
+                } else {
+                    crate::preview::role::MUTED
+                },
+                button.rect.shrink(3.0),
+            ));
+            if button.clicked() {
+                *sort_by = by;
+                pressed = Some(by);
+            }
+        }
+        pressed
+    }
+
+    // The search box and the orders: five buttons and a box, and at his window
+    // width - 4K at 200%, which is narrower than 640 logical points - they do
+    // not fit on one line. A box squeezed into what is left over is a box whose
+    // hint runs into the buttons, so the row stacks instead: the box takes a
+    // line of its own at full width and the orders get the next one. The same
+    // rule as the settings rows, from the same place.
+    let orders_w = 5.0 * 78.0 + 40.0;
+    // The box's own minimum: narrower than this and its hint is cut mid-word
+    // and runs into the first button, which is the complaint he has made twice.
+    // The settings rows keep their words column at `layout::MIN_WORDS`; a search
+    // box carries a sentence rather than a label, so its floor is its own.
+    const MIN_BOX: f32 = 300.0;
+    let available = ui.available_width();
+    let mut pressed = None;
+    let shape = if available - orders_w >= MIN_BOX {
+        crate::layout::Shape::Side
+    } else {
+        crate::layout::Shape::Stacked
+    };
+    match shape {
+        crate::layout::Shape::Side => {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let w = (ui.available_width() - orders_w).max(120.0);
+                let boxed = ui.add_sized(
+                    [w, 24.0],
+                    egui::TextEdit::singleline(search)
+                        .hint_text(tr("Search name, host, protocol"))
+                        .text_color(p.text)
+                        .font(egui::TextStyle::Body),
+                );
+                spots.push((crate::preview::role::TEXT, boxed.rect));
+                spots.push((crate::preview::role::CARD_HI, boxed.rect));
+                pressed = orders(ui, p, sort_by, rtl, spots);
+            });
+        }
+        crate::layout::Shape::Stacked => {
+            let w = ui.available_width();
             let boxed = ui.add_sized(
                 [w, 24.0],
                 egui::TextEdit::singleline(search)
@@ -397,60 +501,15 @@ pub fn draw_list_bar(
             );
             spots.push((crate::preview::role::TEXT, boxed.rect));
             spots.push((crate::preview::role::CARD_HI, boxed.rect));
-            // "Yours" is the order the rows were dragged into: it is the only
-            // order a drag can write, and the only one where the list on screen
-            // is the list in the state file.
-            for (label, by) in [
-                ("Name", SortBy::Name),
-                ("Ping", SortBy::Latency),
-                ("Last used", SortBy::LastUsed),
-                ("Date added", SortBy::Added),
-                ("Yours", SortBy::Manual),
-            ] {
-                let on = *sort_by == by;
-                let button = ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(tr(label))
-                                .size(px(10.0))
-                                .color(if on { p.on_accent } else { p.muted }),
-                        )
-                        .fill(if on { p.accent } else { p.card_hi })
-                        .rounding(Rounding::same(6.0))
-                        .min_size(egui::vec2(0.0, 22.0)),
-                    )
-                    .on_hover_text(tr(match by {
-                        SortBy::Name => "Order the list by name.",
-                        SortBy::Latency => "Fastest measured first. A server that was never tested comes after the measured ones, and one whose test failed comes last.",
-                        SortBy::LastUsed => "The server you connected to most recently first. A server that has never carried a connection comes last.",
-                        SortBy::Added => "The server you added most recently first: a server you add now is at the top, and the order is kept in the file so it is the same after a restart.",
-                        SortBy::Manual => "The order you dragged the rows into. A drag switches to it, because it is the only order where the list on screen is the list that is stored.",
-                    }));
-                spots.push((
-                    if on {
-                        crate::preview::role::ACCENT
-                    } else {
-                        crate::preview::role::CARD_HI
-                    },
-                    button.rect,
-                ));
-                spots.push((
-                    if on {
-                        crate::preview::role::ON_ACCENT
-                    } else {
-                        crate::preview::role::MUTED
-                    },
-                    button.rect.shrink(3.0),
-                ));
-                if button.clicked() {
-                    *sort_by = by;
-                    pressed = Some(by);
-                }
-            }
-        });
-        ui.add_space(4.0);
-        pressed
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                pressed = orders(ui, p, sort_by, rtl, spots);
+            });
+        }
     }
+    ui.add_space(4.0);
+    pressed
 }
 
 pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
