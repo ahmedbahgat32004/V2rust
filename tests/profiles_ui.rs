@@ -197,7 +197,8 @@ fn a_right_click_keeps_a_selection_it_lands_in() {
 /// what it does, and the count of what is selected sits with the actions.
 #[test]
 fn the_date_added_order_is_on_the_bar_and_the_selection_is_counted() {
-    let l = source("src/ui/list.rs");
+    // the bar draws in the library now, so the gate reads it where it is
+    let l = source("src/page/home.rs");
     let at = l
         .find("(\"Date added\", SortBy::Added)")
         .unwrap_or_else(|| {
@@ -211,7 +212,7 @@ fn the_date_added_order_is_on_the_bar_and_the_selection_is_counted() {
         .expect("the list bar is gone");
     assert!(
         bar < at,
-        "src/ui/list.rs:{} - the date-added order is not drawn by the list bar",
+        "src/page/home.rs:{} - the date-added order is not drawn by the list bar",
         line_of(&l, at)
     );
     assert!(

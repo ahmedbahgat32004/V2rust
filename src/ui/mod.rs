@@ -24,7 +24,6 @@ use crate::*;
 
 use eframe::egui;
 use egui::{Align, Align2, Color32, FontFamily, FontId, RichText, Rounding, Stroke, TextStyle};
-use std::f32::consts::FRAC_1_SQRT_2;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use v2rayrust::admin;
@@ -1758,73 +1757,12 @@ pub(crate) fn click_mods(ui: &egui::Ui) -> (bool, bool) {
     mods
 }
 
-pub(crate) fn snap(v: f32, ppp: f32) -> f32 {
-    if ppp <= 0.0 {
-        return v;
-    }
-    (v * ppp).round() / ppp
-}
 
 /// The three row marks, drawn as vectors on a 20-unit grid.
 ///
 /// Everything is a line, a circle or a path built from the same grid and the
 /// same 1.7 stroke, so the three read as one set, stay sharp at any size and
 /// never come from a bitmap that gets scaled up.
-pub(crate) fn draw_glyph(painter: &egui::Painter, tile: egui::Rect, which: u8, col: Color32) {
-    let ppp = painter.ctx().pixels_per_point();
-    let g = 20.0_f32;
-    let k = tile.width().min(tile.height()) / g;
-    let ox = tile.center().x - g * k * 0.5;
-    let oy = tile.center().y - g * k * 0.5;
-    let pt = |x: f32, y: f32| egui::pos2(snap(ox + x * k, ppp), snap(oy + y * k, ppp));
-    let stroke = Stroke::new(1.7_f32, col);
-    match which {
-        // share: three nodes joined by two links
-        0 => {
-            let a = pt(6.0, 10.0);
-            let b = pt(14.5, 4.5);
-            let c = pt(14.5, 15.5);
-            painter.line_segment([a, b], stroke);
-            painter.line_segment([a, c], stroke);
-            for q in [a, b, c] {
-                painter.circle_filled(q, 2.3 * k, col);
-            }
-        }
-        // edit: a pencil with a real tip, not a single diagonal line
-        1 => {
-            let dir = (FRAC_1_SQRT_2, -FRAC_1_SQRT_2);
-            let perp = (FRAC_1_SQRT_2 * 1.45, FRAC_1_SQRT_2 * 1.45);
-            let base = (6.6, 14.4);
-            let tip_top = (14.2, 6.8);
-            let t1 = pt(tip_top.0 + perp.0, tip_top.1 + perp.1);
-            let t2 = pt(tip_top.0 - perp.0, tip_top.1 - perp.1);
-            let b1 = pt(base.0 + perp.0, base.1 + perp.1);
-            let b2 = pt(base.0 - perp.0, base.1 - perp.1);
-            let tip = pt(base.0 - dir.0 * 2.6, base.1 - dir.1 * 2.6);
-            painter.line_segment([t1, b1], stroke);
-            painter.line_segment([t2, b2], stroke);
-            painter.line_segment([t1, t2], stroke);
-            painter.line_segment([b1, tip], stroke);
-            painter.line_segment([b2, tip], stroke);
-        }
-        // delete: a bin with a lid, a handle and two ribs
-        _ => {
-            let top = 6.2;
-            let bottom = 16.4;
-            let left = 6.0;
-            let right = 14.0;
-            painter.line_segment([pt(4.2, top), pt(15.8, top)], stroke);
-            painter.line_segment([pt(8.2, 4.0), pt(11.8, 4.0)], stroke);
-            painter.line_segment([pt(8.2, 4.0), pt(8.2, top)], stroke);
-            painter.line_segment([pt(11.8, 4.0), pt(11.8, top)], stroke);
-            painter.line_segment([pt(left, top + 0.6), pt(left + 0.7, bottom)], stroke);
-            painter.line_segment([pt(right, top + 0.6), pt(right - 0.7, bottom)], stroke);
-            painter.line_segment([pt(left + 0.7, bottom), pt(right - 0.7, bottom)], stroke);
-            painter.line_segment([pt(8.4, 8.8), pt(8.7, 14.0)], stroke);
-            painter.line_segment([pt(11.6, 8.8), pt(11.3, 14.0)], stroke);
-        }
-    }
-}
 
 /// A one-pixel rule that runs through the given colours, used under the top bar.
 pub(crate) fn gradient_rule(painter: &egui::Painter, rect: egui::Rect, stops: &[Color32], alpha: f32) {
@@ -1850,44 +1788,8 @@ pub(crate) fn gradient_rule(painter: &egui::Painter, rect: egui::Rect, stops: &[
 
 /// Straight linear mix of two colours, for hover states that fade in.
 /// Straight linear mix of two colours, for hover states that fade in.
-pub(crate) fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    lerp(a, b, t)
-}
 
 /// Trim a string with an ellipsis so a narrow window clips nothing.
-pub(crate) fn fit(ui: &egui::Ui, text: &str, font: FontId, max_w: f32) -> String {
-    // a content string: a name or a host out of a subscription can be Arabic,
-    // and Arabic has to be joined and turned round before it is measured or
-    // drawn. Anything without Arabic comes back exactly as it went in.
-    let shaped = v2rayrust::arabic::shape(text);
-    let text = shaped.as_ref();
-    let w = |t: &str| {
-        ui.painter()
-            .layout_no_wrap(t.to_string(), font.clone(), Color32::WHITE)
-            .size()
-            .x
-    };
-    if w(text) <= max_w {
-        return text.to_string();
-    }
-    let mut chars: Vec<char> = text.chars().collect();
-    // an Arabic line starts at its right end, which is the front of the string
-    // here, so the end that gives way is the far end of the line
-    let rtl = v2rayrust::arabic::is_rtl_base(text);
-    while !chars.is_empty() {
-        let t: String = if rtl {
-            chars.remove(0);
-            "\u{2026}".to_string() + &chars.iter().collect::<String>()
-        } else {
-            chars.pop();
-            chars.iter().collect::<String>() + "\u{2026}"
-        };
-        if w(&t) <= max_w {
-            return t;
-        }
-    }
-    "\u{2026}".to_string()
-}
 
 pub(crate) fn unix_now() -> i64 {
     std::time::SystemTime::now()

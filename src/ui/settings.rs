@@ -366,7 +366,7 @@ impl App {
         spots.push((v2rayrust::preview::role::BORDER, g.card));
         // the disc, at a settled connected state: the ring is whole and the
         // square has landed
-        crate::ui::home::draw_disc(
+        v2rayrust::page::home::draw_disc(
             d,
             g.disc,
             g.disc_r,
@@ -404,8 +404,8 @@ impl App {
         let row_rect = g.row;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(row_rect));
         child.set_clip_rect(rect);
-        let geom = crate::ui::home::RowGeom::of(row_rect);
-        let view = crate::ui::home::ServerRowView {
+        let geom = v2rayrust::page::home::RowGeom::of(row_rect);
+        let view = v2rayrust::page::home::ServerRowView {
             name: "Amsterdam",
             addr: "ams1.example.net:443",
             proto: "VMESS + WS",
@@ -417,7 +417,7 @@ impl App {
             locked: false,
             lift: 1.0,
         };
-        crate::ui::home::draw_server_row(&mut child, p, &view, &geom, [false; 3], spots);
+        v2rayrust::page::home::draw_server_row(&mut child, p, &view, &geom, [false; 3], spots);
         d.text(
             g.caption,
             Align2::LEFT_CENTER,
@@ -519,7 +519,7 @@ impl App {
         bar_child.set_clip_rect(rect);
         let mut example_search = String::new();
         let mut example_order = v2rayrust::design::servers::SortBy::Name;
-        let _ = crate::ui::list::draw_list_bar(
+        let _ = v2rayrust::page::home::draw_list_bar(
             &mut bar_child,
             p,
             &mut example_search,
@@ -542,10 +542,10 @@ impl App {
                 break;
             }
             let row_rect = egui::Rect::from_min_size(egui::pos2(edge, y), egui::vec2(w, 68.0));
-            let geom = crate::ui::home::RowGeom::of(row_rect);
+            let geom = v2rayrust::page::home::RowGeom::of(row_rect);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(row_rect));
             child.set_clip_rect(rect);
-            let view = crate::ui::home::ServerRowView {
+            let view = v2rayrust::page::home::ServerRowView {
                 name,
                 addr,
                 proto,
@@ -556,7 +556,7 @@ impl App {
                 locked: false,
                 lift: if *picked { 1.0 } else { 0.0 },
             };
-            crate::ui::home::draw_server_row(&mut child, p, &view, &geom, [false; 3], spots);
+            v2rayrust::page::home::draw_server_row(&mut child, p, &view, &geom, [false; 3], spots);
             y += 72.0;
             let _ = i;
         }
@@ -1771,43 +1771,43 @@ impl v2rayrust::page::settings::SettingsHost for App {
     }
 
     fn set_theme(&mut self, name: &str) {
-        self.set_theme(name);
+        App::set_theme(self, name);
     }
     fn set_font_family(&mut self, id: &str) {
-        self.set_font_family(id);
+        App::set_font_family(self, id);
     }
     fn set_font_scale(&mut self, s: f32) {
-        self.set_font_scale(s);
+        App::set_font_scale(self, s);
     }
     fn set_lang(&mut self, l: v2rayrust::lang::Lang) {
-        self.set_lang(l);
+        App::set_lang(self, l);
     }
     fn save(&mut self) {
-        self.save();
+        App::save(self, );
     }
     fn apply_autostart(&mut self) {
-        self.apply_autostart();
+        App::apply_autostart(self, );
     }
     fn check_core_update(&mut self) {
-        self.check_core_update();
+        App::check_core_update(self, );
     }
     fn check_ruleset_update(&mut self) {
-        self.check_ruleset_update();
+        App::check_ruleset_update(self, );
     }
     fn update_core(&mut self) {
-        self.update_core();
+        App::update_core(self, );
     }
     fn start_resolver_lookup(&mut self) {
-        self.start_resolver_lookup();
+        App::start_resolver_lookup(self, );
     }
     fn disarm_kill_switch(&mut self) {
-        self.disarm_kill_switch();
+        App::disarm_kill_switch(self, );
     }
     fn restore_network(&mut self) {
-        self.restore_network();
+        App::restore_network(self, );
     }
     fn set_colour(&mut self, role: &str, hex: &str) {
-        self.set_colour(role, hex);
+        App::set_colour(self, role, hex);
     }
     fn set_ks_pending(&mut self, v: bool) {
         self.ks_pending_on = v;
@@ -1819,10 +1819,10 @@ impl v2rayrust::page::settings::SettingsHost for App {
         self.dialog = Dialog::Insecure;
     }
     fn ks_in_force(&self) -> bool {
-        self.ks_in_force()
+        App::ks_in_force(self, )
     }
     fn log(&mut self, line: String) {
-        self.log(line);
+        App::log(self, line);
     }
     fn arm_server(&self) -> Option<v2rayrust::link::Server> {
         self.state.identity(self.st.current()).cloned()

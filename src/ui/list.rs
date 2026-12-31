@@ -7,6 +7,7 @@
 //! classic window uses: the design changes the order and the headings, not the
 //! row itself.
 
+use v2rayrust::page::home::draw_list_bar;
 use crate::*;
 use eframe::egui;
 use crate::ui::{t, tr, trf};
@@ -529,91 +530,3 @@ impl App {
 
 }
 
-/// The search box and the sort control, above the list.
-///
-/// The design layer decides what a search keeps and what each order puts
-/// first; this is only the face. It is a function over the two values it edits
-/// rather than a method on the window, so the Colours window's Servers preview
-/// draws the same bar over example values: a change here lands in both or in
-/// neither, which is the rule for a preview that gets a tab. It returns the
-/// order he pressed, and the caller writes it to the state file.
-pub(crate) fn draw_list_bar(
-    ui: &mut egui::Ui,
-    p: &Pal,
-    search: &mut String,
-    sort_by: &mut v2rayrust::design::servers::SortBy,
-    spots: &mut Vec<(&'static str, egui::Rect)>,
-) -> Option<v2rayrust::design::servers::SortBy> {
-    {
-        use v2rayrust::design::servers::SortBy;
-        let mut pressed: Option<SortBy> = None;
-        // the search box, then the orders: five of them now, and at his window
-        // width five buttons and a box do not fit on one line
-        let orders_w = 5.0 * 78.0 + 40.0;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let w = (ui.available_width() - orders_w).max(120.0);
-            let boxed = ui.add_sized(
-                [w, 24.0],
-                egui::TextEdit::singleline(search)
-                    .hint_text(t("Search name, host, protocol"))
-                    .text_color(p.text)
-                    .font(egui::TextStyle::Body),
-            );
-            spots.push((v2rayrust::preview::role::TEXT, boxed.rect));
-            spots.push((v2rayrust::preview::role::CARD_HI, boxed.rect));
-            // "Yours" is the order the rows were dragged into: it is the only
-            // order a drag can write, and the only one where the list on screen
-            // is the list in the state file.
-            for (label, by) in [
-                ("Name", SortBy::Name),
-                ("Ping", SortBy::Latency),
-                ("Last used", SortBy::LastUsed),
-                ("Date added", SortBy::Added),
-                ("Yours", SortBy::Manual),
-            ] {
-                let on = *sort_by == by;
-                let button = ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(t(label))
-                                .size(px(10.0))
-                                .color(if on { p.on_accent } else { p.muted }),
-                        )
-                        .fill(if on { p.accent } else { p.card_hi })
-                        .rounding(Rounding::same(6.0))
-                        .min_size(egui::vec2(0.0, 22.0)),
-                    )
-                    .on_hover_text(tr(match by {
-                        SortBy::Name => "Order the list by name.",
-                        SortBy::Latency => "Fastest measured first. A server that was never tested comes after the measured ones, and one whose test failed comes last.",
-                        SortBy::LastUsed => "The server you connected to most recently first. A server that has never carried a connection comes last.",
-                        SortBy::Added => "The server you added most recently first: a server you add now is at the top, and the order is kept in the file so it is the same after a restart.",
-                        SortBy::Manual => "The order you dragged the rows into. A drag switches to it, because it is the only order where the list on screen is the list that is stored.",
-                    }));
-                spots.push((
-                    if on {
-                        v2rayrust::preview::role::ACCENT
-                    } else {
-                        v2rayrust::preview::role::CARD_HI
-                    },
-                    button.rect,
-                ));
-                spots.push((
-                    if on {
-                        v2rayrust::preview::role::ON_ACCENT
-                    } else {
-                        v2rayrust::preview::role::MUTED
-                    },
-                    button.rect.shrink(3.0),
-                ));
-                if button.clicked() {
-                    *sort_by = by;
-                    pressed = Some(by);
-                }
-            }
-        });
-        ui.add_space(4.0);
-        pressed
-    }
-}

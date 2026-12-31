@@ -1,5 +1,6 @@
 //! The Traffic page: the daily bars, the per-app table and the section notes.
 
+use v2rayrust::page::home::fit;
 use crate::apps;
 use crate::*;
 use super::*;
