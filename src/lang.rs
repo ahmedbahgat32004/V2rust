@@ -376,7 +376,7 @@ static TABLE: &[(&str, &str)] = &[
     ("Host header", "هيدر الهوست"),
     ("How often the per-app numbers are read from the core. The day file is still written every 5 s.", "كل قد إيه أرقام البرامج بتتقرأ من الـ core. ملف اليوم لسه بيتكتب كل 5 ثواني."),
     ("How the core moves packets through the tunnel adapter: gvisor, the stack that runs inside the app. The system and mixed stacks were offered in 1.142 and 1.143 and are gone, because on Windows they never carried a TCP connection.", "إزاي الـ core بيمشي الباكيتس جوّه أدابتر النفق: gvisor، المكدّس اللي بيشتغل جوّه البرنامج. خيارات system و mixed اتعرّضت في 1.142 و 1.143 واتشالت، لأنها على ويندوز عمرها ما نقلت اتصال TCP."),
-    ("Hysteria/TUIC links need a different core and are not supported", "لينكات Hysteria/TUIC محتاجة كور تاني ومش مدعومة"),
+    ("Hysteria and TUIC links need the QUIC part of the core, and this build leaves it out: it adds 5.3 MB to the exe and 2.5 MB to the zip. The core itself supports them; this build is what does not.", "لينكات Hysteria و TUIC محتاجة جزء QUIC اللي في الكور، والبناء ده سايبه بره: بيزوّد 5.3 ميجا على الـ exe و2.5 ميجا على الـ zip. الكور نفسه بيدعمها، اللي مش بيدعمها هو البناء ده."),
     ("IP unknown", "الـ IP مش معروف"),
     ("IPv6 through the tunnel", "IPv6 من جوه النفق"),
     ("If that file was ever copied off this machine, change the uuid on the server.", "لو الملف ده اتنسخ من الجهاز في أي وقت، غيّر الـ uuid على السيرفر."),

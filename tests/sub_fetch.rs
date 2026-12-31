@@ -78,3 +78,27 @@ fn a_subscription_that_mentions_html_is_still_a_subscription() {
     assert!(!sub::looks_like_a_web_page(&with_word), "a fragment is not a page");
     assert!(sub::decode_subscription_report(&with_word).is_ok());
 }
+
+/// The build, not the core. Hysteria and TUIC are in the core this app ships;
+/// the QUIC part is what this build leaves out, and the sentence has to say so
+/// or it sends the user looking for a different core that does not exist.
+#[test]
+fn a_hysteria_link_blames_the_build_and_names_what_it_would_cost() {
+    for link in [
+        "hysteria2://pass@a.example:443#Tokyo",
+        "hy2://pass@a.example:443#Tokyo",
+        "tuic://uuid:pass@a.example:443#Tokyo",
+    ] {
+        let e = v2rayrust::link::parse_link(link).unwrap_err();
+        assert!(e.contains("QUIC"), "the missing part is not named: {e}");
+        assert!(e.contains("build"), "the build is not blamed: {e}");
+        assert!(
+            e.contains("5.3 MB") && e.contains("2.5 MB"),
+            "the cost of adding it is not in the sentence: {e}"
+        );
+        assert!(
+            !e.contains("different core"),
+            "the old sentence, which points at the wrong thing: {e}"
+        );
+    }
+}

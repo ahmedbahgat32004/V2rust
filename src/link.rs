@@ -484,8 +484,13 @@ pub fn parse_link(link: &str) -> Result<Server, String> {
         parse_ss(s)?
     } else if low.starts_with("socks://") || low.starts_with("socks5://") {
         return Err(say("SOCKS upstream links are not supported yet"));
-    } else if low.starts_with("hysteria") || low.starts_with("tuic") {
-        return Err(say("Hysteria/TUIC links need a different core and are not supported"));
+    } else if low.starts_with("hysteria") || low.starts_with("hy2://") || low.starts_with("tuic") {
+        // The core can do these; this build of it cannot. The QUIC part is
+        // left out to keep the download small, and saying "a different core" is
+        // wrong in a way that sends the user looking for the wrong thing.
+        return Err(say(
+            "Hysteria and TUIC links need the QUIC part of the core, and this build leaves it out: it adds 5.3 MB to the exe and 2.5 MB to the zip. The core itself supports them; this build is what does not.",
+        ));
     } else {
         return Err(say("Not a link I can read. Supported: vless://, vmess://, trojan://, ss://"));
     };
