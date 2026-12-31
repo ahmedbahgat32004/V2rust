@@ -173,7 +173,10 @@ pub fn preview_home(
             egui::Rect::from_min_size(g.subtitle, egui::vec2(170.0, 14.0)),
         ));
         // a row from the list's own function, picked, with its latency chip
-        let row_rect = g.row;
+        // the row is as tall as the list draws it, not as tall as the card
+        // layout reserved for a log line: the address and the protocol line sit
+        // inside the row's box on the page, so they have to sit inside it here
+        let row_rect = egui::Rect::from_min_size(g.row.min, egui::vec2(g.row.width(), 60.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(row_rect));
         child.set_clip_rect(rect);
         let geom = crate::page::home::RowGeom::of(row_rect);
@@ -181,8 +184,10 @@ pub fn preview_home(
             name: "Amsterdam",
             addr: "ams1.example.net:443",
             proto: "VMESS + WS",
-            // the preview draws the same row the list does, marks and all
-            cert: Some("cert expired"),
+            // a row that can exist: this one is drawn as the connected server,
+            // so it carries no certificate complaint. The marks are still the
+            // row's own - the Servers preview shows a row that has one.
+            cert: None,
             latency: Some(("42 ms", p.ping_good)),
             picked: true,
             live: false,
