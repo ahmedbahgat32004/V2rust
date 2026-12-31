@@ -195,9 +195,16 @@ pub fn preview_home(
             lift: 1.0,
         };
         crate::page::home::draw_server_row(&mut child, p, &view, &geom, [false; 3], spots);
+        // the caption belongs to the box it sits in, so it starts at the edge
+        // that box is read from rather than at the page's left margin
+        let (caption_at, caption_align) = if crate::page::lead_right() {
+            (egui::pos2(rect.right() - 10.0, g.caption.y), Align2::RIGHT_CENTER)
+        } else {
+            (g.caption, Align2::LEFT_CENTER)
+        };
         d.text(
-            g.caption,
-            Align2::LEFT_CENTER,
+            caption_at,
+            caption_align,
             crate::lang::tr("the pieces these colours land on"),
             FontId::proportional(px(9.5)),
             p.muted,

@@ -58,6 +58,29 @@ pub fn lead_row(ui: &mut egui::Ui, h: f32, add: impl FnOnce(&mut egui::Ui)) {
     ui.allocate_ui_with_layout(egui::vec2(w, h), lead_layout(), |ui| add(ui));
 }
 
+/// One paragraph of wrapped text, starting at the edge the page is read from.
+///
+/// A paragraph is not a row: it has to wrap inside the width it is given, and a
+/// label in a right-to-left layout still lays its lines out from the left. So
+/// the galley is built at the page's width and painted at the leading edge,
+/// which puts the first word where a reader of that language starts.
+pub fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, colour: egui::Color32) {
+    let w = ui.available_width();
+    let galley = ui.painter().layout(
+        text.to_string(),
+        egui::FontId::proportional(size),
+        colour,
+        w,
+    );
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, galley.size().y), egui::Sense::hover());
+    let x = if lead_right() {
+        rect.right() - galley.size().x
+    } else {
+        rect.left()
+    };
+    ui.painter().galley(egui::pos2(x, rect.top()), galley, colour);
+}
+
 /// The layout for a row that fills from the trailing edge.
 pub fn trailing_layout() -> egui::Layout {
     match crate::lang::get() {

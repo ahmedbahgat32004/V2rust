@@ -75,12 +75,13 @@ pub fn colour_editor<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui, p: &Pal) 
         ui.add_space(8.0);
         // What to press, on the page, once: the swatch is a button and the
         // outline is a selection, and neither said so on its own.
-        ui.label(
-            RichText::new(crate::lang::tr(
+        crate::page::paragraph(
+            ui,
+            crate::lang::tr(
                 "Press a colour to change it. The outlined row is the one you picked in the preview.",
-            ))
-            .size(px(10.5))
-            .color(p.muted),
+            ),
+            px(10.5),
+            p.muted,
         );
         ui.add_space(4.0);
         let tabs = if rtl {
