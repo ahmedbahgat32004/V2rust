@@ -546,4 +546,49 @@ mod cost {
             old.as_secs_f64() / new.as_secs_f64()
         );
     }
+    /// The order a list is drawn in does not depend on a reading unless the
+    /// order is the readings.
+    ///
+    /// A ping pass lands one result per server. Hashing those results into the
+    /// list's cache key rebuilt the whole order once per result - the freeze on
+    /// a 2,680-server list - and this is the behaviour that makes the fix safe:
+    /// sorted by name, a ping changes nothing about the order; sorted by
+    /// latency, it changes it, because that is what the order means.
+    #[test]
+    fn a_ping_result_moves_a_list_sorted_by_latency_and_no_other() {
+        let row = |name: &str, ms: Option<u32>, failed: bool| Row {
+            name: name.to_string(),
+            host: format!("{name}.example"),
+            protocol: "vless".into(),
+            group: None,
+            latency_ms: ms,
+            failed,
+            using: false,
+            added: 0,
+            last_used: 0,
+        };
+        // b is the slow one before the pass and the fast one after it
+        let before = vec![row("a", Some(40), false), row("b", Some(300), false)];
+        let after = vec![row("a", Some(40), false), row("b", Some(10), false)];
+
+        let mut by_name: Vec<usize> = (0..before.len()).collect();
+        sort_index(&before, SortBy::Name, &mut by_name);
+        let mut by_name_after: Vec<usize> = (0..after.len()).collect();
+        sort_index(&after, SortBy::Name, &mut by_name_after);
+        assert_eq!(
+            by_name, by_name_after,
+            "a reading reordered a list sorted by name: the list must not move under him"
+        );
+
+        let mut by_lat: Vec<usize> = (0..before.len()).collect();
+        sort_index(&before, SortBy::Latency, &mut by_lat);
+        let mut by_lat_after: Vec<usize> = (0..after.len()).collect();
+        sort_index(&after, SortBy::Latency, &mut by_lat_after);
+        assert_ne!(
+            by_lat, by_lat_after,
+            "a list sorted by latency ignored the new readings"
+        );
+        assert_eq!(by_lat_after, vec![1, 0], "the fast row is first after the pass");
+    }
+
 }

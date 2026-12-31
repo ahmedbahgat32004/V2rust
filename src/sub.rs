@@ -83,7 +83,6 @@ pub fn looks_like_a_web_page(text: &str) -> bool {
     let low = head.to_ascii_lowercase();
     low.starts_with("<!doctype html")
         || low.starts_with("<html")
-        || low.starts_with("<?xml")
         || (low.starts_with('<') && low.contains("<body"))
 }
 
@@ -92,10 +91,11 @@ pub fn decode_subscription_report(text: &str) -> Result<(Vec<Server>, Vec<String
     if body.is_empty() {
         return Err(say("nothing to import"));
     }
-    // before every other reader: a page is not a subscription, and saying so is
-    // the whole difference between "nothing changed" and "this address answered
-    // something that is not a subscription"
-    if looks_like_a_web_page(body) {
+    // Before the other readers, but only when there is no link in the body at
+    // all: a panel that wraps a real subscription in a page still has to be
+    // read as a subscription, and a doctype above a list of links is not a
+    // reason to refuse the list.
+    if !body.contains("://") && looks_like_a_web_page(body) {
         return Err(say(
             "the server answered a web page, not a subscription. Check the address in a browser: if it asks you to sign in, or it is a provider's home page, the subscription link is a different one.",
         ));
@@ -165,8 +165,15 @@ pub fn decode_subscription_report(text: &str) -> Result<(Vec<Server>, Vec<String
         return Err(first_error
             .unwrap_or_else(|| say("found links but none of them could be read")));
     }
-    // Otherwise assume a base64 subscription body.
-    let decoded = b64_decode(body)?;
+    // Otherwise assume a base64 subscription body. A body that is not base64
+    // and holds no link is not a subscription; the decoder's own complaint
+    // ("Invalid symbol 60") names a byte, not a cause.
+    let decoded = match b64_decode(body) {
+        Ok(d) => d,
+        Err(e) => {
+            return Err(if body.contains("://") { e } else { say("that subscription did not contain any servers") });
+        }
+    };
     let txt = String::from_utf8_lossy(&decoded).to_string();
     if txt.contains("://") || txt.trim_start().starts_with('{') || looks_like_clash(&txt) {
         return decode_subscription_report(&txt);

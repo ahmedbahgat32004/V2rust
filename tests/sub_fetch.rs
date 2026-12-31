@@ -50,7 +50,6 @@ fn a_web_page_is_named_instead_of_parsed_as_an_empty_subscription() {
         "<!DOCTYPE html><html><body>Sign in</body></html>",
         "  <html lang=\"en\"><head><title>404</title></head></html>",
         "<body><h1>Blocked by your provider</h1></body>",
-        "<?xml version=\"1.0\"?><error>no</error>",
     ] {
         assert!(sub::looks_like_a_web_page(page), "not seen as a page: {page}");
         let e = sub::decode_subscription_report(page).unwrap_err();
@@ -60,6 +59,31 @@ fn a_web_page_is_named_instead_of_parsed_as_an_empty_subscription() {
             "the sentence does not say what it is instead: {e}"
         );
     }
+}
+
+/// The case that would bite him: a panel that wraps a real subscription in a
+/// page. The check only fires when the body holds no link at all, so a list of
+/// links under a doctype is still a list of links.
+#[test]
+fn a_subscription_wrapped_in_a_page_is_still_read() {
+    let link = "vless://11111111-2222-3333-4444-555555555555@a.example:443#Tokyo";
+    // the shape a panel actually sends: markup, then the links one per line
+    let wrapped =
+        format!("<!DOCTYPE html><html><body><pre>\n{link}\n{link}2\n</pre></body></html>");
+    assert!(sub::looks_like_a_web_page(&wrapped), "the wrapper is a page on its own");
+    let (list, _) = sub::decode_subscription_report(&wrapped)
+        .expect("a page that carries a subscription is a subscription");
+    assert_eq!(list.len(), 2, "the links under the doctype were not read");
+}
+
+/// An XML body that is not a subscription says so in its own words, and not as
+/// a byte the base64 decoder did not like.
+#[test]
+fn an_xml_body_that_is_not_a_subscription_is_named_as_such() {
+    let e = sub::decode_subscription_report("<?xml version=\"1.0\"?><error>no</error>").unwrap_err();
+    assert!(e.contains("did not contain any servers"), "{e}");
+    assert!(!e.contains("base64"), "a byte offset is not a cause: {e}");
+    assert!(!e.contains("web page"), "an XML error is not a web page: {e}");
 }
 
 /// And a real answer is never accused of being a page: the check reads the head

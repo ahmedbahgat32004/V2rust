@@ -506,23 +506,29 @@ impl App {
             sub.id.hash(&mut h);
             sub.name.hash(&mut h);
         }
-        // the readings, order-independent: the map's own iteration order is not
-        // part of what the list shows
+        // The readings, and only when the order is the readings. A ping result
+        // arrives for every server in a pass, and hashing them here meant the
+        // whole order was rebuilt once per result - the freeze on a large list.
+        // The rows read their latency from the live map when they are drawn, so
+        // a number still lands on screen; what waits is the order, and the order
+        // does not depend on a number unless the sort is by latency.
         let mut lat: u64 = 0;
-        for (k, v) in &self.lat {
-            let mut e = std::collections::hash_map::DefaultHasher::new();
-            k.hash(&mut e);
-            match v {
-                Ok(d) => {
-                    0u8.hash(&mut e);
-                    d.ms.hash(&mut e);
+        if self.sort_by == v2rayrust::design::servers::SortBy::Latency {
+            for (k, v) in &self.lat {
+                let mut e = std::collections::hash_map::DefaultHasher::new();
+                k.hash(&mut e);
+                match v {
+                    Ok(d) => {
+                        0u8.hash(&mut e);
+                        d.ms.hash(&mut e);
+                    }
+                    Err(x) => {
+                        1u8.hash(&mut e);
+                        x.hash(&mut e);
+                    }
                 }
-                Err(x) => {
-                    1u8.hash(&mut e);
-                    x.hash(&mut e);
-                }
+                lat = lat.wrapping_add(e.finish());
             }
-            lat = lat.wrapping_add(e.finish());
         }
         lat.hash(&mut h);
         h.finish()
