@@ -116,7 +116,19 @@ pub fn build_redacted(
              log a close at this level, so no number here claims to be in flight\n",
             d.asked_for(), d.opened, d.timeouts, d.refused, d.plaintext, d.aborted, d.opens_since_timeout, d.max_opens_since_timeout
         ));
-    } else {
+    }
+    // the reason, when the core logged one: a count says how many, this says why
+    match crate::dials::last_error() {
+        Some(e) => out.push_str(&format!(
+            "last failed dial, outbound [{}], the core's own words: {}\n",
+            e.tag, e.text
+        )),
+        None => out.push_str(
+            "last failed dial: none logged. Either no dial failed, or the detailed log was \
+             off: the core only prints the reason at ERROR when it is on.\n",
+        ),
+    }
+    if !counted {
         out.push_str(            "dials asked for: not counted at this log level\n\
              dials opened: not counted at this log level\n\
              timed out: not counted at this log level\n\
