@@ -466,20 +466,29 @@ pub fn draw_log_rows(
                 Ink::Text => p.text,
             };
             let font = FontId::new(px(10.5), FontFamily::Monospace);
-            // the time is the first word of every line: its own column at
-            // the leading edge, then the sentence, and the count at the
-            // trailing edge where it can be read after the message instead
-            // of interrupting it
+            // Each line is read from the edge its own script starts at: an
+            // Arabic line from the right, an English one from the left, whatever
+            // the window is in. The time is the first thing on the line, so it
+            // takes the reading-start edge, the sentence follows it, and the
+            // count sits at the other end where it can be read after the message
+            // instead of interrupting it. Before this the time was pinned to the
+            // left for every line, so on an Arabic line it stood at the end of
+            // the sentence and a wrapped line carried on under the time.
+            let rtl_line = r.body.chars().any(crate::arabic::is_arabic);
             let ts_w = 62.0;
             let pad = 8.0;
             let count_w = 26.0;
             let full = ui.available_width();
-            let text_x = row_left_pad(pad, ts_w);
+            let text_x = if rtl_line {
+                row_left_pad(pad, 0.0)
+            } else {
+                row_left_pad(pad, ts_w)
+            };
             let galley = ui.painter().layout(
                 r.body.clone(),
                 font.clone(),
                 ink,
-                (full - text_x - count_w - pad).max(80.0),
+                (full - text_x - count_w - pad - if rtl_line { ts_w } else { 0.0 }).max(80.0),
             );
             let h = galley.size().y.max(13.0) + 3.0;
             let (row, _) =
@@ -505,15 +514,25 @@ pub fn draw_log_rows(
             // nothing, and it reads as a time that failed to arrive rather than
             // as a line that never had one. The sentence keeps the column either
             // way, so the messages still form one edge down the page.
+            let divider_x = if rtl_line {
+                row.right() - ts_w - 1.0
+            } else {
+                row.left() + ts_w + 1.0
+            };
             if !r.ts.is_empty() {
                 ui.painter().line_segment(
                     [
-                        egui::pos2(row.left() + ts_w + 1.0, row.top() + 2.0),
-                        egui::pos2(row.left() + ts_w + 1.0, row.bottom() - 2.0),
+                        egui::pos2(divider_x, row.top() + 2.0),
+                        egui::pos2(divider_x, row.bottom() - 2.0),
                     ],
                     Stroke::new(1.0_f32, crate::theme::tint(p.border, p.bg, 0.55)),
                 );
             }
+            let text_right = if rtl_line {
+                row.width() - text_x - ts_w - 4.0
+            } else {
+                row.width() - text_x - 34.0
+            };
             spots.push((
                 match r.ink {
                     Ink::Err => crate::preview::role::ERR,
@@ -523,35 +542,34 @@ pub fn draw_log_rows(
                 },
                 egui::Rect::from_min_size(
                     egui::pos2(row.left() + text_x, row.top() + 1.5),
-                    egui::vec2((row.width() - text_x - 34.0).max(20.0), row.height()),
+                    egui::vec2(text_right.max(20.0), row.height()),
                 ),
             ));
             ui.painter()
                 .galley(egui::pos2(row.left() + text_x, row.top() + 1.5), galley, ink);
             if let Some(n) = &r.count {
-                ui.painter().text(
-                    egui::pos2(row.right() - pad, row.center().y),
-                    Align2::RIGHT_CENTER,
-                    n,
-                    font.clone(),
-                    ink,
-                );
+                // the count is at the far end of the line from where it starts
+                let (cx, ca) = if rtl_line {
+                    (row.left() + pad, Align2::LEFT_CENTER)
+                } else {
+                    (row.right() - pad, Align2::RIGHT_CENTER)
+                };
+                ui.painter().text(egui::pos2(cx, row.center().y), ca, n, font.clone(), ink);
             }
             if !r.ts.is_empty() {
+                let (tx, ta) = if rtl_line {
+                    (row.right() - pad, Align2::RIGHT_CENTER)
+                } else {
+                    (row.left() + pad, Align2::LEFT_CENTER)
+                };
                 spots.push((
                     crate::preview::role::MUTED,
                     egui::Rect::from_min_size(
-                        egui::pos2(row.left() + pad, row.top()),
+                        egui::pos2(tx - (ts_w - 2.0), row.top()),
                         egui::vec2(ts_w - 2.0, row.height()),
                     ),
                 ));
-                ui.painter().text(
-                    egui::pos2(row.left() + pad, row.center().y),
-                    Align2::LEFT_CENTER,
-                    r.ts.trim(),
-                    font,
-                    p.muted,
-                );
+                ui.painter().text(egui::pos2(tx, row.center().y), ta, r.ts.trim(), font, p.muted);
             }
         }
     new_open

@@ -114,6 +114,10 @@ const LINES: &[&str] = &[
     "20:41:14 tunnel confirmed: 8 MB through the tunnel",
     "core: the core prints some lines with no time on them at all",
     "20:41:15 the last line, with its time, so the column above is visible beside one",
+    // a line in his own language: it is read from the right, so its time is on
+    // the right and its sentence follows it, and a wrapped line carries on
+    // under the sentence rather than under the time
+    "20:41:16 الاتصال بالسيرفر نجح، والنفق شغّال، والحركة كلها بتعدّي من السيرفر من غير أي انقطاع في الوسط خالص",
 ];
 
 #[test]
@@ -217,4 +221,84 @@ fn the_app_draws_the_library_page_and_the_preview_draws_its_rows() {
         window.contains("v2rayrust::page::colours::colour_editor(self, ui, &p)"),
         "src/ui/mod.rs - the window draws its own copy of the Colours page"
     );
+}
+
+/// Each line is read from the edge its own script starts at, and the time goes
+/// with the reading, not with the window.
+///
+/// The page's language and the line's language are two different things: his
+/// window is Arabic and his core prints English, so a line in English starts at
+/// the left in an Arabic window, and that is what he asked for. What was wrong
+/// was the time column: pinned to the left for every line, so on an Arabic line
+/// it stood at the end of the sentence and a wrapped line carried on under the
+/// time instead of under the message.
+#[test]
+fn the_time_column_follows_the_line_and_not_the_window() {
+    let _guard = LANG.lock().unwrap_or_else(|e| e.into_inner());
+    v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
+    let ctx = support::context("Inter", "dark");
+    let pal = support::pal(&ctx);
+    let mut host = TestHost::new(
+        pal,
+        &[
+            "20:41:01 an English line, in an Arabic window",
+            "20:41:02 السطر ده عربي، فبيتقرأ من اليمين، ووقته معاه",
+        ],
+    );
+    let rows = host.rows(3, "");
+    assert!(rows.len() >= 2, "the fixture did not produce two rows: {}", rows.len());
+
+    let mut spots: Vec<(&'static str, egui::Rect)> = Vec::new();
+    let mut open = std::collections::HashSet::new();
+    let mut widths: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let _ = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            spots.clear();
+            // one row at a time, so each row's spots can be read on their own
+            for r in rows.iter() {
+                spots.clear();
+                let one = std::slice::from_ref(r);
+                open = v2rayrust::page::log::draw_log_rows(ui, &host.pal, one, &open, &mut spots);
+                let time = spots
+                    .iter()
+                    .find(|(role, _)| *role == v2rayrust::preview::role::MUTED)
+                    .map(|(_, r)| *r)
+                    .expect("a row with a time has a time spot");
+                let text = spots
+                    .iter()
+                    .find(|(role, _)| {
+                        matches!(
+                            *role,
+                            v2rayrust::preview::role::TEXT
+                                | v2rayrust::preview::role::ERR
+                                | v2rayrust::preview::role::WARN
+                                | v2rayrust::preview::role::OK
+                        )
+                    })
+                    .map(|(_, r)| *r)
+                    .expect("every row has a message");
+                widths.push((time.left(), time.right(), text.left(), text.right()));
+            }
+        });
+    });
+    assert_eq!(widths.len(), 2, "two rows were not drawn");
+    let (en_tl, _, en_xl, _) = widths[0];
+    let (ar_tl, ar_tr, ar_xl, _) = widths[1];
+    assert!(
+        en_tl < ar_tl,
+        "the English line's time is not at the left: {en_tl} against the Arabic line's {ar_tl}"
+    );
+    assert!(
+        ar_tr > 900.0,
+        "the Arabic line's time is not at the right edge of the page: {ar_tr}"
+    );
+    assert!(
+        ar_xl < ar_tl,
+        "the Arabic line's sentence does not start left of its own time: sentence {ar_xl}, time {ar_tl}"
+    );
+    assert!(
+        en_xl > en_tl,
+        "the English line's sentence does not start right of its time: {en_xl} against {en_tl}"
+    );
+    v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
 }
