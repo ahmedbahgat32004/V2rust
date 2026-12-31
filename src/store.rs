@@ -696,6 +696,13 @@ impl AppState {
     /// When this server last carried a connection, or `None` if it never has.
     /// A server that was never used is not "used at zero": the order puts it
     /// last instead of pretending it is older than everything.
+    /// The same lookup, by the hash the server already computed: the list asks
+    /// once per row per frame, and building the key string for it was 2,680
+    /// allocations a frame.
+    pub fn last_used_hash(&self, hash: u64) -> Option<u64> {
+        self.last_used.get(&hash).copied().filter(|v| *v > 0)
+    }
+
     pub fn last_used_at(&self, key: &str) -> Option<u64> {
         self.last_used.get(&entry_key(key)).copied().filter(|v| *v > 0)
     }
@@ -2197,5 +2204,50 @@ mod save_tests {
         assert_eq!(state_fingerprint(&st), state_fingerprint(&same), "an unchanged state moved");
     }
 
+    /// The last-used column is keyed by the hash of the server's key, and the
+    /// list now hashes the fields instead of formatting them first. If the two
+    /// ever disagreed the column would empty itself silently: every lookup
+    /// would miss and nothing would look broken.
+    #[test]
+    fn the_server_hash_is_the_hash_of_the_key_it_replaces() {
+        let mut srv = crate::link::Server {
+            name: "A".into(),
+            protocol: "vless".into(),
+            address: "a.example".into(),
+            port: 443,
+            uuid: "11111111-2222-3333-4444-555555555555".into(),
+            password: "pw".into(),
+            network: "ws".into(),
+            path: "/p".into(),
+            security: "reality".into(),
+            sni: "s.example".into(),
+            host: "h.example".into(),
+            pbk: "pbk".into(),
+            sid: "sid".into(),
+            flow: "xtls-rprx-vision".into(),
+            alpn: "h2".into(),
+            fingerprint: "chrome".into(),
+            ed: 2048,
+            mux: true,
+            fragment: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            srv.key_hash(),
+            entry_key(&srv.key()),
+            "the hashed fields are not the key's bytes"
+        );
+        // one field changed is a different server
+        srv.port = 8443;
+        assert_eq!(srv.key_hash(), entry_key(&srv.key()), "after a port change");
+        srv.mux = false;
+        assert_eq!(srv.key_hash(), entry_key(&srv.key()), "after a mux change");
+        srv.fragment = true;
+        assert_eq!(srv.key_hash(), entry_key(&srv.key()), "after a fragment change");
+        srv.ed = 1024;
+        assert_eq!(srv.key_hash(), entry_key(&srv.key()), "after an ed change");
+    }
+
 }
+
 

@@ -141,6 +141,78 @@ impl Server {
         )
     }
 
+    /// The same identity `key` builds, hashed as it is walked instead of
+    /// formatted first.
+    ///
+    /// `key` formats eighteen fields into a string, and the list asks for it
+    /// once per server per frame - 2,680 allocations a frame on his list. The
+    /// hash has to be the hash of the same bytes, because the last-used map is
+    /// keyed by it and a different answer would silently empty the column; a
+    /// test holds the two together.
+    pub fn key_hash(&self) -> u64 {
+        fn eat(h: &mut u64, s: &str) {
+            for b in s.as_bytes() {
+                *h ^= *b as u64;
+                *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for (i, part) in [
+            self.protocol.as_str(),
+            self.address.as_str(),
+        ]
+        .iter()
+        .enumerate()
+        {
+            if i > 0 {
+                eat(&mut h, "|");
+            }
+            eat(&mut h, part);
+        }
+        eat(&mut h, "|");
+        let mut port = [0u8; 5];
+        let digits = {
+            use std::io::Write;
+            let mut cursor = std::io::Cursor::new(&mut port[..]);
+            let _ = write!(cursor, "{}", self.port);
+            cursor.position() as usize
+        };
+        eat(&mut h, std::str::from_utf8(&port[..digits]).unwrap_or(""));
+        for part in [
+            self.uuid.as_str(),
+            self.password.as_str(),
+            self.network.as_str(),
+            self.path.as_str(),
+            self.security.as_str(),
+            self.sni.as_str(),
+            self.host.as_str(),
+            self.pbk.as_str(),
+            self.sid.as_str(),
+            self.flow.as_str(),
+            self.alpn.as_str(),
+            self.fingerprint.as_str(),
+        ] {
+            eat(&mut h, "|");
+            eat(&mut h, part);
+        }
+        // ed and mux are not strings in the record, and `key` formats them as
+        // numbers and a bool: the same text, written the same way
+        eat(&mut h, "|");
+        let mut ed = [0u8; 5];
+        let digits = {
+            use std::io::Write;
+            let mut cursor = std::io::Cursor::new(&mut ed[..]);
+            let _ = write!(cursor, "{}", self.ed);
+            cursor.position() as usize
+        };
+        eat(&mut h, std::str::from_utf8(&ed[..digits]).unwrap_or(""));
+        eat(&mut h, "|");
+        eat(&mut h, if self.mux { "true" } else { "false" });
+        eat(&mut h, "|");
+        eat(&mut h, if self.fragment { "true" } else { "false" });
+        h
+    }
+
     /// The fields a person reads or the core is handed, with every character
     /// that can change how a line looks removed. The original link is not
     /// touched: it is what a re-import parses, and cleaning it would change what

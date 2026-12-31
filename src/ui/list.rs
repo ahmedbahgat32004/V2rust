@@ -502,7 +502,7 @@ impl App {
             s.added.hash(&mut h);
             // the "last used" date is part of the order: a connect has to move
             // the row, and nothing else in this list changes when it does
-            self.st.last_used_at(&s.key()).unwrap_or(0).hash(&mut h);
+            self.st.last_used_hash(s.key_hash()).unwrap_or(0).hash(&mut h);
         }
         for sub in &self.st.subs {
             sub.id.hash(&mut h);
