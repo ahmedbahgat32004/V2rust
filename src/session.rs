@@ -208,6 +208,7 @@ pub(crate) fn prepare_config(
             },
             dial_timeout_secs: if st.dial_timeout_10s { 10 } else { 0 },
             bind_interface,
+            allow_warp: st.allow_warp,
         };
         // The DoH host is resolved here, before the core runs, for the same
         // reason the server's own name is: a resolver that has to be resolved
@@ -2309,6 +2310,7 @@ impl App {
             // the check runs on a config with no adapter named: it is about
             // what this build writes, not about which adapter this machine has
             bind_interface: String::new(),
+            allow_warp: self.st.allow_warp,
         };
         let dns_opts = v2rayrust::dns::DnsOpts {
             udp: self.st.dns_proto == "udp",

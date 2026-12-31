@@ -184,6 +184,9 @@ pub struct RouteOpts {
     /// Empty writes no key, which is the safe answer: a name the core cannot
     /// resolve fails every dial, and no name fails the way today does.
     pub bind_interface: String,
+    /// Let Cloudflare's WARP client reach its own edge while the tunnel is up.
+    /// Off by default, and it only ever names Cloudflare's WARP ranges.
+    pub allow_warp: bool,
 }
 
 /// How sing-box moves packets between the tunnel adapter and its own network
@@ -235,6 +238,7 @@ impl RouteOpts {
             stack: TunStack::Gvisor,
             dial_timeout_secs: 0,
             bind_interface: String::new(),
+            allow_warp: false,
         }
     }
 }
@@ -484,10 +488,11 @@ pub fn route_opts_key(opts: &RouteOpts, dns: &crate::dns::DnsOpts) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "{}|{}|{}|{}|{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}|{}|{}|{}|{}",
         split,
         opts.bypass_lan,
         opts.ads.is_some(),
+        opts.allow_warp,
         dns.udp,
         dns.h3,
         dns.fakeip,
@@ -495,6 +500,15 @@ pub fn route_opts_key(opts: &RouteOpts, dns: &crate::dns::DnsOpts) -> String {
         dns.server_dns.secondary.trim()
     )
 }
+
+/// Cloudflare's WARP edge, and nothing else: the two IPv4 ranges its client
+/// dials, from Cloudflare's own firewall page. MASQUE ingress for Zero Trust
+/// devices is 162.159.197.0/24 on UDP 443; the consumer WARP client (1.1.1.1
+/// with WARP) may use 162.159.192.0/24 before login. The client overrides
+/// whatever DNS resolved with these addresses, so they arrive as literals and a
+/// route rule can match them without asking a resolver anything.
+pub const WARP_MASQUE_V4: &str = "162.159.197.0/24";
+pub const WARP_CONSUMER_V4: &str = "162.159.192.0/24";
 
 pub const TUN_NAME: &str = "V2RayRust";
 pub const TUN_ADDRESS: &str = "172.19.0.1/30";
@@ -1394,6 +1408,23 @@ pub fn build_config_opts(
             "no_drop": true
         }));
     }
+    // Cloudflare's WARP client in Local proxy mode reaches its edge over
+    // MASQUE over HTTP/3 only, and that mode has no WireGuard and no HTTP/2
+    // fallback. The tunnel carries everything, and a server that carries no UDP
+    // has no path for it at all - so WARP sits beside this VPN the way it does
+    // when this app is not running: its own edge, over the physical adapter,
+    // and nothing else. Two ranges are the whole of Cloudflare's WARP edge, the
+    // ports are Cloudflare's own default and fallbacks, and the outbound is
+    // direct. Same shape as the server-address rule above, so it behaves the
+    // same way under strict_route.
+    if opts.allow_warp {
+        rules.push(json!({
+            "ip_cidr": [WARP_MASQUE_V4, WARP_CONSUMER_V4],
+            "network": "udp",
+            "port": [443, 500, 1701, 4500, 4443, 8443, 8095],
+            "outbound": "direct"
+        }));
+    }
     if !allow_quic {
         // QUIC is HTTPS over UDP 443, and it is the one path a browser takes
         // that the tunnel cannot serve well: it is UDP, so it is carried as a
@@ -1793,6 +1824,75 @@ mod ipv6_and_route_tests {
         assert!(!rules.iter().any(|r| r["ip_version"] == 6));
     }
 
+    /// Cloudflare's WARP client is refused UDP 443 by the QUIC rule, and that
+    /// rule is the only thing between it and its edge. The exception names
+    /// Cloudflare's two ranges and Cloudflare's own ports, it is placed before
+    /// the refusal so the refusal cannot take it first, it leaves the tunnel
+    /// rather than entering it, and with the switch off it is not written at
+    /// all.
+    #[test]
+    fn the_warp_exception_is_two_ranges_its_ports_and_is_read_before_the_refusal() {
+        let mut opts = RouteOpts::current();
+        opts.allow_warp = true;
+        let cfg = build_config_opts(
+            &srv(),
+            &crate::dns::Resolver::Automatic,
+            false,
+            false,
+            &opts,
+            &crate::dns::DnsOpts::default(),
+        )
+        .unwrap();
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        let warp = rules
+            .iter()
+            .position(|r| r["ip_cidr"][0] == WARP_MASQUE_V4)
+            .expect("the WARP rule is written when the switch is on");
+        let quic = rules
+            .iter()
+            .position(|r| r["network"] == "udp" && r["port"] == 443 && r["action"] == "reject")
+            .expect("the QUIC refusal is still written");
+        assert!(
+            warp < quic,
+            "the exception has to be read before the refusal: {rules:?}"
+        );
+        // two ranges, and Cloudflare's own ports: not all UDP, not all of
+        // Cloudflare's space
+        assert_eq!(rules[warp]["ip_cidr"].as_array().unwrap().len(), 2);
+        assert_eq!(rules[warp]["ip_cidr"][1], WARP_CONSUMER_V4);
+        let ports: Vec<i64> = rules[warp]["port"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect();
+        assert_eq!(ports, vec![443, 500, 1701, 4500, 4443, 8443, 8095]);
+        assert_eq!(rules[warp]["network"], "udp");
+        assert_eq!(
+            rules[warp]["outbound"], "direct",
+            "WARP leaves the tunnel: his servers carry no UDP, so inside it there is no path"
+        );
+        // and nothing wider: the refusal still matches every other UDP 443 flow
+        assert_eq!(rules[quic]["action"], "reject");
+        let off = build_config_opts(
+            &srv(),
+            &crate::dns::Resolver::Automatic,
+            false,
+            false,
+            &RouteOpts::current(),
+            &crate::dns::DnsOpts::default(),
+        )
+        .unwrap();
+        assert!(
+            !off["route"]["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["ip_cidr"][0] == WARP_MASQUE_V4),
+            "with the switch off the exception is not written at all"
+        );
+    }
+
     /// QUIC is refused the same way IPv6 is: before the sniff action, with a
     /// real ICMP port unreachable, and never degrading to a drop.
     #[test]
@@ -1964,6 +2064,7 @@ mod stats_tests {
             ads: Some("https://example.com/ads.srs".to_string()),
             dial_timeout_secs: 0,
             bind_interface: String::new(),
+            allow_warp: false,
         };
         let with = build_config_opts(
             &srv,
@@ -1999,6 +2100,7 @@ mod stats_tests {
             ads: None,
             dial_timeout_secs: 0,
             bind_interface: String::new(),
+            allow_warp: false,
         };
         let cfg = build_config_opts(
             &srv,

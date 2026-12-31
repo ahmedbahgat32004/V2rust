@@ -204,6 +204,19 @@ impl App {
                         self.log("The QUIC setting takes effect on the next connection.");
                     }
                     v2rayrust::page::settings::hairline(ui, &p);
+                    let was_warp = self.st.allow_warp;
+                    dirty |= v2rayrust::page::settings::toggle_row(
+                        ui,
+                        &p,
+                        "Allow Cloudflare WARP",
+                        Some("Off refuses Cloudflare's WARP client while the tunnel is up."),
+                        "Cloudflare's WARP client in Local proxy mode reaches its edge only over MASQUE over HTTP/3, which is QUIC on UDP 443, and that mode has no other transport. With this off, the tunnel refuses UDP 443 and WARP reports that it cannot reach its destination. With it on, UDP to Cloudflare's WARP ranges only, on Cloudflare's own ports, leaves outside the tunnel instead - the same path WARP takes when this app is not running - and everything else still goes through the server. The kill switch stays absolute: armed, it blocks WARP too. It takes effect on the next connection.",
+                        &mut self.st.allow_warp,
+                    );
+                    if self.st.allow_warp != was_warp && self.state.phase != Phase::Idle {
+                        self.log("The Cloudflare WARP setting takes effect on the next connection.");
+                    }
+                    v2rayrust::page::settings::hairline(ui, &p);
                     dirty |= v2rayrust::page::settings::toggle_row(
                         ui,
                         &p,
@@ -1043,6 +1056,7 @@ impl Diagnostics {
         ("http port", self.st.http_port.to_string()),
         ("ipv6", self.st.ipv6.to_string()),
         ("allow quic", self.st.allow_quic.to_string()),
+        ("allow warp", self.st.allow_warp.to_string()),
         ("detailed log", self.st.detailed_log.to_string()),
         ("dns", self.st.dns.clone()),
         // the address the world sees, with its family named: a bundle has to

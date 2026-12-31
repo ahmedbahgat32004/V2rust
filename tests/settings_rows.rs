@@ -22,6 +22,10 @@ use v2rayrust::page::settings::{
 /// The kill switch's own words, from the page.
 const KS_HINT: &str = "Block traffic if the tunnel drops. A crash of this app drops the block with it, so a crash leaves the machine unprotected.";
 const KS_TIP: &str = "Off is the normal setting. With it on, a tunnel that drops takes the machine offline instead of letting traffic out unguarded. What still gets out is only what the tunnel needs: its connection to your server, and name lookups to the DNS servers this PC is set to use - permitted by address, because Windows cannot tell the filter which program sent a packet. Local housekeeping stays allowed too, and none of it leaves the local network: loopback, the link-local ranges, DHCP on ports 67 and 68, and mDNS on 5353. The block belongs to this program: close the app and it is gone.";
+/// The WARP row's own words, from the page.
+const WARP_HINT: &str = "Off refuses Cloudflare's WARP client while the tunnel is up.";
+const WARP_TIP: &str = "Cloudflare's WARP client in Local proxy mode reaches its edge only over MASQUE over HTTP/3, which is QUIC on UDP 443, and that mode has no other transport. With this off, the tunnel refuses UDP 443 and WARP reports that it cannot reach its destination. With it on, UDP to Cloudflare's WARP ranges only, on Cloudflare's own ports, leaves outside the tunnel instead - the same path WARP takes when this app is not running - and everything else still goes through the server. The kill switch stays absolute: armed, it blocks WARP too. It takes effect on the next connection.";
+
 const RESOLVER_TIP: &str = "System asks this machine's resolver. Google and Cloudflare send the same lookups over HTTPS inside the tunnel.";
 
 /// One frame of the rows, drawn the way the page draws them: a card, a heading
@@ -36,6 +40,14 @@ fn draw_rows(ui: &mut egui::Ui, p: &v2rayrust::theme::Pal) {
 
     group(ui, p, "Connection", &[("kill switch off", ChipTone::Neutral)], |ui| {
         toggle_row(ui, p, "Kill switch", Some(KS_HINT), KS_TIP, &mut kill);
+    });
+
+    ui.add_space(14.0);
+
+    // the row the WARP exception put on the page
+    let mut warp = false;
+    group(ui, p, "Network", &[("WARP refused", ChipTone::Neutral)], |ui| {
+        toggle_row(ui, p, "Allow Cloudflare WARP", Some(WARP_HINT), WARP_TIP, &mut warp);
     });
 
     ui.add_space(14.0);

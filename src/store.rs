@@ -307,6 +307,11 @@ pub struct AppState {
     /// browser retries over TCP, so nothing is lost but the UDP path.
     #[serde(default)]
     pub allow_quic: bool,
+    /// let Cloudflare's WARP client reach its own edge while the tunnel is up.
+    /// Off by default: the exception is Cloudflare's ranges only, and it is the
+    /// user's call.
+    #[serde(default)]
+    pub allow_warp: bool,
     /// last window position, size and maximised state
     #[serde(default)]
     pub window: Option<WinRect>,
@@ -558,6 +563,7 @@ impl Default for AppState {
             stats_off: false,
             ipv6: false,
             allow_quic: false,
+            allow_warp: false,
             window: None,
             traffic_period_ms: def_traffic_period(),
             detailed_log: false,

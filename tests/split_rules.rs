@@ -30,6 +30,7 @@ fn server() -> Server {
 fn config_with(split: Vec<SplitRule>) -> serde_json::Value {
     let opts = RouteOpts {
         bind_interface: String::new(),
+        allow_warp: false,
         stack: v2rayrust::vpn::TunStack::Gvisor,
         split,
         bypass_lan: true,

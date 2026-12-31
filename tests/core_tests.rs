@@ -502,6 +502,7 @@ fn three_split_rules_are_three_route_rules_in_order_before_the_final_outbound() 
         stack: vpn::TunStack::Gvisor,
         dial_timeout_secs: 0,
         bind_interface: String::new(),
+        allow_warp: false,
     };
     let cfg = vpn::build_config_opts(&vless_plain(), &resolver(), false, false, &opts, &v2rayrust::dns::DnsOpts::default()).unwrap();
     let rules = cfg["route"]["rules"].as_array().unwrap();
@@ -547,6 +548,7 @@ fn a_program_name_that_is_not_a_plain_exe_can_never_become_a_rule() {
             stack: vpn::TunStack::Gvisor,
             dial_timeout_secs: 0,
             bind_interface: String::new(),
+        allow_warp: false,
         };
         let cfg = vpn::build_config_opts(&vless_plain(), &resolver(), false, false, &opts, &v2rayrust::dns::DnsOpts::default()).unwrap();
         let rules = cfg["route"]["rules"].as_array().unwrap();
@@ -582,6 +584,7 @@ fn the_ads_rule_set_is_only_https_and_is_refused_before_anything_the_user_named(
         stack: vpn::TunStack::Gvisor,
         dial_timeout_secs: 0,
         bind_interface: String::new(),
+        allow_warp: false,
     };
     let cfg = vpn::build_config_opts(&vless_plain(), &resolver(), false, false, &opts, &v2rayrust::dns::DnsOpts::default()).unwrap();
     let sets = cfg["route"]["rule_set"].as_array().unwrap();
