@@ -43,6 +43,13 @@ path = "tests/settings_rows.rs"
 name = "log_page"
 required-features = ["pages"]
 
+# The Home page's row and the list bar, drawn offscreen from the library the
+# same way. Named here for the same reason: `cargo test --tests` alone skips a
+# target whose feature is off.
+[[test]]
+name = "home_rows"
+required-features = ["pages"]
+
 # eframe is vendored for one change; the patch document in vendor/eframe says
 # what it is, why it is scoped to a hidden window, and what to re-apply at the
 # next egui upgrade.
