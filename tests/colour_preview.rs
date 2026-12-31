@@ -18,8 +18,18 @@ use v2rayrust::page::preview::colour_preview;
 use v2rayrust::preview::{role, PreviewLayout};
 use v2rayrust::theme::Pal;
 
+/// The language is a process-global and the tests in a binary run in parallel,
+/// so two of them setting it at once flip it under each other mid-draw. That is
+/// a race, not a layout bug, and it showed up on the runner first.
+fn lang_lock() -> std::sync::MutexGuard<'static, ()> {
+    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    L.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+
 #[test]
 fn the_colour_preview_draws_every_view_at_both_widths() {
+    let _lang = lang_lock();
     for (lang, w) in [
         (v2rayrust::lang::Lang::Arabic, 980u32),
         (v2rayrust::lang::Lang::Arabic, 640),

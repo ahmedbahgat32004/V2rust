@@ -17,6 +17,15 @@ use v2rayrust::design::servers::SortBy;
 use v2rayrust::page::home::{draw_list_bar, draw_server_row, RowGeom, ServerRowView};
 use v2rayrust::theme::Pal;
 
+/// The language is a process-global and the tests in a binary run in parallel,
+/// so two of them setting it at once flip it under each other mid-draw. That is
+/// a race, not a layout bug, and it showed up on the runner first.
+fn lang_lock() -> std::sync::MutexGuard<'static, ()> {
+    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    L.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+
 /// Four rows with the states the row can be in, so the picture covers the
 /// branch that carries a mark, the branch that carries a latency and the
 /// branch that is picked or live.
@@ -64,6 +73,7 @@ fn draw_home_rows(ui: &mut egui::Ui, p: &Pal) {
 
 #[test]
 fn the_home_row_and_the_list_bar_draw_at_both_widths_and_both_languages() {
+    let _lang = lang_lock();
     for (lang, w, name) in [
         (v2rayrust::lang::Lang::Arabic, 980, "home-rows-ar-980.png"),
         (v2rayrust::lang::Lang::Arabic, 640, "home-rows-ar-640.png"),
@@ -143,6 +153,7 @@ fn bar_rects_with_bar(w: u32, lang: v2rayrust::lang::Lang) -> (Vec<(String, egui
 /// languages and nothing reversed the run.
 #[test]
 fn the_orders_read_from_the_right_in_arabic_and_from_the_left_in_english() {
+    let _lang = lang_lock();
     for (lang, rightmost, name) in [
         (v2rayrust::lang::Lang::Arabic, true, "Arabic"),
         (v2rayrust::lang::Lang::English, false, "English"),
@@ -201,6 +212,7 @@ fn the_orders_read_from_the_right_in_arabic_and_from_the_left_in_english() {
 /// has made twice.
 #[test]
 fn the_search_box_takes_its_own_line_rather_than_being_squeezed() {
+    let _lang = lang_lock();
     for (w, own_line) in [(980u32, false), (640, true), (520, true)] {
         let spots = bar_rects(w, v2rayrust::lang::Lang::Arabic);
         let (_, boxed) = spots[0];
@@ -240,6 +252,7 @@ fn the_search_box_takes_its_own_line_rather_than_being_squeezed() {
 /// already owns that edge.
 #[test]
 fn the_orders_are_anchored_to_the_edge_the_page_is_read_from() {
+    let _lang = lang_lock();
     for (w, lang, name) in [
         (980u32, v2rayrust::lang::Lang::Arabic, "Arabic"),
         (640, v2rayrust::lang::Lang::Arabic, "Arabic"),

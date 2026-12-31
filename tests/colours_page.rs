@@ -16,8 +16,38 @@ use v2rayrust::page::colours::colour_editor;
 use v2rayrust::page::settings::SettingsHost;
 use v2rayrust::theme::Pal;
 
+/// The language is a process-global and the tests in a binary run in parallel,
+/// so two of them setting it at once flip it under each other mid-draw. That is
+/// a race, not a layout bug, and it showed up on the runner first.
+fn lang_lock() -> std::sync::MutexGuard<'static, ()> {
+    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    L.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+
+
+/// Draw the Arabic page at 980 and return the file it went to, or `None` on a
+/// machine with no graphics adapter. The gates below call this themselves
+/// rather than reading a file another test was supposed to have written: tests
+/// run in parallel, and a gate that depends on the order is a gate that passes
+/// for the wrong reason.
+fn draw_arabic_980() -> Option<std::path::PathBuf> {
+    v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
+    let ctx = support::context("Inter", "dark");
+    let mut host = Fixture::new();
+    let pal: Pal = host.pal();
+    let path = support::picture("colours-page-ar-980.png");
+    support::frame_png(&ctx, 980, 1400, &path, |ui| {
+        egui::ScrollArea::vertical().id_salt("colours-page").show(ui, |ui| {
+            colour_editor(&mut host, ui, &pal);
+        });
+    })?;
+    Some(path)
+}
+
 #[test]
 fn the_colours_page_draws_at_both_widths_and_both_languages() {
+    let _lang = lang_lock();
     for (lang, w) in [
         (v2rayrust::lang::Lang::Arabic, 980u32),
         (v2rayrust::lang::Lang::Arabic, 640),
@@ -66,15 +96,15 @@ fn the_colours_page_draws_at_both_widths_and_both_languages() {
 /// text in it.
 #[test]
 fn every_line_of_text_starts_at_the_edge_the_page_is_read_from() {
-    let path = support::picture("colours-page-ar-980.png");
+    let _lang = lang_lock();
     // a machine with no graphics adapter makes no picture, and a gate about
     // where ink landed has nothing to read there: it says so and stands down,
     // which is why the picture is checked on a box that can make one
-    let Ok(img) = image::open(&path) else {
-        eprintln!("no picture at {}, so this gate had nothing to read", path.display());
+    let Some(path) = draw_arabic_980() else {
+        eprintln!("no wgpu adapter on this machine, so this gate had nothing to read");
         return;
     };
-    let img = img.to_rgb8();
+    let img = image::open(&path).expect("the frame just drawn").to_rgb8();
     let (w, h) = img.dimensions();
     let bg = img.get_pixel(0, 0).0;
     let ink = |x: u32, y: u32| {
@@ -191,15 +221,15 @@ fn every_line_of_text_starts_at_the_edge_the_page_is_read_from() {
 /// it starts at the box's right edge.
 #[test]
 fn the_preview_caption_starts_at_the_boxes_reading_edge() {
-    let path = support::picture("colours-page-ar-980.png");
+    let _lang = lang_lock();
     // a machine with no graphics adapter makes no picture, and a gate about
     // where ink landed has nothing to read there: it says so and stands down,
     // which is why the picture is checked on a box that can make one
-    let Ok(img) = image::open(&path) else {
-        eprintln!("no picture at {}, so this gate had nothing to read", path.display());
+    let Some(path) = draw_arabic_980() else {
+        eprintln!("no wgpu adapter on this machine, so this gate had nothing to read");
         return;
     };
-    let img = img.to_rgb8();
+    let img = image::open(&path).expect("the frame just drawn").to_rgb8();
     let (w, h) = img.dimensions();
     let bg = img.get_pixel(0, 0).0;
     let ink = |x: u32, y: u32| {
