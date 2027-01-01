@@ -864,7 +864,12 @@ pub(crate) fn rail_button(&self, ui: &mut egui::Ui, page: Page, active: bool) ->
             };
             v2rayrust::arabic::shape_wrapped(text, width, &mut measure)
         };
-        ui.label(RichText::new(shaped).size(px(size)).color(colour));
+        // already wrapped and shaped: a label that wrapped it again would move
+        // the lines, and at a narrow width it does
+        ui.add(
+            egui::Label::new(RichText::new(shaped).size(px(size)).color(colour))
+                .wrap_mode(egui::TextWrapMode::Extend),
+        );
     }
 
 

@@ -186,6 +186,14 @@ pub fn shape_wrapped(s: &str, max_w: f32, measure: &mut dyn FnMut(&str) -> f32) 
     if !needs_shaping(s) {
         return s.to_string();
     }
+    // Already shaped: its lines are in display order, and cutting them again at
+    // a width puts the second half of the sentence on the line above its first.
+    // The caller has to hand over the logical text - `tr_plain`, not `tr` - and
+    // a caller that does not gets the string back whole, which shows as one
+    // long line rather than as a scrambled one.
+    if is_shaped(s) {
+        return s.to_string();
+    }
     let rtl = is_rtl_base(s);
     wrap_lines(s, max_w, measure)
         .iter()
@@ -703,5 +711,25 @@ mod tests {
             !out.chars().any(|c| matches!(c as u32, 0x0660..=0x0669 | 0x06F0..=0x06F9)),
             "{out:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod shaped_input_tests {
+    use super::*;
+
+    /// A paragraph that arrives already shaped is not cut again.
+    ///
+    /// Wrapping shaped text moves its lines: the Settings DNS warning was drawn
+    /// with its second half above its first at 520 for exactly this reason, and
+    /// nothing failed because the letters were all joined.
+    #[test]
+    fn a_paragraph_that_arrives_shaped_is_not_wrapped_again() {
+        let shaped = shape_in("سطر طويل من الكلام العربي اللي بيتكسر على أكتر من سطر", true).into_owned();
+        assert!(is_shaped(&shaped), "the test string is shaped");
+        let mut measure = |s: &str| s.chars().count() as f32 * 6.0;
+        let out = shape_wrapped(&shaped, 40.0, &mut measure);
+        assert_eq!(out, shaped, "a shaped paragraph must come back untouched");
+        assert_eq!(out.lines().count(), 1, "and it must not be cut again");
     }
 }

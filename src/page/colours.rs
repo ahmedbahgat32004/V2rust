@@ -77,7 +77,8 @@ pub fn colour_editor<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui, p: &Pal) 
         // outline is a selection, and neither said so on its own.
         crate::page::paragraph(
             ui,
-            crate::lang::tr(
+            // unshaped: `paragraph` wraps first and shapes the lines
+            crate::lang::tr_plain(
                 "Press a colour to change it. The outlined row is the one you picked in the preview.",
             ),
             px(10.5),

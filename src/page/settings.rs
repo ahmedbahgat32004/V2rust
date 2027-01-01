@@ -1055,7 +1055,10 @@ pub fn draw_settings<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui) {
                             ui.add_space(4.0);
                             crate::page::paragraph(
                                 ui,
-                                crate::lang::tr("This DNS server is not authenticated: the answer comes back with no check at all, so anyone on the network can forge it. If that matters to you, choose Google or Cloudflare, because both are encrypted."),
+                                // unshaped: `paragraph` wraps first and shapes
+                                // the lines, and a shaped string cannot be
+                                // wrapped without putting its tail on top
+                                crate::lang::tr_plain("This DNS server is not authenticated: the answer comes back with no check at all, so anyone on the network can forge it. If that matters to you, choose Google or Cloudflare, because both are encrypted."),
                                 10.5,
                                 p.warn,
                             );

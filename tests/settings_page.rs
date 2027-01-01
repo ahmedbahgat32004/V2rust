@@ -29,6 +29,7 @@ fn the_settings_page_draws_at_both_widths_and_both_languages() {
     for (lang, w) in [
         (v2rayrust::lang::Lang::Arabic, 980u32),
         (v2rayrust::lang::Lang::Arabic, 640),
+        (v2rayrust::lang::Lang::Arabic, 520),
         (v2rayrust::lang::Lang::English, 980),
     ] {
         v2rayrust::lang::set(lang);

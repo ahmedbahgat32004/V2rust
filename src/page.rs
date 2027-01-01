@@ -80,7 +80,11 @@ pub fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, colour: egui::Color32
     let mut measure =
         |s: &str| ui.fonts(|f| f.layout_no_wrap(s.to_owned(), font.clone(), colour).size().x);
     let shaped = crate::arabic::shape_wrapped(text, w, &mut measure);
-    let galley = ui.painter().layout(shaped, font, colour, w);
+    // No second wrap: the breaks are already in the string, and wrapping it
+    // again lays a shaped line out a second time, which puts the sentence's
+    // second half on the line above its first - the DNS warning under the
+    // resolver did exactly that at 520, where the re-wrap finally triggered.
+    let galley = ui.painter().layout(shaped, font, colour, f32::INFINITY);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, galley.size().y), egui::Sense::hover());
     let x = if lead_right() {
         rect.right() - galley.size().x
