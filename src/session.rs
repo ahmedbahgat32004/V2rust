@@ -3067,7 +3067,15 @@ impl App {
                 self.rx_reason = None;
                 if let Some(key) = self.reason_key.take() {
                     let verdict = v2rayrust::preflight::verdict(&self.reason_steps);
-                    self.lat.insert(key, Err(verdict));
+                    // whether a layer actually failed, not what the sentence
+                    // says: a walk where every layer answered is a different
+                    // story on a row that still reads failed
+                    let failed = self
+                        .reason_steps
+                        .iter()
+                        .any(|s| s.state == v2rayrust::preflight::State::Failed);
+                    let sentence = v2rayrust::preflight::row_sentence(&verdict, failed);
+                    self.lat.insert(key, Err(sentence));
                 }
                 self.reason_steps.clear();
                 self.reasons.finished();

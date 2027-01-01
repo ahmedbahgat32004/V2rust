@@ -74,17 +74,25 @@ pub struct Step {
     pub state: State,
     /// One line, in his words: what answered, or what went wrong.
     pub detail: String,
+    /// The system's own words, when the detail is a plain sentence and the
+    /// error text behind it is jargon. The bundle carries it; the row does not.
+    pub raw: String,
 }
 
 impl Step {
     pub fn ok(layer: Layer, detail: impl Into<String>) -> Step {
-        Step { layer, state: State::Ok, detail: detail.into() }
+        Step { layer, state: State::Ok, detail: detail.into(), raw: String::new() }
     }
     pub fn failed(layer: Layer, detail: impl Into<String>) -> Step {
-        Step { layer, state: State::Failed, detail: detail.into() }
+        Step { layer, state: State::Failed, detail: detail.into(), raw: String::new() }
     }
     pub fn skipped(layer: Layer, detail: impl Into<String>) -> Step {
-        Step { layer, state: State::Skipped, detail: detail.into() }
+        Step { layer, state: State::Skipped, detail: detail.into(), raw: String::new() }
+    }
+    /// A failure with the system's own text kept beside it: the sentence is
+    /// what the row shows, the raw line is what the diagnostics bundle keeps.
+    pub fn failed_raw(layer: Layer, detail: impl Into<String>, raw: impl Into<String>) -> Step {
+        Step { layer, state: State::Failed, detail: detail.into(), raw: raw.into() }
     }
 
     /// One line for the log and the bundle.
@@ -94,7 +102,16 @@ impl Step {
             State::Failed => "FAILED",
             State::Skipped => "skipped",
         };
-        format!("pre-flight: {} - {mark}: {}", self.layer.name(), self.detail)
+        if self.raw.is_empty() {
+            format!("pre-flight: {} - {mark}: {}", self.layer.name(), self.detail)
+        } else {
+            format!(
+                "pre-flight: {} - {mark}: {} [{}]",
+                self.layer.name(),
+                self.detail,
+                self.raw
+            )
+        }
     }
 }
 
@@ -162,14 +179,24 @@ pub fn verdict(steps: &[Step]) -> String {
 /// carry a sentence the DNS code built - is left exactly as it is, and a line
 /// written here is joined properly.
 ///
-pub fn row_sentence(reason: &str) -> String {
+pub fn row_sentence(reason: &str, layers_failed: bool) -> String {
     let mut out = trf_plain(
-        "No number for this server: the core sent a real request through it and no answer came back.",
+        "No number for this server: the core's own test did not get through.",
         &[],
     );
-    if !reason.trim().is_empty() {
-        out.push('\n');
-        out.push_str(reason.trim());
+    out.push('\n');
+    if layers_failed {
+        if !reason.trim().is_empty() {
+            out.push_str(reason.trim());
+        }
+    } else {
+        // every layer answered and the row still says it failed: the network
+        // is not the answer, so the sentence says what is left
+        out.push_str(&trf_plain(
+            "Every layer answered, so the path to the server is fine: the server is slow, or it \
+             will not carry this transport. Try it again, or switch the transport in the link.",
+            &[],
+        ));
     }
     out.push('\n');
     out.push_str(&trf_plain("Click to ping this server again.", &[]));
@@ -219,15 +246,40 @@ pub fn tcp_layer(addr: &str, port: u16, cap: Duration) -> Step {
                 &[&addr, &port, &t0.elapsed().as_millis()],
             ),
         ),
-        Err(e) => Step::failed(
-            Layer::Tcp,
-            trf_plain(
-                "connecting to {}:{} failed after {} ms: {}. Either nothing is listening there, or \
-                 something between this machine and the server drops that port. Try another port, \
-                 or another server.",
-                &[&addr, &port, &t0.elapsed().as_millis(), &e],
-            ),
-        ),
+        Err(e) => {
+            let ms = t0.elapsed().as_millis();
+            // Four failures cover almost everything, and each one has a plain
+            // sentence and a next step. The system's own words go to the
+            // bundle, where a person reading it wants them.
+            use std::io::ErrorKind;
+            let detail = match e.kind() {
+                ErrorKind::ConnectionRefused => trf_plain(
+                    "{}:{} refused the connection: nothing is listening on that port. Try \
+                     another port, or another server.",
+                    &[&addr, &port],
+                ),
+                ErrorKind::TimedOut => trf_plain(
+                    "{}:{} did not answer within {} ms. The server is slow, or the port is \
+                     closed from the other side. Try again, or try another server.",
+                    &[&addr, &port, &ms],
+                ),
+                ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable => trf_plain(
+                    "{}:{} cannot be reached from this network. Check the address, or turn a VPN \
+                     or a firewall off and try again.",
+                    &[&addr, &port],
+                ),
+                ErrorKind::ConnectionReset => trf_plain(
+                    "{}:{} closed the connection as soon as it opened. Something in front of the \
+                     server is refusing it; try another port, or another server.",
+                    &[&addr, &port],
+                ),
+                _ => trf_plain(
+                    "{}:{} did not open ({} ms). Try again, or try another server.",
+                    &[&addr, &port, &ms],
+                ),
+            };
+            Step::failed_raw(Layer::Tcp, detail, e.to_string())
+        }
     }
 }
 
@@ -350,11 +402,12 @@ pub fn walk_server(
                 if a.is_switching() {
                     Ok(a.summary())
                 } else {
-                    Err(format!(
+                    Err(trf_plain(
                         "the server answered the upgrade with {}. A working tunnel gets 101 \
                          Switching Protocols; anything else means the front on that port is \
-                         not the tunnel, or the path is wrong.",
-                        a.summary()
+                         not the tunnel, or the path is wrong. Check the path and the transport \
+                         in the link.",
+                        &[&a.summary()],
                     ))
                 }
             }

@@ -511,7 +511,7 @@ fn a_failed_row_and_its_sentence_draw_at_both_widths_and_both_languages() {
             Step::skipped(Layer::Tls, "skipped"),
             Step::skipped(Layer::Upgrade, "skipped"),
         ]);
-        let sentence = preflight::row_sentence(&verdict);
+        let sentence = preflight::row_sentence(&verdict, true);
 
         let ctx = support::context("Inter", "dark");
         let pal = support::pal(&ctx);

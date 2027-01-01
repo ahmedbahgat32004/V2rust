@@ -745,11 +745,10 @@ impl App {
             Some(Err(e)) => (
                 v2rayrust::page::home::failed_word().to_string(),
                 p.err,
-                // built as lines and shaped where it is drawn: the walk's
-                // verdict can carry a line the DNS code already shaped, and a
-                // shaped run inside an Arabic sentence stops the whole sentence
-                // being joined
-                v2rayrust::preflight::row_sentence(&e),
+                // the walk builds this when it ends, one sentence per line, and
+                // the tooltip shapes the lines: a shaped line inside an Arabic
+                // sentence would stop the whole sentence being joined
+                e.clone(),
             ),
             None => {
                 // a row that is still being measured shows its own clock, so a

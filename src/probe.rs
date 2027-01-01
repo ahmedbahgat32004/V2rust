@@ -738,10 +738,10 @@ fn ws_probe_answer(srv: &crate::link::Server, insecure_allowed: bool) -> Result<
         .to_socket_addrs()
         .map_err(|e| format!("{sa}: {e}"))?
         .next()
-        .ok_or_else(|| format!("{sa} has no address"))?;
+        .ok_or_else(|| crate::lang::trf_plain("{} has no address", &[&sa]))?;
     let t0 = Instant::now();
     let tcp = TcpStream::connect_timeout(&target, Duration::from_secs(5))
-        .map_err(|e| format!("could not connect to {sa}: {e}"))?;
+        .map_err(|e| crate::lang::trf_plain("could not connect to {}: {}", &[&sa, &e]))?;
     tcp.set_read_timeout(Some(Duration::from_secs(8))).ok();
     tcp.set_write_timeout(Some(Duration::from_secs(5))).ok();
     let mut io: Box<dyn ReadWrite> = match pinned.security.as_str() {
@@ -766,7 +766,7 @@ fn ws_probe_answer(srv: &crate::link::Server, insecure_allowed: bool) -> Result<
          Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
     );
     io.write_all(req.as_bytes())
-        .map_err(|e| format!("could not send the upgrade: {e}"))?;
+        .map_err(|e| crate::lang::trf_plain("could not send the upgrade: {}", &[&e]))?;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 2048];
     loop {
@@ -780,7 +780,7 @@ fn ws_probe_answer(srv: &crate::link::Server, insecure_allowed: bool) -> Result<
             }
             Err(e) => {
                 if buf.is_empty() {
-                    return Err(format!("no answer came back: {e}"));
+                    return Err(crate::lang::trf_plain("no answer came back: {}", &[&e]));
                 }
                 break;
             }
@@ -788,7 +788,7 @@ fn ws_probe_answer(srv: &crate::link::Server, insecure_allowed: bool) -> Result<
     }
     let ms = t0.elapsed().as_millis() as u32;
     if buf.is_empty() {
-        return Err("the server closed the connection without answering".into());
+        return Err(crate::lang::tr_plain("the server closed the connection without answering").to_string());
     }
     Ok(parse_ws_answer(&String::from_utf8_lossy(&buf), ms))
 }
@@ -814,14 +814,14 @@ pub fn cert_check(srv: &crate::link::Server) -> Result<crate::cert::CertState, S
         .to_socket_addrs()
         .map_err(|e| format!("{sa}: {e}"))?
         .next()
-        .ok_or_else(|| format!("{sa} has no address"))?;
+        .ok_or_else(|| crate::lang::trf_plain("{} has no address", &[&sa]))?;
     let tcp = TcpStream::connect_timeout(&target, Duration::from_secs(5))
-        .map_err(|e| format!("could not connect to {sa}: {e}"))?;
+        .map_err(|e| crate::lang::trf_plain("could not connect to {}: {}", &[&sa, &e]))?;
     tcp.set_read_timeout(Some(Duration::from_secs(8))).ok();
     let name = if pinned.sni.trim().is_empty() { pinned.address.clone() } else { pinned.sni.clone() };
     let connector = match native_tls::TlsConnector::new() {
         Ok(c) => c,
-        Err(e) => return Err(format!("TLS could not be set up: {e}")),
+        Err(e) => return Err(crate::lang::trf_plain("TLS could not be set up: {}", &[&e])),
     };
     match connector.connect(&name, tcp) {
         Ok(_) => Ok(crate::cert::CertState::Ok),
@@ -829,14 +829,14 @@ pub fn cert_check(srv: &crate::link::Server) -> Result<crate::cert::CertState, S
         // three shapes from it: expired, wrong name, no trusted authority
         Err(e) => match crate::cert::CertState::from_core_line(&e.to_string()) {
             Some(state) => Ok(state),
-            None => Err(format!("the handshake failed: {e}")),
+            None => Err(crate::lang::trf_plain("the handshake failed: {}", &[&e])),
         },
     }
 }
 
 #[cfg(not(windows))]
 pub fn cert_check(_srv: &crate::link::Server) -> Result<crate::cert::CertState, String> {
-    Err("the certificate can only be checked in the Windows build.".to_string())
+    Err(crate::lang::tr_plain("the certificate can only be checked in the Windows build.").to_string())
 }
 
 #[cfg(windows)]
@@ -847,25 +847,25 @@ pub fn tls_only(srv: &crate::link::Server) -> Result<String, String> {
         .to_socket_addrs()
         .map_err(|e| format!("{sa}: {e}"))?
         .next()
-        .ok_or_else(|| format!("{sa} has no address"))?;
+        .ok_or_else(|| crate::lang::trf_plain("{} has no address", &[&sa]))?;
     let t0 = Instant::now();
     let tcp = TcpStream::connect_timeout(&target, Duration::from_secs(5))
-        .map_err(|e| format!("could not connect to {sa}: {e}"))?;
+        .map_err(|e| crate::lang::trf_plain("could not connect to {}: {}", &[&sa, &e]))?;
     tcp.set_read_timeout(Some(Duration::from_secs(8))).ok();
     let name = if pinned.sni.trim().is_empty() { pinned.address.clone() } else { pinned.sni.clone() };
     // no path goes over this one - it asks for a handshake and hangs up - so an
     // unverified certificate costs nothing here, and the line it prints says the
     // certificate is not what this check is about
     tls_probe(tcp, &name, true)?;
-    Ok(format!(
-        "the handshake with {name} completed in {} ms (the certificate is checked by the tunnel itself, not by this check).",
-        t0.elapsed().as_millis()
+    Ok(crate::lang::trf_plain(
+        "the handshake with {} completed in {} ms (the certificate is checked by the tunnel itself, not by this check).",
+        &[&name, &t0.elapsed().as_millis()],
     ))
 }
 
 #[cfg(not(windows))]
 pub fn tls_only(_srv: &crate::link::Server) -> Result<String, String> {
-    Err("the TLS handshake can only be checked in the Windows build.".to_string())
+    Err(crate::lang::tr_plain("the TLS handshake can only be checked in the Windows build.").to_string())
 }
 
 /// TLS for the probe only. A certificate the probe does not like is something
@@ -892,15 +892,16 @@ fn tls_probe(
         b.danger_accept_invalid_certs(true)
             .danger_accept_invalid_hostnames(true);
     }
-    let c = b.build().map_err(|e| format!("TLS could not be set up: {e}"))?;
+    let c = b.build().map_err(|e| crate::lang::trf_plain("TLS could not be set up: {}", &[&e]))?;
     c.connect(name, tcp).map_err(|e| {
         if insecure_allowed {
-            format!("the TLS handshake failed: {e}")
+            crate::lang::trf_plain("the TLS handshake failed: {}", &[&e])
         } else {
-            format!(
+            crate::lang::trf_plain(
                 "the certificate did not verify, so the probe stopped before sending the \
-                 server's path over it: {e}. Allow insecure for this server if you want the \
-                 probe to go ahead anyway"
+                 server's path over it: {}. Allow insecure for this server if you want the \
+                 probe to go ahead anyway",
+                &[&e],
             )
         }
     })

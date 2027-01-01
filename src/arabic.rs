@@ -211,13 +211,46 @@ pub fn tip_text(s: &str, max_w: f32, measure: &mut dyn FnMut(&str) -> f32) -> St
         .join("\n")
 }
 
+/// A bracketed group is one word.
+///
+/// "Connection refused (os error 111)." broke between "error" and "111)", which
+/// leaves a fragment starting with a closing bracket at the right edge of an
+/// Arabic line - the first thing the eye meets. A group that opens and closes
+/// inside the string stays whole, so the break lands before it instead.
+fn words_of(logical: &str) -> Vec<String> {
+    fn depth(w: &str) -> i32 {
+        w.chars()
+            .map(|c| match c {
+                '(' | '[' | '\u{00ab}' => 1,
+                ')' | ']' | '\u{00bb}' => -1,
+                _ => 0,
+            })
+            .sum()
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut open = 0i32;
+    for w in logical.split(' ') {
+        if open > 0 {
+            if let Some(last) = out.last_mut() {
+                last.push(' ');
+                last.push_str(w);
+            }
+            open += depth(w);
+        } else {
+            open = depth(w);
+            out.push(w.to_string());
+        }
+    }
+    out
+}
+
 /// The text cut into lines no wider than `max_w`, in reading order and before
 /// any shaping: what a left-to-right renderer wraps is the logical text.
 pub fn wrap_lines(s: &str, max_w: f32, measure: &mut dyn FnMut(&str) -> f32) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for logical in s.split('\n') {
         let mut line = String::new();
-        for word in logical.split(' ') {
+        for word in words_of(logical) {
             let candidate = if line.is_empty() {
                 word.to_string()
             } else {

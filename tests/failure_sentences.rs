@@ -850,7 +850,7 @@ fn a_failed_row_speaks_his_language_in_every_piece() {
             Step::skipped(Layer::Upgrade, "skipped"),
         ];
         let verdict = preflight::verdict(&steps);
-        let tip = preflight::row_sentence(&verdict);
+        let tip = preflight::row_sentence(&verdict, true);
         (verdict, tip)
     };
     lang::set(Lang::Arabic);
@@ -876,5 +876,59 @@ fn a_failed_row_speaks_his_language_in_every_piece() {
     lang::set(Lang::English);
     let (_, english) = ask();
     assert!(!has_arabic(&english), "the English window says {english:?}");
+
+    // every layer that has a producer of its own, not only TCP: a wrong path or
+    // a wrong front hits TLS or the upgrade first, and those were the last two
+    // sentences still in English
+    lang::set(Lang::Arabic);
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+    let port = listener.local_addr().expect("an address").port();
+    drop(listener);
+    let srv = Server {
+        address: "127.0.0.1".into(),
+        port,
+        protocol: "vless".into(),
+        uuid: "11111111-1111-1111-1111-111111111111".into(),
+        network: "ws".into(),
+        security: "tls".into(),
+        ..Default::default()
+    };
+    for (layer, detail) in [
+        (Layer::Tls, v2rayrust::probe::tls_only(&srv).err().unwrap_or_default()),
+        (Layer::Upgrade, v2rayrust::probe::ws_probe(&srv, false).err().unwrap_or_default()),
+    ] {
+        assert!(!detail.is_empty(), "{} produced no sentence", layer.name());
+        let steps = vec![
+            Step::ok(Layer::Names, "answered"),
+            Step::ok(Layer::SystemResolver, "answered"),
+            Step::ok(Layer::Tcp, "opened"),
+            Step::failed(layer, detail.clone()),
+            Step::skipped(Layer::Upgrade, "skipped"),
+        ];
+        let verdict = preflight::verdict(&steps);
+        let tip = preflight::row_sentence(&verdict, true);
+        assert!(has_arabic(&tip), "the {} sentence is English: {tip:?}", layer.name());
+        assert!(!tip.contains("{}"), "a hole was never filled: {tip:?}");
+        for line in tip.lines() {
+            let drawn = v2rayrust::arabic::shape_in(line, true).into_owned();
+            assert_eq!(unjoined(&drawn), 0, "the {} line is unjoined: {line:?}", layer.name());
+        }
+    }
+
+    // the case the pictures found: every layer answered and the row still says
+    // it failed, so the sentence must not say that nothing failed
+    let all_ok = preflight::verdict(&[
+        Step::ok(Layer::Names, "answered"),
+        Step::ok(Layer::SystemResolver, "answered"),
+        Step::ok(Layer::Tcp, "opened"),
+        Step::skipped(Layer::Tls, "skipped"),
+        Step::skipped(Layer::Upgrade, "skipped"),
+    ]);
+    let quiet = preflight::row_sentence(&all_ok, false);
+    assert!(
+        !quiet.contains(&v2rayrust::lang::tr_plain("nothing failed")),
+        "a failed row says nothing failed: {quiet:?}"
+    );
+    assert!(has_arabic(&quiet), "the all-answered sentence is English: {quiet:?}");
     lang::set(Lang::Arabic);
 }
