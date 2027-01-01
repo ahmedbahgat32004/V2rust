@@ -13,6 +13,8 @@
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
+use crate::lang::{tr_plain, trf_plain};
+
 /// The layers, in the order a connection crosses them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
@@ -31,6 +33,8 @@ pub enum Layer {
 }
 
 impl Layer {
+    /// The layer's name for the diagnostics bundle, which is a file read next
+    /// to the code, so it stays English whatever the window is drawing in.
     pub fn name(self) -> &'static str {
         match self {
             Layer::Names => "the DNS used for names",
@@ -38,6 +42,18 @@ impl Layer {
             Layer::Tcp => "the TCP connection to the server",
             Layer::Tls => "the TLS handshake",
             Layer::Upgrade => "the upgrade request to the server",
+        }
+    }
+
+    /// What the window calls it, unshaped: the sentence it goes into is shaped
+    /// once, at the end, and a shaped argument would stop that happening.
+    pub fn title(self) -> &'static str {
+        match self {
+            Layer::Names => tr_plain("the DNS used for names"),
+            Layer::SystemResolver => tr_plain("this machine's own resolver"),
+            Layer::Tcp => tr_plain("the TCP connection to the server"),
+            Layer::Tls => tr_plain("the TLS handshake"),
+            Layer::Upgrade => tr_plain("the upgrade request to the server"),
         }
     }
 }
@@ -97,32 +113,67 @@ pub fn verdict(steps: &[Step]) -> String {
                 .skip(1)
                 .filter(|s| s.state == State::Failed)
                 .count();
-            let more = if after > 0 {
-                format!(" {} more layer(s) failed below it, and they are in the list, but this is the one to fix first.", after)
-            } else {
-                String::new()
-            };
-            format!(
-                "The first thing that failed is {}. {}{more}",
-                first.layer.name(),
-                first.detail
-            )
+            // One sentence per line, and the layer's own detail on a line of
+            // its own. The detail can arrive shaped (the names layer's sentence
+            // is built by the DNS code) and a shaped run inside an Arabic
+            // sentence stops the whole line being joined - so it is never put
+            // inside one. Each line is shaped on its own where it is drawn.
+            let mut out = trf_plain(
+                "The first thing that failed is {}.",
+                &[&first.layer.title()],
+            );
+            out.push('\n');
+            out.push_str(&first.detail);
+            if after > 0 {
+                out.push('\n');
+                out.push_str(&trf_plain(
+                    " {} more layer(s) failed below it, and they are in the list, but this is the one to fix first.",
+                    &[&after],
+                ));
+            }
+            out
         }
         None => {
             let checked = steps.iter().filter(|s| s.state == State::Ok).count();
             let skipped = steps.iter().filter(|s| s.state == State::Skipped).count();
             let tail = if skipped > 0 {
-                format!(" {skipped} layer(s) do not apply to this server and are marked skipped.")
+                trf_plain(
+                    " {} layer(s) do not apply to this server and are marked skipped.",
+                    &[&skipped],
+                )
             } else {
                 String::new()
             };
-            format!(
-                "Every layer that applies answered: {checked} checked, nothing failed. That is the \
-                 network path only - it does not say the server accepts this account or this \
-                 transport.{tail}"
-            )
+            let mut out = trf_plain(
+                "Every layer that applies answered: {} checked, nothing failed. That is the network \
+                 path only - it does not say the server accepts this account or this transport.",
+                &[&checked],
+            );
+            out.push_str(&tail);
+            out
         }
     }
+}
+
+/// The sentence a failed row shows when the pointer is on its number.
+///
+/// One line per thought, because the row's tooltip is a paragraph: each line is
+/// shaped on its own, so a line that is already shaped - the walk's verdict can
+/// carry a sentence the DNS code built - is left exactly as it is, and a line
+/// written here is joined properly.
+///
+pub fn row_sentence(reason: &str) -> String {
+    let mut out = trf_plain(
+        "No number for this server: the core sent a real request through it and no answer came back.",
+        &[],
+    );
+    if !reason.trim().is_empty() {
+        out.push('\n');
+        out.push_str(reason.trim());
+    }
+    out.push('\n');
+    out.push_str(&trf_plain("Click to ping this server again.", &[]));
+    out
 }
 
 /// The block that goes at the top of a diagnostics bundle.
@@ -152,7 +203,10 @@ pub fn tcp_layer(addr: &str, port: u16, cap: Duration) -> Step {
         Err(_) => {
             return Step::failed(
                 Layer::Tcp,
-                format!("{addr}:{port} is not an address this machine can dial."),
+                trf_plain(
+                    "{}:{} is not an address this machine can dial.",
+                    &[&addr, &port],
+                ),
             )
         }
     };
@@ -160,14 +214,18 @@ pub fn tcp_layer(addr: &str, port: u16, cap: Duration) -> Step {
     match TcpStream::connect_timeout(&sa, cap) {
         Ok(_) => Step::ok(
             Layer::Tcp,
-            format!("{addr}:{port} accepted a connection in {} ms.", t0.elapsed().as_millis()),
+            trf_plain(
+                "{}:{} accepted a connection in {} ms.",
+                &[&addr, &port, &t0.elapsed().as_millis()],
+            ),
         ),
         Err(e) => Step::failed(
             Layer::Tcp,
-            format!(
-                "connecting to {addr}:{port} failed after {} ms: {e}. Either nothing is listening \
-                 there, or something between this machine and the server drops that port.",
-                t0.elapsed().as_millis()
+            trf_plain(
+                "connecting to {}:{} failed after {} ms: {}. Either nothing is listening there, or \
+                 something between this machine and the server drops that port. Try another port, \
+                 or another server.",
+                &[&addr, &port, &t0.elapsed().as_millis(), &e],
             ),
         ),
     }
@@ -232,15 +290,18 @@ pub fn walk_server(
             if let Ok(ip) = host.parse::<std::net::IpAddr>() {
                 return Ok((
                     Some(ip),
-                    format!("the server's address is {ip}, an address: nothing has to be looked up."),
+                    trf_plain(
+                        "the server's address is {}, an address: nothing has to be looked up.",
+                        &[&ip],
+                    ),
                 ));
             }
             if resolver.plain_addr().is_some() && crate::dns::doh_url_of(&resolver).is_none() {
                 return Ok((
                     None,
-                    format!(
+                    trf_plain(
                         "the resolver in Settings is {}, an address: nothing has to be looked up for it.",
-                        resolver.summary()
+                        &[&resolver.summary()],
                     ),
                 ));
             }
@@ -256,11 +317,15 @@ pub fn walk_server(
         let host = host.clone();
         move || -> Result<String, String> {
             match crate::probe::via_system(&host) {
-                Ok(ms) => Ok(format!("this machine's resolver answered {host} in {ms} ms.")),
-                Err(e) => Err(format!(
-                    "this machine's resolver could not answer for {host}: {e}. That is the \
-                     resolver the browser uses too, so a browser that works means the \
-                     answer is being cached somewhere rather than resolved."
+                Ok(ms) => Ok(trf_plain(
+                    "this machine's resolver answered {} in {} ms.",
+                    &[&host, &ms],
+                )),
+                Err(e) => Err(trf_plain(
+                    "this machine's resolver could not answer for {}: {}. That is the resolver the \
+                     browser uses too, so a browser that works means the answer is being cached \
+                     somewhere rather than resolved.",
+                    &[&host, &e],
                 )),
             }
         }
@@ -392,10 +457,16 @@ pub fn walk(parts: Parts<'_>, cap: Duration, mut on_step: impl FnMut(Step)) {
             if names_failed {
                 Step::skipped(
                     Layer::Tcp,
-                    "no address for the server: the layer above it did not answer.".to_string(),
+                    trf_plain(
+                        "no address for the server: the layer above it did not answer.",
+                        &[],
+                    ),
                 )
             } else {
-                Step::failed(Layer::Tcp, format!("{} has no address to dial.", parts.host))
+                Step::failed(
+                    Layer::Tcp,
+                    trf_plain("{} has no address to dial.", &[&parts.host]),
+                )
             }
         }
     };
@@ -404,9 +475,12 @@ pub fn walk(parts: Parts<'_>, cap: Duration, mut on_step: impl FnMut(Step)) {
 
     let wants_tls = matches!(parts.security, "tls" | "reality");
     let step = if !wants_tls {
-        Step::skipped(Layer::Tls, format!("this link asks for no TLS ({}).", parts.security))
+        Step::skipped(
+            Layer::Tls,
+            trf_plain("this link asks for no TLS ({}).", &[&parts.security]),
+        )
     } else if !tcp_ok {
-        Step::skipped(Layer::Tls, "the connection above it did not open.".to_string())
+        Step::skipped(Layer::Tls, trf_plain("the connection above it did not open.", &[]))
     } else {
         match (parts.tls)() {
             Ok(d) => Step::ok(Layer::Tls, d),
@@ -420,10 +494,16 @@ pub fn walk(parts: Parts<'_>, cap: Duration, mut on_step: impl FnMut(Step)) {
     let step = if !has_upgrade {
         Step::skipped(
             Layer::Upgrade,
-            format!("this link uses the {} transport, which has no upgrade request.", parts.network),
+            trf_plain(
+                "this link uses the {} transport, which has no upgrade request.",
+                &[&parts.network],
+            ),
         )
     } else if !tcp_ok || !tls_ok {
-        Step::skipped(Layer::Upgrade, "the connection above it did not open.".to_string())
+        Step::skipped(
+            Layer::Upgrade,
+            trf_plain("the connection above it did not open.", &[]),
+        )
     } else {
         match (parts.upgrade)() {
             Ok(d) => Step::ok(Layer::Upgrade, d),

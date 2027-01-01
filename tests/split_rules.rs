@@ -250,7 +250,7 @@ fn no_label_is_written_in_place() {
             .unwrap_or("?");
         let mut n = 0;
         for d in drawn_strings(&text) {
-            if d.wired || !d.lit.contains(' ') {
+            if d.wired {
                 continue;
             }
             // a string of nothing but holes and punctuation is not a label

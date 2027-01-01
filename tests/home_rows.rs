@@ -476,3 +476,91 @@ fn no_home_row_text_reaches_the_painter_unjoined() {
     }
     v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
 }
+
+/// The failed row and the sentence under it, at both widths and in both
+/// languages, as a picture.
+///
+/// The sentence is the one the row hands egui when the pointer is on the
+/// number, drawn in the tooltip frame egui would draw it in. A real hover
+/// cannot happen on a box with no pointer, so the frame is drawn directly -
+/// the words, the wrapping and the shaping are the ones the window uses.
+#[test]
+fn a_failed_row_and_its_sentence_draw_at_both_widths_and_both_languages() {
+    use v2rayrust::lang::{self, Lang};
+    use v2rayrust::preflight::{self, Layer, State, Step};
+
+    let _lang = lang_lock();
+    for (lang, w, name) in [
+        (Lang::Arabic, 980, "failed-row-ar-980.png"),
+        (Lang::Arabic, 520, "failed-row-ar-520.png"),
+        (Lang::English, 980, "failed-row-en-980.png"),
+        (Lang::English, 520, "failed-row-en-520.png"),
+    ] {
+        lang::set(lang);
+        // a real walk over a closed port, so the sentence is the one a failed
+        // row really gets
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        drop(listener);
+        let closed = preflight::tcp_layer("127.0.0.1", port, std::time::Duration::from_millis(400));
+        assert_eq!(closed.state, State::Failed, "a closed port is a failure");
+        let verdict = preflight::verdict(&[
+            Step::ok(Layer::Names, "answered"),
+            Step::ok(Layer::SystemResolver, "answered"),
+            closed,
+            Step::skipped(Layer::Tls, "skipped"),
+            Step::skipped(Layer::Upgrade, "skipped"),
+        ]);
+        let sentence = preflight::row_sentence(&verdict);
+
+        let ctx = support::context("Inter", "dark");
+        let pal = support::pal(&ctx);
+        let path = support::picture(name);
+        let Some(lit) = support::frame_png(&ctx, w, 380, &path, |ui| {
+            ui.add_space(10.0);
+            let mut spots: Vec<(&'static str, egui::Rect)> = Vec::new();
+            let rect = egui::Rect::from_min_size(
+                ui.cursor().min,
+                egui::vec2(ui.available_width(), 62.0),
+            );
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            let g = RowGeom::of(rect);
+            let view = ServerRowView {
+                name: "Amsterdam",
+                addr: "ams1.example.net:443",
+                proto: "VMESS + WS",
+                cert: None,
+                latency: Some((v2rayrust::page::home::failed_word(), pal.err)),
+                picked: false,
+                live: false,
+                locked: false,
+                lift: 0.0,
+            };
+            draw_server_row(&mut child, &pal, &view, &g, [false; 3], &mut spots);
+            // and the sentence, in the frame egui draws a tooltip in
+            ui.add_space(78.0);
+            // wrapped and shaped by the same function the window hands egui, at
+            // the width a tooltip is drawn at: a label that wraps the shaped
+            // text again would put its lines in the wrong order
+            let text = v2rayrust::page::tip(ui, &sentence);
+            let layout = if v2rayrust::lang::get() == Lang::Arabic {
+                egui::Layout::right_to_left(egui::Align::TOP)
+            } else {
+                egui::Layout::left_to_right(egui::Align::TOP)
+            };
+            ui.with_layout(layout, |ui| {
+                egui::Frame::popup(ui.style())
+                    .fill(pal.card)
+                    .show(ui, |ui| {
+                        ui.label(egui::RichText::new(text).size(12.0).color(pal.text));
+                    });
+            });
+        }) else {
+            eprintln!("no wgpu adapter on this machine, so no picture was made");
+            return;
+        };
+        assert!(lit > 3000, "{name} came back with {lit} lit pixels at {w} points");
+        eprintln!("{name}: {lit} lit pixels at {w} points");
+    }
+    lang::set(Lang::Arabic);
+}

@@ -743,12 +743,13 @@ impl App {
                 ),
             ),
             Some(Err(e)) => (
-                "failed".to_string(),
+                v2rayrust::page::home::failed_word().to_string(),
                 p.err,
-                trf(
-                    "No number for this server. {}. The core tried a real request through it and did not get an answer back.",
-                    &[&e],
-                ),
+                // built as lines and shaped where it is drawn: the walk's
+                // verdict can carry a line the DNS code already shaped, and a
+                // shaped run inside an Arabic sentence stops the whole sentence
+                // being joined
+                v2rayrust::preflight::row_sentence(&e),
             ),
             None => {
                 // a row that is still being measured shows its own clock, so a
@@ -852,7 +853,7 @@ impl App {
         // the latency readout, clicked to re-ping this server
         if !text.is_empty() {
             let r = ui.interact(g.ping, ui.id().with(("ping", idx)), egui::Sense::click());
-            if r.on_hover_text(trf("{} Click to ping this server again", &[&tip]))
+            if r.on_hover_text(Self::tip(ui, &tip))
                 .clicked()
             {
                 self.row_hit = true;

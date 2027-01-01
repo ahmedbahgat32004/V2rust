@@ -786,3 +786,95 @@ fn the_add_server_hints_speak_his_language() {
         speaks_his_language("an add-server hint", &a, &e);
     }
 }
+
+/// How much Arabic in a string is still in the unshaped block, 0600-06FF.
+///
+/// Shaped Arabic is presentation forms (FE70-FEFF), and that is what a
+/// left-to-right renderer has to receive. A letter still in 0600-06FF after
+/// shaping is a letter drawn on its own, unjoined - the defect this file keeps
+/// finding - so zero is the only passing number for a line that is drawn.
+/// Tatweel (U+0640) is the kashida in "الـ core" and the marks are vowels: the
+/// shaper leaves both as they are, so they are not evidence of anything.
+fn unjoined(s: &str) -> usize {
+    s.chars()
+        .filter(|c| {
+            let u = *c as u32;
+            (0x0620..=0x064A).contains(&u) && u != 0x0640
+        })
+        .count()
+}
+
+/// The row a failed test leaves behind, in his language, all of it.
+///
+/// This is the sharpest version of the judge's finding. The row itself said
+/// "failed" in English inside an Arabic window, and the sentence under it was
+/// an Arabic template with a whole English paragraph dropped into its hole -
+/// and the Arabic half of that sentence was drawn unjoined, because a shaped
+/// run anywhere in a string makes the shaper treat the whole string as already
+/// shaped. So the word and every line of the sentence are checked here, one
+/// line at a time, and a line that is already shaped is allowed to stay as it
+/// is: what is not allowed is Arabic left unjoined.
+#[test]
+fn a_failed_row_speaks_his_language_in_every_piece() {
+    use v2rayrust::preflight::{self, Layer, State, Step};
+
+    let _g = lang_lock();
+
+    // the word on the row
+    lang::set(Lang::Arabic);
+    let word = v2rayrust::page::home::failed_word();
+    assert!(has_arabic(word), "the row says {word:?} in an Arabic window");
+    assert_eq!(unjoined(word), 0, "the row's word is drawn unjoined: {word:?}");
+    lang::set(Lang::English);
+    assert_eq!(
+        v2rayrust::page::home::failed_word(),
+        "failed",
+        "the English window says something else"
+    );
+
+    // the sentence under it, from the walk that writes it: a real dial to a
+    // port nothing is listening on, so the line is the one a failed row gets.
+    // Built again for each language, because the layer's own line is written in
+    // the language that was set when it was walked.
+    let ask = || {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        drop(listener);
+        let closed = preflight::tcp_layer("127.0.0.1", port, std::time::Duration::from_millis(400));
+        assert_eq!(closed.state, State::Failed, "a closed port is a failure: {closed:?}");
+        let steps = vec![
+            Step::ok(Layer::Names, "answered"),
+            Step::ok(Layer::SystemResolver, "answered"),
+            closed,
+            Step::skipped(Layer::Tls, "skipped"),
+            Step::skipped(Layer::Upgrade, "skipped"),
+        ];
+        let verdict = preflight::verdict(&steps);
+        let tip = preflight::row_sentence(&verdict);
+        (verdict, tip)
+    };
+    lang::set(Lang::Arabic);
+    let (verdict, tip) = ask();
+
+    assert!(has_arabic(&tip), "the sentence under the row is English: {tip:?}");
+    assert!(!tip.contains("{}"), "a hole was never filled: {tip:?}");
+    assert!(
+        verdict.lines().next().unwrap_or_default().contains(Layer::Tcp.title()),
+        "the sentence does not name the layer that failed: {verdict:?}"
+    );
+    for line in tip.lines() {
+        let drawn = v2rayrust::arabic::shape_in(line, true).into_owned();
+        assert_eq!(
+            unjoined(&drawn),
+            0,
+            "a line is drawn unjoined, which is what a shaped argument inside an \
+             Arabic sentence does: {line:?} shaped to {drawn:?}"
+        );
+    }
+
+    // and in English there is no Arabic at all
+    lang::set(Lang::English);
+    let (_, english) = ask();
+    assert!(!has_arabic(&english), "the English window says {english:?}");
+    lang::set(Lang::Arabic);
+}
