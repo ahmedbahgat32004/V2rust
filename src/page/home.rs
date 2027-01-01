@@ -147,14 +147,18 @@ pub fn draw_server_row(
     // one bar, and its colour is the state: the tunnel's row is the accent,
     // a picked row is the mauve
     if r.live || r.picked {
-        ui.painter().rect_filled(
-            egui::Rect::from_min_size(
-                egui::pos2(
-                    if crate::page::lead_right() { rr.right() - 9.0 } else { rr.left() + 6.0 },
-                    rr.center().y - 13.0,
-                ),
-                egui::vec2(3.0, 26.0),
+        // one rect, painted and recorded: the spot used to be recorded at the
+        // left edge while the bar was painted at the right one in Arabic, so the
+        // colour editor's outline hung outside the card, marking nothing
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(
+                if crate::page::lead_right() { rr.right() - 9.0 } else { rr.left() + 6.0 },
+                rr.center().y - 13.0,
             ),
+            egui::vec2(3.0, 26.0),
+        );
+        ui.painter().rect_filled(
+            bar,
             Rounding::same(2.0),
             if r.live { p.accent } else { p.sel_bar },
         );
@@ -164,10 +168,7 @@ pub fn draw_server_row(
             } else {
                 crate::preview::role::SEL_BAR
             },
-            egui::Rect::from_min_size(
-                egui::pos2(rr.left() + 6.0, rr.center().y - 13.0),
-                egui::vec2(3.0, 26.0),
-            ),
+            bar,
         ));
     }
     let rtl = crate::page::lead_right();
@@ -189,14 +190,25 @@ pub fn draw_server_row(
     } else {
         crate::preview::role::TEXT
     };
-    spots.push((ink, egui::Rect::from_min_size(egui::pos2(tx, rr.top() + 12.0), egui::vec2(tmax.max(20.0), 34.0))));
+    // The words are anchored at `tx` and run away from it, so their rects have
+    // to run the same way: anchored at the right edge in Arabic they used to
+    // extend to the right, and the colour editor's outline hung outside the card
+    // marking nothing.
+    let words_rect = |top: f32, h: f32| {
+        let w = tmax.max(20.0);
+        egui::Rect::from_min_size(
+            egui::pos2(if rtl { tx - w } else { tx }, rr.top() + top),
+            egui::vec2(w, h),
+        )
+    };
+    spots.push((ink, words_rect(12.0, 34.0)));
     spots.push((
         if r.locked {
             crate::preview::role::DIM_TEXT
         } else {
             crate::preview::role::ACCENT
         },
-        egui::Rect::from_min_size(egui::pos2(tx, rr.top() + 50.0), egui::vec2(tmax.max(20.0), 12.0)),
+        words_rect(50.0, 12.0),
     ));
     ui.painter().text(
         egui::pos2(tx, rr.top() + 20.0),

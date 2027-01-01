@@ -353,3 +353,58 @@ fn the_certificate_mark_gets_its_own_line_inside_the_card() {
     }
     v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
 }
+
+/// Every rect the row reports is inside the card it was drawn in.
+///
+/// The colour editor marks those rects, so a rect that runs past the card is an
+/// outline hanging in the page marking nothing - which is what happened in
+/// Arabic, where the words are anchored at the right edge and their rects were
+/// still built to run to the right.
+#[test]
+fn every_spot_a_row_reports_is_inside_its_own_card() {
+    let _lang = lang_lock();
+    for lang in [v2rayrust::lang::Lang::Arabic, v2rayrust::lang::Lang::English] {
+        v2rayrust::lang::set(lang);
+        let ctx = support::context("Inter", "dark");
+        let p: v2rayrust::theme::Pal = support::pal(&ctx);
+        let mut spots: Vec<(&'static str, egui::Rect)> = Vec::new();
+        let mut card = egui::Rect::ZERO;
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(520.0, 88.0), egui::Sense::hover());
+                card = rect;
+                let g = v2rayrust::page::home::RowGeom::of(rect);
+                v2rayrust::page::home::draw_server_row(
+                    ui,
+                    &p,
+                    &v2rayrust::page::home::ServerRowView {
+                        name: "Amsterdam",
+                        addr: "ams1.example.net:443",
+                        proto: "VMESS + WS",
+                        cert: Some("the certificate has expired"),
+                        latency: Some(("42 ms", p.ping_good)),
+                        picked: false,
+                        live: true,
+                        locked: false,
+                        lift: 0.0,
+                    },
+                    &g,
+                    [false; 3],
+                    &mut spots,
+                );
+            });
+        });
+        assert!(!spots.is_empty(), "the row reported nothing");
+        for (role, r) in &spots {
+            assert!(
+                r.left() >= card.left() - 1.0
+                    && r.right() <= card.right() + 1.0
+                    && r.top() >= card.top() - 3.0
+                    && r.bottom() <= card.bottom() + 1.0,
+                "{role} is drawn outside the card: {r:?} against {card:?}"
+            );
+        }
+    }
+    v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
+}
