@@ -242,7 +242,7 @@ pub fn tcp_layer(addr: &str, port: u16, cap: Duration) -> Step {
         Ok(_) => Step::ok(
             Layer::Tcp,
             trf_plain(
-                "{}:{} accepted a connection in {} ms.",
+                "the connection to {}:{} was accepted in {} ms.",
                 &[&addr, &port, &t0.elapsed().as_millis()],
             ),
         ),
@@ -254,27 +254,29 @@ pub fn tcp_layer(addr: &str, port: u16, cap: Duration) -> Step {
             use std::io::ErrorKind;
             let detail = match e.kind() {
                 ErrorKind::ConnectionRefused => trf_plain(
-                    "{}:{} refused the connection: nothing is listening on that port. Try \
-                     another port, or another server.",
+                    "the connection to {}:{} was refused: nothing is listening on that port. \
+                     Try another port, or another server.",
                     &[&addr, &port],
                 ),
                 ErrorKind::TimedOut => trf_plain(
-                    "{}:{} did not answer within {} ms. The server is slow, or the port is \
-                     closed from the other side. Try again, or try another server.",
+                    "the connection to {}:{} did not answer within {} ms. The server is slow, \
+                     or the port is closed from the other side. Try again, or look for another \
+                     server.",
                     &[&addr, &port, &ms],
                 ),
                 ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable => trf_plain(
-                    "{}:{} cannot be reached from this network. Check the address, or turn a VPN \
-                     or a firewall off and try again.",
+                    "there is no route to {}:{} from this network. If another firewall or VPN \
+                     is running, that is what is blocking it; turn it off and try again.",
                     &[&addr, &port],
                 ),
                 ErrorKind::ConnectionReset => trf_plain(
-                    "{}:{} closed the connection as soon as it opened. Something in front of the \
-                     server is refusing it; try another port, or another server.",
+                    "the server at {}:{} closed the connection as soon as it opened. Something in \
+                     front of it is refusing; try another port, or another server.",
                     &[&addr, &port],
                 ),
                 _ => trf_plain(
-                    "{}:{} did not open ({} ms). Try again, or try another server.",
+                    "the connection to {}:{} did not open ({} ms). Try again, or look for \
+                     another server.",
                     &[&addr, &port, &ms],
                 ),
             };

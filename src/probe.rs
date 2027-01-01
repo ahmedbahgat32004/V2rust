@@ -821,7 +821,7 @@ pub fn cert_check(srv: &crate::link::Server) -> Result<crate::cert::CertState, S
     let name = if pinned.sni.trim().is_empty() { pinned.address.clone() } else { pinned.sni.clone() };
     let connector = match native_tls::TlsConnector::new() {
         Ok(c) => c,
-        Err(e) => return Err(crate::lang::trf_plain("TLS could not be set up: {}", &[&e])),
+        Err(e) => return Err(crate::lang::trf_plain("TLS did not start: {}", &[&e])),
     };
     match connector.connect(&name, tcp) {
         Ok(_) => Ok(crate::cert::CertState::Ok),
@@ -858,7 +858,7 @@ pub fn tls_only(srv: &crate::link::Server) -> Result<String, String> {
     // certificate is not what this check is about
     tls_probe(tcp, &name, true)?;
     Ok(crate::lang::trf_plain(
-        "the handshake with {} completed in {} ms (the certificate is checked by the tunnel itself, not by this check).",
+        "the handshake with {} completed in {} ms (the tunnel itself checks the certificate, not this check).",
         &[&name, &t0.elapsed().as_millis()],
     ))
 }
@@ -892,7 +892,7 @@ fn tls_probe(
         b.danger_accept_invalid_certs(true)
             .danger_accept_invalid_hostnames(true);
     }
-    let c = b.build().map_err(|e| crate::lang::trf_plain("TLS could not be set up: {}", &[&e]))?;
+    let c = b.build().map_err(|e| crate::lang::trf_plain("TLS did not start: {}", &[&e]))?;
     c.connect(name, tcp).map_err(|e| {
         if insecure_allowed {
             crate::lang::trf_plain("the TLS handshake failed: {}", &[&e])
