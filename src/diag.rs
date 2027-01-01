@@ -72,6 +72,9 @@ fn sayf(en: &'static str, args: &[&dyn std::fmt::Display]) -> String {
 /// A sentence for a core failure, or None when the core's own words are the
 /// clearest thing available.
 pub fn core_failure(output: &str) -> Option<String> {
+    // the core's own words, with anything that looks like a credential taken
+    // out: this sentence can end up in a bundle he sends
+    let output = &crate::scrub::scrub(output);
     let low = output.to_lowercase();
     if low.contains("wintun") {
         return Some(say(

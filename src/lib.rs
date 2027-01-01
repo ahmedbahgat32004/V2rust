@@ -67,6 +67,7 @@ pub mod fonts;
 pub mod hashfile;
 pub mod dns;
 pub mod preflight;
+pub mod scrub;
 pub mod icons;
 pub mod instance;
 #[cfg(feature = "pages")]

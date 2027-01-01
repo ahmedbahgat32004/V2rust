@@ -376,7 +376,9 @@ fn pump<R: std::io::Read + Send + 'static>(r: R, logs: Logs) {
     crate::cpuprof::spawn_named("core-log", move || {
         let br = BufReader::new(r);
         for line in br.lines().map_while(Result::ok) {
-            let l = line.trim().to_string();
+            // the core's own words, with anything that looks like a credential
+            // taken out: this line goes to the log and to the bundle he sends
+            let l = crate::scrub::scrub(line.trim());
             if !l.is_empty() {
                 push(&logs, l);
             }
@@ -401,7 +403,7 @@ pub fn core_version(core: &Path) -> Option<String> {
             .stdin(Stdio::null())
             .output()
             .ok()?;
-        let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let t = crate::scrub::scrub(String::from_utf8_lossy(&out.stdout).trim());
         if t.is_empty() {
             None
         } else {
@@ -443,7 +445,7 @@ pub fn check_output(core: &Path, config: &Path) -> Result<String, String> {
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("could not run the core to test the config: {e}"))?;
-    let mut msg = String::from_utf8_lossy(&out.stderr).to_string();
+    let mut msg = crate::scrub::scrub(&String::from_utf8_lossy(&out.stderr));
     msg.push_str(&String::from_utf8_lossy(&out.stdout));
     if out.status.success() {
         Ok(msg.trim().to_string())
@@ -467,7 +469,7 @@ fn check_with(core: &Path, args: &[&str], config: &Path) -> Result<(), String> {
     if out.status.success() {
         Ok(())
     } else {
-        let mut msg = String::from_utf8_lossy(&out.stderr).to_string();
+        let mut msg = crate::scrub::scrub(&String::from_utf8_lossy(&out.stderr));
         msg.push_str(&String::from_utf8_lossy(&out.stdout));
         Err(format!("the core rejected this config: {}", msg.trim()))
     }
@@ -490,7 +492,7 @@ pub fn windows_fault(pid: u32) -> Option<crate::crash::Fault> {
         ])
         .output()
         .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = crate::scrub::scrub(&String::from_utf8_lossy(&out.stdout));
     crate::crash::faulting_module(&text, pid)
 }
 
