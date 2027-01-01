@@ -1127,7 +1127,11 @@ pub fn draw_settings<H: SettingsHost>(host: &mut H, ui: &mut egui::Ui) {
                                     &[&if name_dns.is_set() {
                                         name_dns.summary()
                                     } else {
-                                        crate::lang::tr("this machine's own resolver").to_string()
+                                        // plain: this sentence is wrapped and
+                                        // shaped by `paragraph`, and a shaped
+                                        // argument would stop that happening
+                                        crate::lang::tr_plain("this machine's own resolver")
+                                            .to_string()
                                     }],
                                 ),
                                 10.5,

@@ -70,12 +70,17 @@ pub fn paragraph(ui: &mut egui::Ui, text: &str, size: f32, colour: egui::Color32
     // given: a paragraph that lays out wider than its card is a paragraph that
     // runs off the page, which is what the first Settings render showed
     let w = ui.available_width().min(ui.max_rect().width()).max(120.0);
-    let galley = ui.painter().layout(
-        text.to_string(),
-        egui::FontId::proportional(size),
-        colour,
-        w,
-    );
+    // Wrapped first, then shaped, line by line. A paragraph that arrives here
+    // unshaped is drawn as isolated letters that collide with each other - the
+    // DNS line under the resolver was exactly that - and one that arrives shaped
+    // is wrapped inside the shaping, which puts the sentence's first words on
+    // its bottom line. So the width decides the breaks and the shaper decides
+    // the letters, in that order.
+    let font = egui::FontId::proportional(size);
+    let mut measure =
+        |s: &str| ui.fonts(|f| f.layout_no_wrap(s.to_owned(), font.clone(), colour).size().x);
+    let shaped = crate::arabic::shape_wrapped(text, w, &mut measure);
+    let galley = ui.painter().layout(shaped, font, colour, w);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, galley.size().y), egui::Sense::hover());
     let x = if lead_right() {
         rect.right() - galley.size().x

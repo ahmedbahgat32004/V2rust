@@ -75,6 +75,29 @@ pub fn tr(en: &'static str) -> &'static str {
     }
 }
 
+/// The sentence in the window's language, unshaped.
+///
+/// For a caller that will wrap it and shape it afterwards - a paragraph, a
+/// tooltip - and for the argument of a `trf_plain` sentence. `tr` hands back the
+/// shaped Arabic, which is right for a one-line label and wrong here: a shaped
+/// argument inside a plain template makes the whole sentence look already shaped
+/// to the shaper, so the plain part is never joined and its letters are drawn
+/// isolated, on top of each other.
+pub fn tr_plain(en: &'static str) -> &'static str {
+    match get() {
+        Lang::English => en,
+        Lang::Arabic => {
+            let a = ar(en);
+            if a.is_empty() {
+                MISSING.fetch_add(1, Ordering::Relaxed);
+                en
+            } else {
+                a
+            }
+        }
+    }
+}
+
 /// The shaped Arabic for one table entry, kept so a frame costs a lookup.
 fn shaped(en: &'static str, arabic: &'static str) -> &'static str {
     use std::collections::HashMap;

@@ -67,3 +67,52 @@ fn the_settings_page_draws_at_both_widths_and_both_languages() {
     }
     v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
 }
+
+/// Nothing on the page reaches the painter as isolated Arabic letters.
+///
+/// Arabic letters are joined; the presentation forms are what a left-to-right
+/// renderer draws. A string that still holds base letters (U+0621 to U+064A) was
+/// never shaped, and drawn at this size its letters sit on top of each other -
+/// which is exactly what the DNS line under the resolver did, because its
+/// argument had been shaped on its own and the sentence around it then looked
+/// already shaped to the shaper.
+#[test]
+fn no_arabic_reaches_the_painter_unjoined() {
+    let _lang = lang_lock();
+    v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
+    let ctx = support::context("Inter", "dark");
+    let mut host = Fixture::new();
+    host.st.theme = "dark".to_string();
+    let out = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::ScrollArea::vertical().id_salt("shape-gate").show(ui, |ui| {
+                draw_settings(&mut host, ui);
+            });
+        });
+    });
+    let mut unjoined: Vec<String> = Vec::new();
+    let mut arabic_seen = 0usize;
+    for cs in out.shapes.iter() {
+        if let egui::Shape::Text(t) = &cs.shape {
+            let text = t.galley.text();
+            let base: String = text
+                .chars()
+                // letters, and not the tatweel the shaper itself uses to join:
+                // 0x0640 is a connection, not an unjoined letter
+                .filter(|c| matches!(*c as u32, 0x0621..=0x063F | 0x0641..=0x064A))
+                .collect();
+            if !base.is_empty() {
+                arabic_seen += 1;
+                if unjoined.len() < 3 {
+                    unjoined.push(text.chars().take(40).collect());
+                }
+            }
+        }
+    }
+    assert!(
+        arabic_seen == 0,
+        "{arabic_seen} painted string(s) still hold base Arabic letters, so they were drawn \
+         unjoined: {unjoined:?}"
+    );
+    v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
+}
