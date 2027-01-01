@@ -1242,6 +1242,10 @@ impl App {
             rx_preflight: None,
             preflight_steps: Vec::new(),
             preflight_at: None,
+            reasons: v2rayrust::preflight::Reasons::default(),
+            rx_reason: None,
+            reason_key: None,
+            reason_steps: Vec::new(),
             backup_notes_said: false,
             rx_probe: None,
             probed: false,
@@ -2991,101 +2995,14 @@ impl App {
             srv.address, if pair.is_set() { "the DNS from Settings" } else { "the resolver from Settings" }
         ));
         std::thread::spawn(move || {
-            let host = srv.address.trim().to_string();
-            let port = if srv.port == 0 { 443 } else { srv.port };
-            let security = srv.security.clone();
-            let network = srv.network.clone();
-            let cap = Duration::from_millis(1500);
-            let names = {
-                let host = host.clone();
-                let pair = pair.clone();
-                let resolver = resolver.clone();
-                move || -> Result<(Option<std::net::IpAddr>, String), String> {
-                    if pair.is_set() {
-                        return match v2rayrust::dns::resolve_name(&host, &pair, cap) {
-                            Ok((ip, line)) => Ok((Some(ip), line)),
-                            Err(v2rayrust::dns::ServerDnsError::NoSuchName(s)) => Err(s),
-                            Err(v2rayrust::dns::ServerDnsError::NoAnswer(s)) => Err(s),
-                        };
-                    }
-                    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-                        return Ok((
-                            Some(ip),
-                            format!("the server's address is {ip}, an address: nothing has to be looked up."),
-                        ));
-                    }
-                    if resolver.plain_addr().is_some() && v2rayrust::dns::doh_url_of(&resolver).is_none() {
-                        return Ok((
-                            None,
-                            format!(
-                                "the resolver in Settings is {}, an address: nothing has to be looked up for it.",
-                                resolver.summary()
-                            ),
-                        ));
-                    }
-                    let (ip, note, why) = v2rayrust::dns::pin_doh_host(&resolver, cap);
-                    match (ip, why) {
-                        (Some(a), _) => Ok((a.parse().ok(), note)),
-                        (None, Some(w)) => Err(format!("{note} ({w})")),
-                        (None, None) => Err(note),
-                    }
-                }
-            };
-            let system = {
-                let host = host.clone();
-                move || -> Result<String, String> {
-                    match v2rayrust::probe::via_system(&host) {
-                        Ok(ms) => Ok(format!("this machine's resolver answered {host} in {ms} ms.")),
-                        Err(e) => Err(format!(
-                            "this machine's resolver could not answer for {host}: {e}. That is the                              resolver the browser uses too, so a browser that works means the                              answer is being cached somewhere rather than resolved."
-                        )),
-                    }
-                }
-            };
-            let tls = {
-                let srv = srv.clone();
-                move || {
-                    // The verifying handshake first: it is what can see an
-                    // expired or wrong-name certificate even when the app runs
-                    // insecure, and its answer is written against this server so
-                    // the card and the row can show it.
-                    match v2rayrust::probe::cert_check(&srv) {
-                        Ok(state) => {
-                            v2rayrust::cert::note(state);
-                            let line = v2rayrust::probe::tls_only(&srv)?;
-                            Ok(format!("{} {}", line, v2rayrust::cert::log_line(&srv, state)))
-                        }
-                        Err(_) => v2rayrust::probe::tls_only(&srv),
-                    }
-                }
-            };
-            let upgrade = {
-                let srv = srv.clone();
-                move || match v2rayrust::probe::ws_probe(&srv, insecure) {
-                    Ok(a) => {
-                        if a.is_switching() {
-                            Ok(a.summary())
-                        } else {
-                            Err(format!(
-                                "the server answered the upgrade with {}. A working tunnel gets 101                                  Switching Protocols; anything else means the front on that port is                                  not the tunnel, or the path is wrong.",
-                                a.summary()
-                            ))
-                        }
-                    }
-                    Err(e) => Err(e),
-                }
-            };
-            v2rayrust::preflight::walk(
-                v2rayrust::preflight::Parts {
-                    host: &host,
-                    port,
-                    security: &security,
-                    network: &network,
-                    names: Box::new(names),
-                    system: Box::new(system),
-                    tls: Box::new(tls),
-                    upgrade: Box::new(upgrade),
-                },
+            // one copy of the layers: the same function a failed row is walked
+            // with, so the button and the row can never disagree about what a
+            // server's layers are
+            v2rayrust::preflight::walk_server(
+                &srv,
+                pair,
+                resolver,
+                insecure,
                 Duration::from_secs(6),
                 |step| {
                     let _ = tx.send(step);
@@ -3131,6 +3048,68 @@ impl App {
         }
         self.log(v2rayrust::cert::log_line(&srv, state));
         self.save_due = Some(Instant::now());
+    }
+
+    /// The layered walk for a row that failed a ping, one at a time.
+    ///
+    /// The ping endpoint cannot say why a test failed - sing-box throws the
+    /// underlying error away there - so the only way a row can carry a sentence
+    /// is to walk the layers for that server. It is the same `walk` the Log
+    /// page's button runs, on the same server, capped at one at a time.
+    fn tick_reasons(&mut self) {
+        // what the running walk has said so far
+        if let Some(rx) = &self.rx_reason {
+            while let Ok(step) = rx.try_recv() {
+                self.reason_steps.push(step);
+            }
+            // a disconnected channel is the walk ending
+            if matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)) {
+                self.rx_reason = None;
+                if let Some(key) = self.reason_key.take() {
+                    let verdict = v2rayrust::preflight::verdict(&self.reason_steps);
+                    self.lat.insert(key, Err(verdict));
+                }
+                self.reason_steps.clear();
+                self.reasons.finished();
+            }
+        }
+        if self.rx_reason.is_some() {
+            return;
+        }
+        let Some(idx) = self.reasons.take_next() else {
+            return;
+        };
+        let Some(srv) = self.st.servers.get(idx).cloned() else {
+            self.reasons.finished();
+            return;
+        };
+        let pair = v2rayrust::dns::server_name_dns(
+            &v2rayrust::dns::Resolver::from_stored(&self.st.dns),
+            &self.st.dns_primary,
+            &self.st.dns_secondary,
+        );
+        let resolver = v2rayrust::dns::Resolver::from_stored(&self.st.dns);
+        let insecure = self.st.allow_insecure || self.st.insecure_confirmed;
+        let key = srv.key();
+        let (tx, rx) = channel();
+        self.rx_reason = Some(rx);
+        self.reason_key = Some(key);
+        self.reason_steps.clear();
+        std::thread::spawn(move || {
+            v2rayrust::preflight::walk_server(
+                &srv,
+                pair,
+                resolver,
+                insecure,
+                Duration::from_secs(6),
+                |step| {
+                    let _ = tx.send(step);
+                },
+            );
+        });
+        if let Some(c) = &self.ctx {
+            c.request_repaint_after(Duration::from_millis(120));
+        }
     }
 
     /// One pre-flight result per frame, and the verdict when the walk ends.
@@ -3520,11 +3499,17 @@ impl App {
             }
         }
         for (idx, res) in done {
+            if res.is_err() {
+                // "no answer inside the core's timeout" is two words and not a
+                // reason: this row is owed the layered walk, one at a time
+                self.reasons.failed(idx);
+            }
             if let Some(srv) = self.st.servers.get(idx) {
                 self.lat.insert(srv.key(), res);
             }
             self.ping_left = self.ping_left.saturating_sub(1);
         }
+        self.tick_reasons();
         // Our own leftovers from a run that died: reported only if something
         // was actually cleaned, and only once.
         if let Some(rx) = &self.rx_cleanup {

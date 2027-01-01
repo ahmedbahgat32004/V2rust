@@ -235,6 +235,11 @@ struct App {
     rx_preflight: Option<Receiver<v2rayrust::preflight::Step>>,
     preflight_steps: Vec<v2rayrust::preflight::Step>,
     preflight_at: Option<String>,
+    /// Rows that failed a ping and are owed a sentence, walked one at a time.
+    reasons: v2rayrust::preflight::Reasons,
+    rx_reason: Option<Receiver<v2rayrust::preflight::Step>>,
+    reason_key: Option<String>,
+    reason_steps: Vec<v2rayrust::preflight::Step>,
     /// Whether the startup pass over the copies beside the state file has been
     /// reported in the log. Once, because it reads a shared list.
     backup_notes_said: bool,

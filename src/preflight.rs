@@ -195,6 +195,174 @@ pub struct Parts<'a> {
     pub upgrade: Box<dyn Fn() -> Result<String, String> + 'a>,
 }
 
+/// The same walk, for any server in the list.
+///
+/// `walk` needs its four layers built from a server, and until now that was only
+/// ever done for the connected one, behind a button on the Log page. A row that
+/// fails a ping knows nothing but "no answer inside the core's timeout"; this is
+/// the machinery that can say which layer failed, and it is the same machinery,
+/// not a second copy of it.
+///
+/// Everything it needs is owned or cloned into the closures, so a caller can run
+/// it on its own thread.
+pub fn walk_server(
+    srv: &crate::link::Server,
+    pair: crate::dns::ServerDns,
+    resolver: crate::dns::Resolver,
+    insecure: bool,
+    cap: Duration,
+    on_step: impl FnMut(Step),
+) {
+    let host = srv.address.trim().to_string();
+    let port = if srv.port == 0 { 443 } else { srv.port };
+    let security = srv.security.clone();
+    let network = srv.network.clone();
+    let names = {
+        let host = host.clone();
+        let pair = pair.clone();
+        let resolver = resolver.clone();
+        move || -> Result<(Option<std::net::IpAddr>, String), String> {
+            if pair.is_set() {
+                return match crate::dns::resolve_name(&host, &pair, cap) {
+                    Ok((ip, line)) => Ok((Some(ip), line)),
+                    Err(crate::dns::ServerDnsError::NoSuchName(s)) => Err(s),
+                    Err(crate::dns::ServerDnsError::NoAnswer(s)) => Err(s),
+                };
+            }
+            if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+                return Ok((
+                    Some(ip),
+                    format!("the server's address is {ip}, an address: nothing has to be looked up."),
+                ));
+            }
+            if resolver.plain_addr().is_some() && crate::dns::doh_url_of(&resolver).is_none() {
+                return Ok((
+                    None,
+                    format!(
+                        "the resolver in Settings is {}, an address: nothing has to be looked up for it.",
+                        resolver.summary()
+                    ),
+                ));
+            }
+            let (ip, note, why) = crate::dns::pin_doh_host(&resolver, cap);
+            match (ip, why) {
+                (Some(a), _) => Ok((a.parse().ok(), note)),
+                (None, Some(w)) => Err(format!("{note} ({w})")),
+                (None, None) => Err(note),
+            }
+        }
+    };
+    let system = {
+        let host = host.clone();
+        move || -> Result<String, String> {
+            match crate::probe::via_system(&host) {
+                Ok(ms) => Ok(format!("this machine's resolver answered {host} in {ms} ms.")),
+                Err(e) => Err(format!(
+                    "this machine's resolver could not answer for {host}: {e}. That is the \
+                     resolver the browser uses too, so a browser that works means the \
+                     answer is being cached somewhere rather than resolved."
+                )),
+            }
+        }
+    };
+    let tls = {
+        let srv = srv.clone();
+        move || {
+            match crate::probe::cert_check(&srv) {
+                Ok(state) => {
+                    crate::cert::note(state);
+                    let line = crate::probe::tls_only(&srv)?;
+                    Ok(format!("{} {}", line, crate::cert::log_line(&srv, state)))
+                }
+                Err(_) => crate::probe::tls_only(&srv),
+            }
+        }
+    };
+    let upgrade = {
+        let srv = srv.clone();
+        move || match crate::probe::ws_probe(&srv, insecure) {
+            Ok(a) => {
+                if a.is_switching() {
+                    Ok(a.summary())
+                } else {
+                    Err(format!(
+                        "the server answered the upgrade with {}. A working tunnel gets 101 \
+                         Switching Protocols; anything else means the front on that port is \
+                         not the tunnel, or the path is wrong.",
+                        a.summary()
+                    ))
+                }
+            }
+            Err(e) => Err(e),
+        }
+    };
+    walk(
+        Parts {
+            host: &host,
+            port,
+            security: &security,
+            network: &network,
+            names: Box::new(names),
+            system: Box::new(system),
+            tls: Box::new(tls),
+            upgrade: Box::new(upgrade),
+        },
+        cap,
+        on_step,
+    );
+}
+
+/// Which failed rows are waiting for a walk, one at a time.
+///
+/// A ping pass over a large list can fail many rows at once, and each walk is
+/// five network layers with a timeout on every one: running them all would turn
+/// one slow list into a flood of dials from his own address, which is what a
+/// provider reads as an attack. So one at a time, never the same row twice, and
+/// nothing started for a row that is already running.
+#[derive(Default, Debug)]
+pub struct Reasons {
+    pending: std::collections::VecDeque<usize>,
+    running: Option<usize>,
+}
+
+impl Reasons {
+    /// A row failed: it needs a sentence. Ignored if it is already queued or
+    /// already being walked.
+    pub fn failed(&mut self, row: usize) {
+        if self.running == Some(row) || self.pending.contains(&row) {
+            return;
+        }
+        self.pending.push_back(row);
+    }
+
+    /// The next row to walk, or `None` when nothing is waiting or one is
+    /// already running. Named `take_next` rather than `next`: this is not an
+    /// iterator, and a method that reads like one invites a `for` loop that
+    /// would silently drop the row it could not start.
+    pub fn take_next(&mut self) -> Option<usize> {
+        if self.running.is_some() {
+            return None;
+        }
+        self.running = self.pending.pop_front();
+        self.running
+    }
+
+    /// The walk that was running has finished.
+    pub fn finished(&mut self) {
+        self.running = None;
+    }
+
+    /// Nothing waiting and nothing running: the pass is answered.
+    pub fn idle(&self) -> bool {
+        self.running.is_none() && self.pending.is_empty()
+    }
+
+    /// How many rows are still owed a sentence.
+    pub fn waiting(&self) -> usize {
+        self.pending.len() + usize::from(self.running.is_some())
+    }
+}
+
 /// Walk the layers in order, handing each result to `on_step` as it lands.
 ///
 /// The callback is what keeps the window alive: each step is drawn as it
@@ -379,4 +547,34 @@ mod tests {
         assert!(b.trim_end().ends_with(&verdict(&steps)), "{b}");
         assert_eq!(block(&[], "x"), "", "no run, no block");
     }
+    /// One at a time, never twice, and never a row that is already running.
+    ///
+    /// A pass over a large list can fail forty rows at once. Walking them all
+    /// would be forty sequences of five dials from his own address.
+    #[test]
+    fn a_failed_row_is_walked_once_and_only_one_at_a_time() {
+        let mut q = Reasons::default();
+        assert!(q.idle(), "a fresh queue owes nothing");
+        q.failed(3);
+        q.failed(7);
+        q.failed(3); // asked twice, walked once
+        assert_eq!(q.waiting(), 2, "a row asked for twice is queued once");
+
+        assert_eq!(q.take_next(), Some(3), "the first failure is walked first");
+        assert_eq!(q.take_next(), None, "a second walk does not start while one runs");
+        assert_eq!(q.waiting(), 2, "the running row is still owed its sentence");
+
+        q.failed(3); // the row that is running fails again
+        q.finished();
+        assert_eq!(q.take_next(), Some(7), "the next row follows the one that finished");
+        assert_eq!(q.take_next(), None);
+        q.finished();
+        assert!(q.idle(), "both rows answered, so the queue is empty");
+
+        // and a row that failed after its walk was answered is asked again
+        q.failed(3);
+        assert_eq!(q.take_next(), Some(3), "a new failure is a new question");
+    }
+
 }
+

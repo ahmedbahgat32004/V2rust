@@ -1908,10 +1908,13 @@ fn the_sites_that_ask_for_a_repaint_are_the_listed_ones() {
     }
     assert_eq!(
         found.len(),
-        16,
+        17,
         "the number of places that ask for a repaint changed. Adding one is how a window starts \
          polling; if a site is genuinely gone, lower the number here and say which: {found:#?}"
     );
+    // 17 since 1.253: `session::tick_reasons` asks for one while a failed row's
+    // layered walk is running, so the row's sentence lands without a poll - it
+    // is inside `if let Some(c) = &self.ctx`, and the walk ends on its own.
     // The one site that is not inside a condition, and why. It runs once, on the
     // way out: a hidden window can sit in an idle event loop, so the close
     // command is poked awake. If this line moves, the entry moves with it, and a
