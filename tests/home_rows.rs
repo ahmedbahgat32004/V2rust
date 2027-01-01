@@ -317,7 +317,7 @@ fn the_certificate_mark_gets_its_own_line_inside_the_card() {
                         name: "Amsterdam",
                         addr: "ams1.example.net:443",
                         proto: "VMESS + WS",
-                        cert: Some("the certificate has expired"),
+                        cert: Some("cert expired"),
                         latency: Some(("42 ms", p.ping_good)),
                         picked: false,
                         live: false,
@@ -382,7 +382,7 @@ fn every_spot_a_row_reports_is_inside_its_own_card() {
                         name: "Amsterdam",
                         addr: "ams1.example.net:443",
                         proto: "VMESS + WS",
-                        cert: Some("the certificate has expired"),
+                        cert: Some("cert expired"),
                         latency: Some(("42 ms", p.ping_good)),
                         picked: false,
                         live: true,
@@ -405,6 +405,74 @@ fn every_spot_a_row_reports_is_inside_its_own_card() {
                 "{role} is drawn outside the card: {r:?} against {card:?}"
             );
         }
+    }
+    v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
+}
+
+/// Nothing the Home rows draw is Arabic left as isolated letters.
+///
+/// The same class of defect the Settings page had: a string shaped in one place
+/// and a template that then skipped the shaper, so the words came out unjoined
+/// and sat on top of each other. The Home rows carry a server name, an address,
+/// a transport tag and a certificate mark, and the mark is the one that is
+/// always Arabic, so this draws a row in each language and reads what reached
+/// the painter.
+#[test]
+fn no_home_row_text_reaches_the_painter_unjoined() {
+    let _lang = lang_lock();
+    for lang in [v2rayrust::lang::Lang::Arabic, v2rayrust::lang::Lang::English] {
+        v2rayrust::lang::set(lang);
+        let ctx = support::context("Inter", "dark");
+        let p: v2rayrust::theme::Pal = support::pal(&ctx);
+        let out = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                for (i, name) in ["أمستردام", "Amsterdam"].iter().enumerate() {
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(520.0, 88.0),
+                        egui::Sense::hover(),
+                    );
+                    let g = v2rayrust::page::home::RowGeom::of(rect);
+                    v2rayrust::page::home::draw_server_row(
+                        ui,
+                        &p,
+                        &v2rayrust::page::home::ServerRowView {
+                            name,
+                            addr: "ams1.example.net:443",
+                            proto: "VMESS + WS",
+                            cert: Some("cert expired"),
+                            latency: Some(("42 ms", p.ping_good)),
+                            picked: i == 0,
+                            live: false,
+                            locked: false,
+                            lift: 0.0,
+                        },
+                        &g,
+                        [false; 3],
+                        &mut Vec::new(),
+                    );
+                }
+            });
+        });
+        let mut bad: Vec<String> = Vec::new();
+
+        for cs in out.shapes.iter() {
+            if let egui::Shape::Text(t) = &cs.shape {
+                let text = t.galley.text();
+                let base: String = text
+                    .chars()
+                    .filter(|c| matches!(*c as u32, 0x0621..=0x063F | 0x0641..=0x064A))
+                    .collect();
+                if !base.is_empty() {
+                    bad.push(text.chars().take(40).collect());
+                }
+            }
+        }
+        assert!(
+            bad.is_empty(),
+            "{:?}: {} row string(s) would be drawn unjoined: {bad:?}",
+            lang,
+            bad.len()
+        );
     }
     v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
 }

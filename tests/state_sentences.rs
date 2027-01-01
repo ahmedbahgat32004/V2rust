@@ -216,3 +216,36 @@ fn every_card_sentence_reads_top_to_bottom_at_a_cards_width() {
     assert!(worst.is_empty(), "{worst:#?}");
     lang::set(Lang::English);
 }
+
+/// The card's sentence is shaped when it is drawn, and nothing in it is left as
+/// isolated letters.
+///
+/// The status sentence is built with `trf_plain`, and the card draws it through
+/// the shaper. A shaped argument inside a plain template makes the finished
+/// sentence look already-shaped to the shaper, which then skips it and leaves
+/// the rest of the words unjoined - the defect that turned the DNS line on the
+/// Settings page into a smear. The card is the one line a person reads every
+/// time they connect, so it gets the same check.
+#[test]
+fn no_card_sentence_reaches_the_painter_unjoined() {
+    let _lock = lang_lock();
+    lang::set(Lang::Arabic);
+    let mut bad: Vec<String> = Vec::new();
+    for (name, f) in states() {
+        let text = state::status(&f).text;
+        let drawn = v2rayrust::arabic::shape(&text).to_string();
+        let base: String = drawn
+            .chars()
+            .filter(|c| matches!(*c as u32, 0x0621..=0x063F | 0x0641..=0x064A))
+            .collect();
+        if !base.is_empty() {
+            bad.push(format!("{name}: {}", drawn.chars().take(50).collect::<String>()));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "{} card sentence(s) would be drawn unjoined: {bad:?}",
+        bad.len()
+    );
+    lang::set(Lang::Arabic);
+}
