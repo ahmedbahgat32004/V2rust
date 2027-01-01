@@ -117,7 +117,7 @@ pub fn tip(ui: &egui::Ui, text: &str) -> String {
     let width = (ui.style().spacing.tooltip_width - 12.0).max(160.0);
     let mut measure =
         |s: &str| ui.fonts(|f| f.layout_no_wrap(s.to_owned(), font.clone(), colour).size().x);
-    crate::arabic::shape_wrapped(text, width, &mut measure)
+    crate::arabic::tip_text(text, width, &mut measure)
 }
 
 /// The width of the strip the page's own scrollbar lives in.

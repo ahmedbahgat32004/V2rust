@@ -187,6 +187,33 @@ pub fn shape_wrapped(s: &str, max_w: f32, measure: &mut dyn FnMut(&str) -> f32) 
         return s.to_string();
     }
     let rtl = is_rtl_base(s);
+    wrap_lines(s, max_w, measure)
+        .iter()
+        .map(|l| shape_in(l, rtl).to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A tooltip: wrapped at the width it is drawn at, in either language.
+///
+/// `shape_wrapped` returns an English string untouched, which is right for a
+/// paragraph egui will wrap itself and wrong for a tooltip that is drawn where
+/// it was measured: the English sentence ran past the edge of a 520 window
+/// while the Arabic one wrapped, because only the Arabic one was wrapped here
+/// at all. So this wraps first, in both languages, and shapes the lines that
+/// need it.
+pub fn tip_text(s: &str, max_w: f32, measure: &mut dyn FnMut(&str) -> f32) -> String {
+    let rtl = is_rtl_base(s);
+    wrap_lines(s, max_w, measure)
+        .iter()
+        .map(|l| shape_in(l, rtl).to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The text cut into lines no wider than `max_w`, in reading order and before
+/// any shaping: what a left-to-right renderer wraps is the logical text.
+pub fn wrap_lines(s: &str, max_w: f32, measure: &mut dyn FnMut(&str) -> f32) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for logical in s.split('\n') {
         let mut line = String::new();
@@ -207,10 +234,7 @@ pub fn shape_wrapped(s: &str, max_w: f32, measure: &mut dyn FnMut(&str) -> f32) 
         }
         out.push(line);
     }
-    out.iter()
-        .map(|l| shape_in(l, rtl).to_string())
-        .collect::<Vec<_>>()
-        .join("\n")
+    out
 }
 
 /// The same, with the direction of the line decided by the caller.

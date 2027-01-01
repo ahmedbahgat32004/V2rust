@@ -515,6 +515,9 @@ fn a_failed_row_and_its_sentence_draw_at_both_widths_and_both_languages() {
 
         let ctx = support::context("Inter", "dark");
         let pal = support::pal(&ctx);
+        // the width a tooltip is drawn at, and the font it is drawn in: a line
+        // of it may not be wider than that, or it is drawn past the edge of the
+        // window instead of wrapped
         let path = support::picture(name);
         let Some(lit) = support::frame_png(&ctx, w, 380, &path, |ui| {
             ui.add_space(10.0);
@@ -541,8 +544,30 @@ fn a_failed_row_and_its_sentence_draw_at_both_widths_and_both_languages() {
             ui.add_space(78.0);
             // wrapped and shaped by the same function the window hands egui, at
             // the width a tooltip is drawn at: a label that wraps the shaped
-            // text again would put its lines in the wrong order
-            let text = v2rayrust::page::tip(ui, &sentence);
+            // text again would put its lines in the wrong order. A line wider
+            // than that is a line drawn past the edge of the window, which is
+            // what the English sentence did before this check existed.
+            let tip_w = (ui.style().spacing.tooltip_width - 12.0).max(160.0);
+            let text = {
+                let font = egui::FontId::proportional(12.0);
+                let mut measure = |s: &str| {
+                    ui.fonts(|f| f.layout_no_wrap(s.to_owned(), font.clone(), pal.text).size().x)
+                };
+                let text = v2rayrust::arabic::tip_text(&sentence, tip_w, &mut measure);
+                for line in text.lines() {
+                    let lw = measure(line);
+                    assert!(
+                        lw <= tip_w + 1.0,
+                        "{name}: a tooltip line is {lw} wide in a {tip_w} tooltip, so it is drawn \
+                         past the edge: {line:?}"
+                    );
+                    assert!(
+                        lw <= w as f32,
+                        "{name}: a tooltip line is {lw} wide in a {w} window: {line:?}"
+                    );
+                }
+                text
+            };
             let layout = if v2rayrust::lang::get() == Lang::Arabic {
                 egui::Layout::right_to_left(egui::Align::TOP)
             } else {
@@ -552,7 +577,12 @@ fn a_failed_row_and_its_sentence_draw_at_both_widths_and_both_languages() {
                 egui::Frame::popup(ui.style())
                     .fill(pal.card)
                     .show(ui, |ui| {
-                        ui.label(egui::RichText::new(text).size(12.0).color(pal.text));
+                        // already wrapped at the width a tooltip is drawn at:
+                        // a label that wrapped it again would move the lines
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&text).size(12.0).color(pal.text))
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                        );
                     });
             });
         }) else {
