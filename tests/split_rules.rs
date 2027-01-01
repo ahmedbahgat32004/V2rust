@@ -856,6 +856,8 @@ fn latin_words_inside_arabic_sentences_are_printed() {
         "Google", "Cloudflare", "WARP", "gvisor", "static-RSA", "example.com", "Resolve",
         "V2RayRust", "sing-box", "MASQUE", "HTTP/3", "SSH", "UWP", "Windows", "Android", "iOS",
         "JSON", "URL", "VMESS", "VLESS", "TROJAN", "WS", "GRPC", "REALITY", "SOCKS", "MTU",
+        // the core is named in Latin by his own decision, so it sits beside them
+        "Core",
     ];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files: Vec<std::path::PathBuf> = ui_files(root);
