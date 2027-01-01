@@ -85,7 +85,7 @@ fn the_home_row_and_the_list_bar_draw_at_both_widths_and_both_languages() {
         let ctx = support::context("Inter", "dark");
         let pal = support::pal(&ctx);
         let path = support::picture(name);
-        let Some(lit) = support::frame_png(&ctx, w, 340, &path, |ui| {
+        let Some(lit) = support::frame_png(&ctx, w, 430, &path, |ui| {
             draw_home_rows(ui, &pal);
         }) else {
             eprintln!("no wgpu adapter on this machine, so no picture was made");
@@ -285,6 +285,71 @@ fn the_orders_are_anchored_to_the_edge_the_page_is_read_from() {
                 boxed.max.x
             );
         }
+    }
+    v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
+}
+
+/// The certificate mark has a line of its own, inside the card.
+///
+/// Beside the transport tag it shared pixels with it: the mark is shaped Arabic
+/// and the tag is Latin, and the two were measured against different strings, so
+/// the gap between them could be negative. On its own line the question does not
+/// arise, and this holds both halves of that: the mark is below the tag, and it
+/// is inside the card that was allocated for it.
+#[test]
+fn the_certificate_mark_gets_its_own_line_inside_the_card() {
+    let _lang = lang_lock();
+    for lang in [v2rayrust::lang::Lang::Arabic, v2rayrust::lang::Lang::English] {
+        v2rayrust::lang::set(lang);
+        let ctx = support::context("Inter", "dark");
+        let p: v2rayrust::theme::Pal = support::pal(&ctx);
+        let mut spots: Vec<(&'static str, egui::Rect)> = Vec::new();
+        let mut card = egui::Rect::ZERO;
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(520.0, 88.0), egui::Sense::hover());
+                card = rect;
+                let g = v2rayrust::page::home::RowGeom::of(rect);
+                v2rayrust::page::home::draw_server_row(
+                    ui,
+                    &p,
+                    &v2rayrust::page::home::ServerRowView {
+                        name: "Amsterdam",
+                        addr: "ams1.example.net:443",
+                        proto: "VMESS + WS",
+                        cert: Some("the certificate has expired"),
+                        latency: Some(("42 ms", p.ping_good)),
+                        picked: false,
+                        live: false,
+                        locked: false,
+                        lift: 0.0,
+                    },
+                    &g,
+                    [false; 3],
+                    &mut spots,
+                );
+            });
+        });
+        let warn = spots
+            .iter()
+            .find(|(r, _)| *r == v2rayrust::preview::role::WARN)
+            .map(|(_, r)| *r)
+            .expect("a row with a certificate mark has a warn rect");
+        let proto = spots
+            .iter()
+            .filter(|(r, _)| *r == v2rayrust::preview::role::ACCENT)
+            .map(|(_, r)| *r)
+            .last()
+            .expect("the transport tag has a rect");
+        assert!(
+            warn.top() >= proto.bottom() - 1.0,
+            "the mark is not below the transport tag: mark {warn:?}, tag {proto:?}"
+        );
+        assert!(
+            warn.bottom() <= card.bottom(),
+            "the mark is outside the card: mark {warn:?}, card {card:?}"
+        );
+        assert!(warn.left() >= card.left() - 1.0 && warn.right() <= card.right() + 1.0);
     }
     v2rayrust::lang::set(v2rayrust::lang::Lang::Arabic);
 }

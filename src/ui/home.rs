@@ -600,8 +600,18 @@ impl App {
     pub(crate) fn server_card(&mut self, ui: &mut egui::Ui, idx: usize, name: &str, addr: &str, proto: &str) {
         let p = self.pal;
         let w = ui.available_width();
+        // A row with a certificate mark is one line taller: the mark sits under
+        // the transport, not on top of it, so a long mark can never land on the
+        // protocol tag and a row that has one is not clipped by its own card.
+        let cert = self
+            .st
+            .servers
+            .get(idx)
+            .map(|s| self.cert_state(&s.key()))
+            .and_then(|c| c.row_mark());
+        let tall = if cert.is_some() { 16.0 } else { 0.0 };
         let (rect, resp) =
-            ui.allocate_exact_size(egui::vec2(w, 68.0), egui::Sense::click_and_drag());
+            ui.allocate_exact_size(egui::vec2(w, 72.0 + tall), egui::Sense::click_and_drag());
         let sel = self.ms_picked(idx);
         // the row the tunnel is using, marked apart from the selection: an
         // accent edge bar and border, never the mauve of a picked row
@@ -792,12 +802,7 @@ impl App {
                 name,
                 addr,
                 proto,
-                cert: self
-                    .st
-                    .servers
-                    .get(idx)
-                    .map(|s| self.cert_state(&s.key()))
-                    .and_then(|c| c.row_mark()),
+                cert,
                 latency,
                 picked: sel,
                 live,

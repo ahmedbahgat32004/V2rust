@@ -222,21 +222,38 @@ pub fn draw_server_row(
         .size()
         .x;
     ui.painter().text(
-        egui::pos2(tx, rr.top() + 56.0),
+        egui::pos2(tx, rr.top() + 54.0),
         anchor,
         fit(ui, r.proto, FontId::proportional(px(10.5)), tmax),
         FontId::proportional(px(10.5)),
         dim(p.accent),
     );
     if let Some(mark) = r.cert {
-        ui.painter().text(
+        // Its own line, under the transport and on the same edge: beside the
+        // tag it shared pixels with it - a shaped Arabic mark is wider than the
+        // Latin tag it sat next to, and the two were measured against different
+        // strings.
+        let _ = proto_w;
+        let _ = talign;
+        let shaped = crate::lang::tr_any_shaped(mark);
+        let drawn = fit(ui, shaped.as_ref(), FontId::proportional(px(10.5)), tmax);
+        let galley = ui
+            .painter()
+            .layout_no_wrap(drawn.to_string(), FontId::proportional(px(10.5)), p.warn);
+        let at = egui::pos2(tx, rr.top() + 72.0);
+        // the mark's own rect, so the editor marks what was painted and a test
+        // can hold it to its own line
+        let mark_rect = egui::Rect::from_min_size(
             egui::pos2(
-                if rtl { tx - proto_w - 8.0 } else { tx + proto_w + 8.0 },
-                rr.top() + 56.0,
+                if rtl { at.x - galley.size().x } else { at.x },
+                at.y - galley.size().y / 2.0,
             ),
-            talign,
-            crate::lang::tr_any_shaped(mark),
-            FontId::proportional(px(10.5)),
+            galley.size(),
+        );
+        spots.push((crate::preview::role::WARN, mark_rect));
+        ui.painter().galley(
+            egui::pos2(mark_rect.left(), mark_rect.top()),
+            galley,
             p.warn,
         );
     }
