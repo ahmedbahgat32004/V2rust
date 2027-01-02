@@ -168,6 +168,11 @@ struct App {
     /// The shadowsocks method, which is asked for only by the protocol that
     /// needs it.
     edit_method: String,
+    /// The SIP003 plugin a shadowsocks server is wrapped in, and its options:
+    /// the only place a shadowsocks server has a WebSocket, a Host header or
+    /// TLS, so these two are its transport and TLS rows.
+    edit_plugin: String,
+    edit_plugin_opts: String,
     /// vless flow, and vmess alterId: the two rows only their own protocol shows.
     edit_flow: String,
     edit_alter: String,

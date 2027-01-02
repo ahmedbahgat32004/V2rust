@@ -22,6 +22,17 @@ pub struct Server {
     pub password: String,
     #[serde(default)]
     pub method: String,
+    /// The SIP003 plugin the core wraps this shadowsocks stream in, by name:
+    /// "v2ray-plugin" or "obfs-local". Empty is a plain shadowsocks server.
+    /// The plugin is where a shadowsocks server gets a transport and TLS at
+    /// all: the core's shadowsocks outbound has neither of its own.
+    #[serde(default)]
+    pub plugin: String,
+    /// The plugin's own options, kept as the one string the link carried:
+    /// "tls;host=example.com;path=/ws". The core parses this string itself, so
+    /// it is stored and handed over exactly, and the editor shows it as it is.
+    #[serde(default)]
+    pub plugin_opts: String,
     #[serde(default)]
     pub alter_id: u16,
     /// none | tls | reality
@@ -119,12 +130,15 @@ impl Server {
     /// the previous one's cached result.
     pub fn key(&self) -> String {
         format!(
-            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             self.protocol,
             self.address,
             self.port,
             self.uuid,
             self.password,
+            self.method,
+            self.plugin,
+            self.plugin_opts,
             self.network,
             self.path,
             self.security,
@@ -144,7 +158,7 @@ impl Server {
     /// The same identity `key` builds, hashed as it is walked instead of
     /// formatted first.
     ///
-    /// `key` formats eighteen fields into a string, and the list asks for it
+    /// `key` formats twenty-one fields into a string, and the list asks for it
     /// once per server per frame - 2,680 allocations a frame on his list. The
     /// hash has to be the hash of the same bytes, because the last-used map is
     /// keyed by it and a different answer would silently empty the column; a
@@ -181,6 +195,9 @@ impl Server {
         for part in [
             self.uuid.as_str(),
             self.password.as_str(),
+            self.method.as_str(),
+            self.plugin.as_str(),
+            self.plugin_opts.as_str(),
             self.network.as_str(),
             self.path.as_str(),
             self.security.as_str(),
@@ -276,6 +293,49 @@ impl Server {
         if self.name.trim().is_empty() {
             self.name = format!("{}:{}", self.address, self.port);
         }
+        self.sync_plugin();
+    }
+
+    /// Keep the transport and TLS a shadowsocks server shows in step with the
+    /// plugin that really carries them.
+    ///
+    /// The core's shadowsocks outbound has no `transport` and no `tls` field:
+    /// a shadowsocks stream gets a WebSocket and a TLS session only inside a
+    /// plugin, and the plugin is configured by one options string. So the two
+    /// fields this app has always shown - the transport and the security - are
+    /// a reading of that string for a shadowsocks server, not a second place
+    /// the connection is decided. Written once, here, so the list, the editor,
+    /// the log line and the config builder cannot disagree.
+    ///
+    /// A server with no plugin is left exactly as it is: a TLS field with no
+    /// plugin is the combination `vpn::check_supported` refuses, and a value
+    /// quietly cleared here would hide the reason from the sentence that names
+    /// it.
+    pub fn sync_plugin(&mut self) {
+        if self.protocol != "shadowsocks" {
+            return;
+        }
+        let plugin = self.plugin.trim().to_ascii_lowercase();
+        if plugin.is_empty() {
+            return;
+        }
+        match plugin.as_str() {
+            // v2ray-plugin carries the stream inside a WebSocket, and TLS is
+            // one of its own options: `tls` on its own switches it on
+            "v2ray-plugin" => {
+                self.network = "ws".to_string();
+                self.security = if plugin_tls(&self.plugin_opts) {
+                    "tls".to_string()
+                } else {
+                    "none".to_string()
+                };
+            }
+            // obfs-local only disguises the stream: no WebSocket, no TLS
+            _ => {
+                self.network = "tcp".to_string();
+                self.security = "none".to_string();
+            }
+        }
     }
 
     pub fn summary(&self) -> String {
@@ -321,6 +381,11 @@ impl Server {
     /// "(VMESS + WS + TLS)" for the server card.
     pub fn protocol_line(&self) -> String {
         let mut parts = vec![self.protocol.to_uppercase()];
+        // the plugin is the only place a shadowsocks server has a transport
+        // and TLS at all, so it is named on the card where they are
+        if !self.plugin.trim().is_empty() {
+            parts.push(self.plugin.trim().to_uppercase());
+        }
         if !self.network.is_empty() {
             parts.push(self.network.to_uppercase());
         }
@@ -543,6 +608,63 @@ pub fn split_early_data(path: &str) -> (String, u16) {
     }
 }
 
+/// Split a SIP003 `plugin=` value into the plugin's name and its options:
+/// `v2ray-plugin;tls;host=x;path=/y` is `"v2ray-plugin"` and
+/// `"tls;host=x;path=/y"`. The options stay one string, exactly as the link
+/// carried them, because that is the string the core parses itself.
+///
+/// The newer shape some clients write, `plugin=v2ray-plugin;mode=websocket;…`,
+/// splits the same way: `mode=websocket` is one more option, and websocket is
+/// what the plugin does when no mode is named.
+///
+/// Both halves are cleaned of characters that can change how a line looks: they
+/// are drawn in the editor and written into a config, and a newline in either
+/// would be a line neither the app nor the core wrote.
+pub fn split_plugin(value: &str) -> (String, String) {
+    let v = value.trim();
+    if v.is_empty() {
+        return (String::new(), String::new());
+    }
+    let (name, opts) = match v.split_once(';') {
+        Some((name, opts)) => (name, opts),
+        None => (v, ""),
+    };
+    (
+        crate::fields::clean(name.trim()),
+        crate::fields::clean(opts.trim()),
+    )
+}
+
+/// One option out of a SIP003 options string: the value of `key`, or `None`
+/// when the string does not carry it.
+///
+/// The core's own parser splits on `;` and `=`, and a key with no `=` is a flag
+/// that is on - that is why `tls` alone means TLS. This reads the same shape,
+/// so the sentence a person reads and the config the core is given agree about
+/// what the options say.
+pub fn plugin_option(opts: &str, key: &str) -> Option<String> {
+    for part in opts.split(';') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        match part.split_once('=') {
+            Some((k, v)) if k.trim().eq_ignore_ascii_case(key) => {
+                return Some(v.trim().to_string())
+            }
+            None if part.eq_ignore_ascii_case(key) => return Some("1".to_string()),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether the plugin's options switch TLS on. The core reads the key being
+/// there as the answer, whatever it is set to, and so does this.
+pub fn plugin_tls(opts: &str) -> bool {
+    plugin_option(opts, "tls").is_some()
+}
+
 pub fn parse_link(link: &str) -> Result<Server, String> {
     let s = link.trim();
     let low = s.to_ascii_lowercase();
@@ -722,7 +844,7 @@ fn parse_trojan(link: &str) -> Result<Server, String> {
 fn parse_ss(link: &str) -> Result<Server, String> {
     let rest = &link[5..];
     let (main, frag) = split_frag(rest);
-    let (body, _query) = split_query(main);
+    let (body, query) = split_query(main);
     let body = body.trim();
     // Two shapes: ss://base64(method:password)@host:port  and  ss://base64(method:password@host:port)
     let inner: String = if body.contains('@') {
@@ -748,6 +870,12 @@ fn parse_ss(link: &str) -> Result<Server, String> {
             &[&address],
         ));
     }
+    let q = query_map(query);
+    // The SIP003 plugin, which is the only way a shadowsocks link carries a
+    // transport, a Host header or TLS: `plugin=v2ray-plugin;tls;host=…`. The
+    // query is decoded the same way every other link value is, and the options
+    // keep the order and spelling the link gave them.
+    let (plugin, plugin_opts) = split_plugin(&q.get("plugin").cloned().unwrap_or_default());
     Ok(Server {
         name: frag.map(pct_decode).unwrap_or_default(),
         protocol: "shadowsocks".to_string(),
@@ -755,6 +883,8 @@ fn parse_ss(link: &str) -> Result<Server, String> {
         port,
         method: method.trim().to_string(),
         password: password.to_string(),
+        plugin,
+        plugin_opts,
         security: "none".to_string(),
         network: "tcp".to_string(),
         ..Default::default()
@@ -1062,6 +1192,23 @@ fn pct(s: &str) -> String {
         .replace('&', "%26")
 }
 
+/// Everything but the unreserved characters, percent-encoded. A SIP003 plugin
+/// value is one query value made of `;`, `=` and `/`, and every one of those
+/// has to travel encoded or the link's own parser would read the options as
+/// query keys.
+fn pct_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 /// Turn a stored server back into a share link, for the copy button.
 /// The original link is reused when we still have it, because that keeps every
 /// option the user pasted; otherwise the fields are re-encoded.
@@ -1161,17 +1308,31 @@ pub fn to_link(s: &Server) -> Result<String, String> {
                 pct(&s.name)
             ))
         }
-        "ss" => {
+        // "shadowsocks" is what the parser stores, "ss" is what a hand-written
+        // record can say: both are the same protocol, and a server edited in
+        // the form has no raw link left to hand back, so this arm is the only
+        // way it can be copied at all.
+        "ss" | "shadowsocks" => {
             use base64::Engine as _;
             let cred = format!("{}:{}", s.method, s.password);
             let b = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(cred.as_bytes());
-            Ok(format!(
-                "ss://{}@{}:{}#{}",
-                b,
-                s.address,
-                s.port,
-                pct(&s.name)
-            ))
+            // The plugin rides in the query, as one value: name, then its own
+            // options separated by `;`. Written back exactly as it is stored,
+            // so a server that came in from a link goes out as the same server.
+            let mut out = format!("ss://{}@{}:{}", b, s.address, s.port);
+            let plugin = s.plugin.trim();
+            if !plugin.is_empty() {
+                let opts = s.plugin_opts.trim();
+                let value = if opts.is_empty() {
+                    plugin.to_string()
+                } else {
+                    format!("{plugin};{opts}")
+                };
+                out.push_str(&format!("?plugin={}", pct_encode(&value)));
+            }
+            out.push('#');
+            out.push_str(&pct(&s.name));
+            Ok(out)
         }
         other => Err(sayf("a {} server cannot be exported as a link", &[&other])),
     }
@@ -1324,6 +1485,89 @@ mod export_tests {
             assert_eq!(back.address, "example.com");
             assert_eq!(back.port, 443);
         }
+    }
+
+    /// The link a shadowsocks panel hands out when the server is wrapped in
+    /// v2ray-plugin: the plugin rides in the query as one value, and its own
+    /// options are a semicolon-separated string inside it.
+    const SS_PLUGIN: &str = "ss://YWVzLTI1Ni1nY206cHc@d.example.com:8388/?plugin=v2ray-plugin%3Btls%3Bhost%3Dcdn.example.com%3Bpath%3D%2Fws#Suez";
+
+    /// The plugin is where a shadowsocks server gets a WebSocket and TLS at
+    /// all, so both are read out of its options and shown: a server that says
+    /// tcp and no TLS while it really runs inside a WebSocket with TLS is a row
+    /// that lies about what it dials.
+    #[test]
+    fn a_v2ray_plugin_link_carries_its_options_and_its_tls() {
+        let s = parse_link(SS_PLUGIN).expect("the link parses");
+        assert_eq!(s.plugin, "v2ray-plugin");
+        assert_eq!(s.plugin_opts, "tls;host=cdn.example.com;path=/ws");
+        assert_eq!(s.network, "ws");
+        assert_eq!(s.security, "tls");
+        assert!(s.protocol_line().contains("V2RAY-PLUGIN"), "{}", s.protocol_line());
+    }
+
+    /// The newer shape names the mode, and it is the same plugin: mode is one
+    /// more option, and websocket is what the plugin does without one.
+    #[test]
+    fn the_newer_plugin_shape_is_the_same_plugin() {
+        let s = parse_link(
+            "ss://YWVzLTI1Ni1nY206cHc@d.example.com:8388/?plugin=v2ray-plugin%3Bmode%3Dwebsocket%3Btls%3Bhost%3Dcdn.example.com%3Bpath%3D%2Fws#S",
+        )
+        .expect("the link parses");
+        assert_eq!(s.plugin, "v2ray-plugin");
+        assert_eq!(
+            s.plugin_opts,
+            "mode=websocket;tls;host=cdn.example.com;path=/ws"
+        );
+        assert_eq!(s.security, "tls");
+    }
+
+    /// A plugin without tls is a WebSocket and nothing more: the row says ws,
+    /// and it does not claim a TLS session the plugin never opens.
+    #[test]
+    fn a_plugin_without_tls_does_not_claim_one() {
+        let s = parse_link(
+            "ss://YWVzLTI1Ni1nY206cHc@d.example.com:8388/?plugin=v2ray-plugin%3Bhost%3Dcdn.example.com%3Bpath%3D%2Fws#S",
+        )
+        .expect("the link parses");
+        assert_eq!(s.plugin, "v2ray-plugin");
+        assert_eq!(s.security, "none");
+        assert_eq!(s.network, "ws");
+    }
+
+    /// A plain shadowsocks link has no plugin, and its export carries none.
+    #[test]
+    fn a_plain_ss_link_has_no_plugin() {
+        let s = parse_link("ss://YWVzLTI1Ni1nY206cHc@d.example.com:8388#S").expect("the link parses");
+        assert!(s.plugin.is_empty());
+        assert!(s.plugin_opts.is_empty());
+        assert_eq!(s.network, "tcp");
+        assert_eq!(s.security, "none");
+        let link = to_link(&s).expect("a link");
+        assert!(!link.contains("plugin="), "{link}");
+    }
+
+    /// The gate: a server that came in from a link goes out as the same server.
+    /// The plugin's options are one string the core parses, so the round trip
+    /// has to keep it byte for byte, not merely close.
+    #[test]
+    fn a_share_link_keeps_the_plugin_options_byte_for_byte() {
+        let mut s = parse_link(SS_PLUGIN).expect("the link parses");
+        // the raw link is what a copy normally hands back; clearing it is the
+        // rebuilt path, which is what a server edited in the form takes
+        s.raw.clear();
+        let link = to_link(&s).expect("a link");
+        assert!(
+            link.contains("plugin=v2ray-plugin%3Btls%3Bhost%3Dcdn.example.com%3Bpath%3D%2Fws"),
+            "{link}"
+        );
+        let back = parse_link(&link).expect("the exported link parses");
+        assert_eq!(back.plugin, s.plugin);
+        assert_eq!(back.plugin_opts, s.plugin_opts, "the options changed on the way out");
+        assert_eq!(back.method, "aes-256-gcm");
+        assert_eq!(back.password, "pw");
+        assert_eq!(back.address, "d.example.com");
+        assert_eq!(back.port, 8388);
     }
 
     #[test]

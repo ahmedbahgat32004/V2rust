@@ -406,3 +406,5 @@ https://ipv4.icanhazip.com  |  a URL, not a word: the IPv4-only service the addr
 exit address  |  a diagnostics header key: the bundle's field names are the diagnostic record and stay English
 {ip} ({})  |  an address and its family, no words of its own: the family is IPv4 or IPv6
 (not read yet)  |  a diagnostics header value, English like the rest of the header
+v2ray-plugin  |  a plugin's own name, the same in both languages: it is what the user types into the field
+tls;host=example.com;path=/ws  |  an example of the plugin options, not a label: the field's hint

@@ -609,6 +609,40 @@ impl App {
                             }
                         });
                         ui.add_space(8.0);
+                        // A shadowsocks server has no transport and no TLS row
+                        // of its own: both live inside its SIP003 plugin, which
+                        // the core builds from one options string. The plugin is
+                        // therefore its transport row, and the options are where
+                        // ws, host and tls are written - the same three a vless
+                        // server names in its own fields.
+                        if has(v2rayrust::editor::Row::Plugin) {
+                            heading(ui, "PLUGIN");
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 12.0;
+                                field_w(
+                                    ui,
+                                    v2rayrust::editor::row_label(v2rayrust::editor::Row::Plugin),
+                                    &mut self.edit_plugin,
+                                    "v2ray-plugin",
+                                    220.0,
+                                );
+                                field_w(
+                                    ui,
+                                    v2rayrust::editor::row_label(v2rayrust::editor::Row::PluginOpts),
+                                    &mut self.edit_plugin_opts,
+                                    "tls;host=example.com;path=/ws",
+                                    470.0,
+                                );
+                            });
+                            ui.add_space(6.0);
+                            Self::paragraph(
+                                ui,
+                                "A shadowsocks server has no TLS of its own. v2ray-plugin carries the stream inside a WebSocket: tls switches TLS on, host is the Host header and the TLS name together, path is the WebSocket path, and mux=0 turns the plugin's own multiplexing off. Leave both fields empty for a plain shadowsocks server.",
+                                9.5,
+                                self.pal.dim_text,
+                            );
+                            ui.add_space(8.0);
+                        }
                         // only the fields that mean something for the chosen
                         // transport are shown, so a tcp server never asks for a
                         // ws path and a plain one never asks for a fingerprint
@@ -1142,6 +1176,8 @@ impl App {
         self.edit_port = srv.port.to_string();
         self.edit_uuid = v2rayrust::editor::load(&srv);
         self.edit_method = srv.method.clone();
+        self.edit_plugin = srv.plugin.clone();
+        self.edit_plugin_opts = srv.plugin_opts.clone();
         self.edit_flow = srv.flow.clone();
         self.edit_alter = srv.alter_id.to_string();
         self.edit_path = srv.path.clone();
@@ -1228,6 +1264,8 @@ if addr.is_empty() {
         v2rayrust::editor::store(&mut cand, &uuid);
         if v2rayrust::editor::needs_method(&cand.protocol) {
             cand.method = method;
+            cand.plugin = self.edit_plugin.trim().to_string();
+            cand.plugin_opts = self.edit_plugin_opts.trim().to_string();
         }
         cand.path = path;
         cand.host = host;
@@ -1258,6 +1296,10 @@ if addr.is_empty() {
         // and nothing the protocol does not use
         // is carried over from what was there
         v2rayrust::editor::clear_unused(&mut cand);
+        // A shadowsocks server's transport and TLS are a reading of its plugin
+        // options, and the form has just rewritten them: read them back here, so
+        // the row and the config agree the moment the form is saved.
+        cand.sync_plugin();
         match vpn::check_supported(&cand, self.mode) {
             Ok(()) => {
                 // these fields are now the source of truth

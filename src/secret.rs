@@ -32,7 +32,10 @@ pub const PLAIN: &str = "plain:v1:";
 /// marker, which is the question the one log line about it answers.
 pub fn any_plain(st: &crate::store::AppState) -> bool {
     st.servers.iter().any(|s| {
-        s.uuid.starts_with(PLAIN) || s.password.starts_with(PLAIN) || s.raw.starts_with(PLAIN)
+        s.uuid.starts_with(PLAIN)
+            || s.password.starts_with(PLAIN)
+            || s.plugin_opts.starts_with(PLAIN)
+            || s.raw.starts_with(PLAIN)
     }) || st.subs.iter().any(|s| s.url.starts_with(PLAIN))
 }
 

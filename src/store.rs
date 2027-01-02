@@ -1075,6 +1075,11 @@ pub fn seal_servers(st: &mut AppState) {
     for s in &mut st.servers {
         s.uuid = seal_field(&s.uuid);
         s.password = seal_field(&s.password);
+        // The plugin's options are sealed with the credentials, not with the
+        // plain fields: they carry the server's path, its Host header and, for a
+        // certificate-pinned plugin, the certificate itself - the same material
+        // the original link holds, and the link is sealed.
+        s.plugin_opts = seal_field(&s.plugin_opts);
         s.raw = seal_field(&s.raw);
     }
     for sub in &mut st.subs {
@@ -1088,6 +1093,7 @@ pub fn unseal_servers(st: &mut AppState) {
     for s in &mut st.servers {
         s.uuid = crate::secret::unseal(&s.uuid);
         s.password = crate::secret::unseal(&s.password);
+        s.plugin_opts = crate::secret::unseal(&s.plugin_opts);
         s.raw = crate::secret::unseal(&s.raw);
     }
     for sub in &mut st.subs {
@@ -1117,7 +1123,10 @@ fn clear_secret_in(v: &serde_json::Value) -> bool {
         })
     };
     if let Some(list) = v.get("servers").and_then(|s| s.as_array()) {
-        if list.iter().any(|s| clear_in(s, &["uuid", "password", "raw"])) {
+        if list
+            .iter()
+            .any(|s| clear_in(s, &["uuid", "password", "plugin_opts", "raw"]))
+        {
             return true;
         }
     }
@@ -1184,7 +1193,7 @@ pub fn sealed_copy(txt: &str, seal: Option<&dyn Fn(&str) -> String>) -> Option<S
     };
     if let Some(list) = v.get_mut("servers").and_then(|s| s.as_array_mut()) {
         for srv in list.iter_mut() {
-            seal_fields(srv, &["uuid", "password", "raw"]);
+            seal_fields(srv, &["uuid", "password", "plugin_opts", "raw"]);
         }
     }
     if let Some(list) = v.get_mut("subs").and_then(|s| s.as_array_mut()) {

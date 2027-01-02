@@ -90,6 +90,10 @@ pub enum Row {
     Uuid,
     Password,
     Method,
+    /// The SIP003 plugin a shadowsocks stream is wrapped in, by name.
+    Plugin,
+    /// The plugin's own options, as the one string the core parses.
+    PluginOpts,
     Flow,
     AlterId,
     Transport,
@@ -130,8 +134,13 @@ pub fn rows(protocol: &str) -> Vec<Row> {
         Secret::MethodAndPassword => {
             out.push(Row::Method);
             out.push(Row::Password);
-            // shadowsocks carries no transport or TLS block of its own here,
-            // but it does carry mux: the core allows it on all four protocols
+            // shadowsocks carries no transport or TLS block of its own, but it
+            // can carry both inside a plugin: the plugin row is where that
+            // server's WebSocket, Host header and TLS are written, and the
+            // options row is the plugin's own string
+            out.push(Row::Plugin);
+            out.push(Row::PluginOpts);
+            // and it does carry mux: the core allows it on all four protocols
             if mux_allowed(protocol) {
                 out.push(Row::Mux);
             }
@@ -180,6 +189,8 @@ pub fn row_label(row: Row) -> &'static str {
         Row::Uuid => "UUID",
         Row::Password => "Password",
         Row::Method => "Method",
+        Row::Plugin => "Plugin",
+        Row::PluginOpts => "Plugin options",
         Row::Flow => "Flow",
         Row::AlterId => "Alter ID",
         Row::Mux => "Multiplexing",
@@ -209,6 +220,10 @@ pub fn clear_unused(s: &mut Server) {
     }
     if !shows(&protocol, Row::Method) {
         s.method.clear();
+    }
+    if !shows(&protocol, Row::Plugin) {
+        s.plugin.clear();
+        s.plugin_opts.clear();
     }
     if !shows(&protocol, Row::Flow) {
         s.flow.clear();
@@ -300,7 +315,10 @@ mod tests {
             rows("trojan"),
             vec![Name, Address, Port, Password, Transport, ServiceName, Path, HostHeader, Tls, Sni, Fingerprint, Alpn, Mux, Fragment]
         );
-        assert_eq!(rows("shadowsocks"), vec![Name, Address, Port, Method, Password, Mux]);
+        assert_eq!(
+            rows("shadowsocks"),
+            vec![Name, Address, Port, Method, Password, Plugin, PluginOpts, Mux]
+        );
         // the three that must never appear where they do not belong
         assert!(!shows("trojan", Uuid));
         assert!(!shows("trojan", Flow));
@@ -357,7 +375,7 @@ mod tests {
     fn the_table_covers_every_field_the_old_form_had() {
         // the field names the pre-1.169 dialog placed by hand, and the row that
         // has to carry each one now
-        let old_form: [(&str, Row); 18] = [
+        let old_form: [(&str, Row); 20] = [
             ("edit_name", Row::Name),
             ("edit_addr", Row::Address),
             ("edit_port", Row::Port),
@@ -373,6 +391,10 @@ mod tests {
             ("edit_sni", Row::Sni),
             ("edit_fp", Row::Fingerprint),
             ("edit_alpn", Row::Alpn),
+            // the two the plugin adds, which have no row of their own on any
+            // other protocol
+            ("edit_plugin", Row::Plugin),
+            ("edit_plugin_opts", Row::PluginOpts),
             ("edit_mux", Row::Mux),
             ("edit_fragment", Row::Fragment),
             // the secret field itself is a row per protocol, and every protocol
@@ -472,13 +494,18 @@ mod tests {
     fn each_protocol_gets_its_own_rows() {
         use super::Row::*;
         let got = |p: &str| rows(p);
-        assert_eq!(got("shadowsocks").len(), 6, "shadowsocks: {:?}", got("shadowsocks"));
+        assert_eq!(got("shadowsocks").len(), 8, "shadowsocks: {:?}", got("shadowsocks"));
         assert_eq!(got("trojan").len(), 14, "trojan: {:?}", got("trojan"));
         assert_eq!(got("vless").len(), 15, "vless: {:?}", got("vless"));
         assert_eq!(got("vmess").len(), 15, "vmess: {:?}", got("vmess"));
         assert!(!got("trojan").contains(&Uuid), "trojan asked for a uuid");
         assert!(!got("shadowsocks").contains(&Tls), "shadowsocks asked for TLS");
         assert!(got("shadowsocks").contains(&Method));
+        // a shadowsocks server's WebSocket, Host header and TLS come from its
+        // plugin, so the two plugin rows stand where the transport and TLS rows
+        // stand for the other protocols
+        assert!(got("shadowsocks").contains(&Plugin));
+        assert!(got("shadowsocks").contains(&PluginOpts));
         assert!(got("vless").contains(&Flow));
         assert!(got("vmess").contains(&AlterId));
         assert!(!got("trojan").contains(&Flow));

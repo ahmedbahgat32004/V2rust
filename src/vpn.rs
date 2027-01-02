@@ -101,17 +101,50 @@ pub fn check_supported(srv: &Server, mode: Mode) -> Result<(), String> {
         };
         return Err(sayf(template, &[&net]));
     }
-    // A shadowsocks outbound in sing-box has no TLS settings at all: the field
-    // is not part of the outbound, so a config that carries one is refused
-    // outright ("outbounds[0].tls: json: unknown field \"tls\""). Refused here,
-    // before a config is built, so the sentence names the reason instead of
-    // arriving as a core error after a connection attempt.
+    // A shadowsocks outbound in sing-box has no TLS settings and no transport
+    // of its own: neither field is part of the outbound, so a config that
+    // carries one is refused outright ("outbounds[0].tls: json: unknown field
+    // \"tls\""). A shadowsocks server gets both from a SIP003 plugin, which the
+    // core implements itself - v2ray-plugin puts the stream inside a WebSocket
+    // and carries TLS, host and path in its own options string.
+    //
+    // So a TLS field with no plugin is refused here, before a config is built,
+    // and the sentence names the plugin route instead of saying the combination
+    // does not exist, because it does.
     let security = srv.security.trim().to_ascii_lowercase();
-    if srv.protocol == "shadowsocks" && (security == "tls" || security == "reality") {
-        return Err(sayf(
-            "a shadowsocks server cannot carry {} in the bundled core: shadowsocks has no TLS settings there, so this combination does not exist. Use a vless, vmess or trojan server when the server asks for it.",
-            &[&security],
-        ));
+    if srv.protocol == "shadowsocks" {
+        let plugin = srv.plugin.trim();
+        if plugin.is_empty() {
+            if security == "tls" || security == "reality" {
+                return Err(sayf(
+                    "a shadowsocks server cannot carry {} by itself: the bundled core's shadowsocks outbound has no TLS settings, so the TLS layer has to come from a plugin. A server that asks for TLS is carried by v2ray-plugin - add plugin=v2ray-plugin;tls;host=NAME;path=/PATH to the link - or use a vless, vmess or trojan server.",
+                    &[&security],
+                ));
+            }
+        } else {
+            // The two plugins the core has are built in, so a name it does not
+            // know is a config it refuses at startup with "plugin not found",
+            // which names neither of them. Asked here instead, where the answer
+            // can be acted on.
+            let name = plugin.to_ascii_lowercase();
+            if !matches!(name.as_str(), "v2ray-plugin" | "obfs-local") {
+                return Err(sayf(
+                    "this server asks for the plugin \"{}\", and the bundled core carries two: v2ray-plugin, which puts the shadowsocks stream inside a WebSocket and can add TLS, and obfs-local, which only disguises it. Change the plugin in the link, or use a server that needs neither.",
+                    &[&plugin],
+                ));
+            }
+            // QUIC is the one plugin mode this build cannot carry: the v2ray
+            // QUIC transport is registered only in the core's QUIC part, and
+            // this build leaves that part out to keep the download small.
+            let quic = crate::link::plugin_option(&srv.plugin_opts, "mode")
+                .map(|m| m.eq_ignore_ascii_case("quic"))
+                .unwrap_or(false);
+            if name == "v2ray-plugin" && quic {
+                return Err(say(
+                    "this server's v2ray-plugin asks for mode=quic, which needs the QUIC part of the core, and this build leaves it out. Use mode=websocket - it is what the plugin does when no mode is named.",
+                ));
+            }
+        }
     }
     // Trojan is TLS by definition, and a trojan outbound without a TLS block is
     // one the server can only drop: sing-box would dial plaintext trojan at the
@@ -874,21 +907,49 @@ pub fn outbound(srv: &Server) -> Result<Value, String> {
             "server_port": srv.port,
             "password": srv.password
         }),
-        "shadowsocks" => json!({
-            "type": "shadowsocks",
-            "tag": "proxy",
-            "server": srv.address,
-            "server_port": srv.port,
-            "method": srv.method,
-            "password": srv.password
-        }),
+        "shadowsocks" => {
+            let mut o = json!({
+                "type": "shadowsocks",
+                "tag": "proxy",
+                "server": srv.address,
+                "server_port": srv.port,
+                "method": srv.method,
+                "password": srv.password
+            });
+            // The plugin, and its options as the one string the link carried.
+            // This is where a shadowsocks server's WebSocket, Host header, path
+            // and TLS live: the core builds them itself from these two keys.
+            let plugin = srv.plugin.trim();
+            if !plugin.is_empty() {
+                o["plugin"] = json!(plugin);
+                let opts = srv.plugin_opts.trim();
+                if !opts.is_empty() {
+                    o["plugin_opts"] = json!(opts);
+                }
+                // A plugin is a TCP tunnel - v2ray-plugin is a WebSocket - so
+                // this outbound carries no UDP. Saying so is a refusal the core
+                // reports when a program asks for UDP through it, instead of an
+                // association that leaves and never comes back. The core has the
+                // field: `ShadowsocksOutboundOptions.Network` in the pinned
+                // 1.14.9, and the router reads it when it picks an outbound for a
+                // UDP flow.
+                o["network"] = json!("tcp");
+            }
+            o
+        }
         other => return Err(sayf("VPN mode does not support {} yet", &[&other])),
     };
-    if let Some(tls) = tls_block(srv) {
-        ob["tls"] = tls;
-    }
-    if let Some(t) = transport_block(srv)? {
-        ob["transport"] = t;
+    // A shadowsocks outbound takes neither a `tls` block nor a `transport`
+    // block: both are fields it does not have, and the core refuses the whole
+    // config over either one. The plugin carries them instead, so nothing is
+    // lost by not writing them.
+    if srv.protocol != "shadowsocks" {
+        if let Some(tls) = tls_block(srv) {
+            ob["tls"] = tls;
+        }
+        if let Some(t) = transport_block(srv)? {
+            ob["transport"] = t;
+        }
     }
     // Several streams over one tunnel connection. Off unless the user turned it
     // on for this server: a server that does not carry mux accepts the
@@ -1713,6 +1774,84 @@ mod ipv6_and_route_tests {
             };
             assert!(check_supported(&s, Mode::Vpn).is_ok(), "{protocol}");
         }
+    }
+
+    /// The gate this change exists for: a shadowsocks link whose plugin asks
+    /// for TLS builds an outbound the core can take. The plugin and its options
+    /// are written, and neither a `tls` block nor a `transport` block is: a
+    /// shadowsocks outbound has neither field, and the core refuses the whole
+    /// config over one.
+    #[test]
+    fn a_plugin_shadowsocks_server_builds_an_outbound_with_the_plugin() {
+        let s = crate::link::parse_link(
+            "ss://YWVzLTI1Ni1nY206cHc@d.example.com:8388/?plugin=v2ray-plugin%3Btls%3Bhost%3Dcdn.example.com%3Bpath%3D%2Fws#S",
+        )
+        .expect("the link parses");
+        if let Err(e) = check_supported(&s, Mode::Vpn) {
+            panic!("a shadowsocks server with a v2ray-plugin was refused: {e}");
+        }
+        let ob = outbound(&s).expect("an outbound");
+        assert_eq!(ob["plugin"], "v2ray-plugin");
+        assert_eq!(ob["plugin_opts"], "tls;host=cdn.example.com;path=/ws");
+        assert!(ob.get("tls").is_none(), "a shadowsocks outbound was given a tls block");
+        assert!(
+            ob.get("transport").is_none(),
+            "a shadowsocks outbound was given a transport block"
+        );
+        assert_eq!(ob["method"], "aes-256-gcm");
+        // a plugin is a TCP tunnel, and the outbound says so: a UDP flow routed
+        // here is refused by the core instead of leaving and never returning
+        assert_eq!(ob["network"], "tcp", "a plugin outbound carries no UDP: {ob}");
+    }
+
+    /// A plain shadowsocks server writes neither key, which is what it wrote
+    /// before any of this existed.
+    #[test]
+    fn a_plain_shadowsocks_server_builds_an_outbound_with_no_plugin() {
+        let s = crate::link::parse_link("ss://YWVzLTI1Ni1nY206cHc@d.example.com:8388#S")
+            .expect("the link parses");
+        let ob = outbound(&s).expect("an outbound");
+        assert!(ob.get("plugin").is_none(), "{ob}");
+        assert!(ob.get("plugin_opts").is_none(), "{ob}");
+        // and it keeps its UDP: no plugin, no reason to take it away
+        assert!(ob.get("network").is_none(), "a plain ss outbound keeps UDP: {ob}");
+    }
+
+    /// The refusal fires for exactly one shape: a TLS field with no plugin. A
+    /// plugin that carries TLS is the valid way to have both, a plugin name the
+    /// core does not have is named with the two it does, and QUIC is the one
+    /// mode this build leaves out.
+    #[test]
+    fn the_refusal_only_fires_for_tls_without_a_plugin() {
+        let base = |plugin: &str, opts: &str, security: &str| {
+            let mut s = crate::link::parse_link("ss://YWVzLTI1Ni1nY206cHc@d.example.com:8388#S")
+                .expect("the link parses");
+            s.plugin = plugin.to_string();
+            s.plugin_opts = opts.to_string();
+            s.security = security.to_string();
+            s
+        };
+        // tls with no plugin: refused, and the sentence names the plugin route
+        let e = check_supported(&base("", "", "tls"), Mode::Vpn)
+            .expect_err("a shadowsocks server with TLS and no plugin has to be refused");
+        assert!(e.contains("TLS settings"), "{e}");
+        assert!(e.contains("v2ray-plugin"), "the sentence does not name the way out: {e}");
+        assert!(e.contains("plugin="), "the sentence does not show the link shape: {e}");
+        // the same server with a plugin that carries its own tls: accepted
+        assert!(check_supported(&base("v2ray-plugin", "tls;host=x;path=/y", "tls"), Mode::Vpn).is_ok());
+        // and a plugin with no tls is accepted too: it is a WebSocket only
+        assert!(check_supported(&base("v2ray-plugin", "host=x;path=/y", "none"), Mode::Vpn).is_ok());
+        // a plugin the core does not have is refused by name
+        let e = check_supported(&base("kcptun", "", "none"), Mode::Vpn)
+            .expect_err("a plugin the core does not carry has to be refused");
+        assert!(e.contains("kcptun"), "{e}");
+        assert!(e.contains("v2ray-plugin") && e.contains("obfs-local"), "{e}");
+        // QUIC is the one mode this build cannot carry
+        let e = check_supported(&base("v2ray-plugin", "mode=quic;tls", "tls"), Mode::Vpn)
+            .expect_err("mode=quic cannot work in a build without the QUIC part");
+        assert!(e.contains("quic"), "{e}");
+        // obfs-local is carried, and claims no TLS
+        assert!(check_supported(&base("obfs-local", "obfs=http;obfs-host=x", "none"), Mode::Vpn).is_ok());
     }
 
     #[test]

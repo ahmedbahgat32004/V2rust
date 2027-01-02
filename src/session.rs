@@ -1215,6 +1215,8 @@ impl App {
             edit_port: String::new(),
             edit_uuid: String::new(),
             edit_method: String::new(),
+            edit_plugin: String::new(),
+            edit_plugin_opts: String::new(),
             edit_flow: String::new(),
             colour_pick: None,
             edit_alter: String::new(),

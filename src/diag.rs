@@ -105,6 +105,26 @@ pub fn core_failure(output: &str) -> Option<String> {
             ),
         });
     }
+    // A plugin the core does not have, or options it cannot read, are facts
+    // about the link: the core's own line is "plugin not found: x" or
+    // "parse plugin_opts: ...", and neither says what the core does carry.
+    if low.contains("plugin not found") {
+        let named = named_after(output, "plugin not found:");
+        return Some(match named {
+            Some(p) => sayf(
+                "the bundled core carries two plugins: v2ray-plugin, which puts the shadowsocks stream inside a WebSocket and can add TLS, and obfs-local, which only disguises it. This server asks for \"{}\", which it does not have.",
+                &[&p],
+            ),
+            None => say(
+                "the bundled core carries two plugins: v2ray-plugin, which puts the shadowsocks stream inside a WebSocket and can add TLS, and obfs-local, which only disguises it. This server asks for one it does not have.",
+            ),
+        });
+    }
+    if low.contains("plugin_opts") || (low.contains("v2ray-plugin") && low.contains("unknown mode")) {
+        return Some(say(
+            "the core could not read this server's plugin options. They are one string of key=value pairs separated by semicolons - tls;host=example.com;path=/ws - and the core's own line is in the log.",
+        ));
+    }
     if low.contains("decode config")
         || low.contains("unknown field")
         || low.contains("invalid config")
@@ -158,6 +178,26 @@ fn named_method(output: &str) -> Option<String> {
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
             .collect();
         if token.len() >= 3 {
+            return Some(token);
+        }
+    }
+    None
+}
+
+/// The word after `marker` on the core's own line, when it names one: the
+/// plugin in `initialize outbound[0]: plugin not found: foo`. Trimmed to a name
+/// and never invented - an empty answer is no answer.
+fn named_after(output: &str, marker: &str) -> Option<String> {
+    for line in output.lines() {
+        let low = line.to_lowercase();
+        let Some(at) = low.find(marker) else { continue };
+        let tail = &line[at + marker.len()..];
+        let token: String = tail
+            .trim_start_matches([' ', '"', '\''])
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
+            .collect();
+        if !token.is_empty() {
             return Some(token);
         }
     }
