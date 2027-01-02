@@ -91,6 +91,20 @@ pub fn core_failure(output: &str) -> Option<String> {
             "Windows refused to create the tunnel adapter. Run the app as administrator (the button at the top), or switch to Proxy mode.",
         ));
     }
+    // A shadowsocks method the bundled core does not implement is a fact about
+    // the link, not about the server: the core answers "unknown method: x" and
+    // the generic config sentence below would read as "this server is dead".
+    if low.contains("shadowsocks") && (low.contains("method") || low.contains("cipher")) {
+        return Some(match named_method(output) {
+            Some(m) => sayf(
+                "This build's core does not carry the shadowsocks method \"{}\", which is what this server asks for. Change the method in the link, or use a server whose method this build supports - the server itself may be fine.",
+                &[&m],
+            ),
+            None => say(
+                "This build's core does not carry the shadowsocks method this server asks for. Change the method in the link, or use a server whose method this build supports - the server itself may be fine.",
+            ),
+        });
+    }
     if low.contains("decode config")
         || low.contains("unknown field")
         || low.contains("invalid config")
@@ -120,6 +134,32 @@ pub fn core_failure(output: &str) -> Option<String> {
         return Some(say(
             "The core could not reach the server. The tunnel was not started, so nothing on this machine was changed.",
         ));
+    }
+    None
+}
+
+/// The shadowsocks method the core named, when it named one.
+///
+/// sing-box prints `initialize outbound[0]: shadowsocks: unknown method: foo`
+/// and `decode config: shadowsocks: unsupported cipher: foo`. The token after
+/// the word is the method, and it is the only part of that line worth keeping:
+/// a method is not a credential.
+fn named_method(output: &str) -> Option<String> {
+    for line in output.lines() {
+        let low = line.to_lowercase();
+        let Some(at) = low.rfind("method").or_else(|| low.rfind("cipher")) else {
+            continue;
+        };
+        let tail = line[at..]
+            .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+            .trim_start_matches(|c: char| c == ':' || c == '=' || c == ' ' || c == '"');
+        let token: String = tail
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if token.len() >= 3 {
+            return Some(token);
+        }
     }
     None
 }
@@ -383,5 +423,30 @@ mod tun_tests {
         // guess
         let plain = core_failure("FATAL[0000] decode config").expect("a sentence");
         assert!(plain.contains("refused the config"), "{plain}");
+    }
+
+    /// A shadowsocks method this core does not carry is named as such, and the
+    /// method is named with it.
+    ///
+    /// The generic config sentence read as "this server is dead" for a link whose
+    /// only problem was its method, which is a fact about the build and not about
+    /// the server.
+    #[test]
+    fn a_method_the_core_does_not_carry_is_named_and_blames_the_method() {
+        for line in [
+            "FATAL[0000] initialize outbound[0]: shadowsocks: unknown method: aes-256-gcmx",
+            "decode config at x.json: outbounds[0]: shadowsocks: unsupported cipher: 2022-blake3-aes-512-gcm",
+        ] {
+            let s = core_failure(line).expect("a sentence");
+            assert!(s.contains("shadowsocks"), "{s}");
+            assert!(s.contains("method"), "the sentence has to say the method is the problem: {s}");
+            assert!(!s.contains("refused the config"), "not the generic sentence: {s}");
+        }
+        let named = core_failure("shadowsocks: unknown method: aes-256-gcmx").expect("a sentence");
+        assert!(named.contains("aes-256-gcmx"), "the method is named: {named}");
+        // a line that says nothing about a method is still the generic sentence
+        let other = core_failure("FATAL[0000] decode config at x.json: unknown field \"tls\"")
+            .expect("a sentence");
+        assert!(other.contains("refused the config"), "{other}");
     }
 }
