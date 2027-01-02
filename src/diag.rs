@@ -473,20 +473,50 @@ mod tun_tests {
     /// the server.
     #[test]
     fn a_method_the_core_does_not_carry_is_named_and_blames_the_method() {
-        for line in [
-            "FATAL[0000] initialize outbound[0]: shadowsocks: unknown method: aes-256-gcmx",
-            "decode config at x.json: outbounds[0]: shadowsocks: unsupported cipher: 2022-blake3-aes-512-gcm",
+        // The two lines sing-box really prints, one per sentence, with the name
+        // each one carries. This pins `named_method` itself: if a later core
+        // rewords the line, this fails instead of the sentence quietly falling
+        // back to the generic one on a green build.
+        for (line, method) in [
+            (
+                "FATAL[0000] initialize outbound[0]: shadowsocks: unknown method: aes-256-gcmx",
+                "aes-256-gcmx",
+            ),
+            (
+                "decode config at x.json: outbounds[0]: shadowsocks: unsupported cipher: 2022-blake3-aes-512-gcm",
+                "2022-blake3-aes-512-gcm",
+            ),
         ] {
+            assert_eq!(
+                named_method(line).as_deref(),
+                Some(method),
+                "the name is read out of {line}"
+            );
             let s = core_failure(line).expect("a sentence");
             assert!(s.contains("shadowsocks"), "{s}");
-            assert!(s.contains("method"), "the sentence has to say the method is the problem: {s}");
+            assert!(
+                s.contains("method"),
+                "the sentence has to say the method is the problem: {s}"
+            );
+            assert!(s.contains(method), "the method is named: {s}");
             assert!(!s.contains("refused the config"), "not the generic sentence: {s}");
         }
-        let named = core_failure("shadowsocks: unknown method: aes-256-gcmx").expect("a sentence");
-        assert!(named.contains("aes-256-gcmx"), "the method is named: {named}");
-        // a line that says nothing about a method is still the generic sentence
-        let other = core_failure("FATAL[0000] decode config at x.json: unknown field \"tls\"")
-            .expect("a sentence");
-        assert!(other.contains("refused the config"), "{other}");
+
+        // And lines that must not match: a shadowsocks line can fail for
+        // something other than its method, and naming a method there would be
+        // the app inventing a cause.
+        for line in [
+            "FATAL[0000] decode config at x.json: unknown field \"tls\"",
+            "shadowsocks: bad password",
+        ] {
+            assert_eq!(named_method(line), None, "nothing to name in {line}");
+            let said = core_failure(line);
+            assert!(
+                said.as_deref()
+                    .map(|s| !s.contains("does not carry the shadowsocks method"))
+                    .unwrap_or(true),
+                "a line with no method was blamed on the method: {said:?}"
+            );
+        }
     }
 }
