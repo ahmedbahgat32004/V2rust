@@ -152,7 +152,7 @@ fn named_method(output: &str) -> Option<String> {
         };
         let tail = line[at..]
             .trim_start_matches(|c: char| c.is_ascii_alphabetic())
-            .trim_start_matches(|c: char| c == ':' || c == '=' || c == ' ' || c == '"');
+            .trim_start_matches([':', '=', ' ', '"']);
         let token: String = tail
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')

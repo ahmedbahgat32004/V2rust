@@ -743,7 +743,7 @@ impl App {
                 ),
             ),
             Some(Err(e)) => (
-                v2rayrust::page::home::failed_word().to_string(),
+                v2rayrust::preflight::failed_word().to_string(),
                 p.err,
                 // the walk builds this when it ends, one sentence per line, and
                 // the tooltip shapes the lines: a shaped line inside an Arabic

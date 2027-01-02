@@ -822,12 +822,12 @@ fn a_failed_row_speaks_his_language_in_every_piece() {
 
     // the word on the row
     lang::set(Lang::Arabic);
-    let word = v2rayrust::page::home::failed_word();
+    let word = v2rayrust::preflight::failed_word();
     assert!(has_arabic(word), "the row says {word:?} in an Arabic window");
     assert_eq!(unjoined(word), 0, "the row's word is drawn unjoined: {word:?}");
     lang::set(Lang::English);
     assert_eq!(
-        v2rayrust::page::home::failed_word(),
+        v2rayrust::preflight::failed_word(),
         "failed",
         "the English window says something else"
     );

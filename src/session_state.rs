@@ -293,7 +293,7 @@ mod tests {
         let mut state = SessionState::new();
         state.phase = Phase::Connected;
         state.live = Some(live.clone());
-        let servers = vec![live.clone(), other.clone()];
+        let servers = [live.clone(), other.clone()];
 
         // the switch is on and the filters are in force, and the network moved
         assert!(

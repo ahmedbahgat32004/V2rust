@@ -533,7 +533,7 @@ fn a_failed_row_and_its_sentence_draw_at_both_widths_and_both_languages() {
                 addr: "ams1.example.net:443",
                 proto: "VMESS + WS",
                 cert: None,
-                latency: Some((v2rayrust::page::home::failed_word(), pal.err)),
+                latency: Some((v2rayrust::preflight::failed_word(), pal.err)),
                 picked: false,
                 live: false,
                 locked: false,

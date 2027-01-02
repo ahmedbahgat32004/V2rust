@@ -65,7 +65,7 @@ fn userinfo(s: &str) -> String {
         let after = &rest[at + 3..];
         // the authority ends at the first space, slash, quote or comma
         let end = after
-            .find(|c: char| c == '/' || c == ' ' || c == '"' || c == '\'' || c == ',' || c == ')' )
+            .find(['/', ' ', '"', '\'', ',', ')'])
             .unwrap_or(after.len());
         let authority = &after[..end];
         match authority.rfind('@') {

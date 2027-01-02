@@ -17,15 +17,6 @@ use crate::lang::tr;
 use crate::page::px;
 use crate::theme::{lerp, tint, Pal};
 
-/// The word a row shows in place of a number when its test failed.
-///
-/// A function and not a literal at the call site: a single word was the one
-/// shape the scan in `split_rules.rs` skipped, so this is where the row's word
-/// is asked for and where the gate that reads the row's sentence can find it.
-pub fn failed_word() -> &'static str {
-    tr("failed")
-}
-
 /// One server row as it is drawn, with nothing in it the drawing would have to
 /// ask the app for: the three lines, the latency reading as text and ink, and
 /// the three flags the palette turns into a colour.

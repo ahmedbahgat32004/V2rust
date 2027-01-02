@@ -172,6 +172,17 @@ pub fn verdict(steps: &[Step]) -> String {
     }
 }
 
+/// The word a row shows in place of a number when its test failed.
+///
+/// A function and not a literal at the call site: a single word was the one
+/// shape the scan in `split_rules.rs` skipped, so this is where the row's word
+/// is asked for and where the gate that reads the row's sentence can find it.
+/// It lives here, beside the sentence, rather than with the drawing, so the gate
+/// can ask for it without the pages feature.
+pub fn failed_word() -> &'static str {
+    crate::lang::tr("failed")
+}
+
 /// The sentence a failed row shows when the pointer is on its number.
 ///
 /// One line per thought, because the row's tooltip is a paragraph: each line is
